@@ -102,7 +102,7 @@ async function main() {
   );
 
   // ?sport= is never overridden: the page only calls the picker when the param is absent.
-  const page = readFileSync(join(__dirname, "../../app/(app)/live/page.tsx"), "utf8");
+  const page = readFileSync(join(__dirname, "../../app/(app)/live/(board)/page.tsx"), "utf8");
   check("?sport=NHL with NCAAB live -> NHL (param short-circuits the picker)", /searchParams\.sport \|\| \(await getDefaultLiveSport\(\)\)/.test(page), true);
 
   // The reader now reads NCAAB's (shared, cached) feed like every other in-season league.

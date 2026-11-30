@@ -176,7 +176,7 @@ async function main() {
     const dataSrc = repo("src/server/data/heavy-consensus.ts");
     check("the read passes the shared tag to the cache", /cacheKeys\.heavyConsensusRate\(userId\),[\s\S]*?\[cacheKeys\.heavyConsensusRateTag\(\)\]/.test(dataSrc), true);
     check("the nightly cron revalidates the shared tag", repo("src/app/api/cron/refresh-scores/route.ts").includes("revalidateTag(cacheKeys.heavyConsensusRateTag())"), true);
-    check("both Live pages ask for the viewer's own rate", [repo("src/app/(app)/live/page.tsx").includes("getHeavyConsensusRate(user.id)"), repo("src/app/(app)/live/[gameId]/page.tsx").includes("getHeavyConsensusRate(user.id)")], [true, true]);
+    check("both Live pages ask for the viewer's own rate", [repo("src/app/(app)/live/(board)/page.tsx").includes("getHeavyConsensusRate(user.id)"), repo("src/app/(app)/live/[gameId]/page.tsx").includes("getHeavyConsensusRate(user.id)")], [true, true]);
 
     // ---- 4. The statements the DB Monitor labels fingerprint ----
     const captured: { name: string; sql: string }[] = [];

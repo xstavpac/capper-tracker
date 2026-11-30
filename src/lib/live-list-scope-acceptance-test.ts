@@ -143,7 +143,7 @@ expect("'See more' hides exactly the later-day games", hiddenLaterGameCount(slat
   expect("toggle on for NFL reads on for NFL", resolveShowAll({ sportKey: "nfl", showAll: true }, "nfl"), true);
   expect("...and reads collapsed after switching to NCAAF", resolveShowAll({ sportKey: "nfl", showAll: true }, "ncaaf"), false);
   expect("collapsed stays collapsed", resolveShowAll({ sportKey: "nfl", showAll: false }, "nfl"), false);
-  const page = readFileSync(join(process.cwd(), "src/app/(app)/live/page.tsx"), "utf8").replace(/\r\n/g, "\n");
+  const page = readFileSync(join(process.cwd(), "src/app/(app)/live/(board)/page.tsx"), "utf8").replace(/\r\n/g, "\n");
   expect("the provider is keyed on the league, so a switch remounts it collapsed", /<LiveListScopeProvider key=\{activeSport\}/.test(page), true);
   expect("the page's initial selection resolves against the same scoped list", page.includes("resolveGridLiveSelection(initialScope.gameIds"), true);
 }

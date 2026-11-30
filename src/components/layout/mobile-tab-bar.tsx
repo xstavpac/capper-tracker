@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { useNavHighlight } from "@/components/layout/use-nav-highlight";
 import { useParlayPool } from "@/components/parlay/parlay-pool-context";
 import {
   LiveDot,
@@ -34,7 +34,7 @@ const TAB_ACTIVE =
 const TAB_IDLE = "font-medium text-slate-300";
 
 export function MobileTabBar() {
-  const pathname = usePathname();
+  const { pathname, shownPath, onNavClick } = useNavHighlight();
   const { slipSize } = useParlayPool();
   const [moreOpen, setMoreOpen] = useState(false);
   const sheetId = useId();
@@ -44,7 +44,8 @@ export function MobileTabBar() {
 
   const tabs = pick(TAB_HREFS);
   const moreItems = pick(MORE_HREFS);
-  const moreActive = moreOpen || MORE_HREFS.some((href) => isActiveHref(pathname, href));
+  const moreActive = moreOpen || MORE_HREFS.some((href) => isActiveHref(shownPath, href));
+  const onMorePage = MORE_HREFS.some((href) => isActiveHref(pathname, href));
 
   // Close on navigation.
   useEffect(() => {
@@ -98,12 +99,13 @@ export function MobileTabBar() {
         <div className="grid grid-cols-5">
           {tabs.map((item) => {
             const Icon = item.icon;
-            const active = isActiveHref(pathname, item.href);
+            const active = isActiveHref(shownPath, item.href);
             return (
               <Link
                 key={item.href}
                 href={item.href}
-                aria-current={active ? "page" : undefined}
+                onClick={onNavClick(item.href)}
+                aria-current={isActiveHref(pathname, item.href) ? "page" : undefined}
                 className={TAB_BASE + (active ? TAB_ACTIVE : TAB_IDLE)}
               >
                 <span className="relative flex">
@@ -119,7 +121,7 @@ export function MobileTabBar() {
             type="button"
             aria-haspopup="dialog"
             aria-expanded={moreOpen}
-            aria-current={moreActive && !moreOpen ? "page" : undefined}
+            aria-current={onMorePage && !moreOpen ? "page" : undefined}
             aria-controls={moreOpen ? sheetId : undefined}
             onClick={() => setMoreOpen((v) => !v)}
             className={TAB_BASE + (moreActive ? TAB_ACTIVE : TAB_IDLE)}
@@ -153,13 +155,16 @@ export function MobileTabBar() {
             </h2>
             {moreItems.map((item) => {
               const Icon = item.icon;
-              const active = isActiveHref(pathname, item.href);
+              const active = isActiveHref(shownPath, item.href);
               return (
                 <Link
                   key={item.href}
                   href={item.href}
-                  onClick={() => setMoreOpen(false)}
-                  aria-current={active ? "page" : undefined}
+                  onClick={(e) => {
+                    onNavClick(item.href)(e);
+                    setMoreOpen(false);
+                  }}
+                  aria-current={isActiveHref(pathname, item.href) ? "page" : undefined}
                   className={
                     "flex min-h-[52px] w-full items-center gap-3 rounded-[12px] px-3 text-[16px] font-semibold transition " +
                     (active

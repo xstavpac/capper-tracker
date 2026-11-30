@@ -267,7 +267,7 @@ async function main() {
     );
     // Grading is out of the render path: the pages only decide whether to mount
     // the after-paint trigger, and the action is the one caller of gradeUserPagePicks.
-    for (const page of ["src/app/(app)/picks/page.tsx", "src/app/(app)/live/[gameId]/page.tsx"]) {
+    for (const page of ["src/app/(app)/picks/(ledger)/page.tsx", "src/app/(app)/live/[gameId]/page.tsx"]) {
       const s = src(page);
       expect(`${page}: does not grade during render`, /gradeUserPagePicks|page-grading/.test(s), false);
       expect(`${page}: decides the trigger with gradeablePicks`, /gradeablePicks\(/.test(s), true);
