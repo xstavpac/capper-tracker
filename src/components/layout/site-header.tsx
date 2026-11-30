@@ -2,11 +2,11 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
 import { LightningIcon } from "@/components/dashboard/drop-catalog-button";
 import { useParlayPool } from "@/components/parlay/parlay-pool-context";
 import { HeaderMenu, type HeaderUser } from "@/components/layout/header-menu";
 import { SHELL_CONTAINER } from "@/components/layout/shell";
+import { useNavHighlight } from "@/components/layout/use-nav-highlight";
 import { LiveDot, NAV_ITEMS, SlipBadge, isActiveHref } from "@/components/layout/nav-items";
 
 // Today's date under the greeting, e.g. "Monday, Nov 23", in the viewer's own timezone. Set after
@@ -74,7 +74,7 @@ export function SiteHeader({
   // Pending Telegram-ingest review items; a badge on Drop Catalog (the link to the Catalog Import page).
   reviewCount?: number;
 }) {
-  const pathname = usePathname();
+  const { pathname, shownPath, onNavClick } = useNavHighlight();
   const { slipSize } = useParlayPool();
   const [open, setOpen] = useState(false);
   const menuId = useId();
@@ -113,7 +113,7 @@ export function SiteHeader({
   return (
     <header className="relative z-40 bg-[#0A1530]">
     <div className={SHELL_CONTAINER + " relative flex flex-wrap items-center gap-x-6 gap-y-3 py-3 max-md:flex-nowrap max-md:gap-x-2 max-md:pb-3.5 max-md:pt-2.5 max-md:!pl-[max(12px,env(safe-area-inset-left))] max-md:!pr-[max(12px,env(safe-area-inset-right))] lg:flex-nowrap"}>
-      <Link href="/dashboard" aria-label="BettingView" className="flex min-w-0 items-center gap-2.5 rounded-xl max-md:gap-2 max-lg:flex-1 sm:shrink-0">
+      <Link href="/dashboard" onClick={onNavClick("/dashboard")} aria-label="BettingView" className="flex min-w-0 items-center gap-2.5 rounded-xl max-md:gap-2 max-lg:flex-1 sm:shrink-0">
         <LogoMark />
         {/* Below 1024px: the greeting on one line and today's date under it, in the room left beside Drop Catalog
             and the avatar (both shrink-0). Below 768px the greeting is 16px/800. Only below 350px, narrower than
@@ -131,9 +131,9 @@ export function SiteHeader({
       <nav aria-label="Main" className={"hidden items-center lg:ml-4 lg:mr-2 lg:flex lg:flex-1 lg:justify-center " + NAV_GAP}>
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
-          const active = isActiveHref(pathname, item.href);
+          const active = isActiveHref(shownPath, item.href);
           return (
-            <Link key={item.href} href={item.href} aria-current={active ? "page" : undefined} className={TAB + (active ? TAB_ACTIVE : TAB_IDLE)}>
+            <Link key={item.href} href={item.href} onClick={onNavClick(item.href)} aria-current={isActiveHref(pathname, item.href) ? "page" : undefined} className={TAB + (active ? TAB_ACTIVE : TAB_IDLE)}>
               <span className="relative flex">
                 <Icon className={TAB_ICON} />
                 {item.liveDot && <LiveDot ringClassName={active ? "border-[#2563EB]" : "border-[#0A1530]"} />}

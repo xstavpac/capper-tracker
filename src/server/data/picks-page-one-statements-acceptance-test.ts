@@ -1,5 +1,5 @@
 // /picks "Load older picks" must leave the first page exactly as it was: the
-// page function (app/(app)/picks/page.tsx) runs here against seeded rows with a
+// page function (app/(app)/picks/(ledger)/page.tsx) runs here against seeded rows with a
 // query-logging PrismaClient, and every SQL statement it sends is compared with
 // the statements main sent for the same requests before the change
 // (picks-page-one-statements-fixture.ts, captured at fe5af69). The picks read
@@ -100,7 +100,7 @@ async function main() {
       ],
     });
 
-    const { default: PicksPage } = await import("@/app/(app)/picks/page");
+    const { default: PicksPage } = await import("@/app/(app)/picks/(ledger)/page");
     const captured: string[][] = [];
     for (const [label, raw] of REQUESTS) {
       const searchParams = Object.fromEntries(

@@ -244,7 +244,7 @@ async function main() {
     check("tie fixture: returned entries carry no internal ordering key", dogNew.every((e) => !("firstKey" in e)));
 
     // ---- wiring: /live no longer imports the raw-pick version ---------------
-    const liveSrc = readFileSync(join(process.cwd(), "src/app/(app)/live/page.tsx"), "utf8");
+    const liveSrc = readFileSync(join(process.cwd(), "src/app/(app)/live/(board)/page.tsx"), "utf8");
     check(
       "/live imports getSportCategoryPanelData from the SQL adapter",
       /import\s*\{[^}]*getSportCategoryPanelData[^}]*\}\s*from\s*"@\/server\/data\/pick-aggregates-cappers-adapter"/.test(liveSrc)

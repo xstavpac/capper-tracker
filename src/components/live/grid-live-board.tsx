@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import type { OddsGame, ScoreGame } from "@/server/data/odds";
 import { orderBoardGames, matchScoreToGame, hiddenLaterGameCount } from "@/components/live/live-scoreboard-ordering";
 import { useLiveListScope } from "@/components/live/live-list-scope";
@@ -34,8 +34,8 @@ import { useRegisterLiveGameJump } from "@/components/live/live-game-jump";
 // URL: `initialSelection` seeds that state from what the server resolved on
 // this request's own searchParams via resolveGridLiveSelection, and a
 // game click (GridLiveGameList's onSelectGame) updates the state
-// directly, then calls router.replace only to keep the address bar in sync -
-// it does NOT wait on or remount from that navigation. Every game's odds/
+// directly, then calls window.history.replaceState only to keep the address bar
+// in sync - no navigation, so no server render. Every game's odds/
 // score/picks are already present in this component's props (the whole
 // board's worth, not just the selected game's), so switching games never
 // needs a server round-trip; doing it as a real <Link> navigation instead
@@ -68,7 +68,12 @@ export function GridLiveBoard({
 }) {
   const router = useRouter();
   const scores = useSharedLiveScores();
-  const [selection, setSelection] = useState(initialSelection);
+  // The URL's ?gameId= is the selection's source of truth in the browser: this component rewrites
+  // it with history.replaceState (no server render), so on back/forward Next restores the page's
+  // earlier server props, and initialSelection can name an older game than the address bar.
+  const urlGameId = useSearchParams().get("gameId");
+  const gameIdFromUrl = urlGameId !== null && odds.some((g) => g.id === urlGameId) ? urlGameId : null;
+  const [selection, setSelection] = useState<GridLiveSelection>(() => (gameIdFromUrl ? { gameId: gameIdFromUrl } : initialSelection));
 
   // Mobile stacks the panel below the game list (see this component's
   // grid-cols-1/lg:grid-cols-[...] below), so a click there leaves the panel
@@ -136,15 +141,6 @@ export function GridLiveBoard({
     target.focus({ preventScroll: true });
   }, [scrollTrigger]);
 
-  // Mirrors LiveScoreboard's own `initialScores` resync: a sport switch
-  // remounts this component (see live/page.tsx's key={activeSport}), but the
-  // effect also covers a same-mount prop change (e.g. a fresh server
-  // response after this component's own router.replace below).
-  useEffect(() => {
-    setSelection(initialSelection);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- initialSelection is a fresh object every render; compare by its fields instead of identity
-  }, [initialSelection.gameId]);
-
   const gamesWithScores = useMemo(
     () =>
       odds.map((game, gameIndex) => ({
@@ -168,36 +164,71 @@ export function GridLiveBoard({
   );
   const sortedGameIds = useMemo(() => sortedGames.map(({ game }) => game.id), [sortedGames]);
 
+  const isHiddenLater = (gameId: string) => !showAll && needsExpandToShow(gamesWithScores, easternDateKey(new Date()), gameId);
+
+  // A game a mount found in the URL that the collapsed list hides (back/forward to a later-day
+  // game): the list opens for it before the check below can fall back to another game.
+  const [mountReveal] = useState(() => (gameIdFromUrl && isHiddenLater(gameIdFromUrl) ? gameIdFromUrl : null));
+  const revealRef = useRef(mountReveal);
+  useEffect(() => {
+    if (showAll) revealRef.current = null;
+  }, [showAll]);
+
+  // The URL or the server's selection changed under a mounted board (back/forward, a link to
+  // another ?gameId=, a fresh server response): follow it. A click has already selected its game
+  // by the time the URL catches up, so it changes nothing here.
+  const followed = useRef({ url: urlGameId, server: initialSelection.gameId });
+  useEffect(() => {
+    if (followed.current.url === urlGameId && followed.current.server === initialSelection.gameId) return;
+    followed.current = { url: urlGameId, server: initialSelection.gameId };
+    const next = gameIdFromUrl ?? initialSelection.gameId;
+    if (next && isHiddenLater(next)) {
+      revealRef.current = next;
+      setShowAll(true);
+    }
+    setSelection({ gameId: next });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only a change of the URL's or the server's game should run this
+  }, [urlGameId, initialSelection.gameId]);
+
+  // Writes the selection to the address bar without a navigation: Next keeps useSearchParams in
+  // step, and nothing is requested from the server.
+  function writeGameToUrl(gameId: string | null) {
+    // `view=advanced` is the query-param value for this toggle, kept
+    // unchanged from before the Grid rename to avoid breaking bookmarked/
+    // shared links - see live/page.tsx's isGrid.
+    const params = new URLSearchParams({ sport: activeSport, view: "advanced" });
+    if (gameId) params.set("gameId", gameId);
+    if (statusFilter) params.set("status", statusFilter);
+    window.history.replaceState(null, "", "/live?" + params.toString());
+  }
+
   // Re-check the current selection against the live-updated game list on
   // every poll tick. Reads/writes React state from inside an effect (not
   // during render) specifically to catch the "selected game just went
   // Final and fell out of sortedGameIds" case - see the file header.
   useEffect(() => {
+    if (revealRef.current !== null && !showAll) {
+      setShowAll(true);
+      return;
+    }
     const resolved = resolveGridLiveSelection(sortedGameIds, selection.gameId);
     if (resolved.gameId === selection.gameId) return;
 
     setSelection(resolved);
-    // `view=advanced` is the query-param value for this toggle, kept
-    // unchanged from before the Grid rename to avoid breaking bookmarked/
-    // shared links - see live/page.tsx's isGrid.
-    const params = new URLSearchParams({ sport: activeSport, view: "advanced" });
-    if (resolved.gameId) params.set("gameId", resolved.gameId);
-    if (statusFilter) params.set("status", statusFilter);
-    router.replace("/live?" + params.toString(), { scroll: false });
+    writeGameToUrl(resolved.gameId);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- sortedGameIds is the only thing that should re-trigger this check; selection is read, not depended on, to avoid re-running on the very setSelection this effect performs
   }, [sortedGameIds]);
 
   // A game click updates the client state directly (no remount, no data
-  // refetch - see the file header) and mirrors the choice into the URL via
-  // replace so a refresh/share lands back on the same game; `scroll: false`
-  // keeps this from also fighting the "don't jump the page" fix with its own
-  // scroll reset.
+  // refetch - see the file header) and mirrors the choice into the URL so a
+  // refresh/share lands back on the same game. history.replaceState neither
+  // renders on the server nor scrolls the page.
   function handleSelectGame(gameId: string) {
     // A game the collapsed list hides (a jump from elsewhere, a link) opens the list first, in
     // the same render as the selection, so the poll-tick check below finds it on the board.
     if (!showAll && needsExpandToShow(gamesWithScores, easternDateKey(new Date()), gameId)) setShowAll(true);
     setSelection({ gameId });
-    router.replace("/live?sport=" + activeSport + "&view=advanced&gameId=" + gameId + (statusFilter ? "&status=" + statusFilter : ""), { scroll: false });
+    writeGameToUrl(gameId);
     setScrollTrigger((t) => t + 1);
   }
 
@@ -205,7 +236,7 @@ export function GridLiveBoard({
   // the game list does.
   useRegisterLiveGameJump(handleSelectGame);
 
-  // Double-click only - a real navigation (router.push, not the replace()
+  // Double-click only - a real navigation (router.push, not the URL rewrite
   // above) to Feed Live's own game-card page. Deliberately not folded
   // into handleSelectGame: that one exists specifically to AVOID a
   // navigation on every game click (see file header), while this is opening
