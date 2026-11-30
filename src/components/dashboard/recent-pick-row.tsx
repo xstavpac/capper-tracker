@@ -1,4 +1,5 @@
 import { PickStatusButtons } from "@/components/dashboard/pick-status-buttons";
+import { RowMenu } from "@/components/picks/pick-ledger";
 import { formatPickLabel, betTypeLabel } from "@/lib/bet-line";
 import { formatEastern } from "@/lib/dates";
 import { leagueColorVars } from "@/lib/league-colors";
@@ -26,7 +27,8 @@ function unitsResult(pick: { status: string; units: number; odds: number }): num
 
 // One row of the capper page's recent picks, at the /picks ledger's type scale: the league's
 // badge, the matchup over the pick's line, then the result - the units it returned and a
-// WIN / LOSS pill. A pending pick keeps its grading buttons instead.
+// WIN / LOSS pill. A pending pick keeps its grading buttons instead. Every row ends in the /picks "⋯" menu
+// (pick-ledger.tsx RowMenu: Mark result, Delete pick with its confirm), the same component and server actions.
 export function RecentPickRow({ pick }: { pick: CapperPageView["recentPicks"][number] }) {
   const result = pick.status === "PENDING" ? null : RESULT[pick.status];
   const units = unitsResult(pick);
@@ -61,6 +63,9 @@ export function RecentPickRow({ pick }: { pick: CapperPageView["recentPicks"][nu
           <PickStatusButtons pickId={pick.id} status={pick.status} />
         </div>
       )}
+      <div className="flex-none">
+        <RowMenu row={{ id: pick.id, currentStatus: pick.status }} />
+      </div>
     </div>
   );
 }

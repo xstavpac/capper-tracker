@@ -115,9 +115,11 @@ function StatusPill({ row }: { row: LedgerRow }) {
 }
 
 // The "..." menu: manual Win/Loss/Push override plus Delete (with an inline
-// confirm, same shape as RowDeleteButton).
+// confirm, same shape as RowDeleteButton). Shared by /picks and the capper page's pick list - one menu, one
+// set of server actions (updatePickStatusAction / deletePickAction, scoped to the signed-in user by the action).
+// After a change the page is refreshed (router.refresh), so its records, stats and tiles re-render.
 // `onChanged`: an older row (not part of the server-rendered page) is patched by its owner too.
-export function RowMenu({ row, onChanged }: { row: LedgerRow; onChanged?: (change: "status" | "deleted") => void }) {
+export function RowMenu({ row, onChanged }: { row: Pick<LedgerRow, "id" | "currentStatus">; onChanged?: (change: "status" | "deleted") => void }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [confirming, setConfirming] = useState(false);
