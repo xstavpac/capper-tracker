@@ -2,8 +2,8 @@
 // has to be believable -
 //   1. the stored league is in season (isSportInSeason)
 //   2. the stored line is one that league posts (ambiguous-line-plausibility.ts bounds)
-//   3. a stored game NOT on the send's slate date (America/Chicago), for a school that also plays another
-//      in-season sport, is checked against that sport's free /events listing: a game today for the same school
+//   3. a pick with NO resolved game (onBoard false: the board has no game for it) whose stored game is NOT on the
+//      send's slate date (America/Chicago), for a school that also plays another in-season sport, is checked against that sport's free /events listing: a game today for the same school
 //      is a question ("Needs clarification" naming both games), never sent, never switched to.
 // A blocked leg blocks only itself. The extra listing is asked for once per league per send, and not at all for a
 // same-day leg or a name only one league has. Pure: no DB, no network (getEvents / getEventMarkets are fakes that
@@ -122,10 +122,11 @@ const leg = (pickId: string, over: Partial<FanDuelLegInput>): FanDuelLegInput =>
   ...over,
 });
 
-// The production shape: a South Carolina basketball pick stored on the Gamecocks' football game four days out.
+// A South Carolina pick with no resolved game (off the board), its stored teams and time naming the Gamecocks'
+// football game four days out. A pick the board HAS a game for is trusted (section 0).
 const SC_FOOTBALL = ev("scfb", NCAAF, "Texas A&M Aggies", "South Carolina Gamecocks", IN_4_DAYS);
 const SC_HOOPS_TODAY = ev("scbb", NCAAB, "Furman Paladins", "South Carolina Gamecocks", TODAY_7PM);
-const scLeg = leg("sc", { betDetail: "South Carolina -6.5", homeTeam: SC_FOOTBALL.homeTeam, awayTeam: SC_FOOTBALL.awayTeam, gameTime: IN_4_DAYS });
+const scLeg = leg("sc", { betDetail: "South Carolina -6.5", homeTeam: SC_FOOTBALL.homeTeam, awayTeam: SC_FOOTBALL.awayTeam, gameTime: IN_4_DAYS, onBoard: false });
 
 async function main() {
   console.log("---- helpers ----");
@@ -136,7 +137,27 @@ async function main() {
     [[NCAAB], [NCAAF], [], []]
   );
 
-  console.log("---- 1. South Carolina NCAAB pick stored on an NCAAF game 4 days out ----");
+  console.log("---- 0. A resolved pick (on the board) is trusted: no cross-sport question ----");
+  {
+    // Production 2026-11-27 (the shape; the line here is the fixture board's): Kentucky +3 stored on NCAAF Louisville @ Kentucky (Sat) was asked about NCAAB Wichita St @ Kentucky (Fri).
+    const ukFb = ev("ukfb", NCAAF, "Louisville Cardinals", "Kentucky Wildcats", IN_4_DAYS);
+    const ukBb = ev("ukbb", NCAAB, "Wichita State Shockers", "Kentucky Wildcats", TODAY_7PM);
+    const ukLeg = leg("uk", { betDetail: "Kentucky -6.5", homeTeam: ukFb.homeTeam, awayTeam: ukFb.awayTeam, gameTime: IN_4_DAYS });
+    const r = await send([ukLeg], { [NCAAF]: [ukFb], [NCAAB]: [ukBb] });
+    check("Kentucky (home) on its NCAAF game: matched, sent", [r.by.uk.status, r.url !== null], ["matched", true]);
+    check("...only its own sport's listing is read (no NCAAB listing at all)", r.eventCalls, [NCAAF]);
+    check("...and the market asked for is the football game's", r.marketCalls, ["ukfb"]);
+    const unmResolved = leg("unm", { betDetail: "New Mexico -6.5", homeTeam: "New Mexico Lobos", awayTeam: "Air Force Falcons", gameTime: IN_4_DAYS });
+    const unmFb = ev("unmfb", NCAAF, "Air Force Falcons", "New Mexico Lobos", IN_4_DAYS);
+    const unmBb = ev("unmbb", NCAAB, "Mississippi Valley State Delta Devils", "New Mexico Lobos", TODAY_7PM);
+    const r2 = await send([unmResolved], { [NCAAF]: [unmFb], [NCAAB]: [unmBb] });
+    check("New Mexico -6.5 on its NCAAF game: matched, no clarification", r2.by.unm.status, "matched");
+    const unresolved = { ...unmResolved, pickId: "unm-off", onBoard: false };
+    const r3 = await send([unresolved], { [NCAAF]: [unmFb], [NCAAB]: [unmBb] });
+    check("the same pick with NO resolved game still asks (needs_clarification, not sent)", [r3.by["unm-off"].status, r3.url], ["needs_clarification", null]);
+  }
+
+  console.log("---- 1. South Carolina pick with no resolved game, stored teams on an NCAAF game 4 days out ----");
   {
     const r = await send([scLeg], { [NCAAF]: [SC_FOOTBALL], [NCAAB]: [SC_HOOPS_TODAY] });
     check("needs_clarification, not sent", [r.by.sc.status, r.url], ["needs_clarification", null]);
@@ -152,7 +173,7 @@ async function main() {
   {
     const fb = ev("asufb", NCAAF, "Arkansas State Red Wolves", "Troy Trojans", "2026-11-14T20:00:00Z");
     const bb = ev("asubb", NCAAB, "Arkansas State Red Wolves", "Memphis Tigers", TODAY_7PM);
-    const wrongDate = leg("asu-date", { betDetail: "Arkansas State ML", betType: "MONEYLINE", line: null, pickedSide: "AWAY", homeTeam: fb.homeTeam, awayTeam: fb.awayTeam, gameTime: fb.commenceTime, odds: 200 });
+    const wrongDate = leg("asu-date", { betDetail: "Arkansas State ML", betType: "MONEYLINE", line: null, pickedSide: "AWAY", homeTeam: fb.homeTeam, awayTeam: fb.awayTeam, gameTime: fb.commenceTime, odds: 200, onBoard: false });
     const r = await send([wrongDate], { [NCAAF]: [fb], [NCAAB]: [bb] });
     check("stored on a football game 6 days out while the school plays basketball today: needs_clarification", [r.by["asu-date"].status, r.url], ["needs_clarification", null]);
     has("...naming both games", r.by["asu-date"].reason, ["NCAAF: Arkansas State Red Wolves @ Troy Trojans, Sat, Nov 14", "NCAAB: Arkansas State Red Wolves @ Memphis Tigers, Sun, Nov 8"]);
@@ -163,7 +184,7 @@ async function main() {
     has("...saying the league isn't in season", r2.by["asu-wnba"].reason, ["WNBA isn't in season"]);
     check("storedGameProblem: MLB after the World Series is out of season too", storedGameProblem(leg("mlb", { sportKey: "baseball_mlb", leagueName: "MLB", line: -1.5 }), NOW)?.includes("MLB isn't in season"), true);
 
-    const wrongLine = leg("asu-line", { betType: "TOTAL", betDetail: "Arkansas State over 145.5", line: 145.5, pickedSide: null, homeTeam: fb.homeTeam, awayTeam: fb.awayTeam, gameTime: fb.commenceTime });
+    const wrongLine = leg("asu-line", { betType: "TOTAL", betDetail: "Arkansas State over 145.5", line: 145.5, pickedSide: null, homeTeam: fb.homeTeam, awayTeam: fb.awayTeam, gameTime: fb.commenceTime, onBoard: false });
     const r3 = await send([wrongLine], { [NCAAF]: [fb], [NCAAB]: [bb] });
     // A full-game total outside the bounds now waits for FanDuel's ladder (section 6); this one is stopped earlier
     // by the slate check (the school plays basketball today), so no market is ever read for it.
@@ -197,7 +218,9 @@ async function main() {
     const tomorrowFb = ev("ttu", NCAAF, "Baylor Bears", "Texas Tech Red Raiders", TOMORROW);
     const tomorrowLeg = leg("ttu", { betDetail: "Texas Tech -6.5", homeTeam: tomorrowFb.homeTeam, awayTeam: tomorrowFb.awayTeam, gameTime: TOMORROW });
     const r4 = await send([tomorrowLeg], { [NCAAF]: [tomorrowFb], [NCAAB]: [] });
-    check("tomorrow's football game, school not playing basketball today: sent (one free listing checked)", [r4.by.ttu.status, r4.eventCalls.sort()], ["matched", [NCAAF, NCAAB]]);
+    check("tomorrow's football game on the board: sent, and no other league is listed", [r4.by.ttu.status, r4.eventCalls.sort()], ["matched", [NCAAF]]);
+    const r5 = await send([{ ...tomorrowLeg, pickId: "ttu-off", onBoard: false }], { [NCAAF]: [tomorrowFb], [NCAAB]: [] });
+    check("...the same with no resolved game: sent after one free NCAAB listing", [r5.by["ttu-off"].status, r5.eventCalls.sort()], ["matched", [NCAAF, NCAAB]]);
   }
 
   console.log("---- 4. Two events with similar odds don't auto-pass; a blocked leg blocks only itself ----");
@@ -219,8 +242,8 @@ async function main() {
   console.log("---- 5. Batching, feed failure, live legs ----");
   {
     const ttuFb = ev("ttu", NCAAF, "Baylor Bears", "Texas Tech Red Raiders", TOMORROW);
-    const a = leg("a", { homeTeam: SC_FOOTBALL.homeTeam, awayTeam: SC_FOOTBALL.awayTeam, gameTime: IN_4_DAYS });
-    const b = leg("b", { betDetail: "Texas Tech -6.5", homeTeam: ttuFb.homeTeam, awayTeam: ttuFb.awayTeam, gameTime: TOMORROW });
+    const a = leg("a", { homeTeam: SC_FOOTBALL.homeTeam, awayTeam: SC_FOOTBALL.awayTeam, gameTime: IN_4_DAYS, onBoard: false });
+    const b = leg("b", { betDetail: "Texas Tech -6.5", homeTeam: ttuFb.homeTeam, awayTeam: ttuFb.awayTeam, gameTime: TOMORROW, onBoard: false });
     const r = await send([a, b], { [NCAAF]: [SC_FOOTBALL, ttuFb], [NCAAB]: [SC_HOOPS_TODAY] });
     check("two off-slate college legs: the NCAAB listing is read once for the whole send", r.eventCalls.filter((k) => k === NCAAB).length, 1);
     check("...each leg judged on its own (a: question, b: sent)", [r.by.a.status, r.by.b.status], ["needs_clarification", "matched"]);

@@ -108,7 +108,11 @@ export const priceMovedWarning = (pickOdds: number | null, fanDuelOdds: number) 
 
 export const playerNotMatched = (typed: string, market: string) => "Player not matched — no \"" + typed + "\" with " + market + " on FanDuel for this game.";
 
-export const playersAmbiguous = (typed: string, names: string[]) =>
+// The player has lines on FanDuel, but only on the other side (alternate ladders are Over-only).
+export const propSideNotOffered = (player: string, side: string, other: string) =>
+  "FanDuel only lists " + other + " lines for " + player + " in this market, no " + side + ".";
+
+export const playersAmbiguous =(typed: string, names: string[]) =>
   "Player not matched — more than one player on FanDuel fits \"" + typed + "\": " + names.slice(0, 3).join(", ") + ".";
 
 // The pick is a supported bet, but nothing settles which of the two teams it is on.

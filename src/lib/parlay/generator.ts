@@ -148,7 +148,7 @@ import { MAX_LEGS_PER_GAME, MAX_PARLAY_LEGS } from "@/lib/parlay/leg-cap";
 import { legSetKey } from "@/lib/parlay/parlay-set";
 import { isGameOver, type GameClock } from "@/lib/parlay/game-over";
 import { poolEligible } from "@/lib/parlay/game-progress";
-import { keepsLiveGame, normalizeIncludeLive } from "@/lib/parlay/include-live";
+import { keepsLiveGame, LIVE_TARGET_NOTE, normalizeIncludeLive } from "@/lib/parlay/include-live";
 import type { LivePricing } from "@/lib/parlay/live-price";
 import type { Rule } from "@/lib/parlay/relationship-classifier";
 import { categoryFavDog, classifySwapCandidate, teamFavDog } from "@/lib/parlay/swap-classify";
@@ -321,7 +321,8 @@ export type DroppedSlipPick = {
   label: string;
   // not_selected: Your picks only with more picks than legs (rule 6) - not
   // drawn into this parlay; another build may use it.
-  reason: "duplicate" | "opposes" | "over" | "left_out" | "not_selected";
+  // live: "Include live games" is off and the pick's game has started (keepsLiveGame) - not used, like "over".
+  reason: "duplicate" | "opposes" | "over" | "live" | "left_out" | "not_selected";
   // The slip pick that stayed (duplicate / opposes / left out).
   against: { pickId: string; label: string } | null;
   // "duplicates Capper — Over 53.5 — not used"
@@ -637,6 +638,15 @@ const countLivePriced = (s: GeneratorSnapshot) => [...s.slipPicks, ...s.games.fl
 // ---------------------------------------------------------------------------
 // The engine
 // ---------------------------------------------------------------------------
+// A slip pick's notes that are about the pick itself (its game is over, or live with live games off), not about
+// fitting it beside the others: these stay when a mode replaces the fit notes.
+const isGone = (d: DroppedSlipPick) => d.reason === "over" || d.reason === "live";
+
+// A slip pick that can be a leg at all: its game isn't over, and it hasn't started while live games are off.
+export function slipPickUsable(p: GeneratorPick, settings: Pick<GeneratorSettings, "includeLive">, now: Date): boolean {
+  return !isGameOver(p, now) && keepsLiveGame(normalizeIncludeLive(settings.includeLive), p, now);
+}
+
 export function buildGeneratedParlay(
   snapshot: GeneratorSnapshot,
   settings: GeneratorSettings,
@@ -669,8 +679,11 @@ export function buildGeneratedParlay(
   // ---- 1. Slip picks ------------------------------------------------------
   const dropped: DroppedSlipPick[] = [];
   const liveSlip: GeneratorPick[] = [];
+  // "Include live games" holds for your own picks too: off, a slip pick whose game has started is not used, the
+  // same test (keepsLiveGame) the generated legs get. On (the default) keeps every slip pick, as it always did.
   for (const p of snapshot.slipPicks) {
     if (over(p)) dropped.push({ pickId: p.pickId, label: pickLabel(p), reason: "over", against: null, note: "game over — not used" });
+    else if (!keepsLiveGame(includeLive, p, now)) dropped.push({ pickId: p.pickId, label: pickLabel(p), reason: "live", against: null, note: LIVE_TARGET_NOTE });
     else liveSlip.push(p);
   }
   const slipById = new Map(liveSlip.map((p) => [p.pickId, p]));
@@ -787,7 +800,7 @@ export function buildGeneratedParlay(
     slipLegs = manual;
     // The slip's other live picks are not in this parlay - another build may use them. Step 1's notes
     // (duplicates, conflicts, per-game cap) are about putting every pick in, which Combined never does.
-    dropped.splice(0, dropped.length, ...dropped.filter((d) => d.reason === "over"));
+    dropped.splice(0, dropped.length, ...dropped.filter(isGone));
   }
 
   if (subset) {
@@ -803,7 +816,7 @@ export function buildGeneratedParlay(
     subsetVariety = v.variety;
     selectionTrace = finishTrace({ ...baseTrace(), ...v.trace }, v.chosen);
     const used = new Set(slipLegs.map((p) => p.pickId));
-    dropped.splice(0, dropped.length, ...dropped.filter((d) => d.reason === "over"));
+    dropped.splice(0, dropped.length, ...dropped.filter(isGone));
     for (const p of liveSlip) {
       if (used.has(p.pickId)) continue;
       dropped.push({ pickId: p.pickId, label: pickLabel(p), reason: "not_selected", against: null, note: `not in this parlay — Total legs is ${legCount}` });
@@ -998,7 +1011,7 @@ export function buildGeneratedParlay(
     } else if (manualTaken < manualSlots && chosen.length > legCount - manualSlots) {
       backfillNote = `Your picks filled ${manualTaken} of ${manualSlots} — added ${chosen.length - (legCount - manualSlots)} generated`;
     }
-    if (dropped.some((d) => d.reason !== "over")) dropped.splice(0, dropped.length, ...dropped.filter((d) => d.reason === "over"));
+    if (dropped.some((d) => !isGone(d))) dropped.splice(0, dropped.length, ...dropped.filter(isGone));
     const used = new Set(slipLegs.map((p) => p.pickId));
     for (const p of liveSlip) {
       if (used.has(p.pickId)) continue;
@@ -1256,7 +1269,7 @@ export function legAlternatives(
 
   // The slip picks not in the parlay (game not over), ungated, in the slip's order.
   const addUnusedSlipPicks = () => {
-    const unused = snapshot.slipPicks.filter((p) => !inParlay.has(p.pickId) && !isGameOver(p, now));
+    const unused = snapshot.slipPicks.filter((p) => !inParlay.has(p.pickId) && slipPickUsable(p, settings, now));
     for (const p of rankSlip(unused, snapshot.leagueRecords, scoreOf)) {
       const tab = tabOf(p.gameId);
       if (!tab) continue;
@@ -1431,7 +1444,7 @@ export function applyLegSwap(
   let combined = parlay.combined;
   if (combined) {
     const r = combined.rotation;
-    const slipIds = snapshot.slipPicks.filter((p) => !isGameOver(p, now)).map((p) => p.pickId);
+    const slipIds = snapshot.slipPicks.filter((p) => slipPickUsable(p, settings, now)).map((p) => p.pickId);
     const used = new Set(r.used);
     if (out.source === "SLIP") used.delete(out.pick.pickId);
     if (chosen.source === "SLIP") used.add(chosen.pick.pickId);

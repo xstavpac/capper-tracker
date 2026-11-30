@@ -33,6 +33,7 @@ import {
   marketNotSupported,
   playerNotMatched,
   playersAmbiguous,
+  propSideNotOffered,
   sideNeedsClarification,
   lineUnavailable,
   priceMismatch,
@@ -607,6 +608,9 @@ export type FanDuelMatch =
   | { status: "not_found" | "ambiguous" | "market_unavailable" | "line_unavailable" | "side_unconfirmed"; reason: string };
 
 const AMBIGUOUS = "More than one FanDuel selection fits this pick.";
+// American odds: the larger number always pays more. Ties by ids, so the choice never depends on feed order.
+const bestPriceFirst = (a: { price: number; selection: FanDuelSelection }, b: { price: number; selection: FanDuelSelection }) =>
+  b.price - a.price || (a.selection.marketId + "|" + a.selection.selectionId).localeCompare(b.selection.marketId + "|" + b.selection.selectionId);
 
 // Exactly one outcome, or none: the market, the outcome's name and the player
 // or team (case and punctuation aside - never a near-miss) all have to be the
@@ -683,14 +687,31 @@ export function matchFanDuelOutcome(query: FanDuelMatchQuery, markets: FanDuelMa
     }
   });
 
-  const exact = Array.from(byLine.get(query.point ?? null)?.found.values() ?? []);
-  if (exact.length > 1) return { status: "ambiguous", reason: AMBIGUOUS };
-  if (exact.length === 1) return { status: "matched", ...exact[0] };
+  // A player prop's selections at one line, from one market rank, are the same bet: the player, Over/Under and line
+  // all match. FanDuel can list that bet in more than one of its markets (an alternate ladder beside a milestone
+  // one); the best price is sent, never "Ambiguous". The main market already won any line it has (rank above).
+  // A team-sided or game bet with two selections at one line is still ambiguous.
+  const single = (found: Found[]): Found | null =>
+    found.length === 1 ? found[0] : found.length > 1 && query.player ? [...found].sort(bestPriceFirst)[0] : null;
+  const exactAll = Array.from(byLine.get(query.point ?? null)?.found.values() ?? []);
+  const exact = single(exactAll);
+  if (exactAll.length > 0 && !exact) return { status: "ambiguous", reason: AMBIGUOUS };
+  if (exact) return { status: "matched", ...exact };
   if (withoutIds > 0) return { status: "not_found", reason: "FanDuel has this bet, but no betslip link for it." };
   if (query.point === undefined) return { status: "market_unavailable", reason: marketNotOffered("this " + marketLabel(query.marketKeys[0]) + " selection isn't posted right now") };
   // Nothing at any line for this selection: the market is there, this side of it is not.
   // (A player or team that has no line at all is a name that matched nothing, not a missing market.)
-  if (byLine.size === 0 && description !== null) return { status: "not_found", reason: "FanDuel isn't offering this exact line right now." };
+  if (byLine.size === 0 && description !== null) {
+    // A prop whose player FanDuel lists only on the other side: its alternate ladders are Over-only ("4+ rebounds",
+    // verified live 2026-11-30), so an Under that isn't on the main market has no selection anywhere.
+    const other = outcomeName === "Over" ? "Under" : outcomeName === "Under" ? "Over" : null;
+    const otherSide =
+      query.player !== undefined &&
+      other !== null &&
+      markets.some((m) => query.marketKeys.includes(m.key) && m.outcomes.some((o) => o.name === other && normalizeName(o.description ?? "") === description));
+    if (otherSide) return { status: "not_found", reason: propSideNotOffered(query.player!.name, outcomeName, other!) };
+    return { status: "not_found", reason: "FanDuel isn't offering this exact line right now." };
+  }
   if (byLine.size === 0) return { status: "market_unavailable", reason: marketNotOffered("this " + marketLabel(query.marketKeys[0]) + " selection isn't posted right now") };
   // No move allowed (a puck / run line) or not asked yet: the pick's own line or nothing.
   if (query.maxLineMove === undefined || query.maxLineMove === 0) {
@@ -709,11 +730,11 @@ export function matchFanDuelOutcome(query: FanDuelMatchQuery, markets: FanDuelMa
     const cap = Math.round(query.maxLineMove * 100) / 100;
     return { status: "line_unavailable", reason: lineUnavailable("FanDuel's closest line is " + shown + ", more than " + cap + " away from your pick") };
   }
-  const atNearest = Array.from(byLine.get(nearest)!.found.values());
+  const atNearest = single(Array.from(byLine.get(nearest)!.found.values()));
   const tied = lines.length > 1 && move(lines[1]) === move(nearest);
-  if (atNearest.length > 1 || (tied && !query.easier)) return { status: "ambiguous", reason: AMBIGUOUS };
+  if (!atNearest || (tied && !query.easier)) return { status: "ambiguous", reason: AMBIGUOUS };
   const quality = lineQuality(pickLine, nearest, query.easier);
-  return { status: "adjusted", ...atNearest[0], fanDuelLine: nearest, worse: quality === "worse", quality };
+  return { status: "adjusted", ...atNearest, fanDuelLine: nearest, worse: quality === "worse", quality };
 }
 
 // ---------------------------------------------------------------------
@@ -869,10 +890,12 @@ function pickTeams(leg: FanDuelLegInput): string[] {
   return typeof team === "string" ? [leg.homeTeam, leg.awayTeam] : [team.team];
 }
 
-// Check 3's question for one leg: which other in-season leagues to look in, or none. Only a leg whose stored game is
-// NOT on the send's slate date asks at all - a same-day leg needs no listing beyond its own league's.
+// Check 3's question for one leg: which other in-season leagues to look in, or none. Only a leg with NO resolved game
+// asks at all. One the board has a game for (onBoard: its sport and event are settled) is trusted and matched within
+// its own sport, whatever else the school plays (Kentucky +3 on NCAAF Louisville @ Kentucky, Sat, is never asked
+// about NCAAB Wichita St @ Kentucky, Fri). A same-day leg needs no listing beyond its own league's either.
 function slateCheckLeagues(leg: FanDuelLegInput, slate: string, now: Date): string[] {
-  if (!leg.sportKey || slateDateKey(leg.gameTime) === slate) return [];
+  if (!leg.sportKey || leg.onBoard || slateDateKey(leg.gameTime) === slate) return [];
   const keys = new Set(pickTeams(leg).flatMap((t) => otherLeaguesForTeam(t, leg.sportKey!)));
   return Array.from(keys).filter((k) => isSportInSeason(k, now));
 }
