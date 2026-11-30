@@ -152,7 +152,7 @@ for (const rel of files) {
 
   // server-only-stub: the guarded server data modules import "server-only", which throws outside a
   // React Server build (see that file).
-  const res = spawnSync(process.execPath, ["--require", "./scripts/server-only-stub.cjs", "--require", "./scripts/zz-net-probe.cjs", "--import", "tsx", rel], { cwd: repoRoot, stdio: "inherit", env: process.env });
+  const res = spawnSync(process.execPath, ["--require", "./scripts/server-only-stub.cjs", "--import", "tsx", rel], { cwd: repoRoot, stdio: "inherit", env: process.env });
   if (res.error) {
     console.log(`FAIL (could not launch: ${res.error.message})  ${rel}\n`);
     failed++;
