@@ -1,0 +1,11 @@
+{
+  "extends": "next/core-web-vitals",
+  // Name registration only - no @typescript-eslint rule is turned on. Existing
+  // eslint-disable comments name those rules, and ESLint errors on a rule name
+  // it cannot find. The plugin ships with eslint-config-next.
+  "plugins": ["@typescript-eslint"],
+  "rules": {
+    // Text style only (React renders raw quotes and apostrophes correctly).
+    "react/no-unescaped-entities": "warn"
+  }
+}
