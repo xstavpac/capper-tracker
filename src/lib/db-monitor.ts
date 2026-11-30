@@ -371,10 +371,20 @@ export const STATEMENT_LABELS: StatementLabel[] = [
   },
   {
     label: "Game results window",
-    source: "fetchCandidatePool / findMatchingGameResult (grading.ts), parlay-grading.ts candidate pools",
+    source:
+      "loadCandidatePool (grading.ts): the grade-picks cron's one shared pool per sport-run (grading-run.ts), page-load grading and findMatchingGameResult - +-6 h windows around the picks. The +-2-day span shape (gameDate < $n) is the pre-#B per-pass read",
     matches: (s) =>
       reads(s, "game_results") &&
-      whereIs(s, /^"game_results"\."sportKey" = \$\d+ AND "game_results"\."gameDate" >= \$\d+ AND "game_results"\."gameDate" < \$\d+$/),
+      (whereIs(s, /^"game_results"\."sportKey" = \$\d+ AND "game_results"\."gameDate" >= \$\d+ AND "game_results"\."gameDate" < \$\d+$/) ||
+        whereIs(
+          s,
+          /^"game_results"\."sportKey" = \$\d+ AND "game_results"\."gameDate" >= \$\d+ AND "game_results"\."gameDate" <= \$\d+(?: OR "game_results"\."gameDate" >= \$\d+ AND "game_results"\."gameDate" <= \$\d+)*$/
+        )),
+  },
+  {
+    label: "Game results linescore by id",
+    source: "CandidatePool.loadLinescores (grading.ts): linescoreJson for matched games whose pick reads a period score",
+    matches: (s) => reads(s, "game_results") && /^SELECT "game_results"\."id", "game_results"\."linescoreJson" FROM /.test(s.text),
   },
   {
     label: "Grading pending legs",

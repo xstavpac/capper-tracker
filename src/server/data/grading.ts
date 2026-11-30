@@ -28,6 +28,7 @@ import { threeWayWording } from "@/lib/nhl-three-way";
 import { settleOutcome, segmentFromLinescore, ncaabGradesPeriod, type SettleOutcome, type SettleSpec, type SegmentScore } from "@/lib/settle";
 import { teamOrientation } from "@/lib/score-orientation";
 import { MAX_GAME_TIME_DRIFT_MS } from "@/lib/game-time-drift";
+import { mergedTimeWindows } from "@/lib/older-picks";
 import {
   extractLine,
   parseTouchdownProp,
@@ -890,17 +891,18 @@ export async function findMatchingGameResult(
     awayTeam: string;
     betDetail: string | null;
     gameNumber?: number | null;
+    // The pick's period: a non-FULL_GAME match gets its linescoreJson loaded,
+    // so a caller's resolveOutcome sees the same row the grader does. Left out
+    // (scripts that only read the matched game's id), no linescore is loaded.
+    period?: string;
   }
-): Promise<GameMatch<GameResult> | null> {
-  const windowStart = new Date(pick.gameTime.getTime() - 2 * 86400000);
-  const windowEnd = new Date(pick.gameTime.getTime() + 2 * 86400000);
-
-  const candidates = await prisma.gameResult.findMany({
-    where: { sportKey, gameDate: { gte: windowStart, lt: windowEnd } },
-  });
-  if (candidates.length === 0) return null;
-
-  return matchGameResult(candidates, pick, sportKey);
+): Promise<GameMatch<CandidateGameResult> | null> {
+  // The same narrow, +-6 h candidate read the grading passes use (it used to be
+  // a full-row read, every JSON column included, over +-2 days).
+  const pool = await loadCandidatePool(sportKey, [pick.gameTime.getTime()]);
+  if (pool.rows.length === 0) return null;
+  const item = { ...pick, period: pick.period ?? "FULL_GAME" };
+  return (await matchAgainstPool([item], pool)).get(item) ?? null;
 }
 
 // The pending-picks page's reason for a pick findMatchingGameResult found nothing for: names the colliding other
@@ -1681,6 +1683,11 @@ export function regradeLookbackCutoff(now: Date = new Date()): Date {
 // reachable from gradePickPool/regradeFuzzyPool that none of this file's
 // grading logic ever reads them; they're written by persistFinalScores and
 // read only by the separate Game Pulse / team-tendencies queries.
+//
+// linescoreJson (the per-quarter / per-period array) is not in the pool read
+// either: only segmentScore reads it, for a pick whose period isn't FULL_GAME,
+// so CandidatePool.loadLinescores fetches it by id for just those matched games
+// (it was ~55% of the pool's bytes, for picks that are nearly all full-game).
 export const CANDIDATE_GAME_RESULT_SELECT = {
   // id + createdAt: which final a pick that still can't be graded matched, and
   // when the feed first showed it final (pick_grade_failures, admin Grading tab).
@@ -1696,26 +1703,98 @@ export const CANDIDATE_GAME_RESULT_SELECT = {
   firstFiveAwayScore: true,
   firstInningHomeScore: true,
   firstInningAwayScore: true,
-  linescoreJson: true,
   gameNumber: true,
 } satisfies Prisma.GameResultSelect;
 
-type CandidateGameResult = Prisma.GameResultGetPayload<{ select: typeof CANDIDATE_GAME_RESULT_SELECT }>;
+// A pool row: the selected columns, the pool's sport (withSportKey's stamp, so
+// resolveOutcome's NCAAB guard sees it) and linescoreJson - null until
+// loadLinescores fills it in for a game whose pick needs a period score.
+export type CandidateGameResult = Prisma.GameResultGetPayload<{ select: typeof CANDIDATE_GAME_RESULT_SELECT }> & {
+  sportKey: string;
+  linescoreJson: GameResult["linescoreJson"];
+};
 
-async function fetchCandidatePool(
-  picks: { gameTime: Date }[],
-  sportKey: string
-): Promise<CandidateGameResult[]> {
-  const times = picks.map((p) => p.gameTime.getTime());
-  const min = Math.min(...times) - 2 * 86400000;
-  const max = Math.max(...times) + 2 * 86400000;
-  return withSportKey(
-    await prisma.gameResult.findMany({
-      where: { sportKey, gameDate: { gte: new Date(min), lt: new Date(max) } },
-      select: CANDIDATE_GAME_RESULT_SELECT,
-    }),
-    sportKey
-  );
+// One sport's candidate finals for a set of picks/legs: what every grading pass
+// matches against. The grade-picks cron reads it ONCE per sport per run and
+// shares it across its four passes (grading-run.ts).
+export type CandidatePool = {
+  sportKey: string;
+  rows: CandidateGameResult[];
+  // Fills linescoreJson in on these rows (pool rows, mutated in place) with one
+  // by-id read for those not loaded yet; no read when all are.
+  loadLinescores(rows: CandidateGameResult[]): Promise<void>;
+};
+
+// The pool's read: every final within MAX_GAME_TIME_DRIFT_MS (6 h) of some
+// pick's game time - merged windows, inclusive at both ends like withinDrift.
+// That is exactly the set matchGameResult can return a game from: it accepts
+// an exact or fuzzy candidate only within the drift of the pick's own time, so
+// no row outside these windows can ever be matched. The old read spanned the
+// oldest pick - 2 days to the newest + 2 days, so one stale pick dragged in
+// every final in between. null when there are no times (no read at all).
+export function candidatePoolWhere(sportKey: string, times: number[]): Prisma.GameResultWhereInput | null {
+  const windows = mergedTimeWindows(times, MAX_GAME_TIME_DRIFT_MS);
+  if (windows.length === 0) return null;
+  return { sportKey, OR: windows.map((w) => ({ gameDate: { gte: new Date(w.start), lte: new Date(w.end) } })) };
+}
+
+export async function loadCandidatePool(sportKey: string, times: number[]): Promise<CandidatePool> {
+  const where = candidatePoolWhere(sportKey, times);
+  const rows: CandidateGameResult[] = where
+    ? (await prisma.gameResult.findMany({ where, select: CANDIDATE_GAME_RESULT_SELECT })).map((r) => ({
+        ...r,
+        sportKey,
+        linescoreJson: null,
+      }))
+    : [];
+  const loaded = new Set<string>();
+  return {
+    sportKey,
+    rows,
+    async loadLinescores(want) {
+      const ids = Array.from(new Set(want.map((r) => r.id))).filter((id) => !loaded.has(id));
+      if (ids.length === 0) return;
+      const found = await prisma.gameResult.findMany({ where: { id: { in: ids } }, select: { id: true, linescoreJson: true } });
+      const byId = new Map(found.map((f) => [f.id, f.linescoreJson]));
+      for (const row of rows) if (byId.has(row.id)) row.linescoreJson = byId.get(row.id) ?? null;
+      for (const row of want) if (byId.has(row.id)) row.linescoreJson = byId.get(row.id) ?? null;
+      for (const id of ids) loaded.add(id);
+    },
+  };
+}
+
+// Whether resolveOutcome can read this pick's linescoreJson: segmentScore is
+// its only reader, and FULL_GAME never gets there through it (halves read the
+// firstFive columns; quarters, periods and REGULATION read the linescore). Any
+// other period counts, a superset that costs a few extra by-id rows at most.
+export function readsLinescore(pick: { period: string }): boolean {
+  return pick.period !== "FULL_GAME";
+}
+
+// Matches every item against the pool (pure, in memory), then loads
+// linescoreJson for the matched games whose item reads a period score - in one
+// statement. `exactOnly`: the fuzzy-regrade passes only ever resolve an exact
+// match, so a fuzzy one needs no linescore.
+export async function matchAgainstPool<P extends { gameTime: Date; homeTeam: string; awayTeam: string; betDetail: string | null; gameNumber?: number | null; period: string }>(
+  items: P[],
+  pool: CandidatePool,
+  opts: { exactOnly?: boolean } = {}
+): Promise<Map<P, GameMatch<CandidateGameResult> | null>> {
+  const out = new Map<P, GameMatch<CandidateGameResult> | null>();
+  const needLinescore: CandidateGameResult[] = [];
+  for (const item of items) {
+    const m = matchGameResult(pool.rows, item, pool.sportKey);
+    out.set(item, m);
+    if (m && readsLinescore(item) && (!opts.exactOnly || m.matchType === "exact")) needLinescore.push(m.game);
+  }
+  await pool.loadLinescores(needLinescore);
+  return out;
+}
+
+// How many finals sit within this pick's own matching window (+-6 h, the drift
+// matchGameResult allows) - the number a no-match reason reports.
+export function candidatesNearPick(candidates: { gameDate: Date }[], pick: { gameTime: Date }): number {
+  return withinDrift(candidates, pick.gameTime).length;
 }
 
 async function inChunks<T>(items: T[], fn: (item: T) => Promise<void>): Promise<void> {
@@ -1729,12 +1808,16 @@ async function inChunks<T>(items: T[], fn: (item: T) => Promise<void>): Promise<
 export async function gradePickPool(
   picks: GradingPick[],
   sportKey: string,
-  sportName: string
+  sportName: string,
+  // The cron passes the sport's shared pool (grading-run.ts); other callers
+  // (page-load grading, tests) get one read for these picks alone.
+  sharedPool?: CandidatePool
 ): Promise<{ graded: number; notMatched: number; changedUserIds: Set<string> }> {
   const changedUserIds = new Set<string>();
   if (picks.length === 0) return { graded: 0, notMatched: 0, changedUserIds };
 
-  const candidates = await fetchCandidatePool(picks, sportKey);
+  const pool = sharedPool ?? (await loadCandidatePool(sportKey, picks.map((p) => p.gameTime.getTime())));
+  const matches = await matchAgainstPool(picks, pool);
   let graded = 0;
   let notMatched = 0;
   // Every miss with its reason, recorded once at the end (recordGradeFailures).
@@ -1744,14 +1827,14 @@ export async function gradePickPool(
   const nowMs = Date.now();
 
   await inChunks(picks, async (pick) => {
-    const result = matchGameResult(candidates, pick, sportKey);
+    const result = matches.get(pick) ?? null;
     if (!result) {
       notMatched++;
       // Not a failure until the game has had time to finish and its score to
       // land (GRADE_NO_MATCH_AFTER_MS): before that the pick is just waiting,
       // and counting it would spend the retry backoff before a final exists.
       if (nowMs >= pick.gameTime.getTime() + GRADE_NO_MATCH_AFTER_MS) {
-        failures.push({ pickId: pick.id, reason: noMatchReason(candidatesInPickWindow(candidates, pick)), gameResultId: null, finalSeenAt: null });
+        failures.push({ pickId: pick.id, reason: noMatchReason(candidatesNearPick(pool.rows, pick)), gameResultId: null, finalSeenAt: null });
       }
       return;
     }
@@ -1801,16 +1884,18 @@ export async function gradePickPool(
 export async function regradeFuzzyPool(
   picks: Pick[],
   sportKey: string,
-  sportName: string
+  sportName: string,
+  sharedPool?: CandidatePool
 ): Promise<{ checked: number; upgraded: number; changedUserIds: Set<string> }> {
   const changedUserIds = new Set<string>();
   if (picks.length === 0) return { checked: 0, upgraded: 0, changedUserIds };
 
-  const candidates = await fetchCandidatePool(picks, sportKey);
+  const pool = sharedPool ?? (await loadCandidatePool(sportKey, picks.map((p) => p.gameTime.getTime())));
+  const matches = await matchAgainstPool(picks, pool, { exactOnly: true });
   let upgraded = 0;
 
   await inChunks(picks, async (pick) => {
-    const result = matchGameResult(candidates, pick, sportKey);
+    const result = matches.get(pick) ?? null;
     if (!result || result.matchType !== "exact") return;
     const outcome =
       pick.betType === "PLAYER_PROP"
@@ -1862,7 +1947,15 @@ export async function gradeAllPendingPicks(
 ): Promise<{ graded: number; notMatched: number; remaining: number; changedUserIds: Set<string> }> {
   const sportId = await getSportIdByName(sportName);
   if (!sportId) return { graded: 0, notMatched: 0, remaining: 0, changedUserIds: new Set() };
+  const { toProcess, remaining } = await readDuePendingPicks(sportId, maxPicks);
+  if (toProcess.length === 0) return { graded: 0, notMatched: 0, remaining: 0, changedUserIds: new Set() };
+  const { graded, notMatched, changedUserIds } = await gradePickPool(toProcess, sportKey, sportName);
+  return { graded, notMatched, remaining, changedUserIds };
+}
 
+// gradeAllPendingPicks' pick set: one sport's due PENDING picks, oldest first,
+// at most maxPicks, plus the due backlog left over.
+export async function readDuePendingPicks(sportId: string, maxPicks: number): Promise<{ toProcess: GradingPick[]; remaining: number }> {
   // Picks older than the lookback are excluded from auto-grading: they stay
   // PENDING (visible, and manually gradeable via updatePickStatus), but an
   // unmatchable one (bad import: no game, gameTime = import time) can no
@@ -1883,12 +1976,10 @@ export async function gradeAllPendingPicks(
     orderBy: { gameTime: "asc" },
     take: maxPicks + 1,
   });
-  if (fetched.length === 0) return { graded: 0, notMatched: 0, remaining: 0, changedUserIds: new Set() };
+  if (fetched.length === 0) return { toProcess: [], remaining: 0 };
   const toProcess = fetched.slice(0, maxPicks);
   const remaining = await remainingAfterBatch(fetched.length, maxPicks, () => prisma.pick.count({ where: gradeable }));
-
-  const { graded, notMatched, changedUserIds } = await gradePickPool(toProcess, sportKey, sportName);
-  return { graded, notMatched, remaining, changedUserIds };
+  return { toProcess, remaining };
 }
 
 // The due backlog a capped batch leaves, given a read of up to cap + 1 rows:
@@ -1911,8 +2002,13 @@ export async function regradeAllFuzzyMatchedPicks(
 ): Promise<{ checked: number; upgraded: number; changedUserIds: Set<string> }> {
   const sportId = await getSportIdByName(sportName);
   if (!sportId) return { checked: 0, upgraded: 0, changedUserIds: new Set() };
+  return regradeFuzzyPool(await readFuzzyGradedPicks(sportId), sportKey, sportName);
+}
 
-  const fuzzyGraded = await prisma.pick.findMany({
+// regradeAllFuzzyMatchedPicks' pick set: one sport's fuzzy-graded picks inside
+// the regrade lookback, newest first, at most REGRADE_MAX_ROWS.
+export async function readFuzzyGradedPicks(sportId: string): Promise<Pick[]> {
+  return prisma.pick.findMany({
     where: {
       sportId,
       status: { in: ["WIN", "LOSS", "PUSH"] },
@@ -1922,6 +2018,5 @@ export async function regradeAllFuzzyMatchedPicks(
     orderBy: { gameTime: "desc" },
     take: REGRADE_MAX_ROWS,
   });
-  return regradeFuzzyPool(fuzzyGraded, sportKey, sportName);
 }
 

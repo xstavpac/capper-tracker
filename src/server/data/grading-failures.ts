@@ -143,8 +143,11 @@ export function ungradeableReason(pick: { betType: string; period: string }): st
   return `matched a final game but couldn't grade this ${what} from it (e.g. which side it's on is ambiguous, or that period's score is missing)`;
 }
 
-// finalsInWindow is counted per pick: finals inside THIS pick's own +-2-day
-// window, not the run's whole candidate pool.
-export function noMatchReason(finalsInWindow: number): string {
-  return `no final game matched (${finalsInWindow} finals for this sport within +-2 days of the pick's game time)`;
+// finalsNearPick is counted per pick: finals within THIS pick's own matching
+// window (+-6 h of its game time - the drift matchGameResult allows), not the
+// run's whole candidate pool. 0 = no final stored for the game yet; more = a
+// final is there but the teams didn't line up. (It counted +-2 days until the
+// pool read narrowed to the matching window; that count was mostly other games.)
+export function noMatchReason(finalsNearPick: number): string {
+  return `no final game matched (${finalsNearPick} finals for this sport within 6 hours of the pick's game time)`;
 }

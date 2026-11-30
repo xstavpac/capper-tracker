@@ -27,6 +27,7 @@ import {
 } from "@/server/data/grading";
 import { updatePickStatus } from "@/server/data/picks";
 import { gradeAllPendingLegs } from "@/server/data/parlay-grading";
+import { fakeGameResultFindMany, type GameResultRead } from "@/server/data/__fixtures__/fake-game-result-reads";
 import type { Pick, Leg, GameResult } from "@prisma/client";
 
 let failures = 0;
@@ -72,6 +73,15 @@ const pendingPick = (id: string, over: Partial<Pick> = {}): Pick =>
     pickedSide: "HOME",
     ...over,
   }) as unknown as Pick;
+
+// The span a pool read covers: its earliest window start to its latest window end.
+function poolEnvelope(read: GameResultRead): { gte: Date; lt: Date } {
+  const ws = read.where.OR ?? [];
+  return {
+    gte: new Date(Math.min(...ws.map((w) => w.gameDate.gte!.getTime()))),
+    lt: new Date(Math.max(...ws.map((w) => w.gameDate.lte!.getTime()))),
+  };
+}
 
 // Restores prisma methods this suite patches, between cases.
 const originals: Record<string, unknown> = {};
@@ -214,10 +224,11 @@ async function main() {
     expect("parent write (CAS) happened for P1 only", parlayUpdateManyIds.sort(), ["P1"]);
   }
 
-  // ---- 5. fetchCandidatePool egress fix: narrowed select, pick-derived date
-  // bound, and skip-when-empty. All exercised through gradePickPool/
-  // regradeFuzzyPool (not fetchCandidatePool directly - it isn't exported),
-  // the same way the rest of this file proves grading.ts's internals. ----
+  // ---- 5. Candidate pool egress: narrowed select (no linescoreJson), windows
+  // of +-6 h around each pick, skip-when-empty, and linescoreJson loaded by id
+  // only for matched games whose pick reads a period score. Exercised through
+  // gradePickPool / regradeFuzzyPool, against an in-memory game_results table
+  // that applies the where/select the code sends (fake-game-result-reads.ts). ----
 
   const CANDIDATE_SELECT_SHAPE = {
     // id + createdAt: recorded for a pick the matched final still can't grade
@@ -234,39 +245,34 @@ async function main() {
     firstFiveAwayScore: true,
     firstInningHomeScore: true,
     firstInningAwayScore: true,
-    linescoreJson: true,
     gameNumber: true,
   };
 
-  // 5a. Only the columns grading actually reads are selected - no JSON blobs
-  // beyond linescoreJson (which resolveOutcome's segmentScore does read, for
-  // quarter/period bets), no turnover/ledger/isPreseason fields. gameNumber IS
-  // included - matchGameResult requires it to disambiguate two doubleheader
-  // legs (see its own comment).
+  // 5a. Only the columns matching and grading read are selected - no JSON blob
+  // at all (linescoreJson is loaded separately, below), no turnover/ledger/
+  // isPreseason fields. gameNumber IS included - matchGameResult requires it to
+  // disambiguate two doubleheader legs (see its own comment). A full-game pick
+  // makes no linescore read.
   {
-    const findManyCalls: { select?: unknown }[] = [];
-    patch("gameResult.findMany", async (args: { select?: unknown }) => {
-      findManyCalls.push(args);
-      return [gameResult()];
-    });
+    const reads: GameResultRead[] = [];
+    patch("gameResult.findMany", fakeGameResultFindMany(() => [gameResult()], reads));
     patch("pick.updateMany", async () => ({ count: 1 }));
 
     await gradePickPool([pendingPick("sel-a")], SPORT_KEY, SPORT_NAME);
 
-    expect("candidate query selects exactly the columns grading reads", findManyCalls[0].select, CANDIDATE_SELECT_SHAPE);
+    expect("candidate query selects exactly the columns grading reads (no linescoreJson)", reads[0].select, CANDIDATE_SELECT_SHAPE);
+    expect("a full-game pick makes no linescore read (one statement in all)", reads.length, 1);
   }
 
-  // 5b. The date range is derived from the actual picks being graded (the
-  // earliest/latest gameTime in THIS call, +/-2d), never a hardcoded window.
+  // 5b. The read covers +-6 h around each pick's own gameTime - merged windows,
+  // inclusive at both ends - never the span from the earliest pick to the
+  // latest, and never a hardcoded window.
   {
-    const findManyCalls: { where?: { gameDate?: { gte: Date; lt: Date } } }[] = [];
-    patch("gameResult.findMany", async (args: { where?: { gameDate?: { gte: Date; lt: Date } } }) => {
-      findManyCalls.push(args);
-      return [];
-    });
+    const reads: GameResultRead[] = [];
+    patch("gameResult.findMany", fakeGameResultFindMany(() => [], reads));
     patch("pick.updateMany", async () => ({ count: 0 }));
 
-    const DAY = 86400000;
+    const H = 3600000;
     const earliest = new Date("2026-06-01T00:00:00Z");
     const latest = new Date("2026-06-10T00:00:00Z");
     await gradePickPool(
@@ -275,9 +281,12 @@ async function main() {
       SPORT_NAME
     );
 
-    const where = findManyCalls[0].where!.gameDate!;
-    expect("candidate window starts 2 days before the EARLIEST pick's own gameTime", where.gte.getTime(), earliest.getTime() - 2 * DAY);
-    expect("candidate window ends 2 days after the LATEST pick's own gameTime", where.lt.getTime(), latest.getTime() + 2 * DAY);
+    const windows = (reads[0].where.OR ?? []).map((w) => [w.gameDate.gte!.getTime(), w.gameDate.lte!.getTime()]);
+    expect("one +-6 h window per pick nine days apart (not one 13-day span)", windows, [
+      [earliest.getTime() - 6 * H, earliest.getTime() + 6 * H],
+      [latest.getTime() - 6 * H, latest.getTime() + 6 * H],
+    ]);
+    expect("the read is scoped to the sport", reads[0].where.sportKey, SPORT_KEY);
   }
 
   // 5c. No pending/fuzzy picks -> no GameResult query at all.
@@ -302,12 +311,14 @@ async function main() {
     );
   }
 
-  // A GameResult row shaped EXACTLY like the narrowed select - no extra
-  // fields - proving grading never silently relied on one of the dropped
-  // columns (if it did, that field would be `undefined` here and the outcome
-  // below would come out wrong instead of matching pre-fix behavior).
+  // A GameResult row with exactly the columns the table could hold for these
+  // tests; the fake read hands back only what the code selects, so grading
+  // never silently relies on a dropped column (it would read null).
   const selectShapedGame = (over: Record<string, unknown> = {}) =>
     ({
+      id: "gr-shape",
+      sportKey: SPORT_KEY,
+      createdAt: T,
       gameDate: T,
       homeTeam: "Yankees",
       awayTeam: "Red Sox",
@@ -319,12 +330,13 @@ async function main() {
       firstInningHomeScore: null,
       firstInningAwayScore: null,
       linescoreJson: null,
+      gameNumber: null,
       ...over,
     }) as unknown as GameResult;
 
   // 5d. Identical grading result (moneyline) off a select-shaped row.
   {
-    patch("gameResult.findMany", async () => [selectShapedGame()]);
+    patch("gameResult.findMany", fakeGameResultFindMany(() => [selectShapedGame()]));
     const updates: { data: { status: string } }[] = [];
     patch("pick.updateMany", async (args: { data: { status: string } }) => {
       updates.push(args);
@@ -335,11 +347,12 @@ async function main() {
     expect("moneyline grades correctly off a row containing only the selected columns", updates[0].data.status, "WIN");
   }
 
-  // 5d(ii). Same, for a quarter bet - proves linescoreJson (the one JSON
-  // column still selected) is still read correctly.
+  // 5d(ii). Same, for a quarter bet - proves linescoreJson (no longer in the
+  // pool read) is loaded by id for the matched game and read correctly.
   {
     const quarterGame = selectShapedGame({ linescoreJson: [{ home: 4, away: 3 }] });
-    patch("gameResult.findMany", async () => [quarterGame]);
+    const reads: GameResultRead[] = [];
+    patch("gameResult.findMany", fakeGameResultFindMany(() => [quarterGame], reads));
     const updates: { data: { status: string } }[] = [];
     patch("pick.updateMany", async (args: { data: { status: string } }) => {
       updates.push(args);
@@ -354,13 +367,18 @@ async function main() {
       pickedSide: null,
     });
     await gradePickPool([quarterPick], SPORT_KEY, SPORT_NAME);
-    expect("1st-quarter total (Q1 combined = 7) grades WIN off the select-shaped row's linescoreJson", updates[0].data.status, "WIN");
+    expect("1st-quarter total (Q1 combined = 7) grades WIN off the by-id loaded linescoreJson", updates[0].data.status, "WIN");
+    expect(
+      "the quarter pick's matched game gets one by-id read of id + linescoreJson",
+      reads.slice(1).map((r) => ({ where: r.where, select: r.select })),
+      [{ where: { id: { in: ["gr-shape"] } }, select: { id: true, linescoreJson: true } }]
+    );
   }
 
   // 5d(iii). Same, for NRFI - proves the firstInning* columns still work.
   {
     const nrfiGame = selectShapedGame({ firstInningHomeScore: 0, firstInningAwayScore: 0 });
-    patch("gameResult.findMany", async () => [nrfiGame]);
+    patch("gameResult.findMany", fakeGameResultFindMany(() => [nrfiGame]));
     const updates: { data: { status: string } }[] = [];
     patch("pick.updateMany", async (args: { data: { status: string } }) => {
       updates.push(args);
@@ -378,7 +396,7 @@ async function main() {
   // grades, off the select-shaped row.
   {
     const delayedGame = selectShapedGame({ gameDate: new Date(T.getTime() + 3 * 3600000) });
-    patch("gameResult.findMany", async () => [delayedGame]);
+    patch("gameResult.findMany", fakeGameResultFindMany(() => [delayedGame]));
     const updates: { data: { status: string } }[] = [];
     patch("pick.updateMany", async (args: { data: { status: string } }) => {
       updates.push(args);
@@ -389,17 +407,14 @@ async function main() {
     expect("a game that started 3h late (within the 6h drift tolerance) still exact-matches and grades", updates[0].data.status, "WIN");
   }
 
-  // 5f. Wide batch: a pick's own game sits right at the edge of the shared
-  // multi-pick pool window (fetchCandidatePool spans the earliest pick's
-  // gameTime-2d through the latest pick's gameTime+2d) - still matches, since
-  // its game is always within 6h of ITS OWN pick's gameTime regardless of how
-  // wide the batch is.
+  // 5f. Wide batch: two picks eight days apart share one pool read (one +-6 h
+  // window each) - both still grade off their own games.
   {
     const earlyPickTime = new Date("2026-06-01T12:00:00Z");
     const latePickTime = new Date("2026-06-09T12:00:00Z"); // 8 days later - a wide batch
-    const earlyGame = selectShapedGame({ gameDate: earlyPickTime, externalId: "ext-early" });
-    const lateGame = selectShapedGame({ gameDate: latePickTime, externalId: "ext-late" });
-    patch("gameResult.findMany", async () => [earlyGame, lateGame]);
+    const earlyGame = selectShapedGame({ id: "gr-early", gameDate: earlyPickTime, externalId: "ext-early" });
+    const lateGame = selectShapedGame({ id: "gr-late", gameDate: latePickTime, externalId: "ext-late" });
+    patch("gameResult.findMany", fakeGameResultFindMany(() => [earlyGame, lateGame]));
     const updates: { data: { status: string } }[] = [];
     patch("pick.updateMany", async (args: { data: { status: string } }) => {
       updates.push(args);
@@ -452,9 +467,11 @@ async function main() {
         .sort((a, b) => a.gameTime.getTime() - b.gameTime.getTime())
         .slice(0, take)
     );
-    patch("gameResult.findMany", async ({ where }: { where: { gameDate: { gte: Date; lt: Date } } }) => {
-      windows.push(where.gameDate);
-      return games.filter((g) => g.gameDate >= where.gameDate.gte && g.gameDate < where.gameDate.lt);
+    // windows[i]: the envelope (earliest start, latest end) of pool read i's +-6 h windows.
+    const readGames = fakeGameResultFindMany(() => games);
+    patch("gameResult.findMany", async (args: GameResultRead) => {
+      if (args.where.OR) windows.push(poolEnvelope(args));
+      return readGames(args);
     });
     const writes: { where: { id: string; status: string } }[] = [];
     patch("pick.updateMany", async (args: { where: { id: string; status: string } }) => {
@@ -476,7 +493,7 @@ async function main() {
     const afterDays = (windows[0].lt.getTime() - windows[0].gte.getTime()) / DAY;
     console.log(`candidate window with the stale pick excluded:  ${afterDays.toFixed(1)} days`);
     expect("cron: window no longer reaches back to the stale pick", windows[0].gte.getTime() > staleTime.getTime() + 50 * DAY, true);
-    expect("cron: window is bounded by the recent picks (<= 3d span + 4d margin)", afterDays <= 7.01, true);
+    expect("cron: window is bounded by the recent picks (<= 2d between them + 12 h margin)", afterDays <= 2.51, true);
     expect("cron: stale pick took no slot; all 3 recent picks graded", { graded: res.graded, remaining: res.remaining }, { graded: 3, remaining: 0 });
     expect("cron: stale pick was never written", writes.map((w) => w.where.id).sort(), ["recent1", "recent2", "recent3"]);
     expect("cron: every write is still gated on status: PENDING", writes.every((w) => w.where.status === "PENDING"), true);
@@ -553,9 +570,10 @@ async function main() {
       return legTable.filter((l) => legMatches(l, where)).slice(0, take);
     });
     let legWindow: { gte: Date; lt: Date } | null = null;
-    patch("gameResult.findMany", async ({ where }: { where: { gameDate: { gte: Date; lt: Date } } }) => {
-      legWindow = where.gameDate;
-      return [gameResult({ gameDate: recentLeg.gameTime })];
+    const readLegGames = fakeGameResultFindMany(() => [gameResult({ gameDate: recentLeg.gameTime })]);
+    patch("gameResult.findMany", async (args: GameResultRead) => {
+      if (args.where.OR) legWindow = poolEnvelope(args);
+      return readLegGames(args);
     });
     const legWrites: string[] = [];
     patch("leg.updateMany", async (args: { where: { id: string; status: string } }) => {
