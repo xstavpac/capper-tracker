@@ -4,6 +4,11 @@
 // Contrarian. The pool is only re-read when it changes (a slip pick removed)
 // or the snapshot goes stale (older than ~2 minutes).
 //
+// No network: the live score feed is mocked (an empty ESPN scoreboard, so every
+// fixture game is upcoming), and any other request fails the test. Against the
+// real feed, a real NFL game between a fixture's two teams marked that fixture
+// started or final and took its picks out of the pool.
+//
 // Query-logging harness: a PrismaClient with query-event logging is installed
 // as the app's client (globalThis.prisma, which lib/prisma.ts reuses) BEFORE
 // any app module loads, so every SQL statement the real code sends - model
@@ -54,6 +59,19 @@ function stub(relativePath: string, exports: Record<string, unknown>) {
   require.cache[path] = { id: path, filename: path, loaded: true, exports } as unknown as NodeJS.Module;
 }
 stub("../auth", { requireUser: async () => ({ id: USER_ID }) });
+
+// Installed before any app module loads.
+const scoreboardRequests: string[] = [];
+const unexpectedRequests: string[] = [];
+globalThis.fetch = (async (input: RequestInfo | URL) => {
+  const url = new URL(input instanceof Request ? input.url : input);
+  if (url.hostname === "site.api.espn.com" && url.pathname === "/apis/site/v2/sports/football/nfl/scoreboard") {
+    scoreboardRequests.push(url.search);
+    return new Response(JSON.stringify({ events: [] }), { status: 200, headers: { "content-type": "application/json" } });
+  }
+  unexpectedRequests.push(url.hostname + url.pathname);
+  throw new Error("unexpected network request in a test: " + url.hostname + url.pathname);
+}) as typeof fetch;
 
 const TEAMS: [string, string, string][] = [
   ["Kansas City Chiefs", "Los Angeles Chargers", "Chiefs"],
@@ -232,6 +250,9 @@ async function main() {
   const stale = await session.regenerate({ ...inputs, slipPickIds: [] }, settings);
   await drain();
   check("snapshot older than 2 minutes: Regenerate reloads first", !("error" in stale) && stale.fetched && queries.length > beforeStale);
+
+  check("the score feed came from the mock", scoreboardRequests.length > 0, `${scoreboardRequests.length} request(s)`);
+  check("no other network request", unexpectedRequests.length === 0, unexpectedRequests.join(", "));
 }
 
 let seeded = false;
