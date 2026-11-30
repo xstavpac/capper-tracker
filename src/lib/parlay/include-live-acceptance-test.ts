@@ -3,7 +3,7 @@
 //
 // Off: no generated leg from a started game on Generate (rank order and a Generate draw), Regenerate (200
 // seeds), Hedge / Contrarian (every Swap setting) or the Swap modal (This game / Other games); a slip pick
-// on a started game is still a leg; a targeted started game is skipped and named (liveTargets). On, or
+// (your own) on a started game is not a leg either - Combined and Your picks only alike, reason "live"; a targeted started game is skipped and named (liveTargets). On, or
 // absent: the build is exactly the one before the switch existed. "Started" is the scheduled start passed:
 // a game the feed already calls live whose scheduled start is still ahead is NOT live.
 import {
@@ -224,15 +224,26 @@ const swapGames = (p: GeneratedParlay) =>
 }
 
 // ---------------------------------------------------------------------------
-// Slip picks are always in
+// Your own picks follow the switch too (Combined and Your picks only)
 // ---------------------------------------------------------------------------
 {
-  const s = makeSnapshot({ slip: ["G0-HOME"] });
+  const s = makeSnapshot({ slip: ["G0-HOME", "G3-HOME"] });
   const off = build(s, OFF);
-  check("off: a slip pick on a started game is still a leg", off.legs.some((l) => l.pick.pickId === "G0-HOME" && l.source === "SLIP"), true);
-  check("off: and nothing is dropped for it", off.dropped, []);
+  check("off (Combined): a slip pick on a started game is not a leg", off.legs.some((l) => l.pick.pickId === "G0-HOME"), false);
+  check("off (Combined): the not-started slip pick still is", off.legs.some((l) => l.pick.pickId === "G3-HOME" && l.source === "SLIP"), true);
+  check("off (Combined): the live one is named as dropped, reason live", off.dropped.map((d) => [d.pickId, d.reason]), [["G0-HOME", "live"]]);
   check("off: generated legs still avoid started games", anyLive(generatedGames(off)), false);
-  check("off: the live slip leg gets no Hedge / Contrarian alternate (its game's picks are live)", anyLive(swapGames(off)), false);
+  check("off: no Hedge / Contrarian alternate from a live game", anyLive(swapGames(off)), false);
+  const on = build(s, SETTINGS);
+  check("on (Combined): the live slip pick is a leg, as before", on.legs.some((l) => l.pick.pickId === "G0-HOME" && l.source === "SLIP"), true);
+  check("on (Combined): nothing dropped", on.dropped, []);
+
+  const mine: GeneratorSettings = { ...SETTINGS, fillFrom: "YOUR_PICKS_ONLY", legCount: 2 };
+  const offMine = build(s, { ...mine, includeLive: false });
+  check("off (Your picks only): only the not-started pick is sent", offMine.legs.map((l) => l.pick.pickId), ["G3-HOME"]);
+  check("off (Your picks only): the live one is dropped as live", offMine.dropped.map((d) => [d.pickId, d.reason]), [["G0-HOME", "live"]]);
+  const onMine = build(s, mine);
+  check("on (Your picks only): both picks are legs", onMine.legs.map((l) => l.pick.pickId).sort(), ["G0-HOME", "G3-HOME"]);
 }
 
 // ---------------------------------------------------------------------------
@@ -248,10 +259,10 @@ const swapGames = (p: GeneratedParlay) =>
   const on = build(s, SETTINGS);
   check("on: the targeted started game is used", generatedGames(on).includes("G0"), true);
   check("on: no live targets", on.liveTargets, undefined);
-  // A targeted live game that a slip pick is on: the slip pick is used, the game isn't reported.
+  // A targeted live game that a slip pick is on: with live games off neither is used, and the game is reported.
   const withSlip = build(makeSnapshot({ targets: ["G0", "G3"], slip: ["G0-HOME"] }), OFF);
-  check("off: a targeted started game holding a slip pick isn't reported skipped", withSlip.liveTargets, undefined);
-  check("off: ...and its slip pick is a leg", withSlip.legs.some((l) => l.pick.pickId === "G0-HOME"), true);
+  check("off: a targeted started game holding a slip pick is reported skipped", withSlip.liveTargets, ["G0"]);
+  check("off: ...and its slip pick is not a leg", withSlip.legs.some((l) => l.pick.pickId === "G0-HOME"), false);
 }
 
 // ---------------------------------------------------------------------------

@@ -1,7 +1,8 @@
 // The Parlay Generator's "Include live games" switch (Standard mode, section 2 Pick Filters). On, the
 // default, is the generator as it was: a started game stays in the pool up to its sport's progress cutoff
 // (game-progress.ts). Off: no generated leg, Hedge / Contrarian alternate or Swap row comes from a live
-// game, and a targeted live game is skipped and named on the card. Slip picks are always in, live or not.
+// game, and a targeted live game is skipped and named on the card - and a slip pick (your own) on a started game
+// is not used either (reason "live"). On keeps every slip pick.
 //
 // "Live" is the scheduled start time passed and the game not over (isStarted): never the score feed's own
 // live flag, which turns on 20+ minutes before the scheduled start.

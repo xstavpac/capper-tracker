@@ -89,6 +89,56 @@ async function main() {
   const d = await run([propLeg("p", { sportKey: "americanfootball_ncaaf", leagueName: "NCAAF", betDetail: "Deandre Ayton Over 11.5 Rebounds" })], {});
   check("an unsupported-prop leg never reaches the feed's alt market", d.asked.some((k) => k.some((x) => x.endsWith("_alternate"))), false);
 
+  console.log("---- FanDuel's real alternate shape: Over-only, one market per threshold (live 2026-11-30) ----");
+  // As the live Odds API returned it: the alt ladder is Over only, each line its own FanDuel market, and it repeats
+  // the main line under another marketId at the same price (Chris Godwin Over 2.5 receptions, main and alt).
+  const overOnly = (key: string, player: string, lines: [number, number][], base: number): FanDuelMarket => ({
+    key,
+    sid: null,
+    outcomes: lines.map(([p, price], i) => ({ name: "Over", description: player, price, point: p, sid: "7" + base, link: link(String(base + i), "7" + base) })),
+  });
+  const mainAmen = { key: "player_points", sid: null, outcomes: [
+    { name: "Over", description: "Amen Thompson", price: -115, point: 14.5, sid: "501", link: link("400", "501") },
+    { name: "Under", description: "Amen Thompson", price: -105, point: 14.5, sid: "502", link: link("400", "502") },
+  ] } satisfies FanDuelMarket;
+  const altAmen = overOnly("player_points_alternate", "Amen Thompson", [[9.5, -400], [14.5, -115], [19.5, 220]], 900);
+  const amenLeg = (over: Partial<FanDuelLegInput> = {}) => propLeg("amen", { betDetail: "Amen Thompson Over 14.5 Points", ...over });
+
+  const e = await run([amenLeg()], { player_points: mainAmen, player_points_alternate: altAmen });
+  check("line in both main and alt -> matched on MAIN, not ambiguous", [e.built.legs[0].status, Array.from(new URL(e.built.url!).searchParams.values())], ["matched", ["400", "501"]]);
+
+  // The main pass missed (no Amen line on main at all), the alt pass sees main + alt: still one bet at 14.5.
+  const mainOther = { key: "player_points", sid: null, outcomes: [{ name: "Over", description: "Fred VanVleet", price: -110, point: 16.5, sid: "601", link: link("600", "601") }] } satisfies FanDuelMarket;
+  const f = await run([amenLeg()], { player_points: mainOther, player_points_alternate: altAmen });
+  check("line only in alt -> found there (matched, alt selection sent)", [f.built.legs[0].status, Array.from(new URL(f.built.url!).searchParams.values())], ["matched", ["901", "7900"]]);
+
+  // FanDuel listing one bet in two of its markets (a ladder and a milestone market both "15+ points"): the best
+  // price is sent, never "Ambiguous".
+  const twice: FanDuelMarket = { ...altAmen, outcomes: [...altAmen.outcomes, { name: "Over", description: "Amen Thompson", price: -105, point: 14.5, sid: "7999", link: link("999", "7999") }] };
+  const g = await run([amenLeg()], { player_points: mainOther, player_points_alternate: twice });
+  check("the same prop bet in two alt markets -> matched at the better price, not ambiguous", [g.built.legs[0].status, g.built.legs[0].fanDuelOdds], ["matched", -105]);
+
+  // The closest-line rule reaches the alt lines too: main has 16.5 only, alt has 9.5 / 14.5 / 19.5, pick Over 13.5.
+  const mainFar = { key: "player_points", sid: null, outcomes: [
+    { name: "Over", description: "Amen Thompson", price: -110, point: 16.5, sid: "701", link: link("700", "701") },
+    { name: "Under", description: "Amen Thompson", price: -110, point: 16.5, sid: "702", link: link("700", "702") },
+  ] } satisfies FanDuelMarket;
+  const h = await run([amenLeg({ betDetail: "Amen Thompson Over 13.5 Points" })], { player_points: mainFar, player_points_alternate: altAmen });
+  check("closest line comes from the alt ladder (14.5), flagged worse", [h.built.legs[0].status, h.built.legs[0].sentLine?.fanDuel, h.built.legs[0].sentLine?.worse], ["adjusted", 14.5, true]);
+
+  // Kris Murray Under 3.5 rebounds: FanDuel has him only on the Over-only alt ladder, so no Under exists anywhere.
+  const murrayAlt = overOnly("player_rebounds_alternate", "Kris Murray", [[3.5, -150], [4.5, 140]], 300);
+  const k = await run([propLeg("km", { betDetail: "Kris Murray Under 3.5 Rebounds" })], { player_rebounds: main12, player_rebounds_alternate: murrayAlt });
+  check("Under with only Over alt lines -> alt WAS asked", k.asked, [["player_rebounds"], ["player_rebounds_alternate"]]);
+  check("...not sent, and the reason says only Over lines exist", [k.built.legs[0].status, k.built.legs[0].reason], ["not_found", "FanDuel only lists Over lines for Kris Murray in this market, no Under."]);
+  // An Under that IS on the main market at another line still goes to the nearest main line (alt adds no Unders).
+  const murrayMain = { key: "player_rebounds", sid: null, outcomes: [
+    { name: "Over", description: "Kris Murray", price: -110, point: 4.5, sid: "801", link: link("800", "801") },
+    { name: "Under", description: "Kris Murray", price: -110, point: 4.5, sid: "802", link: link("800", "802") },
+  ] } satisfies FanDuelMarket;
+  const m = await run([propLeg("km", { betDetail: "Kris Murray Under 3.5 Rebounds" })], { player_rebounds: murrayMain, player_rebounds_alternate: murrayAlt });
+  check("Under 3.5 with main Under 4.5 -> adjusted to 4.5 (better for an Under)", [m.built.legs[0].status, m.built.legs[0].sentLine?.fanDuel, m.built.legs[0].sentLine?.quality], ["adjusted", 4.5, "better"]);
+
   if (failures) {
     console.log(`\n${failures} FAILED`);
     process.exit(1);

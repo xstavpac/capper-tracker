@@ -86,6 +86,7 @@ export function traceSelection(
 
 const SLIP_REASON: Record<DroppedSlipPick["reason"], { stage: "SLIP_LIVE" | "SLIP_NO_CONFLICT" | "SLIP_FITS_GAME" | "SLIP_USED"; code: ReasonCode }> = {
   over: { stage: "SLIP_LIVE", code: "SLIP_GAME_OVER" },
+  live: { stage: "SLIP_LIVE", code: "FILTER_LIVE" },
   duplicate: { stage: "SLIP_NO_CONFLICT", code: "SLIP_DUPLICATE" },
   opposes: { stage: "SLIP_NO_CONFLICT", code: "SLIP_OPPOSES" },
   left_out: { stage: "SLIP_FITS_GAME", code: "SLIP_LEFT_OUT" },
