@@ -42,9 +42,9 @@ export type ReviewCardChoice = {
 
 export type ReviewCardGame = { home: string; away: string; side: "HOME" | "AWAY" | null; startsAt: string };
 
-// Where the item came from: a Telegram batch, or a bot API token. tokenName is null once the token is revoked or
+// Where the item came from: a Telegram batch, a screenshot imported on Catalog Import, or a bot API token. tokenName is null once the token is revoked or
 // deleted (the batch's tokenId is nulled on delete), so the line then reads "API token".
-export type ReviewCardSource = { type: "TELEGRAM" } | { type: "API_TOKEN"; tokenName: string | null };
+export type ReviewCardSource = { type: "TELEGRAM" } | { type: "SCREENSHOT" } | { type: "API_TOKEN"; tokenName: string | null };
 
 export type ReviewCard = {
   id: string;
@@ -106,7 +106,7 @@ export async function getPendingReviewCards(userId: string): Promise<ReviewCard[
     LIMIT ${REVIEW_LIST_LIMIT}`;
   return rows.map(({ sourceType, tokenName, createdAt, choices, ...r }) => ({
     ...r,
-    source: sourceType === "API_TOKEN" ? { type: "API_TOKEN", tokenName: tokenName ?? null } : { type: "TELEGRAM" },
+    source: sourceType === "API_TOKEN" ? { type: "API_TOKEN", tokenName: tokenName ?? null } : { type: sourceType },
     createdAt: createdAt.toISOString(),
     choices: (choices ?? []).map((c) => {
       const game = choiceGame(c);

@@ -128,6 +128,8 @@ export type BulkImportResult =
       // holdFarFuture only: picks matched to a game past its sport's far-future threshold with no confirmFarFuture on
       // them. Not inserted ("<capper> - <pick>: <warning>").
       farFutureHeld: string[];
+      // The indexes in the request's items of the farFutureHeld picks; absent when none were held.
+      farFutureHeldIndexes?: number[];
       // Picks inserted against a game already in progress (Pick.enteredLive), for the result's "Live entry" marker.
       enteredLive: string[];
       // Set only when the ENTIRE batch was rejected by the Free-plan pick
@@ -943,6 +945,8 @@ export async function importPicksForUser(
   const unmatchedGames: string[] = [];
   const doubleheaderBothFinal: string[] = [];
   const farFutureHeld: string[] = [];
+  // Parallel to farFutureHeld: the index in `items` of each held pick.
+  const farFutureHeldIndexes: number[] = [];
   // toInsert positions whose game was already in progress (row.enteredLive), for the result's "Live entry" list.
   const enteredLiveIdx = new Set<number>();
   // Every item that resolves cleanly gets queued here, not inserted yet -
@@ -1090,6 +1094,7 @@ export async function importPicksForUser(
       // A game days away is more often the wrong game than an advance post: not saved without the user's yes.
       if (holdFarFuture && farFuture && item.confirmFarFuture !== true) {
         farFutureHeld.push(item.capperName + " - " + item.description + ": " + farFutureWarning(gameTime, Date.now()) + " (" + awayTeam + " @ " + homeTeam + ")");
+        farFutureHeldIndexes.push(i);
         onFarFutureHeld?.(i, row);
         continue;
       }
@@ -1203,6 +1208,7 @@ export async function importPicksForUser(
       doubleheaderBothFinal,
       duplicatesSkipped,
       farFutureHeld,
+      ...(farFutureHeldIndexes.length > 0 ? { farFutureHeldIndexes } : {}),
       enteredLive: [],
       pickLimitBlocked: { message: result.message, remaining: result.remaining },
     };
@@ -1217,6 +1223,7 @@ export async function importPicksForUser(
     doubleheaderBothFinal,
     duplicatesSkipped,
     farFutureHeld,
+    ...(farFutureHeldIndexes.length > 0 ? { farFutureHeldIndexes } : {}),
     enteredLive: result.insertedIndexes
       .filter((rowIndex) => enteredLiveIdx.has(rowIndex))
       .map((rowIndex) => toInsert[rowIndex].capperName + " - " + (toInsert[rowIndex].betDetail ?? "")),

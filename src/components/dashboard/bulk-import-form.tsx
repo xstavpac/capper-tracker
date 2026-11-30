@@ -30,6 +30,10 @@ import { LightningIcon } from "@/components/dashboard/drop-catalog-button";
 import { CommonFormatsCard } from "@/components/import/supported-formats";
 import { resolveCapperNameSuggestion, type StoredCapperNameDecision } from "@/lib/fuzzy-match";
 import { recordCapperNameDecisionAction } from "@/server/actions/capper-name-decisions";
+import { ScreenshotDrop } from "@/components/import/screenshot-drop";
+import { parkScreenshotQuestionsAction } from "@/server/actions/screenshot-import";
+import { SCREENSHOT_DAILY_CAP, addBlocksToText } from "@/lib/screenshot-import";
+import { openQuestionFor, type OpenQuestionKind, type ScreenshotQuestion } from "@/lib/screenshot-review";
 import {
   isSkippedAsDuplicate,
   importButtonLabel,
@@ -74,8 +78,25 @@ import {
 // suggestion prompt showing.
 const CONFIRMED_NEW = "__new__";
 
-export function BulkImportForm({ existingCapperNames, nameDecisions = [] }: { existingCapperNames: string[]; nameDecisions?: StoredCapperNameDecision[] }) {
-  const [text, setText] = useState("");
+export function BulkImportForm({
+  existingCapperNames,
+  nameDecisions = [],
+  screenshotReadsLeft = SCREENSHOT_DAILY_CAP,
+}: {
+  existingCapperNames: string[];
+  nameDecisions?: StoredCapperNameDecision[];
+  screenshotReadsLeft?: number;
+}) {
+  // Two ways in, each with its own editable text: typed / pasted, or read from screenshots.
+  const [mode, setMode] = useState<InputMode>("paste");
+  const [pastedText, setPastedText] = useState("");
+  const [shotText, setShotText] = useState("");
+  const text = mode === "paste" ? pastedText : shotText;
+  const setText = mode === "paste" ? setPastedText : setShotText;
+  const [readingShots, setReadingShots] = useState(false);
+  const [shotClearSignal, setShotClearSignal] = useState(0);
+  // Names one preview's trip to Needs review, so sending it twice adds nothing twice.
+  const reviewRequestRef = useRef("");
   const [parsed, setParsed] = useState<ParsedPick[] | null>(null);
   // MLP (moneyline parlay) lines parseCatalog split into 2 legs - kept
   // separate from `parsed` rather than folded into ParsedPick, since a
@@ -161,6 +182,9 @@ export function BulkImportForm({ existingCapperNames, nameDecisions = [] }: { ex
     parlaysImported: number;
     unmatchedParlays: string[];
     parlayErrors: string[];
+    // Screenshot imports only: unanswered picks now waiting in Needs review, and whether sending them failed.
+    sentToReview: string[];
+    reviewFailed: boolean;
   } | null>(null);
   // Keyed by the raw capper name as it appears in the pasted text - value is
   // either an existing capper's name (user confirmed "yes, same as") or
@@ -315,6 +339,7 @@ export function BulkImportForm({ existingCapperNames, nameDecisions = [] }: { ex
     setFarFutureChoices({});
     setAnsweredOpen(false);
     setResolving(true);
+    reviewRequestRef.current = crypto.randomUUID();
     const parseSeq = ++parseSeqRef.current;
     // Teams known only from the live NCAAF game feed (FCS schools) - see
     // getImportFeedTeamsAction. A failed fetch parses without them.
@@ -671,13 +696,41 @@ export function BulkImportForm({ existingCapperNames, nameDecisions = [] }: { ex
     .map((name) => ({ name, suggestion: fuzzySuggestionFor(name) }))
     .filter((e): e is { name: string; suggestion: string } => e.suggestion !== null);
 
+  // On the Screenshot tab a question left unanswered goes to Needs review instead of being dropped.
+  const openQuestions: { e: { p: ParsedPick; idx: number }; kind: OpenQuestionKind }[] =
+    mode !== "screenshot"
+      ? []
+      : allEntries.flatMap((e) => {
+          const totalFlag = totalLineFlags[e.idx];
+          const kind = openQuestionFor({
+            idx: e.idx,
+            ambiguous: Boolean(e.p.ambiguous),
+            duplicateSkipped: isPendingOrSkippedDuplicate(e.idx),
+            totalLine: totalFlag ? { inferredLine: totalFlag.inferredLine, reason: totalFlag.reason, choice: totalLineChoices[e.idx] } : undefined,
+            farFuture: isFarFutureFlagged(e) ? { choice: farFutureChoices[e.idx] } : undefined,
+          });
+          return kind ? [{ e, kind }] : [];
+        });
+
+  function toQuestion({ e, kind }: (typeof openQuestions)[number]): ScreenshotQuestion {
+    const pick = { ...e.p, capperName: resolvedCapperName(e.p.capperName) };
+    if (kind === "MISSING_TOTAL_LINE") {
+      const flag = totalLineFlags[e.idx];
+      return { type: kind, pick, inferredLine: flag.inferredLine, reason: flag.reason };
+    }
+    if (kind === "FAR_FUTURE_GAME") return { type: kind, pick };
+    // A near-miss capper question left open too is asked together with the team.
+    const suggestion = e.p.capperName in capperFuzzyChoices ? null : fuzzySuggestionFor(e.p.capperName);
+    return { type: kind, pick, ...(suggestion ? { capperSuggestion: suggestion } : {}) };
+  }
+
   async function handleImport() {
     // Never import on a duplicate check that is still running or that failed.
     if (duplicateCheckBlocksImport(dupCheckStatus)) return;
     // Runs even at 0 included picks as long as there's something to report -
     // re-pasting an already-imported catalog leaves nothing to import but
     // still needs the "all N skipped as duplicates" outcome shown.
-    if (includedPicks.length === 0 && skippedDuplicateEntries.length === 0 && parlays.length === 0) return;
+    if (includedPicks.length === 0 && skippedDuplicateEntries.length === 0 && parlays.length === 0 && openQuestions.length === 0) return;
     // Snapshot before the request - the preview (and these lists) are
     // cleared on success, and none of these picks are ever sent to the
     // server so it can't report them back. Covers every pre-submit skip
@@ -782,17 +835,60 @@ export function BulkImportForm({ existingCapperNames, nameDecisions = [] }: { ex
         : null;
     setImporting(false);
     if (res.success) {
+      // Only after the import went through, and never when the pick limit stopped it: the preview stays for a retry.
+      const toPark = res.pickLimitBlocked ? [] : openQuestions;
+      // Picks the server held for a game days away that the preview had not flagged are unanswered too.
+      const heldEntries =
+        mode === "screenshot" && !res.pickLimitBlocked ? (res.farFutureHeldIndexes ?? []).map((i) => includedEntries[i]) : [];
+      const sending = [...toPark, ...heldEntries.map((e) => ({ e, kind: "FAR_FUTURE_GAME" as const }))];
+      let sentToReview: string[] = [];
+      let reviewFailed = false;
+      const parkedIdx = new Set<number>();
+      if (sending.length > 0) {
+        setImporting(true);
+        try {
+          const parked = await parkScreenshotQuestionsAction({
+            requestId: reviewRequestRef.current,
+            text,
+            importedCount: res.imported,
+            questions: sending.map(toQuestion),
+          });
+          if (parked.ok) {
+            for (const i of parked.queued) parkedIdx.add(sending[i].e.idx);
+            sentToReview = parked.queued.map((i) => sending[i].e.p.capperName + ' - "' + sending[i].e.p.raw + '"');
+          } else reviewFailed = true;
+        } catch {
+          reviewFailed = true;
+        }
+        setImporting(false);
+      }
+      // A pick now in Needs review is not "skipped": drop it from the skipped lists.
+      const notParked = (entries: { p: ParsedPick; idx: number }[], label: (p: ParsedPick) => string, listed: string[]) => {
+        const gone = entries.filter((e) => parkedIdx.has(e.idx)).map((e) => label(e.p));
+        return listed.filter((item) => {
+          const at = gone.indexOf(item);
+          if (at >= 0) gone.splice(at, 1);
+          return at < 0;
+        });
+      };
+      const leftAmbiguous = notParked(ambiguousEntries, (p) => p.capperName + ' - "' + p.raw + '"', skippedAmbiguous);
+      const leftTotalLine = notParked(validEntries, dedupeLabel, skippedTotalLinePending);
+      const leftFarFuture = notParked(validEntries, dedupeLabel, skippedFarFuture);
+      const parkedHeld = new Set(heldEntries.flatMap((e, i) => (parkedIdx.has(e.idx) ? [i] : [])));
+      const leftHeld = res.farFutureHeld.filter((_, i) => !(heldEntries.length > 0 && parkedHeld.has(i)));
+      const parkedHeldCount = res.farFutureHeld.length - leftHeld.length;
       setResult({
         imported: res.imported,
-        skipped: res.skipped,
+        skipped: res.skipped - parkedHeldCount,
         totalSkipped: totalSkipped({
           unresolvedLines: skippedUnresolvedLines,
-          ambiguousUnanswered: skippedAmbiguous,
-          totalLinePending: skippedTotalLinePending,
+          ambiguousUnanswered: leftAmbiguous,
+          totalLinePending: leftTotalLine,
           duplicates: skippedDuplicates,
           noCapper: skippedNoCapper,
-          farFuture: skippedFarFuture,
-          serverSkipped: res.skipped,
+          farFuture: leftFarFuture,
+          // The server counts its held picks as skipped; the ones now in review are not.
+          serverSkipped: res.skipped - parkedHeldCount,
         }),
         errors: res.errors,
         unmatchedGames: res.unmatchedGames,
@@ -801,10 +897,12 @@ export function BulkImportForm({ existingCapperNames, nameDecisions = [] }: { ex
         serverDuplicates: res.duplicatesSkipped,
         skippedUnresolvedLines,
         skippedNoCapper,
-        skippedAmbiguous,
-        skippedTotalLinePending,
-        skippedFarFuture,
-        farFutureHeld: res.farFutureHeld,
+        skippedAmbiguous: leftAmbiguous,
+        skippedTotalLinePending: leftTotalLine,
+        skippedFarFuture: leftFarFuture,
+        farFutureHeld: leftHeld,
+        sentToReview,
+        reviewFailed,
         enteredLive: res.enteredLive,
         pickLimitBlocked: res.pickLimitBlocked,
         parlaysImported: parlayRes?.success ? parlayRes.imported : 0,
@@ -820,7 +918,11 @@ export function BulkImportForm({ existingCapperNames, nameDecisions = [] }: { ex
         setUnresolvedLines([]);
         setNoCapperLines([]);
         setUnresolvedReasons({});
-        setText("");
+        // Kept when sending to review failed, so the same text can be previewed again (saved picks show as duplicates).
+        if (!reviewFailed) {
+          setText("");
+          if (mode === "screenshot") setShotClearSignal((v) => v + 1);
+        }
       }
       setOutcomeTrigger((v) => v + 1);
     }
@@ -876,9 +978,13 @@ export function BulkImportForm({ existingCapperNames, nameDecisions = [] }: { ex
   const reviewCount = allEntries.filter(needsReview).length + noCapperLines.length;
   const dupCheckStatus = duplicateCheckStatus(dupChecksPending, dupCheckFailed);
   const canImport =
-    !(includedPicks.length === 0 && skippedDuplicateEntries.length === 0 && parlays.length === 0) &&
+    !(includedPicks.length === 0 && skippedDuplicateEntries.length === 0 && parlays.length === 0 && openQuestions.length === 0) &&
     !duplicateCheckBlocksImport(dupCheckStatus);
-  const skipCounts = pendingSkipCounts(reviewStates, ambiguousEntries.length);
+  const allSkipCounts = pendingSkipCounts(reviewStates, ambiguousEntries.length);
+  // Open questions headed for Needs review are not counted as "will be skipped" (a far-future one never was).
+  const reviewBoundCounted = openQuestions.filter((q) => q.kind !== "FAR_FUTURE_GAME").length;
+  const skipCounts = { ...allSkipCounts, unanswered: allSkipCounts.unanswered - reviewBoundCounted };
+  const unansweredOutcome = mode === "screenshot" ? "Left unanswered, it goes to Needs review." : "Left unanswered, it\u2019s skipped.";
 
   function setAllPendingDuplicates(choice: "import" | "skip") {
     setDuplicateChoices((prev) => {
@@ -892,8 +998,21 @@ export function BulkImportForm({ existingCapperNames, nameDecisions = [] }: { ex
     return ambiguousReasonText(isPlayerAmbiguityKey(group.key), group.options);
   }
 
+  // The preview belongs to the tab it was made from; each tab keeps its own text.
+  function switchMode(next: InputMode) {
+    if (next === mode) return;
+    setMode(next);
+    parseSeqRef.current++;
+    clearPreview();
+  }
+
   function handleClear() {
     setText("");
+    if (mode === "screenshot") setShotClearSignal((v) => v + 1);
+    clearPreview();
+  }
+
+  function clearPreview() {
     setParsed(null);
     setParlays([]);
     setUnresolvedLines([]);
@@ -1107,20 +1226,51 @@ export function BulkImportForm({ existingCapperNames, nameDecisions = [] }: { ex
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
               <h2 id="catalog-editor-title" className="text-base font-semibold text-foreground">
-                <label htmlFor="catalog-text">Paste your catalog</label>
+                <label htmlFor="catalog-text">{mode === "paste" ? "Paste your catalog" : "Extracted text"}</label>
               </h2>
               <p className="mt-0.5 text-sm text-muted-foreground">
-                Capper name on its own line, picks underneath. Blank line between cappers.
+                {mode === "paste"
+                  ? "Capper name on its own line, picks underneath. Blank line between cappers."
+                  : "Fix anything that was misread before previewing. Nothing is imported until you say so."}
               </p>
             </div>
             <button
               type="button"
               onClick={handleClear}
-              disabled={!text && !parsed && !result}
+              disabled={mode === "paste" && !text && !parsed && !result}
               className="inline-flex min-h-[44px] shrink-0 items-center rounded-full border border-border px-4 text-sm font-medium text-foreground transition hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
             >
               Clear
             </button>
+          </div>
+
+          <div role="tablist" aria-label="Input method" className="mt-3 flex w-full gap-1 rounded-xl border border-border bg-muted p-1 sm:w-fit">
+            {INPUT_MODES.map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                role="tab"
+                aria-selected={mode === value}
+                onClick={() => switchMode(value)}
+                disabled={importing || resolving}
+                className={
+                  "min-h-[44px] flex-1 rounded-lg px-4 text-sm font-semibold transition focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 sm:flex-none " +
+                  (mode === value ? "bg-card text-brand-700 shadow-soft dark:text-brand-200" : "text-muted-foreground hover:text-foreground")
+                }
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <div className={mode === "screenshot" ? "mt-3" : undefined}>
+            <ScreenshotDrop
+              active={mode === "screenshot"}
+              readsLeft={screenshotReadsLeft}
+              clearSignal={shotClearSignal}
+              onRead={(blocks) => setShotText((prev) => addBlocksToText(prev, blocks))}
+              onBusyChange={setReadingShots}
+            />
           </div>
 
           <div className="mt-3 flex overflow-hidden rounded-lg border border-border bg-card transition focus-within:border-brand-500 focus-within:ring-2 focus-within:ring-brand-500/30">
@@ -1132,7 +1282,9 @@ export function BulkImportForm({ existingCapperNames, nameDecisions = [] }: { ex
               wrap="off"
               spellCheck={false}
               placeholder={
-                "Vegas John\nCubs moneyline\nWhite Sox -1.5\n\nHigh Roller Hank\nYankees ML\nDodgers under 8.5"
+                mode === "paste"
+                  ? "Vegas John\nCubs moneyline\nWhite Sox -1.5\n\nHigh Roller Hank\nYankees ML\nDodgers under 8.5"
+                  : "The picks read from your screenshots appear here."
               }
               className="block min-w-0 flex-1 resize-y overflow-auto whitespace-pre bg-transparent px-3 py-2 font-mono text-[13px] leading-6 text-foreground placeholder:text-muted-foreground focus:outline-none"
             />
@@ -1186,11 +1338,11 @@ export function BulkImportForm({ existingCapperNames, nameDecisions = [] }: { ex
             <button
               type="button"
               onClick={() => handleParse()}
-              disabled={!text.trim() || resolving}
+              disabled={!text.trim() || resolving || (mode === "screenshot" && readingShots)}
               className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-full bg-brand-600 px-6 text-sm font-semibold text-white shadow-soft transition hover:bg-brand-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <LightningIcon />
-              {resolving ? "Resolving..." : "Drop Catalog"}
+              {resolving ? "Resolving..." : mode === "paste" ? "Drop Catalog" : "Preview picks"}
             </button>
           </div>
         </section>
@@ -1440,7 +1592,7 @@ export function BulkImportForm({ existingCapperNames, nameDecisions = [] }: { ex
                                         ? "Or fix the spelling in the text, then drop again."
                                         : "Or edit the text to add the first name, then drop again."
                                       : "Or edit the text to specify the city, then drop again."}{" "}
-                                  Left unanswered, it won&apos;t be imported.
+                                  {mode === "screenshot" ? unansweredOutcome : "Left unanswered, it won\u2019t be imported."}
                                 </div>
                               </QuestionItem>
                             ))}
@@ -1523,7 +1675,7 @@ export function BulkImportForm({ existingCapperNames, nameDecisions = [] }: { ex
                                     >
                                       Skip this pick
                                     </button>
-                                    <span className="text-amber-800 dark:text-amber-300">Left unanswered, it&apos;s skipped.</span>
+                                    <span className="text-amber-800 dark:text-amber-300">{unansweredOutcome}</span>
                                   </div>
                                 </QuestionItem>
                               );
@@ -1623,11 +1775,13 @@ export function BulkImportForm({ existingCapperNames, nameDecisions = [] }: { ex
                       ? "Importing..."
                       : dupCheckStatus === "checking"
                       ? "Checking for duplicates…"
+                      : openQuestions.length > 0 && includedPicks.length === 0 && parlays.length === 0
+                      ? "Send " + openQuestions.length + " to Needs review"
                       : importActionLabel(
                           importButtonLabel(includedPicks.length, 0) +
                             (parlays.length > 0 ? " + " + parlays.length + " parlay" + (parlays.length === 1 ? "" : "s") : ""),
                           skipCounts
-                        )}
+                        ) + (openQuestions.length > 0 ? " · " + openQuestions.length + " to Needs review" : "")}
                   </button>
                 </div>
               </div>
@@ -1658,6 +1812,17 @@ export function BulkImportForm({ existingCapperNames, nameDecisions = [] }: { ex
                   </ul>
                 )}
 
+                {result.reviewFailed && (
+                  <p role="alert" className="rounded-lg bg-red-50 px-3 py-2.5 text-xs text-red-800 dark:bg-red-500/10 dark:text-red-300">
+                    The unanswered picks couldn&apos;t be sent to Needs review, so they were not saved. Your text is still in the box: preview it again to
+                    retry. Picks already imported will show as duplicates.
+                  </p>
+                )}
+                <ResultGroup
+                  items={result.sentToReview}
+                  title={(n) => n + " sent to Needs review"}
+                  note="Not imported yet: answer them in Needs review at the top of this page."
+                />
                 <ResultGroup
                   items={result.unmatchedGames}
                   title={(n) => n + " couldn't match to today's schedule"}
@@ -1742,6 +1907,12 @@ export function BulkImportForm({ existingCapperNames, nameDecisions = [] }: { ex
     </div>
   );
 }
+
+type InputMode = "paste" | "screenshot";
+const INPUT_MODES: [InputMode, string][] = [
+  ["paste", "Paste text"],
+  ["screenshot", "Screenshot"],
+];
 
 const STEPS = ["Paste catalog", "Review matches", "Live on the board"];
 const EDITOR_ROWS = 12;

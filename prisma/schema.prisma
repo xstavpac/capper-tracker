@@ -1795,10 +1795,12 @@ enum IngestBatchStatus {
 }
 
 // Where a batch came from. TELEGRAM rows carry channelId + messageId; API_TOKEN rows carry sourceKey (and tokenId
-// while their token exists). Enforced by the ingest_batches_source_check CHECK constraint in the migration.
+// while their token exists); SCREENSHOT rows (Catalog Import's unanswered screenshot picks) carry sourceKey.
+// Enforced by the ingest_batches_source_check CHECK constraint in the migrations.
 enum IngestSourceType {
   TELEGRAM
   API_TOKEN
+  SCREENSHOT
 }
 
 model IngestBatch {
@@ -1808,7 +1810,7 @@ model IngestBatch {
   messageId          Int? // TELEGRAM only
   tokenId            String? // API_TOKEN only; null once the token row is gone
   token              ApiToken?         @relation(fields: [tokenId], references: [id], onDelete: SetNull)
-  sourceKey          String?           @unique // API_TOKEN only: "tok:<tokenId>:<request id>"
+  sourceKey          String?           @unique // API_TOKEN "tok:<tokenId>:<request id>", SCREENSHOT "shot:<userId>:<request id>"
   day                String // YYYY-MM-DD the batch is about, as sent by the reader
   text               String
   status             IngestBatchStatus @default(RECEIVED)

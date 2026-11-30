@@ -17,11 +17,11 @@ import {
 } from "@/components/import/review-question-ui";
 
 // "Needs review" on the Catalog Import page: the questions the unattended Telegram ingest and bot API tokens parked
-// instead of asking. Each card's line under the pick text says who, from where, and when ("Five Star · Telegram bot
+// instead of asking, and the ones left unanswered on a screenshot import. Each card's line under the pick text says who, from where, and when ("Five Star · Telegram bot
 // token · 2:14 AM"); times are the viewer's own, so they appear after mount (like the header's LocalDate).
 // Renders nothing at all when there is nothing pending and nothing just answered, so a user without a queue sees no
-// section and no layout shift. The list is the server's snapshot at page load; answering removes a card locally and
-// refreshes the layout so the sidebar badge follows.
+// section and no layout shift. The list is the server's latest snapshot (a screenshot import on the same page adds to
+// it) minus the cards answered here; answering also refreshes the layout so the sidebar badge follows.
 
 // The distinct answers behind a team / player question: a near-miss capper name multiplies each answer into
 // "... - as <capper>" variants, which are one answer to the person reading the question.
@@ -46,7 +46,8 @@ type Answer = Awaited<ReturnType<typeof resolveReviewItemAction>>;
 
 export function ReviewQueue({ initialCards }: { initialCards: ReviewCard[] }) {
   const router = useRouter();
-  const [cards, setCards] = useState(initialCards);
+  const [answered, setAnswered] = useState<ReadonlySet<string>>(new Set());
+  const cards = initialCards.filter((c) => !answered.has(c.id));
   const [confirmations, setConfirmations] = useState<{ key: string; text: string }[]>([]);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
@@ -72,7 +73,7 @@ export function ReviewQueue({ initialCards }: { initialCards: ReviewCard[] }) {
     try {
       const res = await run();
       if (res.ok) {
-        setCards((prev) => prev.filter((c) => c.id !== card.id));
+        setAnswered((prev) => new Set(prev).add(card.id));
         setConfirmations((prev) => [...prev, { key: card.id, text: doneText(res.pickLabel) }]);
         // The layout (sidebar badge) re-reads the revalidated count.
         startTransition(() => router.refresh());
@@ -94,7 +95,7 @@ export function ReviewQueue({ initialCards }: { initialCards: ReviewCard[] }) {
       <h2 id="needs-review-title" className="text-base font-semibold">
         {cards.length > 0 ? "Needs review (" + cards.length + ")" : "All caught up"}
       </h2>
-      {cards.length > 0 && <p className="mt-0.5 text-sm">Picks from your Telegram feed or bots that need an answer before they can be logged.</p>}
+      {cards.length > 0 && <p className="mt-0.5 text-sm">Picks from your Telegram feed, bots or screenshots that need an answer before they can be logged.</p>}
 
       <div aria-live="polite">
         {confirmations.map((c) => (
