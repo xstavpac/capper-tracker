@@ -51,6 +51,9 @@ jobs:
 
       - run: npx tsc --noEmit
 
+      # Fails on errors only; warnings are reported and do not block.
+      - run: npm run lint
+
       # Bring the schema up on the service DB, then insert exactly the fixture
       # rows the DB-backed model-engine suites query by hardcoded id/team/date.
       - run: npx prisma migrate deploy
