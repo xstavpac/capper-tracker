@@ -55,6 +55,17 @@ function stub(relativePath: string, exports: Record<string, unknown>) {
 }
 stub("../auth", { requireUser: async () => ({ id: USER_ID }) });
 
+// The fixture's games are real NFL team pairs, so the live ESPN scoreboard (yesterday..tomorrow) could match one
+// of them to a real game that is final or under way - then the slip pick reads as "game over" and every check
+// below fails for reasons that have nothing to do with egress (Seahawks @ 49ers, final 2026-11-29, turned CI red
+// on main 74c9bcd). The score feed is answered empty here; this test counts SQL, never the feed.
+const realFetch = globalThis.fetch;
+globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+  const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+  if (hostOf(url).endsWith("espn.com")) return new Response(JSON.stringify({ events: [] }), { status: 200, headers: { "content-type": "application/json" } });
+  return realFetch(input, init);
+}) as typeof fetch;
+
 const TEAMS: [string, string, string][] = [
   ["Kansas City Chiefs", "Los Angeles Chargers", "Chiefs"],
   ["Buffalo Bills", "Miami Dolphins", "Bills"],
