@@ -1,0 +1,376 @@
+// The /picks live portfolio: "if every game ended at the current score", for
+// today's slate of individual picks. Hard numbers only, no probabilities.
+//
+//   - A graded pick (WIN / LOSS / PUSH) counts at its official net units.
+//   - A live pick counts provisionally (provisionalOutcome, lib/settle.ts):
+//     WINNING = +winUnits(units, odds), LOSING = -units, TIED = 0.
+//   - A game that is final but not graded yet counts provisionally on the final
+//     score (settleOutcome), shown as "Final · awaiting grade".
+//   - Everything else (game not started, no feed match, a slice that hasn't
+//     started, a market settleOutcome doesn't settle) is 0 and reads Pending.
+//
+// ROI = netUnits / unitsAtRisk x 100, where unitsAtRisk is the units of graded
+// W/L/P picks plus live / awaiting-grade picks that currently settle WIN / LOSS
+// / PUSH (recordStatsFromTotals' convention: pushes stay in the denominator).
+// Pending picks are not at risk yet.
+//
+// Pure and client-safe. The poll guards (which sports to poll, when to stop,
+// when a final transition earns a refresh) and the staleness rule live here
+// too, so they are tested without a browser.
+import { LIVE_WINDOW_MS, matchFeedGame } from "@/lib/pick-display";
+import { mirrorScoreGame } from "@/lib/score-orientation";
+import { provisionalOutcome, segmentFromLinescore, settleOutcome, winUnits, type SegmentScore, type SettleSpec } from "@/lib/settle";
+import { MAX_GAME_TIME_DRIFT_MS } from "@/lib/game-time-drift";
+import type { ScoreGame } from "@/server/data/odds";
+
+// One of today's picks, as the server sends it (server/data/live-portfolio-rows.ts).
+export type LivePortfolioRow = {
+  id: string;
+  units: number;
+  odds: number;
+  betType: string;
+  line: number | null;
+  // LIVE_SPORTS key, or null for a league the score feed doesn't carry.
+  sportKey: string | null;
+  homeTeam: string;
+  awayTeam: string;
+  gameTimeIso: string;
+  gameNumber: number | null;
+  // Stored PickStatus: PENDING, WIN, LOSS or PUSH (cancelled picks aren't sent).
+  status: string;
+  // Official net units, graded picks only.
+  netUnits: number | null;
+  // liveSettleSpec (grading.ts), resolved on the server in the pick's own home/away.
+  spec: SettleSpec | null;
+};
+
+export type LivePickState = "WINNING" | "LOSING" | "TIED" | "PENDING" | "AWAITING_GRADE" | "SETTLED";
+
+export type LivePickView = { state: LivePickState; scoreLabel: string | null };
+
+export type LivePortfolio = {
+  netUnits: number;
+  roiPct: number | null;
+  unitsAtRisk: number;
+  counts: { winning: number; losing: number; tied: number; pending: number; awaitingGrade: number; settled: number };
+  perPick: Map<string, LivePickView>;
+};
+
+export type ScoresBySport = Record<string, ScoreGame[]>;
+
+// Scores older than this grey the panel out ("Scores delayed").
+export const STALE_SCORES_MS = 2 * 60 * 1000;
+
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+function scoreOf(g: ScoreGame, team: string): number | null {
+  const raw = g.scores?.find((s) => s.name === team)?.score;
+  if (raw === undefined || raw === null || raw === "") return null;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : null;
+}
+
+// The feed game for a pick, in the pick's own home/away (mirrored when the feed
+// lists the teams the other way round), or null.
+export function feedGameForPick(row: LivePortfolioRow, scoresBySport: ScoresBySport): ScoreGame | null {
+  if (!row.sportKey) return null;
+  const games = scoresBySport[row.sportKey];
+  if (!games || games.length === 0) return null;
+  const match = matchFeedGame(
+    games,
+    { homeTeam: row.homeTeam, awayTeam: row.awayTeam, gameTime: new Date(row.gameTimeIso), gameNumber: row.gameNumber },
+    MAX_GAME_TIME_DRIFT_MS,
+    row.sportKey
+  );
+  if (!match) return null;
+  return match.orientation === "reversed" ? mirrorScoreGame(match.game) : match.game;
+}
+
+function fullScore(g: ScoreGame): SegmentScore | null {
+  const home = scoreOf(g, g.homeTeam);
+  const away = scoreOf(g, g.awayTeam);
+  return home !== null && away !== null ? { home, away } : null;
+}
+
+const ORD = /^(\d+)/;
+
+// The feed's current period, 1-based in the sport's own unit: ESPN's
+// status.period, or MLB's inning ordinal ("6th"), else the linescore's length.
+export function currentPeriod(g: ScoreGame): number | null {
+  if (typeof g.period === "number" && g.period > 0) return g.period;
+  const m = g.inningOrdinal ? ORD.exec(g.inningOrdinal) : null;
+  if (m) return Number(m[1]);
+  return g.segments && g.segments.length > 0 ? g.segments.length : null;
+}
+
+// The slice score segmentFromLinescore reads for this pick, or null. NRFI reads
+// the first inning, whatever its stored period.
+function sliceScore(spec: SettleSpec, sportKey: string, g: ScoreGame, full: SegmentScore): SegmentScore | null {
+  const segs = Array.isArray(g.segments) ? g.segments : null;
+  if (spec.betType === "NRFI") {
+    const first = segs?.[0];
+    return first && typeof first.home === "number" && typeof first.away === "number" ? { home: first.home, away: first.away } : null;
+  }
+  return segmentFromLinescore(spec.period, sportKey, segs, full);
+}
+
+function nickname(team: string): string {
+  const parts = team.trim().split(/\s+/);
+  return parts[parts.length - 1] || team;
+}
+
+const QUARTER_SPORTS = new Set(["basketball_nba", "basketball_wnba", "americanfootball_nfl", "americanfootball_ncaaf"]);
+
+// "Q3 4:32", "2H 11:05", "P2 8:10", "OT", "T6" / "B6" / "Mid 6" / "End 6", "Final".
+export function progressLabel(g: ScoreGame, sportKey: string): string | null {
+  if (g.status === "final") return "Final";
+  if (g.status !== "live") return null;
+  if (sportKey === "baseball_mlb") {
+    const n = g.inningOrdinal ? ORD.exec(g.inningOrdinal)?.[1] : undefined;
+    if (!n) return null;
+    const half = (g.inningHalf ?? "").toLowerCase();
+    if (half.startsWith("top")) return "T" + n;
+    if (half.startsWith("bot")) return "B" + n;
+    if (half.startsWith("mid")) return "Mid " + n;
+    if (half.startsWith("end")) return "End " + n;
+    return "Inn " + n;
+  }
+  const p = typeof g.period === "number" ? g.period : null;
+  if (p === null) return null;
+  const regulation = QUARTER_SPORTS.has(sportKey) ? 4 : sportKey === "basketball_ncaab" ? 2 : sportKey === "icehockey_nhl" ? 3 : null;
+  if (regulation === null) return null;
+  let label: string;
+  if (p > regulation) {
+    const ot = p - regulation;
+    label = sportKey === "icehockey_nhl" && ot >= 2 ? "SO" : ot === 1 ? "OT" : ot + "OT";
+  } else {
+    label = (QUARTER_SPORTS.has(sportKey) ? "Q" : sportKey === "basketball_ncaab" ? "" : "P") + p + (sportKey === "basketball_ncaab" ? "H" : "");
+  }
+  const clock = g.clock && g.clock.trim() ? g.clock.trim() : null;
+  return clock ? label + " " + clock : label;
+}
+
+// "Q3 4:32 · Lakers 82–74 Celtics" (away first, the way the ledger lists a matchup).
+export function scoreLabel(g: ScoreGame, sportKey: string, full: SegmentScore | null): string | null {
+  const progress = progressLabel(g, sportKey);
+  const score = full ? nickname(g.awayTeam) + " " + full.away + "–" + full.home + " " + nickname(g.homeTeam) : null;
+  if (progress && score) return progress + " · " + score;
+  return progress ?? score;
+}
+
+const isFinalStatus = (s: ScoreGame["status"]) => s === "final";
+const isOverStatus = (s: ScoreGame["status"]) => s === "final" || s === "postponed" || s === "cancelled";
+
+// `now` is part of the signature for callers' clarity; the feed's own status, not
+// the clock, decides what is live (a delayed start reads Pending, not Winning).
+export function computeLivePortfolio(rows: LivePortfolioRow[], scoresBySport: ScoresBySport, now: Date): LivePortfolio {
+  void now;
+  let net = 0;
+  let risk = 0;
+  const counts = { winning: 0, losing: 0, tied: 0, pending: 0, awaitingGrade: 0, settled: 0 };
+  const perPick = new Map<string, LivePickView>();
+
+  for (const row of rows) {
+    if (row.status === "WIN" || row.status === "LOSS" || row.status === "PUSH") {
+      net += row.netUnits ?? (row.status === "WIN" ? winUnits(row.units, row.odds) : row.status === "LOSS" ? -row.units : 0);
+      risk += row.units;
+      counts.settled++;
+      perPick.set(row.id, { state: "SETTLED", scoreLabel: null });
+      continue;
+    }
+    if (row.status !== "PENDING") continue;
+
+    const g = feedGameForPick(row, scoresBySport);
+    const full = g ? fullScore(g) : null;
+    const label = g && row.sportKey ? scoreLabel(g, row.sportKey, full) : null;
+    const pending = () => {
+      counts.pending++;
+      perPick.set(row.id, { state: "PENDING", scoreLabel: label });
+    };
+    if (!g || !row.sportKey) {
+      pending();
+      continue;
+    }
+
+    if (isFinalStatus(g.status)) {
+      // Final, not graded yet: provisional on the final score.
+      counts.awaitingGrade++;
+      perPick.set(row.id, { state: "AWAITING_GRADE", scoreLabel: label });
+      const slice = row.spec && full ? sliceScore(row.spec, row.sportKey, g, full) : null;
+      const outcome = row.spec && slice ? settleOutcome(row.spec, slice.home, slice.away) : null;
+      if (outcome === "WIN") net += winUnits(row.units, row.odds);
+      else if (outcome === "LOSS") net -= row.units;
+      if (outcome) risk += row.units;
+      continue;
+    }
+
+    if (g.status !== "live" || !row.spec) {
+      pending();
+      continue;
+    }
+
+    const segment = full ? sliceScore(row.spec, row.sportKey, g, full) : null;
+    const state = provisionalOutcome(row.spec, segment, {
+      status: g.status,
+      sportKey: row.sportKey,
+      currentPeriod: currentPeriod(g),
+      score: full,
+    });
+    if (state === "PENDING") {
+      pending();
+      continue;
+    }
+    if (state === "WINNING") {
+      counts.winning++;
+      net += winUnits(row.units, row.odds);
+    } else if (state === "LOSING") {
+      counts.losing++;
+      net -= row.units;
+    } else {
+      counts.tied++;
+    }
+    risk += row.units;
+    perPick.set(row.id, { state, scoreLabel: label });
+  }
+
+  const netUnits = round2(net);
+  const unitsAtRisk = round2(risk);
+  return {
+    netUnits,
+    unitsAtRisk,
+    roiPct: unitsAtRisk > 0 ? Math.round((net / risk) * 1000) / 10 : null,
+    counts,
+    perPick,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Poll guards
+
+// An ungraded pick whose game has started and is still inside the live window:
+// the only picks the poll exists for.
+export function isActiveRow(row: LivePortfolioRow, now: Date): boolean {
+  if (row.status !== "PENDING" || !row.sportKey) return false;
+  const since = now.getTime() - new Date(row.gameTimeIso).getTime();
+  return since >= 0 && since <= LIVE_WINDOW_MS;
+}
+
+export type PollPlan = {
+  // Sports to request, sorted; empty = no poll at all.
+  sportKeys: string[];
+  // Changes whenever the set of active picks changes, so a poll that stopped
+  // (everything final) starts again when another game starts.
+  key: string;
+  // Epoch ms of the next start among picks not started yet (a local timer
+  // wakes the page then - no network before it), or null.
+  nextStartAt: number | null;
+};
+
+export function pollPlan(rows: LivePortfolioRow[], now: Date): PollPlan {
+  const active = rows.filter((r) => isActiveRow(r, now));
+  const sportKeys = Array.from(new Set(active.map((r) => r.sportKey as string))).sort();
+  let nextStartAt: number | null = null;
+  for (const r of rows) {
+    if (r.status !== "PENDING" || !r.sportKey) continue;
+    const t = new Date(r.gameTimeIso).getTime();
+    if (t > now.getTime() && (nextStartAt === null || t < nextStartAt)) nextStartAt = t;
+  }
+  return { sportKeys, key: active.map((r) => r.id).sort().join(","), nextStartAt };
+}
+
+// Stop when every active pick that matched a feed game is on a game that is
+// over (final, postponed or cancelled): the feed has nothing left to change,
+// and the final transition's one refresh brings in the grade. With no active
+// picks at all there is nothing to poll for either.
+export function shouldStopPoll(rows: LivePortfolioRow[], scoresBySport: ScoresBySport, now: Date): boolean {
+  const active = rows.filter((r) => isActiveRow(r, now));
+  if (active.length === 0) return true;
+  let matched = 0;
+  for (const r of active) {
+    const g = feedGameForPick(r, scoresBySport);
+    if (!g) continue;
+    matched++;
+    if (!isOverStatus(g.status)) return false;
+  }
+  return matched > 0;
+}
+
+// Feed game ids (per sport) of today's ungraded picks, with the status each
+// was last seen in.
+export function gameStatusesForRows(rows: LivePortfolioRow[], scoresBySport: ScoresBySport): Map<string, ScoreGame["status"]> {
+  const out = new Map<string, ScoreGame["status"]>();
+  for (const r of rows) {
+    if (r.status !== "PENDING") continue;
+    const g = feedGameForPick(r, scoresBySport);
+    if (g) out.set(r.sportKey + ":" + g.id, g.status);
+  }
+  return out;
+}
+
+// One debounced router.refresh() per game that goes final while the page
+// watches it - never on an ordinary tick. A game first seen already final is
+// not a transition: GradeDuePicks grades those after paint.
+export class FinalRefreshGate {
+  private last = new Map<string, ScoreGame["status"]>();
+  private refreshed = new Set<string>();
+  private timer: ReturnType<typeof setTimeout> | null = null;
+
+  constructor(
+    private readonly refresh: () => void,
+    private readonly debounceMs = 3_000,
+    private readonly schedule: (fn: () => void, ms: number) => ReturnType<typeof setTimeout> = setTimeout,
+    private readonly cancel: (t: ReturnType<typeof setTimeout>) => void = clearTimeout
+  ) {}
+
+  // Feed one poll's statuses; returns the games that just went final.
+  observe(statuses: Map<string, ScoreGame["status"]>): string[] {
+    const fresh: string[] = [];
+    for (const [id, status] of Array.from(statuses.entries())) {
+      const prev = this.last.get(id);
+      this.last.set(id, status);
+      if (status !== "final" || prev === undefined || prev === "final" || this.refreshed.has(id)) continue;
+      this.refreshed.add(id);
+      fresh.push(id);
+    }
+    if (fresh.length > 0) {
+      if (this.timer !== null) this.cancel(this.timer);
+      this.timer = this.schedule(() => {
+        this.timer = null;
+        this.refresh();
+      }, this.debounceMs);
+    }
+    return fresh;
+  }
+
+  dispose() {
+    if (this.timer !== null) this.cancel(this.timer);
+    this.timer = null;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Staleness
+
+// The oldest fetchedAt among the feed games of picks still in play (live, not
+// final), in epoch ms, or null when none carries one.
+export function oldestLiveFetchedAt(rows: LivePortfolioRow[], scoresBySport: ScoresBySport): number | null {
+  let oldest: number | null = null;
+  for (const r of rows) {
+    if (r.status !== "PENDING") continue;
+    const g = feedGameForPick(r, scoresBySport);
+    if (!g || g.status !== "live" || !g.fetchedAt) continue;
+    const t = Date.parse(g.fetchedAt);
+    if (Number.isFinite(t) && (oldest === null || t < oldest)) oldest = t;
+  }
+  return oldest;
+}
+
+export function scoresAreStale(fetchedAtMs: number | null, nowMs: number, thresholdMs = STALE_SCORES_MS): boolean {
+  return fetchedAtMs !== null && nowMs - fetchedAtMs > thresholdMs;
+}
+
+// Whether the panel shows at all: today has a pick whose game has started, or
+// a graded pick.
+export function hasLiveOrSettled(rows: LivePortfolioRow[], now: Date): boolean {
+  return rows.some((r) => r.status !== "PENDING" || new Date(r.gameTimeIso).getTime() <= now.getTime());
+}

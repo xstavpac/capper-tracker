@@ -11,6 +11,7 @@ import type { LedgerSection, PickPhase } from "@/lib/pick-display";
 import { groupByDay, olderDayHeading, olderDayKey, type OlderPicksCursor, type OlderPicksQuery } from "@/lib/older-picks";
 import { LiveEntryChip } from "@/components/picks/live-entry-chip";
 import { FloatingMenu } from "@/components/floating-menu";
+import { LivePickChip, useLivePickView } from "@/components/picks/live-portfolio";
 
 // Serializable row model built on the server (page.tsx) - all display strings
 // are precomputed there via lib/pick-display so this file is layout only.
@@ -112,6 +113,15 @@ function StatusPill({ row }: { row: LedgerRow }) {
     default:
       return <span className={neutral}>Pending</span>;
   }
+}
+
+// Today's ungraded picks read the live portfolio's chip (Winning / Losing / Tied / Pending /
+// Final · awaiting grade) from the page's one score poll; every other row keeps its pill.
+function RowStatus({ row }: { row: LedgerRow }) {
+  const view = useLivePickView(row.id);
+  const graded = row.phase === "won" || row.phase === "lost" || row.phase === "push" || row.phase === "cancelled";
+  if (view && view.state !== "SETTLED" && !graded) return <LivePickChip view={view} fallbackScore={row.liveScore} />;
+  return <StatusPill row={row} />;
 }
 
 // The "..." menu: manual Win/Loss/Push override plus Delete (with an inline
@@ -276,7 +286,7 @@ function Row({ row, showDate, onChanged, n }: { row: LedgerRow; showDate: boolea
         <span className={"whitespace-nowrap text-xs font-medium tabular-nums " + MUTED}>
           {row.oddsText} · {row.unitsText}
         </span>
-        <StatusPill row={row} />
+        <RowStatus row={row} />
       </div>
 
       <RowMenu row={row} onChanged={onChanged} />
