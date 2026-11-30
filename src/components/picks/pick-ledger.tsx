@@ -10,6 +10,7 @@ import { updatePickStatusAction, deletePickAction, loadOlderPicksAction, reloadO
 import type { LedgerSection, PickPhase } from "@/lib/pick-display";
 import { groupByDay, olderDayHeading, olderDayKey, type OlderPicksCursor, type OlderPicksQuery } from "@/lib/older-picks";
 import { LiveEntryChip } from "@/components/picks/live-entry-chip";
+import { FloatingMenu } from "@/components/floating-menu";
 
 // Serializable row model built on the server (page.tsx) - all display strings
 // are precomputed there via lib/pick-display so this file is layout only.
@@ -116,27 +117,13 @@ function StatusPill({ row }: { row: LedgerRow }) {
 // The "..." menu: manual Win/Loss/Push override plus Delete (with an inline
 // confirm, same shape as RowDeleteButton).
 // `onChanged`: an older row (not part of the server-rendered page) is patched by its owner too.
-function RowMenu({ row, onChanged }: { row: LedgerRow; onChanged?: (change: "status" | "deleted") => void }) {
+export function RowMenu({ row, onChanged }: { row: LedgerRow; onChanged?: (change: "status" | "deleted") => void }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, startTransition] = useTransition();
-  const ref = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) close();
-    };
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && close();
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
+  const triggerRef = useRef<HTMLButtonElement>(null);
 
   function close() {
     setOpen(false);
@@ -161,8 +148,9 @@ function RowMenu({ row, onChanged }: { row: LedgerRow; onChanged?: (change: "sta
   const itemClass = "block w-full rounded-lg px-3 py-1.5 text-left text-sm hover:bg-muted disabled:opacity-50";
 
   return (
-    <div ref={ref} className="relative">
+    <div className="relative">
       <button
+        ref={triggerRef}
         type="button"
         aria-label="More actions"
         aria-haspopup="menu"
@@ -176,62 +164,58 @@ function RowMenu({ row, onChanged }: { row: LedgerRow; onChanged?: (change: "sta
           <circle cx="13" cy="8" r="1.4" />
         </svg>
       </button>
-      {open && (
-        <div
-          role="menu"
-          className="absolute right-0 z-30 mt-1 w-44 rounded-xl border border-border bg-card p-1 shadow-lg"
-        >
-          {!confirming ? (
-            <>
-              <div className="px-3 pb-0.5 pt-1 text-[11px] uppercase tracking-wide text-muted-foreground">
-                Mark result
-              </div>
-              {(["WIN", "LOSS", "PUSH"] as const).map((s) => (
-                <button
-                  key={s}
-                  role="menuitem"
-                  disabled={busy || row.currentStatus === s}
-                  onClick={() => run(() => updatePickStatusAction(row.id, s), "status")}
-                  className={itemClass}
-                >
-                  {s === "WIN" ? "Win" : s === "LOSS" ? "Loss" : "Push"}
-                  {row.currentStatus === s ? " (current)" : ""}
-                </button>
-              ))}
-              <div className="my-1 border-t border-border-subtle" />
-              <button
-                role="menuitem"
-                onClick={() => setConfirming(true)}
-                className={itemClass + " text-red-600 dark:text-red-400"}
-              >
-                Delete pick
-              </button>
-            </>
-          ) : (
-            <div className="p-2 text-sm">
-              <div className={error ? "text-red-600 dark:text-red-400" : "text-muted-foreground"}>
-                {error ?? "Delete this pick?"}
-              </div>
-              <div className="mt-2 flex gap-2">
-                <button
-                  disabled={busy}
-                  onClick={() => run(() => deletePickAction(row.id), "deleted")}
-                  className="rounded-full bg-red-600 px-3 py-1 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50"
-                >
-                  {busy ? "Deleting..." : "Delete"}
-                </button>
-                <button
-                  disabled={busy}
-                  onClick={() => setConfirming(false)}
-                  className="rounded-full px-3 py-1 text-xs font-medium text-muted-foreground hover:bg-muted"
-                >
-                  Cancel
-                </button>
-              </div>
+      {/* In a portal at the trigger, above every row (floating-menu.tsx): a row's own stacking context can't cover it. */}
+      <FloatingMenu anchorRef={triggerRef} open={open} onClose={close}>
+        {!confirming ? (
+          <>
+            <div className="px-3 pb-0.5 pt-1 text-[11px] uppercase tracking-wide text-muted-foreground">
+              Mark result
             </div>
-          )}
-        </div>
-      )}
+            {(["WIN", "LOSS", "PUSH"] as const).map((s) => (
+              <button
+                key={s}
+                role="menuitem"
+                disabled={busy || row.currentStatus === s}
+                onClick={() => run(() => updatePickStatusAction(row.id, s), "status")}
+                className={itemClass}
+              >
+                {s === "WIN" ? "Win" : s === "LOSS" ? "Loss" : "Push"}
+                {row.currentStatus === s ? " (current)" : ""}
+              </button>
+            ))}
+            <div className="my-1 border-t border-border-subtle" />
+            <button
+              role="menuitem"
+              onClick={() => setConfirming(true)}
+              className={itemClass + " text-red-600 dark:text-red-400"}
+            >
+              Delete pick
+            </button>
+          </>
+        ) : (
+          <div className="p-2 text-sm">
+            <div className={error ? "text-red-600 dark:text-red-400" : "text-muted-foreground"}>
+              {error ?? "Delete this pick?"}
+            </div>
+            <div className="mt-2 flex gap-2">
+              <button
+                disabled={busy}
+                onClick={() => run(() => deletePickAction(row.id), "deleted")}
+                className="rounded-full bg-red-600 px-3 py-1 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50"
+              >
+                {busy ? "Deleting..." : "Delete"}
+              </button>
+              <button
+                disabled={busy}
+                onClick={() => setConfirming(false)}
+                className="rounded-full px-3 py-1 text-xs font-medium text-muted-foreground hover:bg-muted"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
+      </FloatingMenu>
     </div>
   );
 }
