@@ -106,12 +106,16 @@ export function PickCard({
   pick,
   records,
   loading,
+  recordsFailed = false,
   selectable = false,
   onRemove,
 }: {
   pick: ExpanderPick;
   records: CapperLeagueRecords | null;
   loading: boolean;
+  // The records couldn't be read (the caller says so, with Retry): no record lines, so a capper
+  // with history is never shown as having none.
+  recordsFailed?: boolean;
   // Show the Parlay Pool checkbox - callers pass this only where add mode
   // can apply (Live's expander, the Parlay tab's browse section); the Parlay
   // tab's own pooled-picks list passes onRemove instead, never both.
@@ -191,7 +195,7 @@ export function PickCard({
         <div className="text-foreground/90">{pick.betDetail}</div>
         {loading ? (
           <div className="mt-0.5 text-[10px] text-muted-foreground">Loading record&hellip;</div>
-        ) : (
+        ) : recordsFailed ? null : (
           <div className="mt-0.5 space-y-0.5 text-[10px] leading-snug">
             {!hasHistory && <div className="text-muted-foreground">{GAME_CARD_NO_HISTORY_TEXT}</div>}
             {rows.map((r) => (

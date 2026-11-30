@@ -406,7 +406,6 @@ export function ParlayPoolProvider({ userId, children }: { userId: string; child
     poolRef.current = change.state.picks;
     setPool(change.state.picks);
     if (!inSlip) switchOn([pick.leagueName]);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- reads the refs, not render state
   }, []);
 
   const toggleTarget = useCallback((game: SlipGame) => {
@@ -417,7 +416,6 @@ export function ParlayPoolProvider({ userId, children }: { userId: string; child
     setTargets(change.state.targets);
     if (added) switchOn([game.leagueName]);
     return true;
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- reads the refs, not render state
   }, []);
 
   const clearTargets = useCallback(() => {
@@ -444,7 +442,6 @@ export function ParlayPoolProvider({ userId, children }: { userId: string; child
       }
       setExcludedLeagues((prev) => (prev.includes(league) ? prev.filter((l) => l !== league) : [...prev, league]));
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- reads the refs, not render state
     [leaguesInSlip, excludedLeagues]
   );
   const undoLeagueRemoval = useCallback(() => {
@@ -456,7 +453,6 @@ export function ParlayPoolProvider({ userId, children }: { userId: string; child
     setTargets(next.targets);
     setExcludedLeagues(next.excludedLeagues);
     setLeagueRemoval(null);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- reads the refs, not render state
   }, [leagueRemoval, excludedLeagues]);
   const dismissLeagueRemoved = useCallback(() => setLeagueRemoval(null), []);
   useEffect(() => {
@@ -492,7 +488,6 @@ export function ParlayPoolProvider({ userId, children }: { userId: string; child
     setTargets(empty.targets);
     setSlipMode(false);
     setOverCapBy(null);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- reads the refs, not render state
   }, []);
 
   // Brings back what "Clear all picks" removed, under the leg cap and without
@@ -509,7 +504,6 @@ export function ParlayPoolProvider({ userId, children }: { userId: string; child
     setTargets(targets);
     switchOn(picks.map((p) => p.leagueName));
     setCleared(null);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- reads the refs, not render state
   }, [cleared]);
 
   const dismissRemoved = useCallback(() => setRemoved(null), []);
