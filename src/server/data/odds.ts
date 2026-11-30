@@ -13,6 +13,7 @@ import { espnFeedStatus, isUnplayed, mlbFeedStatus, resolveFeedStatus } from "@/
 import { cachedByTag } from "@/server/data/cached";
 import { persistOddsApiUsage } from "@/server/data/odds-api-usage";
 import { mlbLogoUrl, normalizeEspnLogoUrl } from "@/lib/team-logo";
+import { espnCompetitorRecord, mlbLeagueRecord } from "@/lib/feed-team-record";
 import { getBoardGamesProjection, getYesterdayBoardGames } from "@/server/data/odds-projections";
 import { OddsSnapshotMissingError, readSnapshotOrSeed, type OddsSeedDeps } from "@/server/data/odds-seed-claim";
 import { getStoredSchedule, getUpcomingScheduleGames } from "@/server/data/schedule-store";
@@ -162,6 +163,10 @@ export type ScoreGame = {
   // the UI then keeps its team-color mark. Safe to send to browsers.
   homeLogoUrl?: string | null;
   awayLogoUrl?: string | null;
+  // Each team's overall record as this same response carries it ("8-3"; NHL "11-14-2" W-L-OTL), for the Live
+  // card's team headers (lib/feed-team-record.ts). Absent when the feed gave none. Safe to send to browsers.
+  homeRecord?: string;
+  awayRecord?: string;
   // The feed sent no score for at least one side, and `scores` shows "0" in its
   // place for display. persistFinalScores never writes a result from such a
   // game. Server-only: toClientScores drops it.
@@ -1185,6 +1190,8 @@ export async function getMlbLiveScores(): Promise<ScoreGame[]> {
       commenceTime: g.gameDate,
       homeLogoUrl: mlbLogoUrl(g.teams.home.team.id),
       awayLogoUrl: mlbLogoUrl(g.teams.away.team.id),
+      // In the same schedule response (teams.*.leagueRecord), no hydrate needed.
+      ...withRecords(mlbLeagueRecord(g.teams.home.leagueRecord), mlbLeagueRecord(g.teams.away.leagueRecord)),
       inningHalf: status === "live" ? (g.linescore?.inningState ?? null) : null,
       inningOrdinal: status === "live" ? (g.linescore?.currentInningOrdinal ?? null) : null,
       // Already present on every game in this same response (confirmed live,
@@ -1233,6 +1240,11 @@ export function segmentsFromEspnLinescores(home: unknown, away: unknown): ScoreG
   return out.length > 0 ? out : null;
 }
 
+// A game's two records, only the ones the feed actually gave (an absent key, not null, keeps old literals equal).
+function withRecords(home: string | null, away: string | null): { homeRecord?: string; awayRecord?: string } {
+  return { ...(home ? { homeRecord: home } : {}), ...(away ? { awayRecord: away } : {}) };
+}
+
 // Maps one ESPN scoreboard event to our ScoreGame shape - shared by every
 // per-date fetch getEspnScores fans out (see below).
 function espnEventToScoreGame(
@@ -1260,6 +1272,8 @@ function espnEventToScoreGame(
     ...(options.logos
       ? { homeLogoUrl: normalizeEspnLogoUrl(home?.team?.logo), awayLogoUrl: normalizeEspnLogoUrl(away?.team?.logo) }
       : {}),
+    // competitors[].records, already in this scoreboard response.
+    ...withRecords(espnCompetitorRecord(home), espnCompetitorRecord(away)),
     inningHalf: null,
     inningOrdinal: null,
     innings: null,

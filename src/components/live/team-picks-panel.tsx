@@ -11,6 +11,7 @@ import { LiveProgressBar } from "@/components/live/live-progress-bar";
 import type { LiveGameProgress } from "@/lib/live-game-progress";
 import { LocalGameTime } from "@/components/local-game-time";
 import { PicksCountPill } from "@/components/live/picks-count-pill";
+import { formatTeamRecord } from "@/lib/feed-team-record";
 import { TargetGameCheckbox } from "@/components/parlay/target-game-checkbox";
 import type { SlipGame } from "@/components/parlay/parlay-pool-context";
 import type { GameClock } from "@/lib/parlay/game-over";
@@ -43,6 +44,7 @@ function TeamPickSection({
   teamLabel,
   teamColor,
   teamLogoUrl,
+  teamRecord,
   picks,
   tone,
   headerRef,
@@ -124,7 +126,10 @@ function TeamPickSection({
             />
           }
         />
-        <span className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">{teamLabel}</span>
+        <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
+          <span className="min-w-0 truncate text-sm font-semibold text-foreground">{teamLabel}</span>
+          {teamRecord && <span className="shrink-0 whitespace-nowrap text-xs font-medium tabular-nums text-[#5B6275] dark:text-muted-foreground">({formatTeamRecord(teamRecord)})</span>}
+        </span>
         <span className="shrink-0 text-xs font-medium text-[#5B6275] dark:text-muted-foreground">
           {picks.length} pick{picks.length === 1 ? "" : "s"}
         </span>

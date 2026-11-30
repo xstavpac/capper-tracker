@@ -18,6 +18,8 @@ export type GridLiveTeamSideData = {
   teamColor: string | null;
   // The team's logo image URL; absent for Totals / Other and for a team with no logo (the header dot shows).
   teamLogoUrl?: string | null;
+  // The team's overall record from the score feed ("2-9"); absent for Totals / Other and when the feed has none.
+  teamRecord?: string | null;
   picks: ExpanderPick[];
   // Header accent for the non-team groups: undefined = the team color (or
   // neutral gray when teamColor is null), "violet" = the Other markets accent.
@@ -36,19 +38,22 @@ export function buildGridLiveGamePanelData(
   sportKey: string,
   sportName: string,
   picks: ExpanderPick[],
-  logos?: { away: string | null; home: string | null }
+  logos?: { away: string | null; home: string | null },
+  records?: { away: string | null; home: string | null }
 ): GridLiveGamePanelData {
   return {
     away: {
       teamLabel: shortTeamName(game.awayTeam, sportName),
       teamColor: getTeamColor(sportKey, game.awayTeam),
       ...(logos?.away ? { teamLogoUrl: logos.away } : {}),
+      ...(records?.away ? { teamRecord: records.away } : {}),
       picks: picks.filter((p) => p.teamGroup === "AWAY"),
     },
     home: {
       teamLabel: shortTeamName(game.homeTeam, sportName),
       teamColor: getTeamColor(sportKey, game.homeTeam),
       ...(logos?.home ? { teamLogoUrl: logos.home } : {}),
+      ...(records?.home ? { teamRecord: records.home } : {}),
       picks: picks.filter((p) => p.teamGroup === "HOME"),
     },
     // Not a real team - always the neutral-gray dot (teamColor: null), same

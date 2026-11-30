@@ -13,6 +13,7 @@ import { PickCard } from "@/components/live/pick-card";
 import { TeamMark } from "@/components/live/team-mark";
 import { TotalsSideList } from "@/components/live/totals-side-list";
 import { HeavyConsensusBadge } from "@/components/live/heavy-consensus-badge";
+import { formatTeamRecord } from "@/lib/feed-team-record";
 import { heavyBadgesForGame, type HeavyConsensusRate } from "@/lib/heavy-consensus";
 
 export type ExpanderPick = {
@@ -133,11 +134,15 @@ export function GamePicksExpander({
   picks,
   heavyRate = null,
   teamLogos,
+  teamRecords,
 }: {
   picks: ExpanderPick[];
   heavyRate?: HeavyConsensusRate | null;
   // The game's two logo URLs (from its matched score row); a missing one keeps the color dot.
   teamLogos?: { away: string | null; home: string | null };
+  // Each team's overall record from the score feed ("2-9"), by team (lib/feed-team-record.ts boardTeamRecords).
+  // Shown muted beside the team's name; a team with none shows nothing.
+  teamRecords?: { away: string | null; home: string | null };
 }) {
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -239,8 +244,12 @@ export function GamePicksExpander({
                     />
                   }
                 />
-                <span className="text-[12px] font-semibold text-foreground">{group.label}</span>
-                <span className="text-[11px] text-muted-foreground">
+                <span className="min-w-0 truncate text-[12px] font-semibold text-foreground">{group.label}</span>
+                {(() => {
+                  const record = group.teamGroup === "AWAY" ? teamRecords?.away : group.teamGroup === "HOME" ? teamRecords?.home : null;
+                  return record ? <span className="shrink-0 whitespace-nowrap text-[11px] tabular-nums text-muted-foreground">({formatTeamRecord(record)})</span> : null;
+                })()}
+                <span className="shrink-0 whitespace-nowrap text-[11px] text-muted-foreground">
                   &mdash; {group.picks.length} pick{group.picks.length === 1 ? "" : "s"}
                 </span>
               </div>

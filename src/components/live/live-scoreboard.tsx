@@ -16,6 +16,7 @@ import { TargetGameCheckbox } from "@/components/parlay/target-game-checkbox";
 import { TeamColorBar } from "@/components/live/team-color-bar";
 import { TeamMark } from "@/components/live/team-mark";
 import { scoreLogos } from "@/lib/team-logo";
+import { boardTeamRecords } from "@/lib/feed-team-record";
 import { BoardPulsePanel } from "@/components/live/board-pulse-panel";
 import { useSharedLiveScores } from "@/components/live/use-live-scores";
 import { liveGameCardId, scrollToGameCard, useRegisterLiveGameJump } from "@/components/live/live-game-jump";
@@ -228,7 +229,7 @@ export function LiveScoreboard({
                 )}
               </Link>
 
-              <GamePicksExpander picks={matchedPicks} heavyRate={heavyRate} teamLogos={scoreLogos(score)} />
+              <GamePicksExpander picks={matchedPicks} heavyRate={heavyRate} teamLogos={scoreLogos(score)} teamRecords={boardTeamRecords(score, game, activeSport)} />
             </div>
           );
         })}

@@ -13,6 +13,7 @@ import { buildGridLiveGamePanelData } from "@/components/live/grid-live-team-pan
 import { GridLiveGameList } from "@/components/live/grid-live-game-list";
 import { GameDetailPanel } from "@/components/live/team-picks-panel";
 import { scoreLogos } from "@/lib/team-logo";
+import { boardTeamRecords } from "@/lib/feed-team-record";
 import type { HeavyConsensusRate } from "@/lib/heavy-consensus";
 import type { ExpanderPick } from "@/components/live/game-picks-expander";
 import { getLiveGameProgress } from "@/lib/live-game-progress";
@@ -227,7 +228,8 @@ export function GridLiveBoard({
       activeSport,
       sportLabel,
       matchedPicksByGame[selectedEntry.gameIndex] ?? [],
-      scoreLogos(selectedEntry.score)
+      scoreLogos(selectedEntry.score),
+      boardTeamRecords(selectedEntry.score, selectedEntry.game, activeSport)
     );
 
   // Selected game's live progress (see lib/live-game-progress.ts) - null for
