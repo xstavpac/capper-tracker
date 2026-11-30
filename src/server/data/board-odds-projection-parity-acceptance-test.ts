@@ -22,6 +22,9 @@
 // props) before the live ones, duplicate keys. It also prints bytes per read,
 // full vs projected, for NFL / NHL / MLB-shaped fixtures.
 //
+// No network: the NFL score feed is mocked - one finished game per requested date,
+// between teams no fixture uses - and any other request fails the test.
+//
 // DB-backed and WRITING: ids prefixed `__BoardOdds__`, deleted by exact id.
 // Refuses to run unless DATABASE_URL points at localhost; skips if a real odds
 // snapshot for today exists for a fixture sport.
@@ -39,6 +42,23 @@ import { buildAutoParlay, buildSameGameLegs, buildSwapParlay, filterGamesByInclu
 import { buildParlaySet, EMPTY_SLIP, lockParlay } from "@/lib/parlay/alternates";
 import { autoGenerateWindow } from "@/lib/parlay/auto-generate-window";
 import { doubleheaderGameIds } from "@/lib/parlay/doubleheader";
+import { mockFetch } from "./__fixtures__/mock-fetch";
+
+const feed = mockFetch((url) => {
+  if (url.hostname !== "site.api.espn.com" || url.pathname !== "/apis/site/v2/sports/football/nfl/scoreboard") return undefined;
+  const date = url.searchParams.get("dates") ?? "";
+  const side = (homeAway: string, displayName: string, score: string) => ({ homeAway, score, team: { displayName } });
+  return {
+    events: [
+      {
+        id: "mock-" + date,
+        date: `${date.slice(0, 4)}-${date.slice(4, 6)}-${date.slice(6)}T17:00Z`,
+        status: { type: { state: "post", completed: true, name: "STATUS_FINAL" } },
+        competitions: [{ competitors: [side("home", "Mock Home Herons", "21"), side("away", "Mock Away Ibises", "17")] }],
+      },
+    ],
+  };
+});
 
 function hostOf(url: string | undefined): string {
   try {
@@ -214,7 +234,7 @@ async function main() {
   const liveOld = await getLiveBoardDataFullOdds(userId, "americanfootball_nfl", "NFL");
   check("2a. /live: same games in the same order", same(liveOld.odds.map((g) => g.id), liveNew.odds.map((g) => g.id)) && liveNew.odds.length > 0);
   check("2b. /live: every card's render view identical", same(liveOld.odds.map(renderView), liveNew.odds.map(renderView)));
-  check("2c. /live: same scores", same(liveOld.scores, liveNew.scores));
+  check("2c. /live: same scores", same(liveOld.scores, liveNew.scores) && liveNew.scores.length > 0, `${liveNew.scores.length} score(s)`);
   check("2d. /live: identical expanderPicksByGame", same(liveOld.expanderPicksByGame, liveNew.expanderPicksByGame) && liveNew.expanderPicksByGame.flat().length > 0, `${liveNew.expanderPicksByGame.flat().length} picks`);
 
   // ---- 3. Auto-Generate (as parlay-generator.ts builds it) ------------------------------
@@ -265,6 +285,9 @@ async function main() {
     check("5. missing snapshot: board read and full read agree", same(await getBoardOddsForSport(noSnap), await getOddsForSport(noSnap)));
     if (saved !== undefined) process.env.ODDS_API_KEY = saved;
   }
+
+  check("the score feed came from the mock", feed.served.length > 0, `${feed.served.length} request(s)`);
+  check("no other network request", feed.unexpected.length === 0, feed.unexpected.join(", "));
 
   console.log("\nbytes per read (synthetic 8-book fixtures):\n  " + bytes.join("\n  "));
 }

@@ -21,6 +21,7 @@
 //   npx tsx src/server/data/schedule-store-acceptance-test.ts
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { mockFetch } from "./__fixtures__/mock-fetch";
 import { prisma } from "@/lib/prisma";
 import { cacheKeys } from "@/lib/cache-keys";
 import { addDaysToDateKey, easternDateKey } from "@/lib/dates";
@@ -201,8 +202,8 @@ async function feedHealthPart() {
 }
 
 // 5. Resolvers through the real read ----------------------------------------------------
-// WNBA is off season today, so its score feed and odds read return [] with no
-// network call - the store is the only feed with anything in it.
+// The WNBA score feed is mocked empty and its odds read is off season (or
+// stubbed), so the store is the only feed with anything in it.
 async function resolverPart() {
   const WNBA = "basketball_wnba";
   const now = new Date();
@@ -244,6 +245,12 @@ async function resolverPart() {
   }
 }
 
+// No network: the one live feed this reaches (the WNBA scoreboard, through the
+// resolvers) is mocked empty; any other request fails the test.
+const feed = mockFetch((url) =>
+  url.hostname === "site.api.espn.com" && url.pathname === "/apis/site/v2/sports/basketball/wnba/scoreboard" ? { events: [] } : undefined
+);
+
 // Source-level: the cron runs the step, on its own catch.
 function sourcePart() {
   const src = readFileSync(join(process.cwd(), "src/app/api/cron/refresh-scores/route.ts"), "utf8");
@@ -263,6 +270,8 @@ async function main() {
   await feedHealthPart();
   await resolverPart();
   sourcePart();
+  expect("the WNBA score feed came from the mock", feed.served.length > 0, true);
+  expect("no other network request", feed.unexpected, []);
   await prisma.$disconnect();
   console.log(failures === 0 ? "\nALL PASS" : `\n${failures} FAILURE(S)`);
   process.exit(failures === 0 ? 0 : 1);

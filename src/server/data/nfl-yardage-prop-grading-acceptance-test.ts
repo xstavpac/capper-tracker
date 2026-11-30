@@ -5,11 +5,10 @@
 // and already covered by its own tests; this file only exercises the 4 new
 // markets and the resolvePlayerProp dispatcher that routes to them.
 //
-// Real, live-fetched ESPN box-score data for three real Week 1 2026 NFL
-// games (same events nfl-passer-rows-acceptance-test.ts and
-// nfl-rushing-receiving-rows-acceptance-test.ts already use), not fixtures -
-// same "hits the real network" convention as resolveTouchdownProp's own
-// tests (getNflPlayerTdStats does a live fetch too). Ground-truth numbers
+// Real ESPN box-score data for three real Week 1 2026 NFL games, saved under
+// __fixtures__ (the same files nfl-passer-rows-acceptance-test.ts and
+// nfl-rushing-receiving-rows-acceptance-test.ts use) and served by
+// nfl-summary-mock.ts, so the test makes no network request. Ground-truth numbers
 // below were pulled directly from fetchNflPasserRows/
 // fetchNflRushingReceivingRows against these event ids before writing this
 // file - see the PR report for the raw dump.
@@ -31,6 +30,10 @@
 //
 // Run with: npx tsx src/server/data/nfl-yardage-prop-grading-acceptance-test.ts
 import { resolvePlayerProp, type PlayerPropResolution } from "@/server/data/grading";
+import { mockNflSummary } from "./__fixtures__/nfl-summary-mock";
+
+// No network: ESPN's summary endpoint is answered from the saved box scores.
+const feed = mockNflSummary();
 
 let failures = 0;
 
@@ -417,6 +420,11 @@ async function main() {
     resolvePlayerProp(legacyPick("Bills Josh Allen 2+ TDs", "Buffalo Bills", "Houston Texans"), HOU_BUF, "NFL"),
     { outcome: "WIN" }
   );
+
+  const unexpected = feed.unexpected.join(", ");
+  const mocked = feed.served.length > 0 && !unexpected;
+  console.log(`${mocked ? "PASS" : "FAIL"}: box scores came from the saved files, no other request - ${feed.served.length} served ${unexpected}`);
+  if (!mocked) failures++;
 
   console.log(`\n${failures === 0 ? "ALL CHECKS PASSED" : `${failures} CHECK(S) FAILED`}`);
   if (failures > 0) process.exit(1);

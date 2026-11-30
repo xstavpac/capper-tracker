@@ -34,6 +34,11 @@
 //
 // Exits non-zero if any assertion fails.
 import { gradePick, resolveTouchdownProp } from "./grading";
+import { mockNflSummary } from "./__fixtures__/nfl-summary-mock";
+
+// No network: the NFL summary endpoint is mocked, and has no box score for
+// "fake-event-id" (the same "not available" answer ESPN gives).
+const feed = mockNflSummary();
 
 let failures = 0;
 
@@ -200,10 +205,8 @@ async function expectAsync<T>(label: string, actual: Promise<T>, expected: T) {
 
 async function main() {
   // ---- TD-prop sport guard: rejected before any NFL-specific logic runs,
-  // for any sport that isn't NFL. Uses an obviously-fake eventId - if the
-  // guard didn't fire first, this would attempt a real network fetch and the
-  // test would hang/fail on that instead, which is itself proof the guard is
-  // doing its job.
+  // for any sport that isn't NFL. If the guard didn't fire first, a box-score
+  // request would be made - counted below.
   await expectAsync(
     "NCAAF touchdown prop: rejected by the sport guard, not silently graded against NFL's box score",
     resolveTouchdownProp(
@@ -213,6 +216,8 @@ async function main() {
     ),
     { outcome: null, reason: "player-prop grading is NFL-only; this NCAAF pick needs manual grading" }
   );
+
+  expect("the sport guard declined before any box-score request", feed.served.length, 0);
 
   // ---- Regression: NFL is unaffected - it must still reach its own
   // pre-existing "not a recognized touchdown prop" check, proving the new
@@ -230,8 +235,7 @@ async function main() {
   // ---- First-TD/multi-TD safety fix: these must decline before ever
   // reaching the box-score fetch/match/scored-computation that anytime-TD
   // grading uses below. Proven the same way the sport guard above is proven
-  // - an obviously-fake eventId that would hang/fail on a real fetch if the
-  // unsupported check didn't fire first. ----
+  // - no box-score request is made. ----
   await expectAsync(
     "First-TD text declines before any box-score fetch, not silently graded as anytime-TD",
     resolveTouchdownProp(
@@ -256,6 +260,7 @@ async function main() {
       reason: "this bet is a first-touchdown prop, which this app doesn't grade automatically yet - needs manual grading",
     }
   );
+  expect("the first-TD declines made no box-score request", feed.served.length, 0);
   await expectAsync(
     "Multi-TD text ('2+ TDs') is no longer declined: it reaches the box-score fetch (fake event id -> not available)",
     resolveTouchdownProp(
@@ -310,6 +315,9 @@ async function main() {
       reason: "the box score isn't available yet for this game",
     }
   );
+
+  expect("each TD-count pick asked for the box score once", feed.served.length, 4);
+  expect("no other network request", feed.unexpected.join(", "), "");
 
   console.log(`\n${failures === 0 ? "ALL CHECKS PASSED" : `${failures} CHECK(S) FAILED`}`);
   if (failures > 0) process.exit(1);

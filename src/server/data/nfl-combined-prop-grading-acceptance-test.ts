@@ -3,8 +3,8 @@
 //   npx tsx src/server/data/nfl-combined-prop-grading-acceptance-test.ts
 //
 // Companion to nfl-yardage-prop-grading-acceptance-test.ts (the original
-// 4-market PR) - reuses the exact same real, live-fetched Week 1 2026 NFL
-// box scores that file already established ground truth for, so the sums
+// 4-market PR) - reuses the exact same real, saved Week 1 2026 NFL box scores
+// (no network request) that file already established ground truth for, so the sums
 // below are independently checkable against that file's own header:
 //
 //   401872660  HOU @ BUF   Josh Allen (BUF) passingYards 334, rushingYards 23
@@ -26,6 +26,10 @@
 //
 // Run with: npx tsx src/server/data/nfl-combined-prop-grading-acceptance-test.ts
 import { resolvePlayerProp, type PlayerPropResolution } from "@/server/data/grading";
+import { mockNflSummary } from "./__fixtures__/nfl-summary-mock";
+
+// No network: ESPN's summary endpoint is answered from the saved box scores.
+const feed = mockNflSummary();
 
 let failures = 0;
 
@@ -210,6 +214,11 @@ async function main() {
     ),
     { outcome: null, reason: "player-prop grading is NFL-only; this NCAAF pick needs manual grading" }
   );
+
+  const unexpected = feed.unexpected.join(", ");
+  const mocked = feed.served.length > 0 && !unexpected;
+  console.log(`${mocked ? "PASS" : "FAIL"}: box scores came from the saved files, no other request - ${feed.served.length} served ${unexpected}`);
+  if (!mocked) failures++;
 
   console.log(`\n${failures === 0 ? "ALL CHECKS PASSED" : `${failures} CHECK(S) FAILED`}`);
   if (failures > 0) process.exit(1);
