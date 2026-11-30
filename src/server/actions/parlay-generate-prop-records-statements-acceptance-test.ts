@@ -12,6 +12,9 @@
 // requireUser is stubbed. Prints every Generate statement's opening so a
 // before/after run can be compared line by line.
 //
+// No network: the live score feed is mocked (an empty ESPN scoreboard, so every
+// fixture game is upcoming), and any other request fails the test.
+//
 // DB-backed and WRITING: ids prefixed `__GenProp__`, deleted by exact id.
 // Refuses to run unless DATABASE_URL is local; skips if a real NFL odds snapshot
 // for today exists locally (never overwritten).
@@ -21,6 +24,11 @@ import type { OddsGame } from "@/server/data/odds";
 import type { GeneratorSettings } from "@/lib/parlay/generator";
 import type { GenerateResponse } from "./parlay-generate";
 import { drainQueryLog } from "@/server/data/query-log-drain";
+import { mockFetch } from "@/server/data/__fixtures__/mock-fetch";
+
+const feed = mockFetch((url) =>
+  url.hostname === "site.api.espn.com" && url.pathname === "/apis/site/v2/sports/football/nfl/scoreboard" ? { events: [] } : undefined
+);
 
 const queries: string[] = [];
 const logged = new PrismaClient({ log: [{ emit: "event", level: "query" }] });
@@ -227,6 +235,8 @@ async function main() {
   }
   await drain();
   check("3 Regenerates: ZERO additional DB reads", queries.length === afterGenerate, `${queries.length - afterGenerate} statements`);
+  check("the score feed came from the mock", feed.served.length > 0, `${feed.served.length} request(s)`);
+  check("no other network request", feed.unexpected.length === 0, feed.unexpected.join(", "));
 }
 
 let seeded = false;

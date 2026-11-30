@@ -1914,7 +1914,7 @@ const INPUT_MODES: [InputMode, string][] = [
   ["screenshot", "Screenshot"],
 ];
 
-const STEPS = ["Paste catalog", "Review matches", "Live on the board"];
+const STEPS = ["Add picks", "Review matches", "Live on the board"];
 const EDITOR_ROWS = 12;
 
 const cardClass = "rounded-card border border-border bg-card shadow-soft";

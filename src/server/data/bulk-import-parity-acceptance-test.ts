@@ -6,6 +6,9 @@
 //   C) the new non-interactive orchestrator runCatalogImportForUser, fed the raw text,
 // each under its own throwaway user, and asserts identical inserted picks, skipped-line log and ImportRun.
 //
+// No network: every score feed is mocked empty (the fixture board is the only
+// schedule), and any other request fails the test.
+//
 // DB-backed and writes fixtures: runs only against a LOCAL database, and skips when the local DB already has a
 // real NFL odds snapshot for today. Every row is deleted by id. Run with:
 //   npx tsx src/server/data/bulk-import-parity-acceptance-test.ts
@@ -15,6 +18,14 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Prisma } from "@prisma/client";
 import type { OddsGame } from "@/server/data/odds";
+import { mockFetch } from "./__fixtures__/mock-fetch";
+
+// Installed before the app modules load (they are imported inside main).
+const feed = mockFetch((url) => {
+  if (url.hostname === "site.api.espn.com" && url.pathname.endsWith("/scoreboard")) return { events: [] };
+  if (url.hostname === "statsapi.mlb.com" && url.pathname === "/api/v1/schedule") return { dates: [] };
+  return undefined;
+});
 
 const LEGACY_COMMIT = "fa12b30";
 const PREFIX = "__Parity__";
@@ -168,9 +179,16 @@ async function main() {
     const resB = await importPicksForUser(users.core, prepB.items, prepB.skippedDuplicates, ambiguityLog);
     const resC = await runCatalogImportForUser(users.orch, FIXTURE, todayKey);
 
-    const normalizeResult = (r: unknown) => JSON.stringify(r);
+    // farFutureHeld and enteredLive were added to the result after the frozen
+    // action: they must be empty for this fixture, and the rest must match it.
+    const normalizeResult = (r: object) => {
+      const { farFutureHeld, enteredLive, ...shared } = r as Record<string, unknown>;
+      return JSON.stringify(shared);
+    };
+    const laterFields = (r: object) => [(r as Record<string, unknown>).farFutureHeld, (r as Record<string, unknown>).enteredLive];
     expect("A and B return the same result", normalizeResult(resB), normalizeResult(resA));
     expect("C imported through the same pipeline", resC.importResult ? normalizeResult(resC.importResult) : null, normalizeResult(resA));
+    expect("B and C hold nothing as far-future or entered-live", [laterFields(resB), resC.importResult ? laterFields(resC.importResult) : null], [[[], []], [[], []]]);
 
     const picksOf = async (userId: string) =>
       (
@@ -215,6 +233,8 @@ async function main() {
     expect("one ImportRun for A", ra.length, 1);
     expect("B ImportRun identical to A", await runOf(users.core), ra);
     expect("C ImportRun identical to A", await runOf(users.orch), ra);
+    expect("the score feeds came from the mock", feed.served.length > 0, true);
+    expect("no other network request", feed.unexpected, []);
   } finally {
     if (existsSync(legacyPath)) unlinkSync(legacyPath);
     const ids = Object.values(users);
