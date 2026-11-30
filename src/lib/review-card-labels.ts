@@ -5,6 +5,7 @@ import type { ReviewCardGame, ReviewCardSource } from "@/server/data/ingest-revi
 
 export function reviewSourceName(source: ReviewCardSource): string {
   if (source.type === "TELEGRAM") return "Telegram";
+  if (source.type === "SCREENSHOT") return "Screenshot";
   return source.tokenName ?? "API token";
 }
 
