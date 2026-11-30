@@ -4,7 +4,7 @@
 // either orientation (same team pair; the caller still picks the nearest start).
 //
 // A score matched the reversed way is handed back as a MIRRORED copy: teams, logos,
-// location/short names and MLB innings (home/away) swapped, so every reader that trusts
+// location/short names, MLB innings and per-period segments (home/away) swapped, so every reader that trusts
 // "home is the card's home" (scoreLogos, innings) stays right. `scores` is keyed by team
 // NAME, not by side, so it needs no change - each team keeps its own score. One copy per
 // score object (WeakMap) so identity-keyed readers see a stable object. Pure, client-safe
@@ -33,6 +33,7 @@ export function mirrorScoreGame(s: ScoreGame): ScoreGame {
     awayTeam: s.homeTeam,
     innings: s.innings ? s.innings.map((i) => ({ ...i, home: i.away, away: i.home })) : s.innings,
   };
+  if (s.segments) m.segments = s.segments.map((p) => ({ home: p.away, away: p.home }));
   if ("homeLogoUrl" in s || "awayLogoUrl" in s) { m.homeLogoUrl = s.awayLogoUrl; m.awayLogoUrl = s.homeLogoUrl; }
   if ("homeLocation" in s || "awayLocation" in s) { m.homeLocation = s.awayLocation; m.awayLocation = s.homeLocation; }
   if ("homeShortName" in s || "awayShortName" in s) { m.homeShortName = s.awayShortName; m.awayShortName = s.homeShortName; }

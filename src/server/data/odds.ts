@@ -87,6 +87,12 @@ export type ScoreGameInning = {
   away: { runs: number } | null;
 };
 
+// One period's points / goals / runs for each side: quarters (NBA, WNBA, NFL,
+// NCAAF), halves (NCAAB), periods (NHL) or innings (MLB), then any overtime.
+// The linescore shape segmentFromLinescore (lib/settle.ts) reads; entry i is
+// period i + 1.
+export type ScoreGameSegment = { home: number; away: number };
+
 export type ScoreGame = {
   id: string;
   homeTeam: string;
@@ -104,6 +110,11 @@ export type ScoreGame = {
   // populated for live and final games, null for preview and for every
   // ESPN-backed sport.
   innings: ScoreGameInning[] | null;
+  // Per-period scores for live and final games, the same shape for every
+  // sport: ESPN's competitors[].linescores, or MLB's innings above. The period
+  // in progress is included with its score so far. Null before the game and
+  // when the feed sent none; absent for CFL and schedule-only rows.
+  segments?: ScoreGameSegment[] | null;
   // ESPN-backed sports only (NBA/WNBA/NFL/NCAAF/NHL, via getEspnScores'
   // shared mapping) - the scoreboard's own `status.period` (quarter/period
   // number, 1-based, >4/>3 in OT) and `status.displayClock` ("12:34" mm:ss
@@ -118,7 +129,8 @@ export type ScoreGame = {
   // When this row was read from ESPN / MLB Stats API (ISO). Stamped by
   // fetchLiveScoresUncached, so a value served from the Data Cache still says
   // how old it really is (unstable_cache returns an expired entry as is - see
-  // fresh-live-scores.ts). Server-only: toClientScores strips it.
+  // fresh-live-scores.ts). Sent to browsers too, so a client can tell a stale
+  // cache entry from current state.
   fetchedAt?: string;
   // MLB only - the MLB Stats API schedule's own doubleheader metadata
   // (already present in the `hydrate=linescore` response getMlbLiveScores
@@ -1149,6 +1161,14 @@ export async function getMlbLiveScores(): Promise<ScoreGame[]> {
 
   return games.map((g: any) => {
     const status = mlbFeedStatus(g.status, g.gameDate, new Date());
+    const innings: ScoreGameInning[] | null =
+      status === "live" || status === "final"
+        ? (g.linescore?.innings ?? []).map((i: any) => ({
+            num: i.num,
+            home: typeof i.home?.runs === "number" ? { runs: i.home.runs } : null,
+            away: typeof i.away?.runs === "number" ? { runs: i.away.runs } : null,
+          }))
+        : null;
 
     return {
       id: String(g.gamePk),
@@ -1174,16 +1194,43 @@ export async function getMlbLiveScores(): Promise<ScoreGame[]> {
       gameNumber: typeof g.gameNumber === "number" ? g.gameNumber : null,
       doubleHeaderStatus: g.doubleHeader ?? null,
       ...(g.teams.home.score == null || g.teams.away.score == null ? { scoreMissing: true as const } : {}),
-      innings:
-        status === "live" || status === "final"
-          ? (g.linescore?.innings ?? []).map((i: any) => ({
-              num: i.num,
-              home: typeof i.home?.runs === "number" ? { runs: i.home.runs } : null,
-              away: typeof i.away?.runs === "number" ? { runs: i.away.runs } : null,
-            }))
-          : null,
+      innings,
+      segments: segmentsFromInnings(innings),
     };
   });
+}
+
+// MLB innings as segments. A half not batted yet in a started inning is 0 runs
+// so far. The list stops at the first inning with neither half, or out of
+// sequence, so that entry i is always inning i + 1.
+export function segmentsFromInnings(innings: ScoreGameInning[] | null): ScoreGameSegment[] | null {
+  const out: ScoreGameSegment[] = [];
+  for (const i of innings ?? []) {
+    if (i.num !== out.length + 1 || (!i.home && !i.away)) break;
+    out.push({ home: i.home?.runs ?? 0, away: i.away?.runs ?? 0 });
+  }
+  return out.length > 0 ? out : null;
+}
+
+// The two competitors' scoreboard linescores ([{ value, displayValue, period }])
+// as segments. Only the leading periods BOTH sides have a number for: a feed
+// caught between updating one side and the other gives a shorter list, never a
+// made-up score. Null when that leaves nothing.
+export function segmentsFromEspnLinescores(home: unknown, away: unknown): ScoreGameSegment[] | null {
+  if (!Array.isArray(home) || !Array.isArray(away)) return null;
+  const points = (entry: any): number | null => {
+    if (typeof entry?.value === "number" && Number.isFinite(entry.value)) return entry.value;
+    const parsed = parseFloat(entry?.displayValue ?? "");
+    return Number.isFinite(parsed) ? parsed : null;
+  };
+  const out: ScoreGameSegment[] = [];
+  for (let i = 0; i < Math.min(home.length, away.length); i++) {
+    const h = points(home[i]);
+    const a = points(away[i]);
+    if (h === null || a === null) break;
+    out.push({ home: h, away: a });
+  }
+  return out.length > 0 ? out : null;
 }
 
 // Maps one ESPN scoreboard event to our ScoreGame shape - shared by every
@@ -1216,6 +1263,7 @@ function espnEventToScoreGame(
     inningHalf: null,
     inningOrdinal: null,
     innings: null,
+    segments: status === "live" || status === "final" ? segmentsFromEspnLinescores(home?.linescores, away?.linescores) : null,
     period: status === "live" ? (e.status?.period ?? null) : null,
     clock: status === "live" ? (e.status?.displayClock ?? null) : null,
     ...(home?.score == null || away?.score == null || home.score === "" || away.score === "" ? { scoreMissing: true as const } : {}),
@@ -1427,7 +1475,7 @@ export function getNcaabLiveScores(): Promise<ScoreGame[]> {
 export function toClientScores(games: ScoreGame[]): ScoreGame[] {
   return games
     .filter((g) => !g.fcsOnly)
-    .map(({ homeLocation, awayLocation, homeShortName, awayShortName, fcsOnly, scoreMissing, fetchedAt, ...rest }) => rest);
+    .map(({ homeLocation, awayLocation, homeShortName, awayShortName, fcsOnly, scoreMissing, ...rest }) => rest);
 }
 
 // getLiveScoresForSport for anything that ends up in a response or in client

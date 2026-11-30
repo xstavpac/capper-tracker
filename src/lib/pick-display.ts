@@ -4,6 +4,7 @@
 // Client-safe (no prisma import).
 import { extractLine, formatPickLabel, betTypeLabel, nrfiSide, totalSideFromText } from "@/lib/bet-line";
 import { winUnits } from "@/lib/settle";
+import { teamOrientation } from "@/lib/score-orientation";
 
 export type LedgerPickInput = {
   id: string;
@@ -186,20 +187,42 @@ export function sectionForPhase(phase: PickPhase): LedgerSection {
   return "settled"; // graded, plus grading/awaiting: the game is over or overdue
 }
 
-// Matches a pick to a live-score feed game: same home/away names and a start
-// time within maxDriftMs (a series repeats the same matchup on other days).
-export function matchFeedGame<G extends { homeTeam: string; awayTeam: string; commenceTime: string }>(
+// A live-score feed game matched to a pick, and how it lists the pick's two
+// teams: "same" home/away, or "reversed" (a neutral site: the feeds disagree on
+// who is home). On "reversed" the feed's home is the pick's AWAY team - read the
+// game through mirrorScoreGame (lib/score-orientation.ts), which flips its
+// teams, innings and segments, or swap home/away yourself.
+export type FeedGameMatch<G> = { game: G; orientation: "same" | "reversed" };
+
+// Matches a pick to a live-score feed game by the rules grading matches a final
+// score with (matchGameResult, server/data/grading.ts):
+//   - both teams by full identity (teamOrientation: sport-scoped aliases, "St" /
+//     "State", accents and periods), never by nickname alone;
+//   - a start time within maxDriftMs (a series repeats the same matchup);
+//   - a doubleheader pick (gameNumber set) only matches that leg;
+//   - exact team names first, then another spelling in the same orientation,
+//     then reversed; the nearest start within each.
+// Client-safe.
+export function matchFeedGame<G extends { homeTeam: string; awayTeam: string; commenceTime: string; gameNumber?: number | null }>(
   games: G[],
-  pick: { homeTeam: string; awayTeam: string; gameTime: Date },
-  maxDriftMs: number
-): G | null {
-  let best: G | null = null;
+  pick: { homeTeam: string; awayTeam: string; gameTime: Date; gameNumber?: number | null },
+  maxDriftMs: number,
+  sportKey: string
+): FeedGameMatch<G> | null {
+  let best: FeedGameMatch<G> | null = null;
+  let bestTier = Infinity;
   let bestDrift = Infinity;
   for (const g of games) {
-    if (g.homeTeam !== pick.homeTeam || g.awayTeam !== pick.awayTeam) continue;
+    if (pick.gameNumber != null && g.gameNumber !== pick.gameNumber) continue;
     const drift = Math.abs(new Date(g.commenceTime).getTime() - pick.gameTime.getTime());
-    if (drift <= maxDriftMs && drift < bestDrift) {
-      best = g;
+    if (!(drift <= maxDriftMs)) continue;
+    const orientation = teamOrientation(g, pick, sportKey);
+    if (orientation === null) continue;
+    const exact = g.homeTeam === pick.homeTeam && g.awayTeam === pick.awayTeam;
+    const tier = exact ? 0 : orientation === "same" ? 1 : 2;
+    if (tier < bestTier || (tier === bestTier && drift < bestDrift)) {
+      best = { game: g, orientation };
+      bestTier = tier;
       bestDrift = drift;
     }
   }

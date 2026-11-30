@@ -183,10 +183,11 @@ async function main() {
       []
     );
     check(
-      // The pre-FCS shape plus the two logo URLs (Live team logos): a deliberate, browser-safe addition.
+      // The pre-FCS shape plus the two logo URLs (Live team logos) and the per-period segments: deliberate,
+      // browser-safe additions. fetchedAt is stamped by fetchLiveScoresUncached, not by this direct fetch.
       "client view keys are exactly the pre-FCS ScoreGame shape plus the logo URLs",
       Object.keys(clientView[0]),
-      ["id", "homeTeam", "awayTeam", "status", "scores", "commenceTime", "homeLogoUrl", "awayLogoUrl", "inningHalf", "inningOrdinal", "innings", "period", "clock"]
+      ["id", "homeTeam", "awayTeam", "status", "scores", "commenceTime", "homeLogoUrl", "awayLogoUrl", "inningHalf", "inningOrdinal", "innings", "segments", "period", "clock"]
     );
 
     // Fan-out: 25 concurrent readers (full feed and client view mixed), then

@@ -158,8 +158,8 @@ async function main() {
     check("UNAVAILABLE league: no state at all", none.size, 0);
   }
 
-  // ---- fetchedAt stays server-side ----
-  check("toClientScores strips fetchedAt", "fetchedAt" in toClientScores([row("live", NOW.toISOString(), 1, "1:00")])[0], false);
+  // ---- browsers get the read time too ----
+  check("toClientScores keeps fetchedAt", toClientScores([row("live", NOW.toISOString(), 1, "1:00")])[0].fetchedAt, NOW.toISOString());
 
   if (failures) {
     console.log(failures + " failure(s)");

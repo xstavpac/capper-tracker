@@ -29,6 +29,19 @@ export async function fetchLiveScores(activeSport: string, signal: AbortSignal):
   return data.scores;
 }
 
+// Several sports in one request (?sports=), keyed by sport key. A sport whose
+// read failed on the server has no key. Same failure rules as fetchLiveScores.
+export async function fetchMultiSportLiveScores(sportKeys: string[], signal: AbortSignal): Promise<Record<string, ScoreGame[]>> {
+  const res = await fetch(`/api/live/scores?sports=${sportKeys.map(encodeURIComponent).join(",")}`, { cache: "no-store", signal });
+  if (!res.ok) throw new Error("live scores " + res.status);
+  const data = await res.json();
+  const bySport = data.scoresBySport;
+  if (!bySport || typeof bySport !== "object" || Array.isArray(bySport) || !Object.values(bySport).every(Array.isArray)) {
+    throw new Error("live scores: no scoresBySport object");
+  }
+  return bySport as Record<string, ScoreGame[]>;
+}
+
 export function useLiveScores(activeSport: string, initialScores: ScoreGame[]): ScoreGame[] {
   const [scores, setScores] = useState(initialScores);
 

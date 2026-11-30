@@ -141,16 +141,17 @@ check("empty sections hidden", splitIntoSections([mk("u1", "pending", 2)]).map((
   check("no pending phase -> card 0 and no Upcoming section", [pendingCount([{ phase: "live" as const }, { phase: "grading" as const }]), splitIntoSections([mk("g", "grading", -3)]).some((s) => s.key === "upcoming")], [0, false]);
 }
 
-// Feed matching: exact team names, nearest start time within drift.
+// Feed matching: nearest start time within drift (names, orientation and
+// doubleheaders: feed-game-match-acceptance-test.ts).
 const feed = [
   { homeTeam: "New York Yankees", awayTeam: "Boston Red Sox", commenceTime: "2026-09-28T23:00:00Z", tag: "yesterday" },
   { homeTeam: "New York Yankees", awayTeam: "Boston Red Sox", commenceTime: "2026-09-29T23:05:00Z", tag: "today" },
   { homeTeam: "Chicago Cubs", awayTeam: "St. Louis Cardinals", commenceTime: "2026-09-29T23:05:00Z", tag: "other" },
 ];
 const yank = { homeTeam: "New York Yankees", awayTeam: "Boston Red Sox", gameTime: new Date("2026-09-29T23:00:00Z") };
-check("feed match picks today's game in a series", matchFeedGame(feed, yank, 6 * 3600000)?.tag, "today");
-check("feed match: unknown teams -> null", matchFeedGame(feed, { ...yank, homeTeam: "Nope" }, 6 * 3600000), null);
-check("feed match: outside drift -> null", matchFeedGame(feed, { ...yank, gameTime: new Date("2026-10-05T23:00:00Z") }, 6 * 3600000), null);
+check("feed match picks today's game in a series", matchFeedGame(feed, yank, 6 * 3600000, "baseball_mlb")?.game.tag, "today");
+check("feed match: unknown teams -> null", matchFeedGame(feed, { ...yank, homeTeam: "Nope" }, 6 * 3600000, "baseball_mlb"), null);
+check("feed match: outside drift -> null", matchFeedGame(feed, { ...yank, gameTime: new Date("2026-10-05T23:00:00Z") }, 6 * 3600000, "baseball_mlb"), null);
 
 // Consensus.
 const hints = consensusHints([
