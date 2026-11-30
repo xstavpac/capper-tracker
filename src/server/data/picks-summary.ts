@@ -8,6 +8,7 @@ import { easternDateRange } from "@/lib/dates";
 import { WIN_UNITS } from "@/server/data/capper-list-aggregates";
 import { LIVE_SPORTS, getLiveScoresForSport } from "@/server/data/odds";
 import { matchFeedGame, type GameFeedStatus } from "@/lib/pick-display";
+import { mirrorScoreGame } from "@/lib/score-orientation";
 import { matchGameResult, MAX_GAME_TIME_DRIFT_MS } from "@/server/data/grading";
 import { mergedTimeWindows } from "@/lib/older-picks";
 import { recordStatsFromTotals, unitsWonOnBet, type RecordTotals } from "@/server/data/stats";
@@ -187,7 +188,7 @@ export async function getFinalScoresForPicks(
 // asked. Any feed failure just leaves those picks without a status, so the
 // ledger falls back to the time window.
 export async function getFeedStatusesForPicks(
-  picks: { id: string; sportName: string; homeTeam: string; awayTeam: string; gameTime: Date }[],
+  picks: { id: string; sportName: string; homeTeam: string; awayTeam: string; gameTime: Date; gameNumber?: number | null }[],
   now: Date
 ): Promise<Map<string, { status: GameFeedStatus; score: { home: string; away: string } | null }>> {
   const out = new Map<string, { status: GameFeedStatus; score: { home: string; away: string } | null }>();
@@ -204,8 +205,10 @@ export async function getFeedStatusesForPicks(
       try {
         const games = await getLiveScoresForSport(key);
         for (const p of group) {
-          const g = matchFeedGame(games, p, MAX_GAME_TIME_DRIFT_MS);
-          if (!g) continue;
+          const match = matchFeedGame(games, p, MAX_GAME_TIME_DRIFT_MS, key);
+          if (!match) continue;
+          // In the pick's own home/away, whichever way the feed lists the teams.
+          const g = match.orientation === "reversed" ? mirrorScoreGame(match.game) : match.game;
           const home = g.scores?.find((x) => x.name === g.homeTeam)?.score;
           const away = g.scores?.find((x) => x.name === g.awayTeam)?.score;
           out.set(p.id, { status: g.status, score: home !== undefined && away !== undefined ? { home, away } : null });

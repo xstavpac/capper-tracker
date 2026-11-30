@@ -64,12 +64,14 @@ async function main() {
     scoreCalls++;
     return sport === "baseball_mlb" ? scores : [];
   };
-  const ok = { requireSession: async () => ({ id: "x" }), getScores };
+  const sports = [{ key: "baseball_mlb", label: "MLB" }];
+  const ok = { requireSession: async () => ({ id: "x" }), getScores, sports };
   const denied = {
     requireSession: async () => {
       throw new Error("Not authenticated");
     },
     getScores,
+    sports,
   };
   const url = (q: string) => new Request("http://localhost/api/live/scores" + q);
 

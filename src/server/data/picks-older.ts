@@ -145,7 +145,7 @@ export async function buildOlderLedgerRows(
   const feedStatuses = await getFeedStatusesForPicks(
     named
       .filter((p) => p.status === "PENDING" && !finalScores.has(p.id) && now.getTime() - p.gameTime.getTime() <= LIVE_WINDOW_MS)
-      .map((p) => ({ id: p.id, sportName: p.sport.name, homeTeam: p.homeTeam, awayTeam: p.awayTeam, gameTime: p.gameTime })),
+      .map((p) => ({ id: p.id, sportName: p.sport.name, homeTeam: p.homeTeam, awayTeam: p.awayTeam, gameTime: p.gameTime, gameNumber: p.gameNumber })),
     now
   );
   const rows = named.map((p) =>

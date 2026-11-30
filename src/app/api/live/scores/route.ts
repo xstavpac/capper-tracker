@@ -1,4 +1,4 @@
-import { getClientScoresForSport } from "@/server/data/odds";
+import { getClientScoresForSport, LIVE_SPORTS } from "@/server/data/odds";
 import { requireSession } from "@/server/auth-session";
 import { liveScoresResponse } from "@/server/live-scores-response";
 
@@ -9,5 +9,5 @@ export const dynamic = "force-dynamic";
 // live instead of frozen at the last full page load. See liveScoresResponse for
 // the auth gate.
 export async function GET(request: Request) {
-  return liveScoresResponse(request, { requireSession, getScores: getClientScoresForSport });
+  return liveScoresResponse(request, { requireSession, getScores: getClientScoresForSport, sports: LIVE_SPORTS });
 }

@@ -170,7 +170,7 @@ export default async function PicksPage({
   const feedStatuses = await getFeedStatusesForPicks(
     picks
       .filter((p) => p.status === "PENDING" && !finalScores.has(p.id))
-      .map((p) => ({ id: p.id, sportName: p.sport.name, homeTeam: p.homeTeam, awayTeam: p.awayTeam, gameTime: p.gameTime })),
+      .map((p) => ({ id: p.id, sportName: p.sport.name, homeTeam: p.homeTeam, awayTeam: p.awayTeam, gameTime: p.gameTime, gameNumber: p.gameNumber })),
     now
   );
 
