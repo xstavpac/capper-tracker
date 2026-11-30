@@ -202,6 +202,7 @@ export const STATEMENT_LABELS: StatementLabel[] = [
   },
   {
     // The findMany and its count() - both cross-user, sport + PENDING + lookback.
+    // The count only runs when a batch overflows maxPicks (remainingAfterBatch).
     label: "Grading pending",
     source: "gradeAllPendingPicks (grade-picks cron): picks due a grading attempt - game started, outside any retry backoff",
     matches: (s) => touchesPicks(s) && has(s, SPORT_EQ) && has(s, STATUS_EQ) && has(s, GAME_TIME_GTE) && !has(s, USER_EQ),

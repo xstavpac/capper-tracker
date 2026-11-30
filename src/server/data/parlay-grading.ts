@@ -9,6 +9,7 @@ import {
   REGRADE_MAX_ROWS,
   CANDIDATE_GAME_RESULT_SELECT,
   withSportKey,
+  remainingAfterBatch,
 } from "@/server/data/grading";
 
 // Concurrency cap for the bulk write passes below - same value and same
@@ -136,15 +137,16 @@ export async function gradeAllPendingLegs(
   // Same stale-pending exclusion as gradeAllPendingPicks: legs older than the
   // lookback stay PENDING but no longer take slots or widen the candidate window.
   const gradeable = { sportId, status: "PENDING" as const, gameTime: { gte: regradeLookbackCutoff() } };
-  const totalPending = await prisma.leg.count({ where: gradeable });
-  if (totalPending === 0) return { graded: 0, notMatched: 0, remaining: 0 };
-
-  const toProcess = await prisma.leg.findMany({
+  // A read of up to maxLegs + 1 rows; the count runs only on overflow (see
+  // remainingAfterBatch in grading.ts).
+  const fetched = await prisma.leg.findMany({
     where: gradeable,
     orderBy: { gameTime: "asc" },
-    take: maxLegs,
+    take: maxLegs + 1,
   });
-  const remaining = totalPending - toProcess.length;
+  if (fetched.length === 0) return { graded: 0, notMatched: 0, remaining: 0 };
+  const toProcess = fetched.slice(0, maxLegs);
+  const remaining = await remainingAfterBatch(fetched.length, maxLegs, () => prisma.leg.count({ where: gradeable }));
 
   const minTime = Math.min(...toProcess.map((l) => l.gameTime.getTime())) - 2 * 86400000;
   const maxTime = Math.max(...toProcess.map((l) => l.gameTime.getTime())) + 2 * 86400000;
