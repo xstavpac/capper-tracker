@@ -93,6 +93,9 @@ export type FanDuelLegResult = {
   // A team-sided leg (moneyline / spread / team total / 3-way): the pick's team, FanDuel's runner, and whether the
   // runner is that team. A runner that is not is never sent; `ok: false` lets the panel flag it red.
   sideCheck?: { pickTeam: string; runner: string; ok: boolean } | null;
+  // The ids that went into the betslip link for this leg ("matched" / "adjusted" only): lets the panel rebuild the
+  // link from the legs left after one is removed, with no new request. The same ids the url already carries.
+  selection?: FanDuelSelection;
 };
 
 export type FanDuelSelectionShown = { name: string; description: string | null; market: string; line: number | null };
@@ -1136,8 +1139,12 @@ export async function buildFanDuelLink(legs: FanDuelLegInput[], deps: FanDuelDep
     })
   );
 
-  // In the order the legs were asked for.
-  const ordered = legs.map((l) => results.get(l.pickId)!);
+  // In the order the legs were asked for, each sent one with its own ids.
+  const ordered = legs.map((l) => {
+    const result = results.get(l.pickId)!;
+    const selection = selections.get(l.pickId);
+    return selection ? { ...result, selection } : result;
+  });
   const sent = legs.map((l) => selections.get(l.pickId)).filter((s): s is FanDuelSelection => s !== undefined);
   return { url: buildFanDuelBetslipUrl(sent), legs: ordered };
 }
