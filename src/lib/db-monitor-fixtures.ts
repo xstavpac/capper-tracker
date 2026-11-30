@@ -690,5 +690,26 @@ export const STATEMENT_FIXTURES: StatementFixture[] = [
     "sql": "SELECT s.\"fetchDate\",\n           g.elem->>'id' AS \"eventId\",\n           g.elem->>'homeTeam' AS \"homeTeam\",\n           g.elem->>'awayTeam' AS \"awayTeam\",\n           g.elem->>'commenceTime' AS \"commenceTime\",\n           sp.point AS \"homeSpread\", sp.last_update AS \"spreadUpdatedAt\",\n           tt.point AS total, tt.last_update AS \"totalUpdatedAt\"\n    FROM odds_snapshots s\n    CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(s.data) = 'array' THEN s.data ELSE '[]'::jsonb END) AS g(elem)\n    JOIN unnest($1::text[], $2::text[]) AS w(h, a)\n      ON btrim(regexp_replace(replace(translate(lower(g.elem->>'homeTeam'), 'àáâãäåçèéêëìíîïñòóôõöùúûüýÿ', 'aaaaaaceeeeiiiinooooouuuuyy'), '.', ''), '\\s+', ' ', 'g')) = w.h AND btrim(regexp_replace(replace(translate(lower(g.elem->>'awayTeam'), 'àáâãäåçèéêëìíîïñòóôõöùúûüýÿ', 'aaaaaaceeeeiiiinooooouuuuyy'), '.', ''), '\\s+', ' ', 'g')) = w.a\n    LEFT JOIN LATERAL (\n      SELECT (o->>'point')::float8 AS point, m->>'last_update' AS last_update\n      FROM jsonb_path_query(g.elem, '$.bookmakers[*]') WITH ORDINALITY AS b(bk, ord)\n      CROSS JOIN LATERAL jsonb_path_query(b.bk, '$.markets[*] ? (@.key == \"spreads\")') AS m\n      CROSS JOIN LATERAL jsonb_path_query(m, '$.outcomes[*]') AS o\n      WHERE o->>'name' = g.elem->>'homeTeam' AND o->>'point' IS NOT NULL\n      ORDER BY (b.bk->>'key' = 'fanduel') DESC, b.ord\n      LIMIT 1\n    ) sp ON true\n    LEFT JOIN LATERAL (\n      SELECT (o->>'point')::float8 AS point, m->>'last_update' AS last_update\n      FROM jsonb_path_query(g.elem, '$.bookmakers[*]') WITH ORDINALITY AS b(bk, ord)\n      CROSS JOIN LATERAL jsonb_path_query(b.bk, '$.markets[*] ? (@.key == \"totals\")') AS m\n      CROSS JOIN LATERAL jsonb_path_query(m, '$.outcomes[*]') AS o\n      WHERE o->>'name' = 'Over' AND o->>'point' IS NOT NULL\n      ORDER BY (b.bk->>'key' = 'fanduel') DESC, b.ord\n      LIMIT 1\n    ) tt ON true\n    WHERE s.\"sportKey\" = $3 AND s.\"fetchDate\" >= $4 AND s.\"fetchDate\" <= $5\n      AND (sp.point IS NOT NULL OR tt.point IS NOT NULL)",
     "expectLabel": "Recent swings (stored lines)",
     "expectFlags": []
+  },
+  {
+    "name": "game results pool, one +-6 h window (shared grading pool)",
+    "run": "fix/grading-shared-pool (local capture 2026-11-30)",
+    "sql": "SELECT \"public\".\"game_results\".\"id\", \"public\".\"game_results\".\"createdAt\", \"public\".\"game_results\".\"gameDate\", \"public\".\"game_results\".\"homeTeam\", \"public\".\"game_results\".\"awayTeam\", \"public\".\"game_results\".\"externalId\", \"public\".\"game_results\".\"homeScore\", \"public\".\"game_results\".\"awayScore\", \"public\".\"game_results\".\"firstFiveHomeScore\", \"public\".\"game_results\".\"firstFiveAwayScore\", \"public\".\"game_results\".\"firstInningHomeScore\", \"public\".\"game_results\".\"firstInningAwayScore\", \"public\".\"game_results\".\"gameNumber\" FROM \"public\".\"game_results\" WHERE (\"public\".\"game_results\".\"sportKey\" = $1 AND \"public\".\"game_results\".\"gameDate\" >= $2 AND \"public\".\"game_results\".\"gameDate\" <= $3) OFFSET $4",
+    "expectLabel": "Game results window",
+    "expectFlags": []
+  },
+  {
+    "name": "game results pool, two +-6 h windows (shared grading pool)",
+    "run": "fix/grading-shared-pool (local capture 2026-11-30)",
+    "sql": "SELECT \"public\".\"game_results\".\"id\", \"public\".\"game_results\".\"createdAt\", \"public\".\"game_results\".\"gameDate\", \"public\".\"game_results\".\"homeTeam\", \"public\".\"game_results\".\"awayTeam\", \"public\".\"game_results\".\"externalId\", \"public\".\"game_results\".\"homeScore\", \"public\".\"game_results\".\"awayScore\", \"public\".\"game_results\".\"firstFiveHomeScore\", \"public\".\"game_results\".\"firstFiveAwayScore\", \"public\".\"game_results\".\"firstInningHomeScore\", \"public\".\"game_results\".\"firstInningAwayScore\", \"public\".\"game_results\".\"gameNumber\" FROM \"public\".\"game_results\" WHERE (\"public\".\"game_results\".\"sportKey\" = $1 AND ((\"public\".\"game_results\".\"gameDate\" >= $2 AND \"public\".\"game_results\".\"gameDate\" <= $3) OR (\"public\".\"game_results\".\"gameDate\" >= $4 AND \"public\".\"game_results\".\"gameDate\" <= $5))) OFFSET $6",
+    "expectLabel": "Game results window",
+    "expectFlags": []
+  },
+  {
+    "name": "game results linescore by id (shared grading pool)",
+    "run": "fix/grading-shared-pool (local capture 2026-11-30)",
+    "sql": "SELECT \"public\".\"game_results\".\"id\", \"public\".\"game_results\".\"linescoreJson\" FROM \"public\".\"game_results\" WHERE \"public\".\"game_results\".\"id\" IN ($1) OFFSET $2",
+    "expectLabel": "Game results linescore by id",
+    "expectFlags": []
   }
 ];

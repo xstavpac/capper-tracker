@@ -105,6 +105,7 @@ expect(
     "Final-score write (new/changed)",
     "Fuzzy grading",
     "Game observations (model)",
+    "Game results linescore by id",
     "Game results window",
     "Grade-failure clear (graded pick)",
     "Grade-failure reset (new/changed game data)",

@@ -1,6 +1,6 @@
 import { revalidateTag } from "next/cache";
-import { persistFinalScores, gradeAllPendingPicks, regradeAllFuzzyMatchedPicks, type GameResultChange } from "@/server/data/grading";
-import { gradeAllPendingLegs, regradeAllFuzzyMatchedLegs } from "@/server/data/parlay-grading";
+import { persistFinalScores, type GameResultChange } from "@/server/data/grading";
+import { gradeSportRun } from "@/server/data/grading-run";
 import { RESOLVABLE_SPORT_KEYS, LIVE_SPORTS, scoreFeedFetches } from "@/server/data/odds";
 import { trackScoreSync, withFeedSyncs } from "@/server/data/feed-syncs";
 import { cacheKeys } from "@/lib/cache-keys";
@@ -71,10 +71,14 @@ async function run(): Promise<Response> {
       const [persisted, persistMs] = await timed(() =>
         trackScoreSync(sportKey, scoreSyncs, scoreFeedFetches(sportKey), () => persistFinalScores(sportKey, gameResultChanges))
       );
-      const [grading, gradeMs] = await timed(() => gradeAllPendingPicks(sportKey, sportName));
-      const [regrading, regradeMs] = await timed(() => regradeAllFuzzyMatchedPicks(sportKey, sportName));
-      const [legGrading, legGradeMs] = await timed(() => gradeAllPendingLegs(sportKey, sportName));
-      const [legRegrading, legRegradeMs] = await timed(() => regradeAllFuzzyMatchedLegs(sportKey, sportName));
+      // The four grading passes against one shared candidate pool read (grading-run.ts).
+      const {
+        grading,
+        regrading,
+        legGrading,
+        legRegrading,
+        timing: { gradeMs, regradeMs, legGradeMs, legRegradeMs },
+      } = await gradeSportRun(sportKey, sportName);
 
       return {
         sport: sportKey,

@@ -1,15 +1,15 @@
 import { prisma } from "@/lib/prisma";
-import type { PickStatus } from "@prisma/client";
+import type { Leg, PickStatus } from "@prisma/client";
 import { getSportIdByName } from "@/server/data/sport-ids";
 import {
-  matchGameResult,
   resolveOutcome,
   gradeTouchdownProp,
   regradeLookbackCutoff,
   REGRADE_MAX_ROWS,
-  CANDIDATE_GAME_RESULT_SELECT,
-  withSportKey,
   remainingAfterBatch,
+  loadCandidatePool,
+  matchAgainstPool,
+  type CandidatePool,
 } from "@/server/data/grading";
 
 // Concurrency cap for the bulk write passes below - same value and same
@@ -133,7 +133,15 @@ export async function gradeAllPendingLegs(
 ): Promise<{ graded: number; notMatched: number; remaining: number }> {
   const sportId = await getSportIdByName(sportName);
   if (!sportId) return { graded: 0, notMatched: 0, remaining: 0 };
+  const { toProcess, remaining } = await readDuePendingLegs(sportId, maxLegs);
+  if (toProcess.length === 0) return { graded: 0, notMatched: 0, remaining: 0 };
+  const { graded, notMatched } = await gradeLegPool(toProcess, sportKey, sportName);
+  return { graded, notMatched, remaining };
+}
 
+// gradeAllPendingLegs' leg set: one sport's PENDING legs inside the lookback,
+// oldest first, at most maxLegs, plus the backlog left over.
+export async function readDuePendingLegs(sportId: string, maxLegs: number): Promise<{ toProcess: Leg[]; remaining: number }> {
   // Same stale-pending exclusion as gradeAllPendingPicks: legs older than the
   // lookback stay PENDING but no longer take slots or widen the candidate window.
   const gradeable = { sportId, status: "PENDING" as const, gameTime: { gte: regradeLookbackCutoff() } };
@@ -144,19 +152,23 @@ export async function gradeAllPendingLegs(
     orderBy: { gameTime: "asc" },
     take: maxLegs + 1,
   });
-  if (fetched.length === 0) return { graded: 0, notMatched: 0, remaining: 0 };
+  if (fetched.length === 0) return { toProcess: [], remaining: 0 };
   const toProcess = fetched.slice(0, maxLegs);
   const remaining = await remainingAfterBatch(fetched.length, maxLegs, () => prisma.leg.count({ where: gradeable }));
+  return { toProcess, remaining };
+}
 
-  const minTime = Math.min(...toProcess.map((l) => l.gameTime.getTime())) - 2 * 86400000;
-  const maxTime = Math.max(...toProcess.map((l) => l.gameTime.getTime())) + 2 * 86400000;
-  const candidates = withSportKey(
-    await prisma.gameResult.findMany({
-      where: { sportKey, gameDate: { gte: new Date(minTime), lt: new Date(maxTime) } },
-      select: CANDIDATE_GAME_RESULT_SELECT,
-    }),
-    sportKey
-  );
+// Grades these PENDING legs against the sport's candidate pool: the cron's
+// shared one (grading-run.ts), or one read for these legs alone.
+export async function gradeLegPool(
+  toProcess: Leg[],
+  sportKey: string,
+  sportName: string,
+  sharedPool?: CandidatePool
+): Promise<{ graded: number; notMatched: number }> {
+  if (toProcess.length === 0) return { graded: 0, notMatched: 0 };
+  const pool = sharedPool ?? (await loadCandidatePool(sportKey, toProcess.map((l) => l.gameTime.getTime())));
+  const matches = await matchAgainstPool(toProcess, pool);
 
   let graded = 0;
   let notMatched = 0;
@@ -165,7 +177,7 @@ export async function gradeAllPendingLegs(
     const chunk = toProcess.slice(i, i + BULK_GRADE_CONCURRENCY);
     const outcomes = await Promise.all(
       chunk.map(async (leg) => {
-        const result = matchGameResult(candidates, leg, sportKey);
+        const result = matches.get(leg) ?? null;
         if (!result) return { matched: false, parlayBetId: leg.parlayBetId };
 
         const outcome =
@@ -195,7 +207,7 @@ export async function gradeAllPendingLegs(
     await recomputeAffectedParlays(outcomes.filter((o) => o.matched).map((o) => o.parlayBetId));
   }
 
-  return { graded, notMatched, remaining };
+  return { graded, notMatched };
 }
 
 // Global counterpart to regradeAllFuzzyMatchedPicks - same "upgrade a fuzzy
@@ -207,8 +219,12 @@ export async function regradeAllFuzzyMatchedLegs(
 ): Promise<{ checked: number; upgraded: number }> {
   const sportId = await getSportIdByName(sportName);
   if (!sportId) return { checked: 0, upgraded: 0 };
+  return regradeFuzzyLegPool(await readFuzzyGradedLegs(sportId), sportKey, sportName);
+}
 
-  const fuzzyGraded = await prisma.leg.findMany({
+// regradeAllFuzzyMatchedLegs' leg set: fuzzy-graded legs inside the lookback.
+export async function readFuzzyGradedLegs(sportId: string): Promise<Leg[]> {
+  return prisma.leg.findMany({
     where: {
       sport: { id: sportId },
       status: { in: ["WIN", "LOSS", "PUSH"] },
@@ -218,17 +234,17 @@ export async function regradeAllFuzzyMatchedLegs(
     orderBy: { gameTime: "desc" },
     take: REGRADE_MAX_ROWS,
   });
-  if (fuzzyGraded.length === 0) return { checked: 0, upgraded: 0 };
+}
 
-  const minTime = Math.min(...fuzzyGraded.map((l) => l.gameTime.getTime())) - 2 * 86400000;
-  const maxTime = Math.max(...fuzzyGraded.map((l) => l.gameTime.getTime())) + 2 * 86400000;
-  const candidates = withSportKey(
-    await prisma.gameResult.findMany({
-      where: { sportKey, gameDate: { gte: new Date(minTime), lt: new Date(maxTime) } },
-      select: CANDIDATE_GAME_RESULT_SELECT,
-    }),
-    sportKey
-  );
+export async function regradeFuzzyLegPool(
+  fuzzyGraded: Leg[],
+  sportKey: string,
+  sportName: string,
+  sharedPool?: CandidatePool
+): Promise<{ checked: number; upgraded: number }> {
+  if (fuzzyGraded.length === 0) return { checked: 0, upgraded: 0 };
+  const pool = sharedPool ?? (await loadCandidatePool(sportKey, fuzzyGraded.map((l) => l.gameTime.getTime())));
+  const matches = await matchAgainstPool(fuzzyGraded, pool, { exactOnly: true });
 
   let upgraded = 0;
 
@@ -237,7 +253,7 @@ export async function regradeAllFuzzyMatchedLegs(
     const touchedParlayIds: string[] = [];
     await Promise.all(
       chunk.map(async (leg) => {
-        const result = matchGameResult(candidates, leg, sportKey);
+        const result = matches.get(leg) ?? null;
         if (!result || result.matchType !== "exact") return;
 
         const outcome =
