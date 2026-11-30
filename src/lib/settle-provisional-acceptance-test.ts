@@ -1,0 +1,149 @@
+// provisionalOutcome (lib/settle.ts): what a pick would settle as if the game
+// ended at the current score, one check per rule in its header comment:
+//   1. not started / postponed / cancelled -> PENDING
+//   2. the pick's slice hasn't started -> PENDING
+//   3. slice over and no linescore for it -> PENDING
+//   4. inside a slice that opens the game, no linescore -> the current score
+//   5. inside a slice that starts later, no linescore -> PENDING
+//   6. a linescore-derived slice score -> settled on it, whatever the period
+//   7. a would-be PUSH mid-game reads TIED (level moneyline, exact landing)
+//   8. no live meaning for the slice / bet -> PENDING
+// Pure: imports lib/settle.ts only. Run with:
+//   npx tsx src/lib/settle-provisional-acceptance-test.ts
+import {
+  provisionalOutcome,
+  segmentFromLinescore,
+  segmentPeriodRange,
+  type ProvisionalGameState,
+  type SettleSpec,
+} from "@/lib/settle";
+
+let failures = 0;
+function expect(label: string, actual: unknown, expected: unknown) {
+  const pass = JSON.stringify(actual) === JSON.stringify(expected);
+  console.log(`${pass ? "PASS" : "FAIL"}: ${label}  (expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)})`);
+  if (!pass) failures++;
+}
+
+const spec = (over: Partial<SettleSpec>): SettleSpec => ({
+  betType: "MONEYLINE",
+  period: "FULL_GAME",
+  line: null,
+  side: "HOME",
+  totalSide: null,
+  nrfi: null,
+  ...over,
+});
+const game = (over: Partial<ProvisionalGameState>): ProvisionalGameState => ({
+  status: "live",
+  sportKey: "basketball_nba",
+  currentPeriod: 3,
+  score: { home: 80, away: 75 },
+  ...over,
+});
+const s = (home: number, away: number) => ({ home, away });
+
+// 1. Not started.
+expect("preview game -> PENDING", provisionalOutcome(spec({}), null, game({ status: "preview", currentPeriod: null, score: s(0, 0) })), "PENDING");
+expect("postponed game -> PENDING", provisionalOutcome(spec({}), null, game({ status: "postponed" })), "PENDING");
+expect("cancelled game -> PENDING", provisionalOutcome(spec({}), null, game({ status: "cancelled" })), "PENDING");
+expect("live game with no score yet -> PENDING", provisionalOutcome(spec({}), null, game({ score: null })), "PENDING");
+
+// 2. Slice not started.
+expect("NBA 2H pick during Q2 -> PENDING", provisionalOutcome(spec({ period: "SECOND_HALF" }), null, game({ currentPeriod: 2 })), "PENDING");
+expect("NBA Q3 pick during Q1 -> PENDING", provisionalOutcome(spec({ period: "THIRD_QUARTER" }), null, game({ currentPeriod: 1 })), "PENDING");
+expect("NHL P2 pick during P1 -> PENDING", provisionalOutcome(spec({ period: "SECOND_PERIOD" }), null, game({ sportKey: "icehockey_nhl", currentPeriod: 1, score: s(1, 0) })), "PENDING");
+expect("MLB 2H (innings 6+) pick in the 3rd -> PENDING", provisionalOutcome(spec({ period: "SECOND_HALF" }), null, game({ sportKey: "baseball_mlb", currentPeriod: 3, score: s(2, 0) })), "PENDING");
+expect(
+  "slice not started even with a linescore entry passed -> PENDING",
+  provisionalOutcome(spec({ period: "SECOND_HALF" }), s(0, 0), game({ currentPeriod: 2 })),
+  "PENDING"
+);
+
+// 3. Slice over, no linescore.
+expect("NBA 1H pick in Q3, no linescore -> PENDING", provisionalOutcome(spec({ period: "FIRST_HALF" }), null, game({ currentPeriod: 3 })), "PENDING");
+expect("NBA Q1 pick in Q2, no linescore -> PENDING", provisionalOutcome(spec({ period: "FIRST_QUARTER" }), null, game({ currentPeriod: 2 })), "PENDING");
+expect("NHL P1 pick in P2, no linescore -> PENDING", provisionalOutcome(spec({ period: "FIRST_PERIOD" }), null, game({ sportKey: "icehockey_nhl", currentPeriod: 2, score: s(2, 1) })), "PENDING");
+expect("MLB F5 pick in the 7th, no linescore -> PENDING", provisionalOutcome(spec({ period: "FIRST_HALF" }), null, game({ sportKey: "baseball_mlb", currentPeriod: 7, score: s(4, 1) })), "PENDING");
+expect(
+  "NHL 3-way pick in overtime, no linescore -> PENDING",
+  provisionalOutcome(spec({ period: "REGULATION", side: "DRAW" }), null, game({ sportKey: "icehockey_nhl", currentPeriod: 4, score: s(2, 2) })),
+  "PENDING"
+);
+expect("NRFI in the 2nd, no linescore -> PENDING", provisionalOutcome(spec({ betType: "NRFI", nrfi: "NO_RUN", side: null }), null, game({ sportKey: "baseball_mlb", currentPeriod: 2, score: s(0, 0) })), "PENDING");
+expect("final game, 1H pick, no linescore -> PENDING", provisionalOutcome(spec({ period: "FIRST_HALF" }), null, game({ status: "final", currentPeriod: null })), "PENDING");
+
+// 4. Inside a slice that opens the game, no linescore: the current score.
+expect("NBA 1H home ML in Q2, home up -> WINNING", provisionalOutcome(spec({ period: "FIRST_HALF" }), null, game({ currentPeriod: 2, score: s(50, 45) })), "WINNING");
+expect("NBA 1H away ML in Q2, home up -> LOSING", provisionalOutcome(spec({ period: "FIRST_HALF", side: "AWAY" }), null, game({ currentPeriod: 2, score: s(50, 45) })), "LOSING");
+expect("NBA Q1 total over 55.5 in Q1 at 30-28 -> WINNING", provisionalOutcome(spec({ betType: "TOTAL", period: "FIRST_QUARTER", line: 55.5, side: null, totalSide: "OVER" }), null, game({ currentPeriod: 1, score: s(30, 28) })), "WINNING");
+expect("NHL P1 away ML in P1, away up -> WINNING", provisionalOutcome(spec({ period: "FIRST_PERIOD", side: "AWAY" }), null, game({ sportKey: "icehockey_nhl", currentPeriod: 1, score: s(0, 1) })), "WINNING");
+expect("MLB F5 home -0.5 in the 4th, home up 2-1 -> WINNING", provisionalOutcome(spec({ betType: "SPREAD", period: "FIRST_HALF", line: -0.5 }), null, game({ sportKey: "baseball_mlb", currentPeriod: 4, score: s(2, 1) })), "WINNING");
+expect("NCAAB 1H home ML in the 1st half, home down -> LOSING", provisionalOutcome(spec({ period: "FIRST_HALF" }), null, game({ sportKey: "basketball_ncaab", currentPeriod: 1, score: s(20, 24) })), "LOSING");
+expect("NRFI in the 1st, no runs yet -> WINNING", provisionalOutcome(spec({ betType: "NRFI", nrfi: "NO_RUN", side: null }), null, game({ sportKey: "baseball_mlb", currentPeriod: 1, score: s(0, 0) })), "WINNING");
+expect("NRFI in the 1st, a run in -> LOSING", provisionalOutcome(spec({ betType: "NRFI", nrfi: "NO_RUN", side: null }), null, game({ sportKey: "baseball_mlb", currentPeriod: 1, score: s(0, 1) })), "LOSING");
+expect("YRFI in the 1st, a run in -> WINNING", provisionalOutcome(spec({ betType: "NRFI", nrfi: "YES_RUN", side: null }), null, game({ sportKey: "baseball_mlb", currentPeriod: 1, score: s(1, 0) })), "WINNING");
+expect("full-game pick with no period from the feed -> current score", provisionalOutcome(spec({}), null, game({ currentPeriod: null, score: s(70, 60) })), "WINNING");
+expect("1H pick with no period from the feed -> PENDING (can't tell if the half is over)", provisionalOutcome(spec({ period: "FIRST_HALF" }), null, game({ currentPeriod: null, score: s(70, 60) })), "PENDING");
+expect("full-game pick in overtime -> current score", provisionalOutcome(spec({}), null, game({ currentPeriod: 5, score: s(110, 108) })), "WINNING");
+
+// NHL 3-way, inside regulation: the draw is winning on a level score, both teams losing.
+const nhl = (score: { home: number; away: number }, currentPeriod = 2) => game({ sportKey: "icehockey_nhl", currentPeriod, score });
+expect("NHL 3-way draw, level in P2 -> WINNING", provisionalOutcome(spec({ period: "REGULATION", side: "DRAW" }), null, nhl(s(1, 1))), "WINNING");
+expect("NHL 3-way home, level in P2 -> LOSING (never TIED: a level 3-way is a result)", provisionalOutcome(spec({ period: "REGULATION" }), null, nhl(s(1, 1))), "LOSING");
+expect("NHL 3-way home, home up in P3 -> WINNING", provisionalOutcome(spec({ period: "REGULATION" }), null, nhl(s(2, 1), 3)), "WINNING");
+
+// 5. Inside a slice that starts later, no linescore: the current score includes earlier periods.
+expect("NBA Q3 pick in Q3, no linescore -> PENDING", provisionalOutcome(spec({ period: "THIRD_QUARTER" }), null, game({ currentPeriod: 3 })), "PENDING");
+expect("NBA 2H pick in Q4, no linescore -> PENDING", provisionalOutcome(spec({ period: "SECOND_HALF" }), null, game({ currentPeriod: 4 })), "PENDING");
+expect("NHL P3 pick in P3, no linescore -> PENDING", provisionalOutcome(spec({ period: "THIRD_PERIOD" }), null, nhl(s(2, 2), 3)), "PENDING");
+
+// 6. A linescore-derived slice score is used as is.
+const ls = [s(25, 30), s(28, 20), s(22, 22)];
+const full = s(75, 72);
+const fh = segmentFromLinescore("FIRST_HALF", "basketball_nba", ls, full);
+expect("NBA 1H slice from the linescore", fh, s(53, 50));
+expect("NBA 1H home ML in Q3 with a linescore -> WINNING", provisionalOutcome(spec({ period: "FIRST_HALF" }), fh, game({ currentPeriod: 3, score: full })), "WINNING");
+const q3 = segmentFromLinescore("THIRD_QUARTER", "basketball_nba", ls, full);
+expect("NBA Q3 home ML in Q3 with a linescore, level quarter -> TIED", provisionalOutcome(spec({ period: "THIRD_QUARTER" }), q3, game({ currentPeriod: 3, score: full })), "TIED");
+const sh = segmentFromLinescore("SECOND_HALF", "basketball_nba", ls, full);
+expect("NBA 2H home ML in Q3 with a linescore (2H so far 22-22) -> TIED", provisionalOutcome(spec({ period: "SECOND_HALF" }), sh, game({ currentPeriod: 3, score: full })), "TIED");
+const mlbInnings = [s(0, 1), s(2, 0), s(0, 0), s(1, 0), s(0, 0), s(0, 3)];
+const f5 = segmentFromLinescore("FIRST_HALF", "baseball_mlb", mlbInnings, s(3, 4));
+expect("MLB F5 home ML in the 6th with innings -> WINNING (3-1 after five)", provisionalOutcome(spec({ period: "FIRST_HALF" }), f5, game({ sportKey: "baseball_mlb", currentPeriod: 6, score: s(3, 4) })), "WINNING");
+expect("final game, F5 from innings -> WINNING", provisionalOutcome(spec({ period: "FIRST_HALF" }), f5, game({ sportKey: "baseball_mlb", status: "final", currentPeriod: null, score: s(3, 4) })), "WINNING");
+
+// 7. Would-be pushes read TIED.
+expect("full-game ML level mid-game -> TIED (never PUSH)", provisionalOutcome(spec({}), null, game({ score: s(80, 80) })), "TIED");
+expect("full-game ML with no side, level -> TIED", provisionalOutcome(spec({ side: null }), null, game({ score: s(80, 80) })), "TIED");
+expect("spread landing exactly on the line mid-game -> TIED", provisionalOutcome(spec({ betType: "SPREAD", line: -5 }), null, game({ score: s(80, 75) })), "TIED");
+expect("total landing exactly on the line mid-game -> TIED", provisionalOutcome(spec({ betType: "TOTAL", line: 155, side: null, totalSide: "UNDER" }), null, game({ score: s(80, 75) })), "TIED");
+expect("team total landing exactly on the line mid-game -> TIED", provisionalOutcome(spec({ betType: "TEAM_TOTAL", line: 75, side: "AWAY", totalSide: "OVER" }), null, game({ score: s(80, 75) })), "TIED");
+expect("spread covering -> WINNING", provisionalOutcome(spec({ betType: "SPREAD", line: -4.5 }), null, game({ score: s(80, 75) })), "WINNING");
+expect("spread not covering -> LOSING", provisionalOutcome(spec({ betType: "SPREAD", line: -5.5 }), null, game({ score: s(80, 75) })), "LOSING");
+expect("under, total already past the line -> LOSING", provisionalOutcome(spec({ betType: "TOTAL", line: 150.5, side: null, totalSide: "UNDER" }), null, game({ score: s(80, 75) })), "LOSING");
+expect("final game, level ML -> TIED (the official push is settleOutcome's)", provisionalOutcome(spec({}), null, game({ status: "final", currentPeriod: null, score: s(20, 20) })), "TIED");
+
+// 8. No live meaning.
+expect("NHL 1H pick -> PENDING (hockey has no halves)", provisionalOutcome(spec({ period: "FIRST_HALF" }), null, nhl(s(1, 0), 1)), "PENDING");
+expect("NCAAB Q1 pick -> PENDING (NCAAB plays halves)", provisionalOutcome(spec({ period: "FIRST_QUARTER" }), null, game({ sportKey: "basketball_ncaab", currentPeriod: 1, score: s(10, 8) })), "PENDING");
+expect("NRFI on an NBA game -> PENDING", provisionalOutcome(spec({ betType: "NRFI", nrfi: "NO_RUN", side: null }), null, game({ currentPeriod: 1, score: s(0, 0) })), "PENDING");
+expect("player prop -> PENDING", provisionalOutcome(spec({ betType: "PLAYER_PROP", side: null }), null, game({})), "PENDING");
+expect("spread with no line -> PENDING", provisionalOutcome(spec({ betType: "SPREAD", line: null }), null, game({})), "PENDING");
+expect("total with no over/under -> PENDING", provisionalOutcome(spec({ betType: "TOTAL", line: 150.5, side: null, totalSide: null }), null, game({})), "PENDING");
+expect("unlevel ML with no side -> PENDING", provisionalOutcome(spec({ side: null }), null, game({ score: s(80, 75) })), "PENDING");
+
+// segmentPeriodRange: the feed periods each slice spans.
+expect("range NBA 1H", segmentPeriodRange({ betType: "MONEYLINE", period: "FIRST_HALF" }, "basketball_nba"), { first: 1, last: 2 });
+expect("range NCAAB 1H", segmentPeriodRange({ betType: "MONEYLINE", period: "FIRST_HALF" }, "basketball_ncaab"), { first: 1, last: 1 });
+expect("range MLB F5", segmentPeriodRange({ betType: "MONEYLINE", period: "FIRST_HALF" }, "baseball_mlb"), { first: 1, last: 5 });
+expect("range NHL regulation", segmentPeriodRange({ betType: "MONEYLINE", period: "REGULATION" }, "icehockey_nhl"), { first: 1, last: 3 });
+expect("range NFL Q4", segmentPeriodRange({ betType: "SPREAD", period: "FOURTH_QUARTER" }, "americanfootball_nfl"), { first: 4, last: 4 });
+expect("range MLB NRFI", segmentPeriodRange({ betType: "NRFI", period: "FULL_GAME" }, "baseball_mlb"), { first: 1, last: 1 });
+expect("range NHL 1H none", segmentPeriodRange({ betType: "MONEYLINE", period: "FIRST_HALF" }, "icehockey_nhl"), null);
+
+if (failures > 0) {
+  console.log(`\n${failures} assertion(s) failed`);
+  process.exit(1);
+}
+console.log("\nAll provisionalOutcome checks passed.");
