@@ -9,9 +9,20 @@
 // Nothing is fetched until the button is tapped, and
 // only the legs' pick ids are sent. When two or more legs are on one game and
 // the link doesn't hold all of them, that is said outright, per game.
+//
+// Any leg in the list (sent or not) can be removed from THIS slip with its X: the link, "Open FanDuel", the
+// same-game notice and the worse-line banner are worked out again from the legs left, here in the browser - no
+// new request, no new generation, and the stored pick is untouched. Each removed leg can be put back (Undo).
 import { useEffect, useState } from "react";
 import { LABEL, PILL_OUTLINE, PILL_PRIMARY } from "@/components/parlay/parlay-controls";
-import { fanDuelSelectionText, notSentDisplay, type FanDuelLegResult, type FanDuelLinkResponse, type FanDuelSentLine } from "@/lib/parlay/fanduel-link";
+import {
+  buildFanDuelBetslipUrl,
+  fanDuelSelectionText,
+  notSentDisplay,
+  type FanDuelLegResult,
+  type FanDuelLinkResponse,
+  type FanDuelSentLine,
+} from "@/lib/parlay/fanduel-link";
 import { incompleteSameGameGroups } from "@/lib/parlay/same-game-display";
 
 // gameId / gameLabel are what group legs by game for the same-game notice; a
@@ -30,6 +41,35 @@ export const formatLineDistance = (delta: number) => Math.abs(delta).toFixed(1) 
 
 const isSent = (leg: FanDuelLegResult) => leg.status === "matched" || leg.status === "adjusted";
 
+// What the panel shows once some legs are removed from this slip: the legs left (in the order asked for), and the
+// betslip link for the sent ones among them. The server's own link while nothing is removed; otherwise rebuilt
+// from each sent leg's ids, in the same format (buildFanDuelBetslipUrl). A sent leg without ids (a response from
+// before they were returned) can't be rebuilt around: no link then, rather than one silently missing a leg.
+export function remainingSlip(result: FanDuelLinkResponse, removed: ReadonlySet<string>): { legs: FanDuelLegResult[]; url: string | null } {
+  const legs = result.legs.filter((l) => !removed.has(l.pickId));
+  if (!result.legs.some((l) => removed.has(l.pickId))) return { legs, url: result.url };
+  const sent = legs.filter(isSent);
+  if (sent.some((l) => !l.selection)) return { legs, url: null };
+  return { legs, url: buildFanDuelBetslipUrl(sent.map((l) => l.selection!)) };
+}
+
+// The leg's X: a 44px target on a phone, smaller beside the text on a wider screen.
+function RemoveLeg({ label, onRemove }: { label: string; onRemove: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onRemove}
+      aria-label={"Remove " + label + " from this slip"}
+      title="Remove from this slip"
+      className="-my-1.5 -mr-2 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted-foreground transition hover:bg-[#0F1420]/[0.06] hover:text-foreground sm:h-8 sm:w-8 dark:hover:bg-white/10"
+    >
+      <svg aria-hidden="true" viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+        <path d="M4 4l8 8M12 4l-8 8" />
+      </svg>
+    </button>
+  );
+}
+
 // A red flag when FanDuel's runner is not the pick's team. The server never sends such a leg; this makes one
 // impossible to miss if it ever reached the panel.
 function SideMismatch({ leg }: { leg: FanDuelLegResult }) {
@@ -42,7 +82,7 @@ function SideMismatch({ leg }: { leg: FanDuelLegResult }) {
   );
 }
 
-function LegLine({ leg, betDetail }: { leg: FanDuelLegResult; betDetail: string }) {
+function LegLine({ leg, betDetail, onRemove }: { leg: FanDuelLegResult; betDetail: string; onRemove: () => void }) {
   if (leg.status === "matched" || leg.status === "adjusted") {
     const moved = leg.fanDuelOdds !== null && leg.pickOdds !== null && leg.fanDuelOdds !== leg.pickOdds;
     const line = leg.sentLine;
@@ -76,21 +116,27 @@ function LegLine({ leg, betDetail }: { leg: FanDuelLegResult; betDetail: string 
           )}
           {leg.warning && <p className="mt-0.5 text-xs font-medium text-amber-700 dark:text-amber-400">{leg.warning}</p>}
         </div>
-        <p className="shrink-0 text-right text-[13px] font-semibold tabular-nums text-foreground">
-          {leg.fanDuelOdds !== null && formatOdds(leg.fanDuelOdds)}
-          {moved && <span className="ml-1.5 text-xs font-medium text-amber-700 dark:text-amber-400">pick {formatOdds(leg.pickOdds!)}</span>}
-        </p>
+        <div className="flex shrink-0 items-start gap-1">
+          <p className="text-right text-[13px] font-semibold tabular-nums text-foreground">
+            {leg.fanDuelOdds !== null && formatOdds(leg.fanDuelOdds)}
+            {moved && <span className="ml-1.5 text-xs font-medium text-amber-700 dark:text-amber-400">pick {formatOdds(leg.pickOdds!)}</span>}
+          </p>
+          <RemoveLeg label={betDetail} onRemove={onRemove} />
+        </div>
       </li>
     );
   }
   const notSent = notSentDisplay(leg);
   return (
-    <li className="py-1.5">
-      <p className="text-[13px] font-medium text-muted-foreground [overflow-wrap:anywhere]">{betDetail}</p>
-      <p className="text-xs font-medium text-muted-foreground">
-        <span className="rounded-full bg-muted px-1.5 py-0.5 font-semibold">{notSent.label}</span> {notSent.reason}
-      </p>
-      <SideMismatch leg={leg} />
+    <li className="flex items-start justify-between gap-3 py-1.5">
+      <div className="min-w-0">
+        <p className="text-[13px] font-medium text-muted-foreground [overflow-wrap:anywhere]">{betDetail}</p>
+        <p className="text-xs font-medium text-muted-foreground">
+          <span className="rounded-full bg-muted px-1.5 py-0.5 font-semibold">{notSent.label}</span> {notSent.reason}
+        </p>
+        <SideMismatch leg={leg} />
+      </div>
+      <RemoveLeg label={betDetail} onRemove={onRemove} />
     </li>
   );
 }
@@ -103,12 +149,15 @@ export function SendToFanDuel({ legs, keepWhenEmpty, onOpened, className }: { le
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<FanDuelLinkResponse | null>(null);
+  // Legs taken out of this slip, in the order they were removed (Undo puts any one back).
+  const [removed, setRemoved] = useState<string[]>([]);
 
   // An answer for different legs no longer describes this parlay.
   const legsKey = legs.map((l) => l.pickId).join(",");
   useEffect(() => {
     setResult(null);
     setError(null);
+    setRemoved([]);
   }, [legsKey]);
 
   async function send() {
@@ -138,10 +187,16 @@ export function SendToFanDuel({ legs, keepWhenEmpty, onOpened, className }: { le
 
   if (legs.length === 0 && !keepWhenEmpty) return null;
   const betDetailById = new Map(legs.map((l) => [l.pickId, l.betDetail]));
-  const sent = result?.legs.filter(isSent) ?? [];
-  const notSent = result?.legs.filter((l) => !isSent(l)) ?? [];
+  const removedSet = new Set(removed);
+  const remaining = result ? remainingSlip(result, removedSet) : null;
+  const sent = remaining?.legs.filter(isSent) ?? [];
+  const notSent = remaining?.legs.filter((l) => !isSent(l)) ?? [];
   const worseLines = sent.filter((l) => l.sentLine?.quality === "worse").length;
-  const brokenGroups = result ? incompleteSameGameGroups(legs, new Set(sent.map((l) => l.pickId))) : [];
+  const brokenGroups = result ? incompleteSameGameGroups(legs.filter((l) => !removedSet.has(l.pickId)), new Set(sent.map((l) => l.pickId))) : [];
+  const removedLegs = result ? removed.filter((id) => result.legs.some((l) => l.pickId === id)) : [];
+  const allRemoved = remaining !== null && result!.legs.length > 0 && remaining.legs.length === 0;
+  const remove = (pickId: string) => setRemoved((r) => (r.includes(pickId) ? r : [...r, pickId]));
+  const undo = (pickId: string) => setRemoved((r) => r.filter((id) => id !== pickId));
 
   return (
     <div className={className ?? "border-t border-[#0F1420]/[0.08] py-3 dark:border-white/10"}>
@@ -155,11 +210,11 @@ export function SendToFanDuel({ legs, keepWhenEmpty, onOpened, className }: { le
           {sent.length > 0 && (
             <>
               <p className={LABEL}>
-                On FanDuel · {sent.length} of {result.legs.length} leg{result.legs.length === 1 ? "" : "s"}
+                On FanDuel · {sent.length} of {remaining!.legs.length} leg{remaining!.legs.length === 1 ? "" : "s"}
               </p>
               <ul className="divide-y divide-[#0F1420]/[0.06] dark:divide-white/10">
                 {sent.map((leg) => (
-                  <LegLine key={leg.pickId} leg={leg} betDetail={betDetailById.get(leg.pickId) ?? ""} />
+                  <LegLine key={leg.pickId} leg={leg} betDetail={betDetailById.get(leg.pickId) ?? ""} onRemove={() => remove(leg.pickId)} />
                 ))}
               </ul>
             </>
@@ -169,10 +224,30 @@ export function SendToFanDuel({ legs, keepWhenEmpty, onOpened, className }: { le
               <p className={LABEL + (sent.length > 0 ? " mt-2" : "")}>{sent.length > 0 ? "Not sent" : "No legs could be sent"}</p>
               <ul className="divide-y divide-[#0F1420]/[0.06] dark:divide-white/10">
                 {notSent.map((leg) => (
-                  <LegLine key={leg.pickId} leg={leg} betDetail={betDetailById.get(leg.pickId) ?? ""} />
+                  <LegLine key={leg.pickId} leg={leg} betDetail={betDetailById.get(leg.pickId) ?? ""} onRemove={() => remove(leg.pickId)} />
                 ))}
               </ul>
             </>
+          )}
+          {removedLegs.length > 0 && (
+            <div className="mt-2">
+              <p className={LABEL}>Removed from this slip · {removedLegs.length}</p>
+              <ul className="divide-y divide-[#0F1420]/[0.06] dark:divide-white/10">
+                {removedLegs.map((id) => (
+                  <li key={id} className="flex items-center justify-between gap-3 py-0.5">
+                    <p className="min-w-0 text-[13px] font-medium text-muted-foreground line-through [overflow-wrap:anywhere]">{betDetailById.get(id) ?? ""}</p>
+                    <button
+                      type="button"
+                      onClick={() => undo(id)}
+                      aria-label={"Undo removing " + (betDetailById.get(id) ?? "this leg")}
+                      className="inline-flex h-11 shrink-0 items-center rounded-full px-3 text-xs font-semibold text-foreground underline-offset-2 hover:underline sm:h-8"
+                    >
+                      Undo
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
           )}
           {brokenGroups.length > 0 && (
             <div role="alert" className="mt-2 rounded-[10px] border border-amber-300 bg-amber-50/60 px-3 py-2 dark:border-amber-800 dark:bg-amber-500/10">
@@ -191,10 +266,19 @@ export function SendToFanDuel({ legs, keepWhenEmpty, onOpened, className }: { le
               {worseLines} leg{worseLines === 1 ? " is" : "s are"} going at a line that is harder to win than your pick.
             </p>
           )}
-          {result.url && (
-            <a href={result.url} target="_blank" rel="noopener noreferrer" onClick={onOpened} className={PILL_PRIMARY + " mt-2.5"}>
-              Open FanDuel
-            </a>
+          {allRemoved ? (
+            <>
+              <button type="button" disabled className={PILL_PRIMARY + " mt-2.5 cursor-not-allowed opacity-45"}>
+                Open FanDuel
+              </button>
+              <p className="mt-1.5 text-xs font-medium text-muted-foreground">Every leg is removed — undo one to open FanDuel.</p>
+            </>
+          ) : (
+            remaining!.url && (
+              <a href={remaining!.url} target="_blank" rel="noopener noreferrer" onClick={onOpened} className={PILL_PRIMARY + " mt-2.5"}>
+                Open FanDuel
+              </a>
+            )
           )}
           <p className="mt-2 text-xs font-medium text-muted-foreground">Review your betslip on FanDuel before placing.</p>
         </div>
