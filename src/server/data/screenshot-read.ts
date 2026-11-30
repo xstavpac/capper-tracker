@@ -1,18 +1,17 @@
-// Reading one screenshot: the daily cap, the vision model call through Vercel AI Gateway, and turning its reply into
+// Reading one screenshot: the daily cap, the vision model call to the Anthropic API, and turning its reply into
 // capper blocks. The image lives in memory for this request only - it is never stored, and nothing about its content
-// is logged (counts and error codes only).
+// is logged (counts, token counts and error codes only).
 //
 // The cap: a read is reserved BEFORE the call (one conditional upsert, so parallel uploads can't pass it) and given
 // back when the provider never read the image (outage, refusal to serve, timeout). An image that was read and held no
 // picks keeps its read.
 import "server-only";
-import { getVercelOidcToken } from "@vercel/oidc";
+import Anthropic from "@anthropic-ai/sdk";
 import { prisma } from "@/lib/prisma";
 import { easternDateKey } from "@/lib/dates";
 import { SCREENSHOT_MODEL } from "@/lib/screenshot-model";
 import { SCREENSHOT_DAILY_CAP, SCREENSHOT_MAX_UPLOAD_BYTES, type ScreenshotBlock, type ScreenshotReadResult } from "@/lib/screenshot-import";
 
-const GATEWAY_URL = "https://ai-gateway.vercel.sh/v1/messages";
 const TIMEOUT_MS = 45_000;
 const MAX_OUTPUT_TOKENS = 4000;
 const MAX_PICKS_PER_IMAGE = 100;
@@ -107,52 +106,47 @@ export const databaseUsage: ScreenshotUsageStore = {
 export type ScreenshotReadDeps = {
   usage?: ScreenshotUsageStore;
   fetch?: typeof fetch;
-  /** The Gateway credential. Default: AI_GATEWAY_API_KEY if set, else the deployment's Vercel OIDC token. */
-  getToken?: () => Promise<string>;
+  /** The Anthropic API key. Default: ANTHROPIC_API_KEY. */
+  apiKey?: string;
   now?: Date;
 };
 
-const gatewayToken = async () => process.env.AI_GATEWAY_API_KEY || (await getVercelOidcToken());
-
-type GatewayReply = { content?: { type: string; text?: string }[]; stop_reason?: string };
-
-// null = the provider never read the image (no credential, network, timeout, any non-2xx).
-async function callModel(image: Uint8Array, mediaType: ScreenshotImageType, deps: ScreenshotReadDeps): Promise<GatewayReply | null> {
+// null = the provider never read the image (network, timeout, any non-2xx).
+async function callModel(apiKey: string, image: Uint8Array, mediaType: ScreenshotImageType, deps: ScreenshotReadDeps): Promise<Anthropic.Message | null> {
   try {
-    const token = await (deps.getToken ?? gatewayToken)();
-    const res = await (deps.fetch ?? fetch)(GATEWAY_URL, {
-      method: "POST",
-      headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "anthropic-version": "2023-06-01" },
-      cache: "no-store",
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-      body: JSON.stringify({
-        model: SCREENSHOT_MODEL,
-        max_tokens: MAX_OUTPUT_TOKENS,
-        output_config: { effort: "low" },
-        system: SCREENSHOT_PROMPT,
-        messages: [
-          {
-            role: "user",
-            content: [
-              { type: "image", source: { type: "base64", media_type: mediaType, data: Buffer.from(image).toString("base64") } },
-              { type: "text", text: "Transcribe the picks in this screenshot." },
-            ],
-          },
-        ],
-      }),
+    const client = new Anthropic({
+      apiKey,
+      authToken: null,
+      timeout: TIMEOUT_MS,
+      // One attempt: the user can retry, and a failed read is given back.
+      maxRetries: 0,
+      // The SDK's debug logging would print the request, image included.
+      logLevel: "off",
+      fetch: deps.fetch,
+      fetchOptions: { cache: "no-store" },
     });
-    if (!res.ok) {
-      // The error's type only: a message could echo the request.
-      const type = await res
-        .json()
-        .then((j: { error?: { type?: unknown } }) => String(j?.error?.type ?? ""))
-        .catch(() => "");
-      console.error("[screenshot-read] provider error", { status: res.status, type: type.slice(0, 80) });
-      return null;
-    }
-    return (await res.json()) as GatewayReply;
+    return await client.messages.create({
+      model: SCREENSHOT_MODEL,
+      max_tokens: MAX_OUTPUT_TOKENS,
+      output_config: { effort: "low" },
+      system: SCREENSHOT_PROMPT,
+      messages: [
+        {
+          role: "user",
+          content: [
+            { type: "image", source: { type: "base64", media_type: mediaType, data: Buffer.from(image).toString("base64") } },
+            { type: "text", text: "Transcribe the picks in this screenshot." },
+          ],
+        },
+      ],
+    });
   } catch (err) {
-    console.error("[screenshot-read] call failed", { name: err instanceof Error ? err.name : "unknown" });
+    // The status and the error's type only: a message could echo the request.
+    if (err instanceof Anthropic.APIError && err.status !== undefined) {
+      console.error("[screenshot-read] provider error", { status: err.status, type: String(err.type ?? "").slice(0, 80) });
+    } else {
+      console.error("[screenshot-read] call failed", { name: err instanceof Error ? err.constructor.name : "unknown" });
+    }
     return null;
   }
 }
@@ -161,20 +155,26 @@ export async function readScreenshotForUser(userId: string, image: Uint8Array, d
   const mediaType = image.length > 0 && image.length <= SCREENSHOT_MAX_UPLOAD_BYTES ? sniffImageType(image) : null;
   if (!mediaType) return { ok: false, error: "invalid_image", left: null };
 
+  // Checked before the cap, so a missing key never uses a read.
+  const apiKey = (deps.apiKey ?? process.env.ANTHROPIC_API_KEY ?? "").trim();
+  if (!apiKey) {
+    console.error("[screenshot-read] not configured: ANTHROPIC_API_KEY is not set");
+    return { ok: false, error: "not_configured", left: null };
+  }
+
   const usage = deps.usage ?? databaseUsage;
   const day = easternDateKey(deps.now ?? new Date());
   const used = await usage.reserve(userId, day, SCREENSHOT_DAILY_CAP);
   if (used === null) return { ok: false, error: "daily_limit", left: 0 };
   const left = Math.max(0, SCREENSHOT_DAILY_CAP - used);
 
-  const reply = await callModel(image, mediaType, deps);
+  const reply = await callModel(apiKey, image, mediaType, deps);
   if (!reply) {
     await usage.refund(userId, day);
     return { ok: false, error: "unavailable", left: left + 1 };
   }
-  const text = (reply.content ?? [])
-    .filter((c) => c.type === "text")
-    .map((c) => c.text ?? "")
+  const text = reply.content
+    .map((c) => (c.type === "text" ? c.text : ""))
     .join("")
     .trim();
   // A cut-off reply is never shown: half a card of picks would look complete.
@@ -189,6 +189,6 @@ export async function readScreenshotForUser(userId: string, image: Uint8Array, d
         : pickCount === 0
           ? "no_picks"
           : null;
-  console.log("[screenshot-read]", { outcome: error ?? "ok", picks: pickCount });
+  console.log("[screenshot-read]", { outcome: error ?? "ok", picks: pickCount, inputTokens: reply.usage?.input_tokens, outputTokens: reply.usage?.output_tokens });
   return error ? { ok: false, error, left } : { ok: true, blocks, pickCount, left };
 }

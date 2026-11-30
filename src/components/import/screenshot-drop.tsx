@@ -97,7 +97,7 @@ export function ScreenshotDrop({
           });
         } else {
           update(id, { state: "failed", message: READ_ERROR_MESSAGES[res.error] });
-          if (res.error === "daily_limit" || res.error === "unavailable") stop = READ_ERROR_MESSAGES[res.error];
+          if (res.error === "daily_limit" || res.error === "unavailable" || res.error === "not_configured") stop = READ_ERROR_MESSAGES[res.error];
         }
       } catch {
         stop = READ_ERROR_MESSAGES.unavailable.replace(" This didn't use a read.", "");

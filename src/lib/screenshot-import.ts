@@ -14,7 +14,7 @@ export const SCREENSHOT_TYPES = ["image/png", "image/jpeg", "image/webp"] as con
 /** One capper's picks as read from an image; capper null = none visible above them. */
 export type ScreenshotBlock = { capper: string | null; picks: string[] };
 
-export type ScreenshotReadError = "invalid_image" | "daily_limit" | "unreadable" | "no_picks" | "too_long" | "unavailable";
+export type ScreenshotReadError = "invalid_image" | "daily_limit" | "unreadable" | "no_picks" | "too_long" | "unavailable" | "not_configured";
 
 export type ScreenshotReadResult =
   | { ok: true; blocks: ScreenshotBlock[]; pickCount: number; left: number }
@@ -29,6 +29,7 @@ export const READ_ERROR_MESSAGES: Record<ScreenshotReadError, string> = {
   no_picks: "No picks found in this screenshot.",
   too_long: "There's too much in this screenshot to read in one go. Crop it into smaller pieces.",
   unavailable: "Screenshot reading isn't available right now. Try again shortly, or paste the picks as text. This didn't use a read.",
+  not_configured: "Screenshot reading isn't configured. Paste the picks as text for now. This didn't use a read.",
 };
 
 export const readsLeftText = (left: number) => `${left} of ${SCREENSHOT_DAILY_CAP} screenshot reads left today`;

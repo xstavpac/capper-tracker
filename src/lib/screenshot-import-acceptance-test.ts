@@ -1,6 +1,6 @@
 // Screenshot import, no network and no database: file selection, joining read text into the editable box and parsing
 // it with the real catalog parser, which open questions go to Needs review, and the server's read (cap, refunds,
-// error states, the request it sends) with the AI Gateway and the usage counter faked. Run:
+// error states, the request it sends) with the Anthropic API and the usage counter faked. Run:
 //   node --require ./scripts/server-only-stub.cjs --import tsx src/lib/screenshot-import-acceptance-test.ts
 import { parseCatalog } from "@/lib/parse-catalog";
 import { splitByCapper } from "@/lib/bulk-import-summary";
@@ -44,8 +44,15 @@ function fakeUsage(start = 0) {
   return { state, store };
 }
 const reply = (text: string, stop = "end_turn", status = 200) =>
-  (async () => new Response(JSON.stringify({ content: [{ type: "thinking", thinking: "" }, { type: "text", text }], stop_reason: stop }), { status })) as typeof fetch;
-const token = async () => "test-token";
+  (async () =>
+    new Response(
+      JSON.stringify(
+        status === 200
+          ? { type: "message", content: [{ type: "thinking", thinking: "", signature: "" }, { type: "text", text }], stop_reason: stop, usage: { input_tokens: 1200, output_tokens: 40 } }
+          : { type: "error", error: { type: "api_error", message: "echo of the request" } },
+      ),
+      { status, headers: { "content-type": "application/json" } },
+    )) as typeof fetch;
 
 async function main() {
   // ---- Files ----
@@ -96,10 +103,10 @@ async function main() {
   const log = console.log;
   const err = console.error;
   const logged: string[] = [];
-  const read = async (image: Uint8Array, usage: ScreenshotUsageStore, fetchImpl: typeof fetch, getToken = token) => {
+  const read = async (image: Uint8Array, usage: ScreenshotUsageStore, fetchImpl: typeof fetch, apiKey = "test-key") => {
     console.log = console.error = (...a: unknown[]) => void logged.push(JSON.stringify(a));
     try {
-      return await readScreenshotForUser("user-1", image, { usage, fetch: fetchImpl, getToken, now: new Date("2026-12-01T03:00:00.000Z") });
+      return await readScreenshotForUser("user-1", image, { usage, fetch: fetchImpl, apiKey, now: new Date("2026-12-01T03:00:00.000Z") });
     } finally {
       console.log = log;
       console.error = err;
@@ -108,20 +115,23 @@ async function main() {
 
   {
     const u = fakeUsage();
-    let sent: { url: string; auth: string; body: Record<string, any> } | null = null; // eslint-disable-line @typescript-eslint/no-explicit-any
+    let sent: { url: string; auth: (string | null)[]; body: Record<string, any> } | null = null; // eslint-disable-line @typescript-eslint/no-explicit-any
     const spy = (async (url: string, init: RequestInit) => {
-      sent = { url, auth: (init.headers as Record<string, string>).authorization, body: JSON.parse(init.body as string) };
+      const headers = new Headers(init.headers);
+      sent = { url: String(url), auth: [headers.get("x-api-key"), headers.get("authorization")], body: JSON.parse(init.body as string) };
       return reply("CAPPER: Five Star\nDuke -4.5")(url);
     }) as unknown as typeof fetch;
     const res = await read(PNG, u.store, spy);
     eq("a good read", res, { ok: true, blocks: [{ capper: "Five Star", picks: ["Duke -4.5"] }], pickCount: 1, left: SCREENSHOT_DAILY_CAP - 1 });
-    const s = sent as unknown as { url: string; auth: string; body: Record<string, any> }; // eslint-disable-line @typescript-eslint/no-explicit-any
-    eq("sent to the Gateway with the credential", [s.url, s.auth], ["https://ai-gateway.vercel.sh/v1/messages", "Bearer test-token"]);
-    eq("the configured model", [s.body.model, SCREENSHOT_MODEL], [SCREENSHOT_MODEL, "anthropic/claude-haiku-5.5"]);
+    const s = sent as unknown as { url: string; auth: (string | null)[]; body: Record<string, any> }; // eslint-disable-line @typescript-eslint/no-explicit-any
+    eq("sent to the Anthropic API with the key", [s.url, s.auth], ["https://api.anthropic.com/v1/messages", [null, "Bearer test-key"]]);
+    eq("the configured model", [s.body.model, SCREENSHOT_MODEL], [SCREENSHOT_MODEL, "claude-haiku-5-5"]);
     eq("nothing model-specific is sent", Object.keys(s.body).sort(), ["max_tokens", "messages", "model", "output_config", "system"]);
     eq("the image as base64 with its sniffed type", s.body.messages[0].content[0].source, { type: "base64", media_type: "image/png", data: Buffer.from(PNG).toString("base64") });
     eq("counted on the Eastern day", u.state.days, ["2026-11-30"]);
     eq("logs hold counts only", logged.join("").includes("Five Star") || logged.join("").includes("Duke"), false);
+    // logged entries are JSON strings of the console arguments.
+    eq("token counts are logged", logged.join("").includes('"inputTokens":1200,"outputTokens":40'), true);
   }
   {
     const u = fakeUsage(SCREENSHOT_DAILY_CAP);
@@ -133,17 +143,27 @@ async function main() {
     const u = fakeUsage(19);
     eq("the 20th read goes through", await read(PNG, u.store, reply("CAPPER: ?\nCubs ML")), { ok: true, blocks: [{ capper: null, picks: ["Cubs ML"] }], pickCount: 1, left: 0 });
   }
-  const outages: [string, typeof fetch, () => Promise<string>][] = [
-    ["card required (403)", reply("", "end_turn", 403), token],
-    ["rate limited (429)", reply("", "end_turn", 429), token],
-    ["server error (500)", reply("", "end_turn", 500), token],
-    ["network failure", (async () => { throw new TypeError("fetch failed"); }) as typeof fetch, token],
-    ["no credential", reply("CAPPER: x\nCubs ML"), async () => { throw new Error("no token"); }],
+  const outages: [string, typeof fetch][] = [
+    ["bad key (401)", reply("", "end_turn", 401)],
+    ["rate limited (429)", reply("", "end_turn", 429)],
+    ["server error (500)", reply("", "end_turn", 500)],
+    ["network failure", (async () => { throw new TypeError("fetch failed"); }) as typeof fetch],
   ];
-  for (const [label, f, t] of outages) {
+  for (const [label, f] of outages) {
     const u = fakeUsage(3);
-    const res = await read(PNG, u.store, f, t);
-    eq(`${label}: unavailable, and the read is given back`, [res, u.state.count, u.state.refunds], [{ ok: false, error: "unavailable", left: 17 }, 3, 1]);
+    let calls = 0;
+    const counted = ((...args: Parameters<typeof fetch>) => (calls++, f(...args))) as typeof fetch;
+    const res = await read(PNG, u.store, counted);
+    eq(`${label}: unavailable after one attempt, and the read is given back`, [res, u.state.count, u.state.refunds, calls], [{ ok: false, error: "unavailable", left: 17 }, 3, 1, 1]);
+  }
+  eq("error logs never echo the provider's message", logged.join("").includes("echo of the request"), false);
+  {
+    const u = fakeUsage(3);
+    let calls = 0;
+    logged.length = 0;
+    const res = await read(PNG, u.store, (async () => (calls++, new Response("{}"))) as typeof fetch, "");
+    eq("no API key: not configured, no call, the cap untouched", [res, calls, u.state.days], [{ ok: false, error: "not_configured", left: null }, 0, []]);
+    eq("and the log says why", logged.join("").includes("ANTHROPIC_API_KEY is not set"), true);
   }
   const empties: [string, typeof fetch, string][] = [
     ["no picks", reply("NO_PICKS"), "no_picks"],
