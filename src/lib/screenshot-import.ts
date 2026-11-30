@@ -11,13 +11,18 @@ export const SCREENSHOT_MAX_UPLOAD_BYTES = 900 * 1024;
 export const SCREENSHOT_MAX_EDGE_PX = 2000;
 export const SCREENSHOT_TYPES = ["image/png", "image/jpeg", "image/webp"] as const;
 
-/** One capper's picks as read from an image; capper null = none visible above them. */
+/**
+ * One capper's picks as read from an image, as text-box lines (built in code from the structured reply - see
+ * screenshot-structured.ts): one line per straight pick, and for a multi-leg slip a "2 leg parlay" line and one line
+ * per leg. capper null = none visible above them.
+ */
 export type ScreenshotBlock = { capper: string | null; picks: string[] };
 
 export type ScreenshotReadError = "invalid_image" | "daily_limit" | "unreadable" | "no_picks" | "too_long" | "unavailable" | "not_configured";
 
+// pickCount: straight picks. parlayCount / legCount: multi-leg slips and their legs.
 export type ScreenshotReadResult =
-  | { ok: true; blocks: ScreenshotBlock[]; pickCount: number; left: number }
+  | { ok: true; blocks: ScreenshotBlock[]; pickCount: number; parlayCount: number; legCount: number; left: number }
   | { ok: false; error: ScreenshotReadError; left: number | null };
 
 export const DAILY_LIMIT_MESSAGE = `You've used all ${SCREENSHOT_DAILY_CAP} screenshot reads for today. They reset at midnight Eastern. You can still paste the picks as text.`;
