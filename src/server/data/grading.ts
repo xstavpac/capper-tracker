@@ -1871,20 +1871,33 @@ export async function gradeAllPendingPicks(
   // Only picks due a grading attempt this run (gradeCandidateWhere): a game
   // that has started, outside any retry backoff - so `remaining` counts the
   // due backlog, not picks waiting on a later game or a backoff.
+  //
+  // One read of up to maxPicks + 1 rows: a batch that fits leaves nothing due
+  // (remaining = 0, exact), so the count runs only when the backlog overflows.
+  // It used to run unconditionally, once per sport per 15-minute run, only to
+  // feed `remaining` (DB Monitor 2026-11-30: 22.8k calls, the top exec time).
   const gradeable = { sportId, status: "PENDING" as const, ...gradeCandidateWhere() };
-  const totalPending = await prisma.pick.count({ where: gradeable });
-  if (totalPending === 0) return { graded: 0, notMatched: 0, remaining: 0, changedUserIds: new Set() };
-
-  const toProcess = await prisma.pick.findMany({
+  const fetched = await prisma.pick.findMany({
     where: gradeable,
     select: GRADING_PICK_SELECT,
     orderBy: { gameTime: "asc" },
-    take: maxPicks,
+    take: maxPicks + 1,
   });
-  const remaining = totalPending - toProcess.length;
+  if (fetched.length === 0) return { graded: 0, notMatched: 0, remaining: 0, changedUserIds: new Set() };
+  const toProcess = fetched.slice(0, maxPicks);
+  const remaining = await remainingAfterBatch(fetched.length, maxPicks, () => prisma.pick.count({ where: gradeable }));
 
   const { graded, notMatched, changedUserIds } = await gradePickPool(toProcess, sportKey, sportName);
   return { graded, notMatched, remaining, changedUserIds };
+}
+
+// The due backlog a capped batch leaves, given a read of up to cap + 1 rows:
+// 0 when the batch fit (every due row was read, so this is exact), otherwise
+// the real total minus the batch, which takes a count. Shared by
+// gradeAllPendingPicks and gradeAllPendingLegs.
+export async function remainingAfterBatch(readLength: number, cap: number, count: () => Promise<number>): Promise<number> {
+  if (readLength <= cap) return 0;
+  return Math.max((await count()) - cap, 0);
 }
 
 // Global counterpart to regradeFuzzyMatchedPicks - same "upgrade a fuzzy match

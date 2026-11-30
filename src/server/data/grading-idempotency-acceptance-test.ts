@@ -575,6 +575,75 @@ async function main() {
     );
   }
 
+  // ---- 8. The pending count runs only when a batch overflows the cap ----
+  // gradeAllPendingPicks / gradeAllPendingLegs read up to cap + 1 rows; a batch
+  // that fits means remaining = 0 with no count() statement at all.
+  {
+    const DAY = 86400000;
+    const now = Date.now();
+    type Row = Pick & { sportId: string };
+    const mk = (n: number) =>
+      ({ ...pendingPick("cap" + n, { gameTime: new Date(now - n * 3600000) }), sportId: "s1" }) as Row;
+    let table: Row[] = [];
+    let countCalls = 0;
+    const takes: number[] = [];
+    patch("sport.findUnique", async () => ({ id: "s1", name: SPORT_NAME }));
+    patch("pick.count", async () => {
+      countCalls++;
+      return table.length;
+    });
+    patch("pick.findMany", async ({ take }: { take: number }) => {
+      takes.push(take);
+      return [...table].sort((a, b) => a.gameTime.getTime() - b.gameTime.getTime()).slice(0, take);
+    });
+    patch("gameResult.findMany", async () => [1, 2, 3, 4, 5].map((n) => gameResult({ gameDate: new Date(now - n * 3600000), externalId: "cg" + n })));
+    const written: string[] = [];
+    patch("pick.updateMany", async (args: { where: { id: string } }) => {
+      written.push(args.where.id);
+      return { count: 1 };
+    });
+    patch("pickGradeFailure.deleteMany", async () => ({ count: 0 }));
+
+    // 8a. Nothing due: one findMany, no count, no pool read.
+    table = [];
+    const empty = await gradeAllPendingPicks(SPORT_KEY, SPORT_NAME, 3);
+    expect("cap: nothing due -> remaining 0, no count() call", { remaining: empty.remaining, countCalls, takes }, { remaining: 0, countCalls: 0, takes: [4] });
+
+    // 8b. Exactly the cap: the batch fits, still no count.
+    table = [1, 2, 3].map(mk);
+    takes.length = 0;
+    const fits = await gradeAllPendingPicks(SPORT_KEY, SPORT_NAME, 3);
+    expect("cap: batch == cap -> remaining 0, no count() call", { remaining: fits.remaining, countCalls }, { remaining: 0, countCalls: 0 });
+
+    // 8c. Overflow: only the first `cap` rows are graded, one count() gives the backlog.
+    table = [1, 2, 3, 4, 5].map(mk);
+    written.length = 0;
+    const over = await gradeAllPendingPicks(SPORT_KEY, SPORT_NAME, 3);
+    expect("cap: overflow -> exactly one count(), remaining = total - cap", { remaining: over.remaining, countCalls }, { remaining: 2, countCalls: 1 });
+    expect("cap: overflow grades only the oldest `cap` picks (the extra row is not graded)", written.sort(), ["cap3", "cap4", "cap5"]);
+
+    // 8d. Legs: same rule.
+    let legCount = 0;
+    const legRows = (n: number) =>
+      Array.from({ length: n }, (_, i) => ({ id: "L" + i, parlayBetId: "PB" + i, status: "PENDING", sportId: "s1", homeTeam: "x", awayTeam: "y", gameTime: new Date(now - DAY) }));
+    let legTable = legRows(0);
+    patch("leg.count", async () => {
+      legCount++;
+      return legTable.length;
+    });
+    patch("leg.findMany", async ({ where, take }: { where: { status?: string }; take: number }) =>
+      where.status === "PENDING" ? legTable.slice(0, take) : []
+    );
+    patch("gameResult.findMany", async () => []);
+    const l0 = await gradeAllPendingLegs(SPORT_KEY, SPORT_NAME, 2);
+    legTable = legRows(2);
+    const l2 = await gradeAllPendingLegs(SPORT_KEY, SPORT_NAME, 2);
+    expect("legs cap: empty and exactly-cap batches run no count()", { r0: l0.remaining, r2: l2.remaining, legCount }, { r0: 0, r2: 0, legCount: 0 });
+    legTable = legRows(5);
+    const l5 = await gradeAllPendingLegs(SPORT_KEY, SPORT_NAME, 2);
+    expect("legs cap: overflow -> one count(), remaining = total - cap, only `cap` legs tried", { r: l5.remaining, legCount, tried: l5.notMatched }, { r: 3, legCount: 1, tried: 2 });
+  }
+
   restoreAll();
   console.log(`\n${failures === 0 ? "ALL PASS" : failures + " FAILURE(S)"}`);
   if (failures > 0) process.exit(1);
