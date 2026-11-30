@@ -27,6 +27,7 @@ import { isPreseasonGame } from "@/lib/sport-seasons";
 import { threeWayWording } from "@/lib/nhl-three-way";
 import { settleOutcome, segmentFromLinescore, ncaabGradesPeriod, type SettleOutcome, type SettleSpec, type SegmentScore } from "@/lib/settle";
 import { teamOrientation } from "@/lib/score-orientation";
+import { MAX_GAME_TIME_DRIFT_MS } from "@/lib/game-time-drift";
 import {
   extractLine,
   parseTouchdownProp,
@@ -738,20 +739,12 @@ function closestByDate<T extends { gameDate: Date }>(items: T[], reference: Date
 
 type GameMatch<T> = { game: T; matchType: "exact" | "fuzzy" };
 
-// How close a GameResult's actual gameDate must be to a pick's own gameTime
-// to be treated as the SAME game, not just the same two teams. The same
-// matchup can appear multiple times within the ±2-day candidate window below
-// (an MLB series is 2-4 consecutive-day games against the same opponent, all
-// sharing identical home/away team names) - team names alone can't tell them
-// apart. 6 hours is tight enough to reject "a different day's game in this
-// series" (typically ~24h apart) while still tolerating the normal slop
-// between a pick's recorded gameTime and the game's real start (rain delays,
-// odds-API-vs-schedule discrepancies). A postponed-and-replayed-next-day game
-// will correctly fail to match here and stay Pending rather than risk
-// grading against the wrong day. Also exported for matchPicksToGame
-// (picks.ts), which has this exact same "same matchup, which day's game"
-// ambiguity when attaching picks to a game card on the Live page.
-export const MAX_GAME_TIME_DRIFT_MS = 6 * 3600000;
+// MAX_GAME_TIME_DRIFT_MS (how close a game's start must be to a pick's
+// gameTime to be the same game, within the ±2-day candidate window below)
+// lives in lib/game-time-drift.ts, client-safe, so the /picks live portfolio's
+// feed matcher uses the identical window. Re-exported for existing importers
+// (matchPicksToGame in picks.ts, bulk import, tests).
+export { MAX_GAME_TIME_DRIFT_MS };
 
 function withinDrift<T extends { gameDate: Date }>(candidates: T[], reference: Date): T[] {
   return candidates.filter((c) => Math.abs(c.gameDate.getTime() - reference.getTime()) <= MAX_GAME_TIME_DRIFT_MS);
@@ -1099,6 +1092,41 @@ export function resolveOutcome(
   const seg = segmentScore(pick.period, game);
   if (!seg) return null;
   return runGrade(seg.home, seg.away);
+}
+
+// resolveOutcome's SettleSpec, built ahead of any score row, for the /picks live
+// portfolio (lib/live-portfolio.ts): the browser settles it on the live feed's
+// scores, flipped into the pick's own home/away first, so side / totalSide
+// resolution stays here on the server. Same gates as resolveOutcome: an NCAAB
+// period it doesn't grade, a segment the text scopes with no score source, text
+// naming a segment the pick wasn't stored with, and a 3-way bet that isn't a
+// plain moneyline all return null (the pick reads Pending). Bet types
+// settleOutcome doesn't settle (player props) come back too; it returns null
+// for them, which reads Pending the same way.
+export function liveSettleSpec(pick: {
+  betType: string;
+  period: string;
+  betDetail: string | null;
+  homeTeam: string;
+  awayTeam: string;
+  line: number | null;
+  pickedSide?: PickedSide | null;
+  sportKey: string | null;
+}): SettleSpec | null {
+  if (pick.sportKey === NCAAB_SPORT_KEY && !ncaabGradesPeriod(pick.period)) return null;
+  const text = pick.betDetail ?? pick.homeTeam;
+  const side = pick.pickedSide ?? null;
+  if (pick.betType === "NRFI") return settleSpecForPick(pick.betType, text, pick.line, pick.homeTeam, pick.awayTeam, side, pick.period);
+  const scope = betScope(pick.betDetail, LIVE_SPORTS.find((s) => s.key === pick.sportKey)?.label);
+  if (scope === "UNSUPPORTED_SEGMENT") return null;
+  if (pick.period === "REGULATION") {
+    if (pick.betType !== "MONEYLINE" || scope !== "FULL_GAME") return null;
+    const onDraw = side === "DRAW" || (!side && threeWayWording(pick.betDetail) === "DRAW");
+    if (onDraw) return { betType: "MONEYLINE", period: "REGULATION", line: pick.line, side: "DRAW", totalSide: null, nrfi: null };
+    return settleSpecForPick("MONEYLINE", text, pick.line, pick.homeTeam, pick.awayTeam, side, "REGULATION");
+  }
+  if (scope !== "FULL_GAME" && scope !== pick.period) return null;
+  return settleSpecForPick(pick.betType, text, pick.line, pick.homeTeam, pick.awayTeam, side, pick.period);
 }
 
 export type TouchdownPropResolution =
