@@ -3,6 +3,7 @@
 import { useState } from "react";
 import type { PickStatus } from "@prisma/client";
 import { getLeagueRecordsAction } from "@/server/actions/picks";
+import { LoadError } from "@/components/load-error";
 import type { PickCategoryKey } from "@/server/data/stats";
 import type { CapperLeagueRecords } from "@/server/data/picks";
 import type { PickOddsSource } from "@/lib/odds-source";
@@ -147,6 +148,7 @@ export function GamePicksExpander({
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [data, setData] = useState<CapperLeagueRecords | null>(null);
+  const [failed, setFailed] = useState(false);
 
   if (picks.length === 0) return null;
 
@@ -156,24 +158,34 @@ export function GamePicksExpander({
     const next = !open;
     setOpen(next);
 
-    if (next && data === null) {
-      setLoading(true);
-      // Every pick, category or not - a null-category pick still contributes
-      // its capper to the overall-streak map (the indicator shows on every
-      // card), it just gets no record card back.
-      const entries = picks.map((p) => ({
-        capperId: p.capperId,
-        leagueSport: p.leagueName,
-        category: p.category,
-      }));
+    if (next && data === null && !loading) await loadRecords();
+  }
+
+  async function loadRecords() {
+    setLoading(true);
+    setFailed(false);
+    // Every pick, category or not - a null-category pick still contributes
+    // its capper to the overall-streak map (the indicator shows on every
+    // card), it just gets no record card back.
+    const entries = picks.map((p) => ({
+      capperId: p.capperId,
+      leagueSport: p.leagueName,
+      category: p.category,
+    }));
+    try {
       const result = await getLeagueRecordsAction(entries);
-      setData(result);
+      // An action answered with an error page resolves empty.
+      if (result) setData(result);
+      else setFailed(true);
+    } catch {
+      setFailed(true);
+    } finally {
       setLoading(false);
     }
   }
 
   function renderPickCard(p: ExpanderPick) {
-    return <PickCard key={p.pickId} pick={p} records={data} loading={loading} selectable />;
+    return <PickCard key={p.pickId} pick={p} records={data} loading={loading} recordsFailed={failed} selectable />;
   }
 
   const groups = TEAM_GROUP_ORDER.map((teamGroup) => {
@@ -206,6 +218,7 @@ export function GamePicksExpander({
 
       {open && (
         <div className="mt-3 space-y-3">
+          {failed && <LoadError message="Couldn't load records" onRetry={() => void loadRecords()} />}
           {groups.map((group) => (
             <div key={group.teamGroup}>
               {(group.teamGroup === "AWAY" || group.teamGroup === "HOME") && heavy[group.teamGroup] && (

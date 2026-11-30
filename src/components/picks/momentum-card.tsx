@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Area, AreaChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { buildMomentum, clockLabel, momentumMatchesTile, type MomentumEvent, type MomentumPoint } from "@/lib/momentum";
 import { TrendingUpIcon } from "@/components/dashboard/cappers-icons";
 import { TINTS } from "@/components/dashboard/panel-shell";
 import { buildDailyMomentum, MOMENTUM_RANGES, type DailyNet, type MomentumRange } from "@/lib/momentum-daily";
 import { loadMomentumDailyAction } from "@/server/actions/momentum-daily";
+import { LoadError } from "@/components/load-error";
 
 const GREEN_LINE = "#22a55a";
 const RED_LINE = "#dc2626";
@@ -68,22 +69,30 @@ export function MomentumCard({
   // Daily rows per range and mode, fetched on first tap only (one grouped query, <= 30 rows) and kept for the page's life.
   const [daily, setDaily] = useState<Record<string, DailyNet[]>>({});
   const [failed, setFailed] = useState<string | null>(null);
+  // Bumped by Retry: the failed range is asked for again.
+  const [attempt, setAttempt] = useState(0);
   const dailyKey = activeRange + "|" + filterKey + (unique ? "|unique" : "");
   const dailyRows = ranged ? daily[dailyKey] : undefined;
   useEffect(() => {
     if (!ranged || daily[dailyKey]) return;
     let live = true;
     setFailed(null);
-    loadMomentumDailyAction(activeRange, rangeFilters ?? {}, unique).then((r) => {
-      if (!live) return;
-      if (r.success) setDaily((d) => ({ ...d, [dailyKey]: r.rows }));
-      else setFailed(dailyKey);
-    });
+    loadMomentumDailyAction(activeRange, rangeFilters ?? {}, unique).then(
+      (r) => {
+        if (!live) return;
+        // r is empty when the action was answered with an error page.
+        if (r?.success) setDaily((d) => ({ ...d, [dailyKey]: r.rows }));
+        else setFailed(dailyKey);
+      },
+      () => {
+        if (live) setFailed(dailyKey);
+      }
+    );
     return () => {
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ranged, dailyKey]);
+  }, [ranged, dailyKey, attempt]);
 
   const m = useMemo(() => {
     if (ranged) return dailyRows && todayKey ? buildDailyMomentum(dailyRows, activeRange as MomentumRange, todayKey) : null;
@@ -97,9 +106,19 @@ export function MomentumCard({
     }
   }, [m, tileNet, unique, ranged]);
 
-  const net = m ? m.net : ranged || unique ? 0 : tileNet;
+  // After a failed load the card keeps showing the last view it drew (same filters), headline and all,
+  // so the numbers always match the chart; the toggles stay on what was asked for.
+  const loadFailed = ranged && !dailyRows && failed === dailyKey;
+  const lastDrawn = useRef<{ m: NonNullable<typeof m>; range: typeof activeRange; unique: boolean; filterKey: string } | null>(null);
+  if (m) lastDrawn.current = { m, range: activeRange, unique, filterKey };
+  const kept = loadFailed && lastDrawn.current?.filterKey === filterKey ? lastDrawn.current : null;
+  const shown = kept ?? { m, range: activeRange, unique };
+  const shownRanged = shown.range !== "today";
+  const shownDays = shown.range === "7D" ? "7" : "30";
+
+  const net = shown.m ? shown.m.net : shownRanged || shown.unique ? 0 : tileNet;
   const down = net < 0;
-  const pill = PILL[m ? m.trend : "flat"];
+  const pill = PILL[shown.m ? shown.m.trend : "flat"];
 
   return (
     <section
@@ -117,7 +136,7 @@ export function MomentumCard({
       >
         <div className="flex items-center gap-2.5">
           <TrendingUpIcon className="h-[22px] w-[22px]" />
-          <h2 className="text-[19px] font-bold">{ranged ? (activeRange === "7D" ? "7-Day Momentum" : "30-Day Momentum") : isToday ? "Today's Momentum" : "Day's Momentum"}</h2>
+          <h2 className="text-[19px] font-bold">{shownRanged ? shownDays + "-Day Momentum" : isToday ? "Today's Momentum" : "Day's Momentum"}</h2>
         </div>
         <div>
           <p
@@ -128,7 +147,7 @@ export function MomentumCard({
           >
             {(net > 0 ? "+" : "") + net.toFixed(2) + "u"}
           </p>
-          <p className="mt-1.5 text-base text-foreground/80">{ranged ? "Net Units, last " + (activeRange === "7D" ? "7" : "30") + " days" + (unique ? " (unique)" : "") : unique ? "Current Net Units (unique)" : "Current Net Units"}</p>
+          <p className="mt-1.5 text-base text-foreground/80">{shownRanged ? "Net Units, last " + shownDays + " days" + (shown.unique ? " (unique)" : "") : shown.unique ? "Current Net Units (unique)" : "Current Net Units"}</p>
         </div>
       </div>
 
@@ -169,12 +188,18 @@ export function MomentumCard({
             {pill.label}
           </span>
         </div>
-        <div className="-mt-2 h-[230px] w-full text-slate-600 dark:text-slate-300">
-          {m ? (
-            <Chart m={m} tz={tz ?? "UTC"} uid={uid} isToday={isToday} down={down} ranged={ranged} />
-          ) : ranged ? (
-            <p className="flex h-full items-center justify-center text-sm font-medium text-muted-foreground">{failed === dailyKey ? "Couldn't load this range" : "Loading…"}</p>
+        <div className="relative -mt-2 h-[230px] w-full text-slate-600 dark:text-slate-300">
+          {shown.m ? (
+            <Chart m={shown.m} tz={tz ?? "UTC"} uid={uid} isToday={isToday} down={down} ranged={shownRanged} />
+          ) : ranged && !loadFailed ? (
+            <p className="flex h-full items-center justify-center text-sm font-medium text-muted-foreground">Loading…</p>
           ) : null}
+          {loadFailed && (
+            // Over the kept chart's top edge; centred when there is no chart to keep.
+            <div className={"absolute inset-x-0 z-10 " + (kept ? "top-3" : "top-1/2 -translate-y-1/2")}>
+              <LoadError message={"Couldn't load " + activeRange} onRetry={() => setAttempt((a) => a + 1)} />
+            </div>
+          )}
         </div>
       </div>
     </section>

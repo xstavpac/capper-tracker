@@ -10,6 +10,7 @@ import { orderTeamSections, placeNonTeamSections, type GridLiveGamePanelData, ty
 import { LiveProgressBar } from "@/components/live/live-progress-bar";
 import type { LiveGameProgress } from "@/lib/live-game-progress";
 import { LocalGameTime } from "@/components/local-game-time";
+import { LoadError } from "@/components/load-error";
 import { PicksCountPill } from "@/components/live/picks-count-pill";
 import { formatTeamRecord } from "@/lib/feed-team-record";
 import { TargetGameCheckbox } from "@/components/parlay/target-game-checkbox";
@@ -61,11 +62,15 @@ function TeamPickSection({
   const violet = tone === "violet";
   const [loading, setLoading] = useState(false);
   const [records, setRecords] = useState<CapperLeagueRecords | null>(null);
+  const [failed, setFailed] = useState(false);
+  // Bumped by Retry: the same picks are asked for again.
+  const [attempt, setAttempt] = useState(0);
 
   const picksKey = picks.map((p) => p.pickId).join(",");
 
   useEffect(() => {
     let cancelled = false;
+    setFailed(false);
     if (picks.length === 0) {
       setRecords(null);
       return;
@@ -73,16 +78,25 @@ function TeamPickSection({
     setLoading(true);
     setRecords(null);
     const entries = picks.map((p) => ({ capperId: p.capperId, leagueSport: p.leagueName, category: p.category }));
-    getLeagueRecordsAction(entries).then((result) => {
-      if (cancelled) return;
-      setRecords(result);
-      setLoading(false);
-    });
+    // No result counts as a failure too: an action answered with an error page resolves empty.
+    getLeagueRecordsAction(entries).then(
+      (result) => {
+        if (cancelled) return;
+        if (result) setRecords(result);
+        else setFailed(true);
+        setLoading(false);
+      },
+      () => {
+        if (cancelled) return;
+        setFailed(true);
+        setLoading(false);
+      }
+    );
     return () => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- picksKey stands in for picks (array identity changes every render otherwise)
-  }, [picksKey]);
+  }, [picksKey, attempt]);
 
   return (
     // One tinted box per group: a wash of the team's color (same hex + low-alpha formula as
@@ -135,6 +149,12 @@ function TeamPickSection({
         </span>
       </div>
 
+      {failed && picks.length > 0 && (
+        <div className="mb-2">
+          <LoadError message="Couldn't load records" onRetry={() => setAttempt((a) => a + 1)} />
+        </div>
+      )}
+
       {picks.length === 0 ? (
         <p className="py-4 text-center text-[13px] font-medium text-muted-foreground">
           {teamLogoUrl && <TeamMark logoUrl={teamLogoUrl} fallback={null} sizeClass="mr-1.5 inline-block h-4 w-4 align-text-bottom" />}
@@ -144,13 +164,13 @@ function TeamPickSection({
         // Totals only: Over and Under as two labelled blocks in this one column.
         <TotalsSideList
           picks={picks}
-          renderPick={(pick) => <PickCard key={pick.pickId} pick={pick} records={records} loading={loading} selectable />}
+          renderPick={(pick) => <PickCard key={pick.pickId} pick={pick} records={records} loading={loading} recordsFailed={failed} selectable />}
           sideBadge={(side) => heavy?.[side] && <HeavyConsensusBadge badge={heavy[side]!} className="mb-1 ml-1" />}
         />
       ) : (
         <div className="space-y-1.5">
           {picks.map((pick) => (
-            <PickCard key={pick.pickId} pick={pick} records={records} loading={loading} selectable />
+            <PickCard key={pick.pickId} pick={pick} records={records} loading={loading} recordsFailed={failed} selectable />
           ))}
         </div>
       )}
