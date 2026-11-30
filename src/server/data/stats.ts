@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { unitsWonOnBet } from "@/lib/settle";
 import type { OddsSource, Pick, PickStatus, PickedSide } from "@prisma/client";
 import { favoriteOrUnderdog, extractLine, nrfiSide, totalSideFromText, oddsBucket, ODDS_BUCKET_LABELS, parsePlayerProp, betTypeLabel, type OddsBucketKey } from "@/lib/bet-line";
 import { formatEastern, startOfEasternDay } from "@/lib/dates";
@@ -36,15 +37,10 @@ export type OverallStats = {
   longestLossStreak: number;
 };
 
-/**
- * Converts American odds + units risked into units returned on a win.
- * Positive odds (+150): profit = units * (odds / 100)
- * Negative odds (-110): profit = units * (100 / abs(odds))
- */
-export function unitsWonOnBet(units: number, odds: number): number {
-  if (odds > 0) return units * (odds / 100);
-  return units * (100 / Math.abs(odds));
-}
+// Units returned on a win for units risked at American odds (+150: units * 1.5,
+// -110: units * 100/110). One formula, client-safe, in lib/settle.ts -
+// re-exported here so call sites stay as they are.
+export { unitsWonOnBet };
 
 /**
  * Computes overall record, ROI, units, and streaks for a set of picks.

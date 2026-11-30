@@ -3,6 +3,7 @@
 // Nothing here touches grading or import - it only reads stored pick fields.
 // Client-safe (no prisma import).
 import { extractLine, formatPickLabel, betTypeLabel, nrfiSide, totalSideFromText } from "@/lib/bet-line";
+import { winUnits } from "@/lib/settle";
 
 export type LedgerPickInput = {
   id: string;
@@ -310,10 +311,6 @@ export function formatOdds(odds: number): string {
   return odds > 0 ? "+" + odds : String(odds);
 }
 
-// Units returned on a win / lost on a loss, mirroring stats.ts's
-// unitsWonOnBet (duplicated here because stats.ts pulls in prisma and this
-// file must stay client-safe).
-export function winUnits(units: number, odds: number): number {
-  if (odds === 0) return 0;
-  return odds > 0 ? units * (odds / 100) : units * (100 / Math.abs(odds));
-}
+// Units returned on a win: unitsWonOnBet's formula (lib/settle.ts, the one
+// copy), with odds 0 paying nothing. Re-exported so call sites stay as they are.
+export { winUnits };

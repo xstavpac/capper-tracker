@@ -24,7 +24,8 @@ import { indexNflBoxScore, isOffensePlayer, matchNflPlayerName, type BoxPlayer }
 import type { RosterPlayer } from "@/server/data/nfl-roster";
 import { closestByTime, sameEasternDay } from "@/lib/dates";
 import { isPreseasonGame } from "@/lib/sport-seasons";
-import { gradeThreeWay, threeWayWording } from "@/lib/nhl-three-way";
+import { threeWayWording } from "@/lib/nhl-three-way";
+import { settleOutcome, segmentFromLinescore, ncaabGradesPeriod, type SettleOutcome, type SettleSpec, type SegmentScore } from "@/lib/settle";
 import { teamOrientation } from "@/lib/score-orientation";
 import {
   extractLine,
@@ -591,7 +592,7 @@ function matchesSchoolName(detail: string, schools: string[], otherSchools: stri
   });
 }
 
-type GradeOutcome = "WIN" | "LOSS" | "PUSH" | null;
+type GradeOutcome = SettleOutcome;
 
 // Which side of a game a pick's own text names - the fallback for a pick with
 // no stored pickedSide. `ambiguous` is true when the text answers to BOTH
@@ -674,127 +675,61 @@ export function gradePick(
   // that predate this field (pickedSide null/undefined).
   pickedSide?: PickedSide | null
 ): GradeOutcome {
+  const spec = settleSpecForPick(betType, betDetail, line, homeTeam, awayTeam, pickedSide);
+  return spec ? settleOutcome(spec, homeScore, awayScore) : null;
+}
+
+// gradePick's side / line / direction resolution, without the arithmetic: the
+// SettleSpec settleOutcome (lib/settle.ts) settles, or null when the pick can't
+// be graded at all - its text scopes it to a game segment with no score source,
+// or it is a bet graded on a side whose text answers to both teams. Server-side
+// because the text match (textPickedSide) needs the college school tables.
+// `period` only matters for REGULATION (hockey 3-way); resolveOutcome passes it,
+// a bare gradePick call settles a two-way bet.
+export function settleSpecForPick(
+  betType: string,
+  betDetail: string,
+  line: number | null,
+  homeTeam: string,
+  awayTeam: string,
+  pickedSide?: PickedSide | null,
+  period: string = "FULL_GAME"
+): SettleSpec | null {
   const detail = betDetail.toLowerCase();
 
   // Last-resort guard: a pick whose text scopes it to a game segment with no
-  // score source at all (a lone inning outside MLB's F5 path) must not fall
-  // through to the branches below, which grade against whatever score pair
-  // the caller passed. resolveOutcome already handles this (and picks the
-  // right segment's scores for quarters / periods / halves); this keeps a
-  // direct gradePick call safe too. NRFI is first-inning-scoped and exempt.
+  // score source at all (a lone inning outside MLB's F5 path) must not be
+  // graded against whatever score pair the caller passed. resolveOutcome
+  // already handles this (and picks the right segment's scores for quarters /
+  // periods / halves); this keeps a direct gradePick call safe too. NRFI is
+  // first-inning-scoped and exempt.
   if (betType !== "NRFI" && betScope(betDetail) === "UNSUPPORTED_SEGMENT") return null;
 
-  let pickedHome: boolean;
-  let pickedAway: boolean;
+  let side: "HOME" | "AWAY" | null;
   if (pickedSide) {
-    pickedHome = pickedSide === "HOME";
-    pickedAway = pickedSide === "AWAY";
+    // A stored DRAW is no team: only resolveOutcome's 3-way path settles it.
+    side = pickedSide === "HOME" || pickedSide === "AWAY" ? pickedSide : null;
   } else {
     // No side on record: read it from the text (textPickedSide). Text that
-    // answers to both teams is not a side - the branches below would grade
-    // it as the home team's, whichever team the pick was on - so a bet graded
-    // on a side stays PENDING for a manual grade instead.
+    // answers to both teams is not a side - settling it would credit one team
+    // with the other's result - so a bet graded on a side stays PENDING for a
+    // manual grade instead.
     const fromText = textPickedSide(betDetail, homeTeam, awayTeam);
     if (fromText.ambiguous && SIDE_BET_TYPES.includes(betType)) return null;
-    pickedHome = fromText.home;
-    pickedAway = fromText.away;
+    side = fromText.home ? "HOME" : fromText.away ? "AWAY" : null;
   }
 
-  if (betType === "MONEYLINE") {
-    if (pickedHome && homeScore > awayScore) return "WIN";
-    if (pickedHome && homeScore < awayScore) return "LOSS";
-    if (pickedAway && awayScore > homeScore) return "WIN";
-    if (pickedAway && awayScore < homeScore) return "LOSS";
-    if (homeScore === awayScore) return "PUSH";
-    return null;
-  }
-
-  if (betType === "SPREAD") {
-    // Prefer the line stored at pick-creation time; older picks fall back to
-    // regex-parsing it out of the free-text betDetail.
-    const spread = line ?? extractLine("SPREAD", detail);
-    if (spread === null) return null;
-
-    if (pickedHome) {
-      const adjusted = homeScore + spread;
-      if (adjusted > awayScore) return "WIN";
-      if (adjusted < awayScore) return "LOSS";
-      return "PUSH";
-    }
-    if (pickedAway) {
-      const adjusted = awayScore + spread;
-      if (adjusted > homeScore) return "WIN";
-      if (adjusted < homeScore) return "LOSS";
-      return "PUSH";
-    }
-    return null;
-  }
-
-  if (betType === "TOTAL") {
-    const totalLine = line ?? extractLine("TOTAL", detail);
-    if (totalLine === null) return null;
-    const actual = homeScore + awayScore;
-    const side = totalSideFromText(detail);
-    const isOver = side === "OVER";
-    const isUnder = side === "UNDER";
-
-    if (isOver) {
-      if (actual > totalLine) return "WIN";
-      if (actual < totalLine) return "LOSS";
-      return "PUSH";
-    }
-    if (isUnder) {
-      if (actual < totalLine) return "WIN";
-      if (actual > totalLine) return "LOSS";
-      return "PUSH";
-    }
-    return null;
-  }
-
-  if (betType === "TEAM_TOTAL") {
-    // A team total is ONE team's own score vs a line - never the combined
-    // score TOTAL uses above. Reuses the exact same pickedHome/pickedAway
-    // (pickedSide when present, else the mascot/school-name text-match
-    // fallback) every other team-specific bet type already relies on, so a
-    // team total's side is resolved identically to how a Moneyline/Spread
-    // pick's side is - not a separate, parallel mechanism. Confirmed as a
-    // real, already-happened bug during the Team Total investigation: 7 real
-    // logged team-total picks had been silently graded against the combined
-    // score (TOTAL's logic) before this branch existed.
-    const totalLine = line ?? extractLine("TEAM_TOTAL", detail);
-    if (totalLine === null) return null;
-    const teamScore = pickedHome ? homeScore : pickedAway ? awayScore : null;
-    if (teamScore === null) return null;
-    const side = totalSideFromText(detail);
-    const isOver = side === "OVER";
-    const isUnder = side === "UNDER";
-
-    if (isOver) {
-      if (teamScore > totalLine) return "WIN";
-      if (teamScore < totalLine) return "LOSS";
-      return "PUSH";
-    }
-    if (isUnder) {
-      if (teamScore < totalLine) return "WIN";
-      if (teamScore > totalLine) return "LOSS";
-      return "PUSH";
-    }
-    return null;
-  }
-
-  if (betType === "NRFI") {
-    // Binary market on combined (both teams') first-inning runs - no push.
-    // homeScore/awayScore here are the game's first-inning scores, not final
-    // (see gradePendingPicks, which selects the score source by betType).
-    const runsScored = homeScore + awayScore;
-    const side = nrfiSide(detail);
-
-    if (side === "NO_RUN") return runsScored === 0 ? "WIN" : "LOSS";
-    if (side === "YES_RUN") return runsScored > 0 ? "WIN" : "LOSS";
-    return null;
-  }
-
-  return null;
+  // Prefer the line stored at pick-creation time; older picks fall back to
+  // regex-parsing it out of the free-text betDetail.
+  const lined = betType === "SPREAD" || betType === "TOTAL" || betType === "TEAM_TOTAL";
+  return {
+    betType,
+    period,
+    line: lined ? (line ?? extractLine(betType, detail)) : line,
+    side,
+    totalSide: betType === "TOTAL" || betType === "TEAM_TOTAL" ? totalSideFromText(detail) : null,
+    nrfi: betType === "NRFI" ? nrfiSide(detail) : null,
+  };
 }
 
 function closestByDate<T extends { gameDate: Date }>(items: T[], reference: Date): T {
@@ -989,7 +924,6 @@ export async function nicknameOnlyNoMatchReason(
   return other ? NICKNAME_ONLY_REASON(other) : null;
 }
 
-type SegmentScore = { home: number; away: number };
 
 // The {home, away} score for one slice of a finished game, or null when that
 // slice's data isn't available for THIS game (linescore array came back
@@ -1034,41 +968,13 @@ function segmentScore(period: string, game: GradableGameResult): SegmentScore | 
     game.firstFiveHomeScore !== null && game.firstFiveAwayScore !== null
       ? { home: game.firstFiveHomeScore, away: game.firstFiveAwayScore }
       : null;
-  const line = game.linescoreJson as unknown as SegmentScore[] | null;
-  const at = (i: number): SegmentScore | null => {
-    if (!Array.isArray(line)) return null;
-    const s = line[i];
-    return s && typeof s.home === "number" && typeof s.away === "number" ? { home: s.home, away: s.away } : null;
-  };
-  switch (period) {
-    case "FULL_GAME":
-      return { home: game.homeScore, away: game.awayScore };
-    case "FIRST_HALF":
-      return firstHalf;
-    case "SECOND_HALF":
-      return firstHalf ? { home: game.homeScore - firstHalf.home, away: game.awayScore - firstHalf.away } : null;
-    case "FIRST_QUARTER":
-    case "FIRST_PERIOD":
-      return at(0);
-    case "SECOND_QUARTER":
-    case "SECOND_PERIOD":
-      return at(1);
-    case "THIRD_QUARTER":
-    case "THIRD_PERIOD":
-      return at(2);
-    case "FOURTH_QUARTER":
-      return at(3);
-    case "REGULATION": {
-      // Hockey regulation time: periods 1-3 only. ESPN appends overtime as a
-      // 4th entry and the shootout as a 5th, which are exactly what a 3-way
-      // bet excludes. All three periods must be present.
-      const p = [at(0), at(1), at(2)];
-      if (!p[0] || !p[1] || !p[2]) return null;
-      return { home: p[0].home + p[1].home + p[2].home, away: p[0].away + p[1].away + p[2].away };
-    }
-    default:
-      return null;
-  }
+  return segmentFromLinescore(
+    period,
+    game.sportKey,
+    game.linescoreJson as unknown as SegmentScore[] | null,
+    { home: game.homeScore, away: game.awayScore },
+    firstHalf
+  );
 }
 
 // How a score row lists the pick's two teams, by NAME: "same" home/away, "reversed", or null when the names don't
@@ -1146,9 +1052,7 @@ export function resolveOutcome(
   // segmentUnmatchedReason (lib/pending-pick-reason.ts).
   if (
     game.sportKey === NCAAB_SPORT_KEY &&
-    pick.period !== "FULL_GAME" &&
-    pick.period !== "FIRST_HALF" &&
-    pick.period !== "SECOND_HALF"
+    !ncaabGradesPeriod(pick.period)
   )
     return null;
 
@@ -1183,11 +1087,11 @@ export function resolveOutcome(
     const reg = segmentScore("REGULATION", game);
     if (!reg) return null;
     const onDraw = side === "DRAW" || (!side && threeWayWording(pick.betDetail) === "DRAW");
-    if (onDraw) return gradeThreeWay("DRAW", reg.home, reg.away);
+    if (onDraw) return settleOutcome({ betType: "MONEYLINE", period: "REGULATION", line: pick.line, side: "DRAW", totalSide: null, nrfi: null }, reg.home, reg.away);
     // A team pick: gradePick's own side resolution (the stored pickedSide, or
     // its text match for a row without one), then a level score is a LOSS.
-    const twoWay = runGrade(reg.home, reg.away);
-    return twoWay === "PUSH" ? "LOSS" : twoWay;
+    const spec = settleSpecForPick("MONEYLINE", pick.betDetail ?? pick.homeTeam, pick.line, game.homeTeam, game.awayTeam, side, "REGULATION");
+    return spec ? settleOutcome(spec, reg.home, reg.away) : null;
   }
 
   if (scope !== "FULL_GAME" && scope !== pick.period) return null;
