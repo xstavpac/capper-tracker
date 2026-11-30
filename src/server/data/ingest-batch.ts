@@ -128,6 +128,7 @@ export async function ingestBatch(source: IngestBatchSource, content: IngestBatc
       result.unresolvedLines.length +
       result.noCapperLines.length +
       result.heldParlays.length +
+      result.heldSlips.length +
       (result.importResult
         ? result.importResult.success
           ? result.importResult.skipped - result.importResult.farFutureHeld.length

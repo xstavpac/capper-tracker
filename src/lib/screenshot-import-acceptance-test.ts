@@ -14,7 +14,8 @@ import {
 import { openQuestionFor } from "@/lib/screenshot-review";
 import { SCREENSHOT_MODEL } from "@/lib/screenshot-model";
 import { reviewSourceLine } from "@/lib/review-card-labels";
-import { parseTranscription, readScreenshotForUser, sniffImageType, type ScreenshotUsageStore } from "@/server/data/screenshot-read";
+import { readScreenshotForUser, sniffImageType, type ScreenshotUsageStore } from "@/server/data/screenshot-read";
+import { SCREENSHOT_SCHEMA, buildBlocks, validateReading, type ScreenshotBet } from "@/lib/screenshot-structured";
 
 let failures = 0;
 function eq(label: string, actual: unknown, expected: unknown) {
@@ -43,6 +44,9 @@ function fakeUsage(start = 0) {
   };
   return { state, store };
 }
+// Structured replies (the schema's shape): straight bets as one-leg bets.
+const straight = (selection: string, bet = "", odds = "", league = "", units = ""): ScreenshotBet => ({ units, legs: [{ league, selection, bet, odds }] });
+const json = (cappers: { name: string; bets: ScreenshotBet[] }[], status = "ok") => JSON.stringify({ status, cappers });
 const reply = (text: string, stop = "end_turn", status = 200) =>
   (async () =>
     new Response(
@@ -65,14 +69,29 @@ async function main() {
   eq("image type comes from the bytes", [sniffImageType(PNG), sniffImageType(JPEG), sniffImageType(WEBP), sniffImageType(new Uint8Array([0x47, 0x49, 0x46, 0x38]))], ["image/png", "image/jpeg", "image/webp", null]);
 
   // ---- The reply -> blocks -> editable text -> the real parser ----
-  const transcription =
-    "CAPPER: Five Star\nDuke -4.5 -110 2u\nCeltics ML -165\nChiefs/Bills Over 47.5\n\nCAPPER: ?\n- Yankees ML\n";
-  const blocks = parseTranscription("```\n" + transcription + "```");
-  eq("blocks by capper", blocks, [
+  const reading = validateReading(
+    json([
+      { name: "Five Star", bets: [straight("Duke", "-4.5", "-110", "", "2u"), straight("Celtics", "ML", "-165"), straight("Chiefs/Bills", "Over 47.5")] },
+      { name: "", bets: [straight("Yankees", "ML")] },
+    ])
+  );
+  const blocks = buildBlocks(reading!).blocks;
+  eq("blocks by capper, built from the structured reply", blocks, [
     { capper: "Five Star", picks: ["Duke -4.5 -110 2u", "Celtics ML -165", "Chiefs/Bills Over 47.5"] },
     { capper: null, picks: ["Yankees ML"] },
   ]);
-  eq("markers alone are no picks", [parseTranscription("NO_PICKS"), parseTranscription("CAPPER: Five Star")], [[], []]);
+  eq("no bets, no blocks", [buildBlocks(validateReading(json([], "no_picks"))!).blocks, buildBlocks(validateReading(json([{ name: "Five Star", bets: [] }]))!).blocks], [[], []]);
+  eq("a leg odds value that is not a price is left off, never replaced", buildBlocks(validateReading(json([{ name: "X", bets: [straight("Duke", "-4.5", "2 units")] }]))!).blocks, [{ capper: "X", picks: ["Duke -4.5"] }]);
+  eq("a line break inside a field never adds a line", buildBlocks(validateReading(json([{ name: "X", bets: [straight("Duke\nmore", "-4.5")] }]))!).blocks, [{ capper: "X", picks: ["Duke more -4.5"] }]);
+  eq(
+    "anything but the schema's exact shape is refused",
+    [
+      validateReading("CAPPER: X\nDuke -4.5"),
+      validateReading(JSON.stringify({ status: "ok", cappers: [], note: "x" })),
+      validateReading(json([{ name: "X", bets: [{ units: "", legs: [{ league: "EPL", selection: "A", bet: "ML", odds: "" }] }] }])),
+    ],
+    [null, null, null]
+  );
   const text = addBlocksToText("Vegas John\nCubs ML", blocks);
   eq("unnamed picks go on top, the user's text stays, named blocks follow", text, "Yankees ML\n\nVegas John\nCubs ML\n\nFive Star\nDuke -4.5 -110 2u\nCeltics ML -165\nChiefs/Bills Over 47.5");
   eq("into an empty box", addBlocksToText("", [blocks[0]]), "Five Star\nDuke -4.5 -110 2u\nCeltics ML -165\nChiefs/Bills Over 47.5");
@@ -119,14 +138,15 @@ async function main() {
     const spy = (async (url: string, init: RequestInit) => {
       const headers = new Headers(init.headers);
       sent = { url: String(url), auth: [headers.get("x-api-key"), headers.get("authorization")], body: JSON.parse(init.body as string) };
-      return reply("CAPPER: Five Star\nDuke -4.5")(url);
+      return reply(json([{ name: "Five Star", bets: [straight("Duke", "-4.5")] }]))(url);
     }) as unknown as typeof fetch;
     const res = await read(PNG, u.store, spy);
-    eq("a good read", res, { ok: true, blocks: [{ capper: "Five Star", picks: ["Duke -4.5"] }], pickCount: 1, left: SCREENSHOT_DAILY_CAP - 1 });
+    eq("a good read", res, { ok: true, blocks: [{ capper: "Five Star", picks: ["Duke -4.5"] }], pickCount: 1, parlayCount: 0, legCount: 0, left: SCREENSHOT_DAILY_CAP - 1 });
     const s = sent as unknown as { url: string; auth: (string | null)[]; body: Record<string, any> }; // eslint-disable-line @typescript-eslint/no-explicit-any
     eq("sent to the Anthropic API with the key", [s.url, s.auth], ["https://api.anthropic.com/v1/messages", [null, "Bearer test-key"]]);
     eq("the configured model", [s.body.model, SCREENSHOT_MODEL], [SCREENSHOT_MODEL, "claude-haiku-5-5"]);
     eq("nothing model-specific is sent", Object.keys(s.body).sort(), ["max_tokens", "messages", "model", "output_config", "system"]);
+    eq("structured output: the reply is held to the schema", s.body.output_config, { effort: "low", format: { type: "json_schema", schema: JSON.parse(JSON.stringify(SCREENSHOT_SCHEMA)) } });
     eq("the image as base64 with its sniffed type", s.body.messages[0].content[0].source, { type: "base64", media_type: "image/png", data: Buffer.from(PNG).toString("base64") });
     eq("counted on the Eastern day", u.state.days, ["2026-11-30"]);
     eq("logs hold counts only", logged.join("").includes("Five Star") || logged.join("").includes("Duke"), false);
@@ -141,7 +161,7 @@ async function main() {
   }
   {
     const u = fakeUsage(19);
-    eq("the 20th read goes through", await read(PNG, u.store, reply("CAPPER: ?\nCubs ML")), { ok: true, blocks: [{ capper: null, picks: ["Cubs ML"] }], pickCount: 1, left: 0 });
+    eq("the 20th read goes through", await read(PNG, u.store, reply(json([{ name: "", bets: [straight("Cubs", "ML")] }]))), { ok: true, blocks: [{ capper: null, picks: ["Cubs ML"] }], pickCount: 1, parlayCount: 0, legCount: 0, left: 0 });
   }
   const outages: [string, typeof fetch][] = [
     ["bad key (401)", reply("", "end_turn", 401)],
@@ -166,11 +186,22 @@ async function main() {
     eq("and the log says why", logged.join("").includes("ANTHROPIC_API_KEY is not set"), true);
   }
   const empties: [string, typeof fetch, string][] = [
-    ["no picks", reply("NO_PICKS"), "no_picks"],
-    ["unreadable", reply("UNREADABLE"), "unreadable"],
+    ["no picks", reply(json([], "no_picks")), "no_picks"],
+    ["ok but no bets", reply(json([{ name: "Five Star", bets: [] }])), "no_picks"],
+    ["unreadable", reply(json([], "unreadable")), "unreadable"],
     ["empty reply", reply(""), "unreadable"],
+    ["free text instead of the schema", reply("CAPPER: Five Star\nDuke -4.5"), "unreadable"],
+    // The real leak (Sharp Picks Consultants): the model's reasoning and self-correction as its reply. Never shown.
+    [
+      "reasoning text",
+      reply(
+        'Sharp Picks Consultants\nNCAAB Lindenwood/Mizzou Over 140.5 -110\nWait, the image text reads "LINDENWOOD/MIZZ ST" with "O140.5" and "-110". Correcting to the exact text shown:\n\nSharp Picks Consultants\nNCAAB Lindenwood/Mizz St O140.5 -110'
+      ),
+      "unreadable",
+    ],
+    ["JSON with an extra field", reply(JSON.stringify({ status: "ok", cappers: [], reasoning: "I looked closely" })), "unreadable"],
     ["refusal", reply("I can't help", "refusal"), "unreadable"],
-    ["cut off", reply("CAPPER: Five Star\nDuke -4.5", "max_tokens"), "too_long"],
+    ["cut off", reply(json([{ name: "Five Star", bets: [straight("Duke", "-4.5")] }]), "max_tokens"), "too_long"],
   ];
   for (const [label, f, error] of empties) {
     const u = fakeUsage();

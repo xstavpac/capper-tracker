@@ -85,6 +85,10 @@ export type BulkImportParlayItem = {
   capperName: string;
   units: number;
   legs: [BulkImportParlayLegItem, BulkImportParlayLegItem];
+  // A bet slip imported as a parlay (lib/slip-import.ts): each leg's written line IS the bet (a sportsbook receipt
+  // prints the line that was bet), so it is stored as written - not replaced by today's live line the way a typed
+  // MLP leg's number is. Absent for a typed MLP line: unchanged.
+  linesAsWritten?: boolean;
 };
 
 export type BulkImportParlaysResult =
@@ -108,7 +112,7 @@ export type BulkImportParlaysResult =
 // TEAM_TOTAL leg has no real market source at all, same limitation as a
 // normal single TEAM_TOTAL pick) - line stays null here, and the caller
 // falls back to extractLine(betType, description) same as a normal pick.
-async function resolveLegAndOdds(item: ResolvableItem, getOdds: OddsLoader): Promise<{
+async function resolveLegAndOdds(item: ResolvableItem, getOdds: OddsLoader, linesAsWritten = false): Promise<{
   homeTeam: string;
   awayTeam: string;
   gameTime: Date;
@@ -121,7 +125,7 @@ async function resolveLegAndOdds(item: ResolvableItem, getOdds: OddsLoader): Pro
   lineUnresolved: boolean;
 }> {
   const base = await resolveGameAndOdds(item, getOdds);
-  if (!base.matched || (item.betType !== "SPREAD" && item.betType !== "TOTAL")) {
+  if (!base.matched || linesAsWritten || (item.betType !== "SPREAD" && item.betType !== "TOTAL")) {
     return { ...base, line: null, lineUnresolved: false };
   }
 
@@ -173,7 +177,7 @@ export async function bulkImportParlaysAction(items: BulkImportParlayItem[]): Pr
       let rejected = false;
 
       for (const legItem of item.legs) {
-        const resolved = await resolveLegAndOdds(legItem, getOdds);
+        const resolved = await resolveLegAndOdds(legItem, getOdds, item.linesAsWritten === true);
         if ((resolved.resolvable && !resolved.matched) || resolved.lineUnresolved) {
           rejected = true;
           break;
@@ -189,7 +193,7 @@ export async function bulkImportParlaysAction(items: BulkImportParlayItem[]): Pr
         // never silently drops a real number just because MLP normally
         // distrusts it.
         const line =
-          resolved.matched && (legItem.betType === "SPREAD" || legItem.betType === "TOTAL")
+          resolved.matched && !item.linesAsWritten && (legItem.betType === "SPREAD" || legItem.betType === "TOTAL")
             ? resolved.line
             : extractLine(legItem.betType, legItem.description);
 

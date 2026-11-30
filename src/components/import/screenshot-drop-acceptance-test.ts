@@ -23,6 +23,7 @@ let replies: (ScreenshotReadResult | "throw" | "hold")[] = [];
 const reads: string[] = [];
 let release: ((r: ScreenshotReadResult) => void) | null = null;
 const imports: { raw?: string; capperName: string }[][] = [];
+const parlayImports: { capperName: string; units: number; linesAsWritten?: boolean; legs: { description: string; odds: number; hasExplicitOdds: boolean }[] }[][] = [];
 const parks: { questions: { type: string; pick: { raw: string } }[]; text: string; requestId: string }[] = [];
 let parkFails = false;
 stub("../../server/actions/screenshot-import", {
@@ -45,7 +46,10 @@ stub("../../server/actions/bulk-picks", {
     imports.push(items);
     return { success: true, imported: items.length, skipped: 0, errors: [], unmatchedGames: [], doubleheaderBothFinal: [], duplicatesSkipped: [], farFutureHeld: [], enteredLive: [] };
   },
-  bulkImportParlaysAction: async () => ({ success: true, imported: 0, unmatchedParlays: [], errors: [] }),
+  bulkImportParlaysAction: async (items: (typeof parlayImports)[number]) => {
+    parlayImports.push(items);
+    return { success: true, imported: items.length, unmatchedParlays: [], errors: [] };
+  },
   previewBulkImportMatches: async () => ({ odds: {}, games: {} }),
   checkDuplicatePicksAction: async () => [],
   previewMissingTotalLines: async () => [],
@@ -58,7 +62,7 @@ stub("../../server/actions/capper-name-decisions", { recordCapperNameDecisionAct
 // Every ambiguous name stays a question.
 stub("../../lib/resolve-ambiguous-catalog", { autoResolveAmbiguousPicks: async (picks: unknown[]) => ({ picks, logs: [], decisions: {}, stillAmbiguous: [] }) });
 
-const good = (capper: string | null, picks: string[], left: number): ScreenshotReadResult => ({ ok: true, blocks: [{ capper, picks }], pickCount: picks.length, left });
+const good = (capper: string | null, picks: string[], left: number): ScreenshotReadResult => ({ ok: true, blocks: [{ capper, picks }], pickCount: picks.length, parlayCount: 0, legCount: 0, left });
 
 async function main() {
   const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/picks/import" });
@@ -244,6 +248,45 @@ async function main() {
   await click(importButton());
   eq("typed: nothing parked", parks.length, before);
   check("typed: skipped", text().includes("1 skipped with an ambiguous"));
+
+  // ---- Bet slips: one Parlay / Singles choice per slip ----
+  await click(tab("Screenshot"));
+  await click(button("Clear"));
+  const slipRead: ScreenshotReadResult = {
+    ok: true,
+    blocks: [{ capper: "Five Star", picks: ["2 leg parlay", "NBA Heat ML -150", "NBA Celtics -3.5 -110"] }],
+    pickCount: 0,
+    parlayCount: 1,
+    legCount: 2,
+    left: 7,
+  };
+  replies = [slipRead];
+  await drop([png("slip3.png")]);
+  check("slip: counted as one parlay with its legs", text().includes("Read 1 parlay (2 legs). Check the text below before previewing."), text());
+  await click(button(/Preview picks/));
+  const radios = () => Array.from(el.querySelectorAll<HTMLInputElement>('input[type="radio"][name^="slip-choice-"]'));
+  eq("slip: Parlay is offered and is the default for two game-line legs", radios().map((r) => [r.value, r.checked, r.disabled]), [["parlay", true, false], ["singles", false, false]]);
+  check("slip: the total is computed from the legs (-150 x -110 = +218)", text().includes("+218 from legs"), text());
+  await click(button(/^Import/));
+  eq("slip as parlay: one parlay, written lines kept, no single picks", [parlayImports.length, parlayImports[0][0].linesAsWritten, parlayImports[0][0].legs.map((l) => [l.description, l.odds, l.hasExplicitOdds]), imports[imports.length - 1]], [1, true, [["Heat ML", -150, true], ["Celtics -3.5", -110, true]], []]);
+
+  replies = [{ ...slipRead, left: 6 }];
+  await drop([png("slip4.png")]);
+  await click(button(/Preview picks/));
+  await click(radios().find((r) => r.value === "singles"));
+  eq("slip: the user can choose singles", radios().map((r) => r.checked), [false, true]);
+  const importsBefore = imports.length;
+  await click(button(/^Import/));
+  eq("slip as singles: each leg its own pick at its own odds, no parlay", [imports.length - importsBefore, imports[imports.length - 1].map((p) => p.raw), parlayImports.length], [1, ["NBA Heat ML -150", "NBA Celtics -3.5 -110"], 1]);
+
+  // Typed text: a 3-leg MLP line gets the same choice, Parlay disabled with the reason, Singles by default.
+  await type("Five Star\nNBA Heat ML + Celtics ML + Knicks ML mlp");
+  await click(button(/Preview picks/));
+  eq("3-leg text parlay: Parlay disabled, Singles chosen", radios().map((r) => [r.value, r.checked, r.disabled]), [["parlay", false, true], ["singles", true, false]]);
+  check("3-leg text parlay: says why", text().includes("Parlays with more than 2 legs aren't supported yet - import legs as singles."), text());
+  check("3-leg text parlay: shows the line as written", text().includes("NBA Heat ML + Celtics ML + Knicks ML mlp"));
+  await click(button(/^Import/));
+  eq("3-leg text parlay: every leg imported as a single, none dropped", imports[imports.length - 1].map((p) => p.raw), ["NBA Heat ML", "NBA Celtics ML", "NBA Knicks ML"]);
 
   // ---- Daily cap ----
   await click(tab("Screenshot"));

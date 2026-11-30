@@ -24,6 +24,7 @@ import { getCachedNhlRoster } from "@/server/data/nhl-roster-cache";
 import { getCachedMlbRoster } from "@/server/data/mlb-roster-cache";
 import { getCapperNameDecisions } from "@/server/data/capper-name-decisions";
 import { splitByCapper } from "@/lib/bulk-import-summary";
+import { matchSlipLegs, type ParsedSlip } from "@/lib/slip-import";
 import {
   importPicksForUser,
   checkDuplicatePicksForUser,
@@ -110,6 +111,9 @@ export type CatalogImportResult = {
   noCapperLines: string[];
   // MLP parlays parsed from the text. NOT imported here (the form imports them via a separate action).
   heldParlays: ParsedParlay[];
+  // Multi-leg bet slips (lib/slip-import.ts). NOT imported here, not even as singles: splitting a slip is the user's
+  // choice on the import screen, and an unattended import can't ask. Held like an MLP parlay.
+  heldSlips: ParsedSlip[];
   // Possible duplicates auto-skipped (logged as DUPLICATE_SKIPPED).
   duplicatesSkipped: number;
   // Extra skips from the hooks, already logged.
@@ -289,7 +293,7 @@ export async function runCatalogImportForUser(
   // it is also a roster player ("Alex Caruso" is the saved capper "Caruso"); it is filed under that capper below.
   const acceptNewHeader = (name: string): boolean => isCapperHeader(name, existingCapperNames, nameDecisions, { feedTeams, playerKeys });
 
-  const { picks: parsedPicks, parlays, unresolved, unresolvedCapperNames, droppedAsHeaders, rejectedHeaders } = parseCatalog(
+  const { picks: parsedPicks, parlays, unresolved, unresolvedCapperNames, droppedAsHeaders, rejectedHeaders, slips } = parseCatalog(
     parseText,
     existingCapperNames,
     rosterFullNames,
@@ -319,6 +323,21 @@ export async function runCatalogImportForUser(
     } catch {
       recoveryRan = false;
     }
+  }
+  // A slip's legs are held, never imported as singles (see heldSlips): out of the picks and out of the unresolved
+  // lines, each leg once.
+  if (slips.length > 0) {
+    const legIdx = new Set(
+      matchSlipLegs(slips, effective.map((p, idx) => ({ p, idx }))).flatMap((g) => g.legIdx.filter((i): i is number => i !== null))
+    );
+    effective = effective.filter((_, idx) => !legIdx.has(idx));
+    const heldLines = slips.flatMap((s) => s.legs);
+    unresolvedAfter = unresolvedAfter.filter((line) => {
+      const at = heldLines.indexOf(line);
+      if (at < 0) return true;
+      heldLines.splice(at, 1);
+      return false;
+    });
   }
   const capperForUnresolved = new Map<string, string>();
   unresolved.forEach((line, i) => {
@@ -357,6 +376,10 @@ export async function runCatalogImportForUser(
   if (hooks.onLineOutcome) {
     for (const raw of [...pickSplit.noCapper, ...parlaySplit.noCapper]) emit(raw, { status: "rejected", capperName: "", reason: "no_capper" });
     for (const p of parlaySplit.withCapper) emit(p.raw, { status: "rejected", capperName: p.capperName, reason: "parlay_not_supported" });
+    // An MLP line the parser rewrote as a slip is reported as the line that was sent; a written-out slip, leg by leg.
+    for (const s of slips) {
+      for (const raw of s.source !== undefined ? [s.source] : s.legs) emit(raw, { status: "rejected", capperName: s.capperName, reason: "parlay_not_supported" });
+    }
   }
   let toResolve = pickSplit.withCapper;
   // Reported last (below), so the first copy's outcome always comes before its repeats': for one capper and line
@@ -492,6 +515,7 @@ export async function runCatalogImportForUser(
     unresolvedLines: unresolvedAfter,
     noCapperLines: [...pickSplit.noCapper, ...parlaySplit.noCapper],
     heldParlays: parlaySplit.withCapper,
+    heldSlips: slips,
     duplicatesSkipped: skippedDuplicates.length,
     hookSkipped: hookSkippedLog.length,
   };

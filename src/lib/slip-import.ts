@@ -1,0 +1,93 @@
+// Multi-leg bet slips in a catalog paste ("2 leg parlay" and one leg per line under it - the shape a sportsbook
+// receipt has, and what the screenshot reader writes for one). Pure and client-safe.
+//
+// The parser (parse-catalog.ts) skips the header line and reads every leg through the ordinary straight-pick path,
+// so a leg is matched, priced and questioned exactly like any pick. It also reports the slip: its capper, its size and
+// the source text of each leg. The import screen then offers the user a choice per slip: import it as a parlay, or
+// its legs as singles. Splitting a slip is only ever the user's choice.
+//
+// "Import as parlay" goes through the existing two-leg MLP import (bulkImportParlaysAction), so it is offered only
+// for a slip that path can store and grade: exactly two legs, each a moneyline, spread or total, in one league.
+import type { ParsedPick } from "@/lib/parse-catalog";
+import { combineOdds } from "@/lib/parlay/combine-odds";
+
+// "2 leg parlay", "3-leg parlay:", "2 Leg Parlay (2u)", "4 leg SGP". Optional units for the whole parlay.
+const SLIP_HEADER_RE = /^(\d{1,2})\s*-?\s*legs?\s+(?:parlay|sgp\+?|same\s+game\s+parlay)\b\s*(?:\(?\s*(\d+(?:\.\d+)?)\s*u(?:nits?)?\s*\)?)?\s*:?$/i;
+
+export function parseSlipHeader(line: string): { size: number; units: number | null } | null {
+  const m = SLIP_HEADER_RE.exec(line.trim());
+  if (!m) return null;
+  const size = parseInt(m[1], 10);
+  if (size < 2) return null;
+  return { size, units: m[2] ? parseFloat(m[2]) : null };
+}
+
+export function slipHeaderLine(size: number, units: number | null): string {
+  return size + " leg parlay" + (units !== null && units !== 1 ? " " + units + "u" : "");
+}
+
+// One slip as the parser read it. `legs` is each leg's source text, exactly as it appears as the pick's `raw` (or,
+// for a leg the parser had to hand to the roster pass, as the unresolved line - the recovered pick's `raw`).
+// A slip whose lines stopped short (fewer leg lines than the header says, or a line that was not a single pick)
+// keeps the legs it did read.
+// `source`: the line as written when the slip came from an MLP line the parser rewrote (expandSlipMlpLine).
+export type ParsedSlip = { capperName: string; size: number; units: number | null; legs: string[]; source?: string };
+
+// A slip's legs among the picks on the import screen: the index of each leg's pick, or null when that leg is not
+// among them (still unresolved). Each pick is used once, in order, so two slips with an identical leg line each get
+// their own pick.
+export type SlipGroup = { key: string; slip: ParsedSlip; legIdx: (number | null)[] };
+
+export function matchSlipLegs(slips: ParsedSlip[], entries: { p: ParsedPick; idx: number }[]): SlipGroup[] {
+  const used = new Set<number>();
+  return slips.map((slip, i) => ({
+    key: "slip-" + i,
+    slip,
+    legIdx: slip.legs.map((raw) => {
+      const hit = entries.find((e) => !used.has(e.idx) && e.p.raw === raw && e.p.capperName === slip.capperName);
+      if (!hit) return null;
+      used.add(hit.idx);
+      return hit.idx;
+    }),
+  }));
+}
+
+export const PARLAY_PROP_REASON = "Parlays with player props aren't supported yet - import legs as singles.";
+export const PARLAY_TOO_MANY_LEGS_REASON = "Parlays with more than 2 legs aren't supported yet - import legs as singles.";
+
+export type SlipParlaySupport = { ok: true } | { ok: false; reason: string };
+
+// Whether "Import as parlay" can be offered for this slip. `legs` is each leg's current pick (null = not matched to
+// a pick yet). Checked in this order so the reason names what the user can't fix by answering a question.
+export function slipParlaySupport(size: number, legs: (ParsedPick | null)[]): SlipParlaySupport {
+  const known = legs.filter((p): p is ParsedPick => p !== null);
+  if (known.some((p) => p.betType === "PLAYER_PROP")) return { ok: false, reason: PARLAY_PROP_REASON };
+  if (size > 2 || legs.length > 2) return { ok: false, reason: PARLAY_TOO_MANY_LEGS_REASON };
+  if (legs.length < size) return { ok: false, reason: "Only " + legs.length + " of the " + size + " legs were read - import legs as singles, or fix the text and check again." };
+  if (known.some((p) => p.betType !== "MONEYLINE" && p.betType !== "SPREAD" && p.betType !== "TOTAL")) {
+    return { ok: false, reason: "Only moneyline, spread and total legs can be imported as a parlay yet - import legs as singles." };
+  }
+  if (known.length < legs.length || known.some((p) => p.ambiguous)) {
+    return { ok: false, reason: "Every leg has to be matched to a game first - answer the questions on its legs, or import legs as singles." };
+  }
+  if (new Set(known.map((p) => p.sportName.toUpperCase())).size > 1) {
+    return { ok: false, reason: "Legs from different leagues can't be imported as one parlay yet - import legs as singles." };
+  }
+  return { ok: true };
+}
+
+export type SlipChoice = "parlay" | "singles";
+
+// The user's choice when there is one and it is allowed; otherwise parlay when supported, else singles.
+export function effectiveSlipChoice(support: SlipParlaySupport, chosen: SlipChoice | undefined): SlipChoice {
+  if (!support.ok) return "singles";
+  return chosen ?? "parlay";
+}
+
+// The slip's total price, from its legs' own odds (the slip's printed total is never read). null when a leg has no
+// stated price - a placeholder -110 is not a price anyone quoted.
+export function slipTotalOdds(legs: (ParsedPick | null)[]): number | null {
+  if (legs.some((p) => p === null || !p.hasExplicitOdds)) return null;
+  const combined = combineOdds(legs.map((p) => ({ odds: p!.odds })));
+  return combined.status === "AVAILABLE" ? Math.round(combined.american) : null;
+}

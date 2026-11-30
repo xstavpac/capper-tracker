@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { readScreenshotAction } from "@/server/actions/screenshot-import";
 import { shrinkForRead } from "@/lib/shrink-screenshot";
+import { countBets, readCountText } from "@/lib/screenshot-structured";
 import {
   DAILY_LIMIT_MESSAGE,
   READ_ERROR_MESSAGES,
@@ -88,11 +89,12 @@ export function ScreenshotDrop({
           // Cleared while it was being read: its picks are not added.
           if (started !== generation.current) continue;
           callbacks.current.onRead(res.blocks);
-          const unnamed = res.blocks.filter((b) => b.capper === null).reduce((n, b) => n + b.picks.length, 0);
+          // Counted from the structured read (a parlay is one, with its legs), never from text lines.
+          const unnamed = res.blocks.filter((b) => b.capper === null).reduce((n, b) => n + countBets(b.picks), 0);
           update(id, {
             state: "done",
             message:
-              `Read ${res.pickCount} pick${res.pickCount === 1 ? "" : "s"}. Check the text below before previewing.` +
+              `${readCountText(res)}. Check the text below before previewing.` +
               (unnamed > 0 ? ` ${unnamed} ${unnamed === 1 ? "has" : "have"} no capper name: add one above ${unnamed === 1 ? "it" : "them"}.` : ""),
           });
         } else {
