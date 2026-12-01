@@ -26,8 +26,8 @@ import {
   readFuzzyGradedPicks,
   readNewFinalTimes,
   regradeFuzzyPool,
+  type DuePendingPick,
   type GameResultChange,
-  type GradingPick,
 } from "@/server/data/grading";
 import { gradeLegPool, readDuePendingLegs, readFuzzyGradedLegs, regradeFuzzyLegPool } from "@/server/data/parlay-grading";
 
@@ -45,7 +45,7 @@ export type SportGradingRun = {
   timing: { gradeMs: number; regradeMs: number; legGradeMs: number; legRegradeMs: number };
   // What this run already holds, for the live snapshot (live-snapshot-cron.ts) - no extra read:
   // the sport's id, the due pending picks read above (before grading) and the ones this run graded.
-  snapshot: { sportId: string | null; duePending: GradingPick[]; gradedIds: string[] };
+  snapshot: { sportId: string | null; duePending: DuePendingPick[]; gradedIds: string[] };
 };
 
 // Which fuzzy picks this run re-checks.

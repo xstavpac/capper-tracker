@@ -16,7 +16,7 @@ import { cronSnapshotPortfolio, rowsAreComplete, type SlateTotals } from "@/lib/
 import { toLivePortfolioRows, type LivePortfolioSourcePick } from "@/server/data/live-portfolio-rows";
 import { toClientScores, type ScoreGame } from "@/server/data/odds";
 import { chicagoHour, cleanupDue, heldBySlateUser, type SportSnapshotInput } from "@/server/data/live-snapshot-cron";
-import type { GradingPick } from "@/server/data/grading";
+import { DUE_PENDING_PICK_SELECT, FUZZY_REGRADE_PICK_SELECT, GRADING_PICK_SELECT, type DuePendingPick } from "@/server/data/grading";
 import { easternDateRange, easternDefaultDayKey } from "@/lib/dates";
 import { MAX_GAME_TIME_DRIFT_MS } from "@/lib/game-time-drift";
 
@@ -37,7 +37,7 @@ const { start: SLATE_START, end: SLATE_END } = easternDateRange(SLATE, SLATE);
 const DUE_END = new Date(NOW.getTime() + MAX_GAME_TIME_DRIFT_MS);
 
 type Status = "PENDING" | "WIN" | "LOSS" | "PUSH";
-type Fixture = GradingPick & { status: Status; sportName: string; sportId: string; retryWaiting?: boolean };
+type Fixture = DuePendingPick & { status: Status; sportName: string; sportId: string; retryWaiting?: boolean };
 
 let seq = 0;
 function pick(p: Partial<Fixture> & { homeTeam: string; awayTeam: string; gameTime: Date }): Fixture {
@@ -219,6 +219,15 @@ const slate: Fixture[] = [
   }
   check("2,000 random slates: cron value == client value every time", mismatches, 0);
 }
+
+// ---- the wider select is the cron's due read alone
+check(
+  "GRADING_PICK_SELECT (page-load grading) is main's 13 columns, unchanged",
+  Object.keys(GRADING_PICK_SELECT),
+  ["id", "userId", "gameTime", "homeTeam", "awayTeam", "betDetail", "betType", "period", "line", "pickedSide", "gameNumber", "propMarket", "playerName"]
+);
+check("FUZZY_REGRADE_PICK_SELECT is still the grading columns + status (no units / odds)", Object.keys(FUZZY_REGRADE_PICK_SELECT), [...Object.keys(GRADING_PICK_SELECT), "status"]);
+check("DUE_PENDING_PICK_SELECT (the cron's due read) = the grading columns + units + odds", Object.keys(DUE_PENDING_PICK_SELECT), [...Object.keys(GRADING_PICK_SELECT), "units", "odds"]);
 
 // ---- the 6 AM America/Chicago cleanup gate (DST-safe)
 check("6:00 CST (12:00Z, Dec) is the cleanup hour", [chicagoHour(new Date("2026-12-01T12:00:00Z")), cleanupDue(new Date("2026-12-01T12:00:00Z"))], [6, true]);

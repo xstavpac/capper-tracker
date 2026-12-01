@@ -65,7 +65,7 @@ async function main() {
   const { computeLivePortfolio } = await import("@/lib/live-portfolio");
   const { toLivePortfolioRows } = await import("@/server/data/live-portfolio-rows");
   const { toClientScores } = await import("@/server/data/odds");
-  const { GRADING_PICK_SELECT } = await import("@/server/data/grading");
+  const { DUE_PENDING_PICK_SELECT } = await import("@/server/data/grading");
   const { writeCronLiveSnapshots, cleanupLiveSnapshots } = await import("@/server/data/live-snapshot-cron");
 
   const now = new Date();
@@ -126,7 +126,7 @@ async function main() {
     created.picks.push(id);
   }
   const retryId = created.picks[created.picks.length - 1];
-  const select = { ...GRADING_PICK_SELECT };
+  const select = { ...DUE_PENDING_PICK_SELECT };
   const readOwn = async (excludeRetry: boolean) =>
     logged.pick.findMany({ where: { userId: USER_ID, status: "PENDING", ...(excludeRetry ? { id: { not: retryId } } : {}) }, select });
 
@@ -164,7 +164,7 @@ async function main() {
   {
     const { value, statements } = await counted(async () => writeCronLiveSnapshots(input(await readOwnUncounted(true)), now));
     check("live user + a retry-waiting pick: 3 statements (aggregate, retry read, INSERT)", statements.length, 3);
-    check("...the retry read selects no column beyond the grading ones + sportId", /SELECT[\s\S]*FROM "public"\."picks"/.test(statements[1] ?? "") && !/"notes"|"category"|"uniqueKey"/.test(statements[1] ?? ""), true);
+    check("...the retry read selects no column beyond the due-read ones (grading + units, odds) + sportId", /SELECT[\s\S]*FROM "public"\."picks"/.test(statements[1] ?? "") && !/"notes"|"category"|"uniqueKey"/.test(statements[1] ?? ""), true);
     check("...it read just that pick", value.retryRead, 1);
     const rows = await ownRows();
     check("...the new row's value still == the page's", rows[rows.length - 1]?.netCents, await clientNetCents());

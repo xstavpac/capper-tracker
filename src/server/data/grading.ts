@@ -1554,13 +1554,17 @@ export const GRADING_PICK_SELECT = {
   gameNumber: true,
   propMarket: true,
   playerName: true,
-  // Not needed to grade: the grade-picks cron values its live snapshot from the
-  // pending picks it already read (live-snapshot-cron.ts). 12 bytes a row.
-  units: true,
-  odds: true,
 } satisfies Prisma.PickSelect;
 
 export type GradingPick = Prisma.PickGetPayload<{ select: typeof GRADING_PICK_SELECT }>;
+
+// The grade-picks cron's due pending read (readDuePendingPicks) only: the grading
+// columns plus the stake and price, which grading doesn't need but the cron's live
+// snapshot values the same rows with (live-snapshot-cron.ts) - 12 bytes a row, on
+// this read alone. Page-load grading and the fuzzy re-grade keep GRADING_PICK_SELECT.
+export const DUE_PENDING_PICK_SELECT = { ...GRADING_PICK_SELECT, units: true, odds: true } satisfies Prisma.PickSelect;
+
+export type DuePendingPick = Prisma.PickGetPayload<{ select: typeof DUE_PENDING_PICK_SELECT }>;
 
 // Which PENDING picks the grading pass looks at this run, on top of the sport
 // / user each caller adds:
@@ -1967,7 +1971,7 @@ export async function gradeAllPendingPicks(
 
 // gradeAllPendingPicks' pick set: one sport's due PENDING picks, oldest first,
 // at most maxPicks, plus the due backlog left over.
-export async function readDuePendingPicks(sportId: string, maxPicks: number): Promise<{ toProcess: GradingPick[]; remaining: number }> {
+export async function readDuePendingPicks(sportId: string, maxPicks: number): Promise<{ toProcess: DuePendingPick[]; remaining: number }> {
   // Picks older than the lookback are excluded from auto-grading: they stay
   // PENDING (visible, and manually gradeable via updatePickStatus), but an
   // unmatchable one (bad import: no game, gameTime = import time) can no
@@ -1984,7 +1988,7 @@ export async function readDuePendingPicks(sportId: string, maxPicks: number): Pr
   const gradeable = { sportId, status: "PENDING" as const, ...gradeCandidateWhere() };
   const fetched = await prisma.pick.findMany({
     where: gradeable,
-    select: GRADING_PICK_SELECT,
+    select: DUE_PENDING_PICK_SELECT,
     orderBy: { gameTime: "asc" },
     take: maxPicks + 1,
   });

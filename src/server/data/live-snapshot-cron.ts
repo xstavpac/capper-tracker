@@ -5,7 +5,8 @@
 //
 // What the run already holds (no read): each sport's whole score feed
 // (persistFinalScores' loadedGames) and its due pending picks with units / odds
-// (readDuePendingPicks), plus the ids the run graded.
+// (readDuePendingPicks, DUE_PENDING_PICK_SELECT - the only grading read that carries
+// them), plus the ids the run graded.
 //
 // Added statements per run, only when some user has a live pick:
 //   1. readSlateTotals: ONE aggregate row per such user (graded totals + pending counts).
@@ -23,7 +24,7 @@ import { cronSnapshotPortfolio, rowsAreComplete, type SlateTotals } from "@/lib/
 import { toLivePortfolioRows } from "@/server/data/live-portfolio-rows";
 import { toClientScores, type ScoreGame } from "@/server/data/odds";
 import { WIN_UNITS } from "@/server/data/capper-list-aggregates";
-import { GRADING_PICK_SELECT, type GradingPick } from "@/server/data/grading";
+import { DUE_PENDING_PICK_SELECT, type DuePendingPick } from "@/server/data/grading";
 
 export const CRON_SNAPSHOT_SOURCE = 1;
 
@@ -35,7 +36,7 @@ export type SportSnapshotInput = {
   // The sport's score feed as persistFinalScores read it.
   games: ScoreGame[];
   // readDuePendingPicks' rows (read before grading) and the ids grading then moved out of PENDING.
-  duePending: GradingPick[];
+  duePending: DuePendingPick[];
   gradedIds: string[];
   // The due read hit MAX_PICKS_PER_RUN (remaining > 0): some pending picks weren't read.
   capped: boolean;
@@ -63,7 +64,7 @@ export type CronSnapshotSummary = {
 
 type Held = { rows: LivePortfolioRow[]; live: boolean; capped: boolean };
 
-const toRow = (p: GradingPick, sportName: string): LivePortfolioRow =>
+const toRow = (p: DuePendingPick, sportName: string): LivePortfolioRow =>
   toLivePortfolioRows([{ ...p, status: "PENDING", sport: { name: sportName } }])[0];
 
 // Today's slate picks the run holds, per user (pure). A pick graded this run still
@@ -120,7 +121,7 @@ async function readRetryWaitingPicks(userIds: string[], start: Date, dueEnd: Dat
       gradeFailure: { is: { nextAttemptAt: { gt: now } } },
       ...(heldIds.length > 0 ? { id: { notIn: heldIds } } : {}),
     },
-    select: { ...GRADING_PICK_SELECT, sportId: true },
+    select: { ...DUE_PENDING_PICK_SELECT, sportId: true },
   });
 }
 

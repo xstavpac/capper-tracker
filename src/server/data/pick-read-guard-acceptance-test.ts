@@ -62,6 +62,9 @@ const ALLOWLIST: Record<string, string[]> = {
     "one sport: PENDING within the lookback, take maxPicks",
     "one sport: fuzzy-graded within the lookback, take REGRADE_MAX_ROWS",
   ],
+  "src/server/data/live-snapshot-cron.ts": [
+    "readRetryWaitingPicks: grade-picks live snapshot, only when the run's aggregate reports one - userId IN the live users, PENDING, gameTime in today's slate up to now + 6 h, nextAttemptAt in the future, id NOT IN the rows already held; grading columns + sportId",
+  ],
   "src/server/data/parlay-slip-picks.ts": ["id IN the slip's pick ids (<= MAX_POOL_REQUEST_PICKS)"],
   "src/server/data/pick-unique-key.ts": [
     "restampUniqueKeys: id IN the ids a backfill just wrote, chunks of 500, key columns only",
