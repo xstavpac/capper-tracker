@@ -33,7 +33,7 @@ const toneText = (v: number) => (v < -0.005 ? "text-[#a01523] dark:text-red-400"
 // (momentumEvents); the viewer's time zone is only known here, so the series is built after mount.
 // On today's page the card also has a Live mode (Settled | Live, Settled on every load): the live
 // portfolio's net "if every game ended at the current score" and its line, from the page's
-// LivePortfolioProvider (live-portfolio.tsx), which fetches scores only while Live is selected.
+// LivePortfolioProvider (live-portfolio.tsx), which polls scores on today's page in either mode.
 export function MomentumCard({
   events,
   unstamped,
@@ -144,13 +144,13 @@ export function MomentumCard({
     >
       <div
         className={
-          "flex min-w-[200px] flex-1 flex-col gap-6 sm:flex-none sm:basis-[230px] sm:gap-9 sm:border-r sm:pr-6 " +
+          "flex min-w-[200px] flex-1 flex-col gap-6 sm:flex-none sm:basis-[256px] sm:gap-9 sm:border-r sm:pr-6 " +
           (down ? "border-[#f3d3d6] dark:border-red-500/25" : "border-[#d3ebdb] dark:border-emerald-500/25")
         }
       >
         <div className="flex items-center gap-2.5">
           <TrendingUpIcon className="h-[22px] w-[22px]" />
-          <h2 className="text-[19px] font-bold">{shownRanged ? shownDays + "-Day Momentum" : isToday ? "Today's Momentum" : "Day's Momentum"}</h2>
+          <h2 className="min-w-0 whitespace-nowrap text-[18px] font-bold sm:text-[19px]">{shownRanged ? shownDays + "-Day Momentum" : isToday ? "Today's Momentum" : "Day's Momentum"}</h2>
         </div>
         <div>
           <p
@@ -309,7 +309,7 @@ function Chart({ m, tz, uid, isToday, down, ranged }: { m: NonNullable<ReturnTyp
             </linearGradient>
           </defs>
           {m.xTicks.map((t) => (
-            <ReferenceLine key={t.t} x={t.t} stroke={grid} strokeWidth={t.dayStart ? 2 : 1} ifOverflow="visible" />
+            <ReferenceLine key={t.t} className="pk-grid" x={t.t} stroke={grid} strokeWidth={t.dayStart ? 2 : 1} ifOverflow="visible" />
           ))}
           <XAxis
             type="number"

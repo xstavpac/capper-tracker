@@ -1,6 +1,8 @@
 // The Momentum card's Live mode on /picks (momentum-card.tsx + live-portfolio.tsx): the Settled | Live
-// toggle, what each mode shows, and the network rule - Settled makes no live-score requests at all; Live
-// polls /api/live/scores only while selected and the poll is aborted on switching back or unmounting.
+// toggle, what each mode shows, and the network rule - on today's page /api/live/scores is polled while a
+// started pick is ungraded, in BOTH modes (the toggle only changes the display and never starts or stops
+// the poll); nothing before the first start, nothing on a past day, and leaving the page aborts the poll.
+// The ledger's live chips and the live chart's points come from that poll in either mode.
 //
 // The real components are rendered on a jsdom document; global fetch is replaced and counted.
 // Run: npx tsx src/components/picks/momentum-live-mode-acceptance-test.ts
@@ -100,7 +102,12 @@ async function main() {
   const { createRoot } = await import("react-dom/client");
   const { AppRouterContext } = await import("next/dist/shared/lib/app-router-context.shared-runtime");
   const { MomentumCard } = await import("./momentum-card");
-  const { LivePortfolioProvider } = await import("./live-portfolio");
+  const { LivePortfolioProvider, useLivePickView } = await import("./live-portfolio");
+  // A stand-in ledger row: what useLivePickView gives the real row's chip (pick-ledger.tsx).
+  function ChipProbe({ id }: { id: string }) {
+    const view = useLivePickView(id);
+    return h("p", { "data-chip": id }, view ? "chip:" + view.state : "chip:none");
+  }
   const h = React.createElement;
   const tick = () => new Promise((r) => setTimeout(r, 0));
   const router = { push: () => {}, replace: () => {}, prefetch: () => {}, refresh: () => {}, back: () => {}, forward: () => {} };
@@ -126,7 +133,7 @@ async function main() {
       filterKey: "",
       serverNowMs: Date.now(),
       available: opts.available,
-      children: card,
+      children: [card, ...opts.rows.map((r) => h(ChipProbe, { key: r.id, id: r.id }))],
     });
     await React.act(async () => {
       root.render(h(AppRouterContext.Provider, { value: router as never }, provider));
@@ -155,53 +162,70 @@ async function main() {
   const has = (c: Element, text: string) => (c.textContent ?? "").includes(text);
   const pressed = (c: Element, text: string) => button(c, text)?.getAttribute("aria-pressed");
 
+  const chipText = (c: Element, id: string) => c.querySelector('[data-chip="' + id + '"]')?.textContent;
+  const savedPoints = () => {
+    const k = Object.keys(win.localStorage).find((x) => x.endsWith(":u:2026-11-30:"));
+    return k ? (JSON.parse(win.localStorage.getItem(k) ?? "[]") as unknown[]).length : 0;
+  };
+
   console.log("\n########## today, a game in progress ##########");
   calls.length = 0;
   fetchMode = "answer";
+  win.localStorage.clear();
   const a = await mount({ rows: [row("p1", STARTED)], available: true, isToday: true });
   await settle();
   expect("loads on Settled, with Settled first in the pill row", [pressed(a.container, "Settled"), pressed(a.container, "Live")], ["true", "false"]);
   const firstGroup = a.container.querySelector('[role="group"]');
   expect("the Settled | Live toggle is the first pill group", firstGroup?.getAttribute("aria-label"), "Momentum source");
-  expect("Settled: no live-score request at all", calls.length, 0);
   check("Settled: the existing view (range, All / Unique, trend pill, Current Net Units)", ["7D", "30D", "All Picks", "Unique Picks"].every((t) => button(a.container, t)) && has(a.container, "Holding Flat") && has(a.container, "Current Net Units"));
   check("Settled: no live caption or stats", !has(a.container, "If every game ended") && !has(a.container, "At Risk"));
-
-  await click(button(a.container, "Live"));
   await firstPoll();
-  expect("Live: one request, for the started pick's sport only", calls.map((c) => c.url), ["/api/live/scores?sports=" + NBA]);
+  expect("Settled: polls while a game is in progress - one request, for the started pick's sport only", calls.map((c) => c.url), ["/api/live/scores?sports=" + NBA]);
+  expect("Settled: the ledger row shows its live chip (Winning)", chipText(a.container, "p1"), "chip:WINNING");
+  expect("Settled: a live chart point is recorded", savedPoints(), 1);
+
+  const beforeLive = calls.length;
+  await click(button(a.container, "Live"));
+  expect("switching to Live starts no extra request", calls.length, beforeLive);
   check("Live: Live Net Units, caption, Live pill", has(a.container, "Live Net Units") && has(a.container, "If every game ended at the current score") && !has(a.container, "Holding Flat"));
   check("Live: range and All / Unique pills hidden", ["Today", "7D", "30D", "All Picks", "Unique Picks"].every((t) => !button(a.container, t)));
   check("Live: ROI, At Risk and the counts in the left column", ["ROI", "At Risk", "1 winning", "0 losing", "0 tied", "0 pending", "0 awaiting grade", "0 graded"].every((t) => has(a.container, t)), a.container.textContent ?? "");
   check("Live: the big number is the live net (home ML up 10 at -110)", has(a.container, "+0.91u"));
   check("Live: green tint while up", (a.container.querySelector("section")?.className ?? "").includes("bg-[#F4FBF7]"));
-  check("Live: the live line is drawn", !!a.container.querySelector(".recharts-responsive-container") && !has(a.container, "Waiting for the first score"));
+  check("Live: the line recorded on Settled is drawn at once (no gap, no wait)", !!a.container.querySelector(".recharts-responsive-container") && !has(a.container, "Waiting for the first score"));
+  expect("Live: the ledger chip is still there", chipText(a.container, "p1"), "chip:WINNING");
 
-  // Hang the next poll so the abort on leaving Live is observable.
   await click(button(a.container, "Settled"));
-  const afterSettled = calls.length;
+  expect("switching back to Settled starts no extra request", calls.length, beforeLive);
   check("back on Settled: the Settled view returns", has(a.container, "Current Net Units") && !!button(a.container, "7D"));
-  fetchMode = "hang";
-  await click(button(a.container, "Live"));
-  await firstPoll();
-  expect("Live again: a new request", calls.length, afterSettled + 1);
-  const pending = calls[calls.length - 1];
-  expect("...still in flight", pending.signal?.aborted, false);
-  await click(button(a.container, "Settled"));
-  expect("switching to Settled aborts the in-flight poll", pending.signal?.aborted, true);
-  await firstPoll();
-  expect("...and starts nothing new", calls.length, afterSettled + 1);
-  await click(button(a.container, "Live"));
-  await firstPoll();
-  const onLeave = calls[calls.length - 1];
+  expect("back on Settled: the ledger chip stays", chipText(a.container, "p1"), "chip:WINNING");
   await React.act(async () => a.root.unmount());
-  expect("leaving the page (unmount) aborts the poll", onLeave.signal?.aborted, true);
   a.container.remove();
+
+  console.log("\n########## the toggle never stops a poll; leaving the page does ##########");
+  calls.length = 0;
+  fetchMode = "hang";
+  const d = await mount({ rows: [row("p3", STARTED)], available: true, isToday: true });
+  await firstPoll();
+  expect("Settled: a request goes out", calls.length, 1);
+  const pending = calls[0];
+  expect("...still in flight", pending.signal?.aborted, false);
+  await click(button(d.container, "Live"));
+  expect("switching to Live leaves it in flight", pending.signal?.aborted, false);
+  await click(button(d.container, "Settled"));
+  expect("switching back to Settled leaves it in flight", pending.signal?.aborted, false);
+  expect("...and the toggle made no new request", calls.length, 1);
+  await React.act(async () => d.root.unmount());
+  expect("leaving the page (unmount) aborts the poll", pending.signal?.aborted, true);
+  d.container.remove();
 
   console.log("\n########## today, nothing started ##########");
   calls.length = 0;
   fetchMode = "answer";
   const b = await mount({ rows: [row("p2", LATER)], available: true, isToday: true });
+  await firstPoll();
+  expect("Settled before the first start: no request", calls.length, 0);
+  expect("...the row's chip says Pending (from the rows alone, no scores)", chipText(b.container, "p2"), "chip:PENDING");
   await click(button(b.container, "Live"));
   await firstPoll();
   check("Live with no started pick: the empty state, not a line", has(b.container, "No games in progress yet") && !b.container.querySelector(".recharts-wrapper"));
@@ -212,7 +236,7 @@ async function main() {
   console.log("\n########## a past day ##########");
   calls.length = 0;
   const c = await mount({ rows: [], available: false, isToday: false });
-  await settle();
+  await firstPoll();
   check("no Settled | Live toggle on a past day", !button(c.container, "Live") && !button(c.container, "Settled"));
   check("...the plain Settled card", has(c.container, "Day's Momentum") && !!button(c.container, "All Picks"));
   expect("...and no request", calls.length, 0);

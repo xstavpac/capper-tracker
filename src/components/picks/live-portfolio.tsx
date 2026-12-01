@@ -5,13 +5,13 @@
 // per-row chips. The math is lib/live-portfolio.ts; this file is the poll and
 // the clock.
 //
-// Network: nothing at all until the Momentum card is switched to Live (the mode
-// isn't saved; every page load starts on Settled). While Live: one useSafePoll
-// (25 s, paused while the tab is hidden) asking only for the sports that have a
-// started, ungraded pick today. Before the first game starts nothing polls - a
-// local timer wakes the page at the start time. The poll stops once every
-// matched game is over, on switching back to Settled, and on leaving the page
-// (unmount aborts it). A game going final earns one debounced page refresh
+// Network: on today's page only, in both of the card's modes (Settled | Live
+// only changes what the card draws; switching never starts or stops a poll).
+// One useSafePoll (25 s, paused while the tab is hidden) asking only for the
+// sports that have a started, ungraded pick today. Before the first game starts
+// nothing polls - a local timer wakes the page at the start time. The poll
+// stops once every matched game is over, and leaving the page (unmount) aborts
+// it. Past dates have no rows, so nothing polls. A game going final earns one debounced page refresh
 // (FinalRefreshGate) so its official grade lands; an ordinary tick never
 // refreshes the page.
 
@@ -38,7 +38,7 @@ import { appendLivePoint, livePointsKey, loadLivePoints, pruneLivePoints, safeLo
 export type LivePortfolioCtx = {
   // The selected day is today, so the Momentum card offers its Live mode.
   available: boolean;
-  // Live mode is on: the only time anything here polls, ticks or records points.
+  // The card shows its Live view. Display only: polling and chart points don't depend on it.
   live: boolean;
   setLive: (on: boolean) => void;
   portfolio: LivePortfolio;
@@ -51,12 +51,10 @@ export type LivePortfolioCtx = {
 
 const LivePortfolioContext = createContext<LivePortfolioCtx | null>(null);
 
-// A ledger row's live chip, or null when the row isn't one of today's picks,
-// the page has no live portfolio, or the Momentum card is on Settled (no scores
-// are fetched then, so the row keeps its ordinary pill).
+// A ledger row's live chip (either card mode), or null when the row isn't one
+// of today's picks or the page has no live portfolio.
 export function useLivePickView(id: string): LivePickView | null {
-  const ctx = useContext(LivePortfolioContext);
-  return ctx?.live ? (ctx.portfolio.perPick.get(id) ?? null) : null;
+  return useContext(LivePortfolioContext)?.portfolio.perPick.get(id) ?? null;
 }
 
 export function useLivePortfolio(): LivePortfolioCtx | null {
@@ -119,19 +117,16 @@ export function LivePortfolioProvider({
   rowsRef.current = rows;
 
   const plan = useMemo(() => pollPlan(rows, new Date(now)), [rows, now]);
-  const polling = live && plan.sportKeys.length > 0;
+  const polling = available && plan.sportKeys.length > 0;
 
-  // The clock, only while Live: every 15 s while something is in play (window
+  // The clock, today only: every 15 s while something is in play (window
   // expiry, the stale note); otherwise one timer to the next start. Timers
   // only, no network.
-  // Leaving Live drops the last scores, so coming back waits for fresh ones
-  // instead of plotting a point from the old poll.
   useEffect(() => {
-    if (live) setNow(Date.now());
-    else setScores(null);
-  }, [live]);
+    if (available) setNow(Date.now());
+  }, [available]);
   useEffect(() => {
-    if (!live) return;
+    if (!available) return;
     if (polling) {
       const id = setInterval(() => setNow(Date.now()), ACTIVE_CLOCK_MS);
       return () => clearInterval(id);
@@ -140,7 +135,7 @@ export function LivePortfolioProvider({
     const wait = Math.min(Math.max(plan.nextStartAt - Date.now() + 1_000, 1_000), MAX_TIMER_MS);
     const id = setTimeout(() => setNow(Date.now()), wait);
     return () => clearTimeout(id);
-  }, [live, polling, plan.nextStartAt]);
+  }, [available, polling, plan.nextStartAt]);
 
   const gateRef = useRef<FinalRefreshGate | null>(null);
   if (gateRef.current === null) gateRef.current = new FinalRefreshGate(() => router.refresh());
@@ -156,20 +151,22 @@ export function LivePortfolioProvider({
   const visible = hasLiveOrSettled(rows, new Date(now));
   const stale = scores !== null && scoresAreStale(oldestLiveFetchedAt(rows, scores), now);
 
-  // Chart points: the saved day, then a point whenever the net moves. Held back
+  // Chart points, recorded whenever today's page is open (either card mode, so
+  // the Live line has no gap for time spent on Settled): the saved day, then a
+  // point whenever the net moves. Held back
   // until the first scores land while games are in play, so a reload doesn't
   // plot a false drop to the settled-only net.
   const storageKey = livePointsKey(userId, dayKey, filterKey);
   const [points, setPoints] = useState<LivePoint[]>([]);
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
   useEffect(() => {
-    if (!live) return;
+    if (!available) return;
     const storage = safeLocalStorage();
     pruneLivePoints(storage, dayKey);
     setPoints(loadLivePoints(storage, storageKey));
     setLoadedKey(storageKey);
-  }, [live, storageKey, dayKey]);
-  const ready = live && loadedKey === storageKey && visible && (!polling || scores !== null);
+  }, [available, storageKey, dayKey]);
+  const ready = available && loadedKey === storageKey && visible && (!polling || scores !== null);
   useEffect(() => {
     if (!ready) return;
     setPoints((prev) => {

@@ -227,3 +227,10 @@ html {
     padding-bottom: calc(16px + 88px + 32px);
   }
 }
+
+/* The Momentum card's vertical grid lines (momentum-card.tsx, className pk-grid). Their stroke attribute is a
+   pale green/red made for the light card; in dark mode it read as bright white lines, so use a faint wash of
+   the foreground instead (a CSS stroke beats the SVG attribute). Settled and Live share the one chart. */
+.dark .pk-grid line {
+  stroke: rgb(var(--foreground) / 0.08);
+}
