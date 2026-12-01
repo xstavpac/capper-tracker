@@ -47,7 +47,7 @@ export default async function LivePage({
   // cleared by refresh-scores); each game's consensus itself is worked out from the
   // picks below, client-side, so it costs no query of its own.
   // Picks Pulse (the banner's line): the viewer's picks on today's slate, every sport, from a per-user cached read
-  // (live-pulse-rows.ts: Data Cache, busted by the same tag as every pick write, 60 s backstop).
+  // (live-pulse-rows.ts: Data Cache, its own tag busted only when the day's pick set changes - never by grading - 15 min backstop).
   const pulseNow = new Date();
   const pulseDayKey = easternDefaultDayKey(pulseNow);
   const [{ odds, scores, expanderPicksByGame }, sportCategoryPanel, heavyRate, pulseRows] = await Promise.all([

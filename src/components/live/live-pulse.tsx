@@ -71,11 +71,26 @@ const PILL_TONE = {
 const GREEN = "#16a34a";
 const RED = "#dc2626";
 
-// The banner overlay (components/dashboard/page-banner.tsx `overlay`): the line and the count row, one link to
-// /picks on the Live view. Renders nothing in the empty state, so the banner keeps its heartbeat.
-export function PicksPulse() {
+// The Pulse's line, or null in the empty state. ONE rule for both sides of the switch below: PicksPulse draws
+// exactly when this is non-null, and LiveHeartbeat renders exactly when it is null.
+function usePulseShape() {
   const lp = useLivePortfolio();
   const shape = lp ? buildPulse({ visible: lp.visible, points: lp.points, now: lp.now, current: lp.portfolio.netUnits }) : null;
+  return { lp, shape };
+}
+
+// The Live banner's decorative heartbeat (the waveform, components/banners/live.tsx): rendered only while Picks
+// Pulse has no line - a conditional render, not CSS hiding, so the two are never both in the DOM. Outside a
+// LivePulseProvider (no Pulse at all) it always renders.
+export function LiveHeartbeat({ children }: { children: ReactNode }) {
+  const { shape } = usePulseShape();
+  return shape ? null : <>{children}</>;
+}
+
+// The banner overlay (components/dashboard/page-banner.tsx `overlay`): the line and the count row, one link to
+// /picks on the Live view. Renders nothing in the empty state, where LiveHeartbeat shows the heartbeat instead.
+export function PicksPulse() {
+  const { lp, shape } = usePulseShape();
   if (!lp || !shape) return null;
   const color = shape.tone === "green" ? GREEN : RED;
   const pills = pulseCountPills(lp.portfolio.counts);

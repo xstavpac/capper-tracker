@@ -14,6 +14,7 @@
 // Delivery is best-effort: a failure is logged and never fails or rolls back the source's import.
 import { revalidateTag } from "next/cache";
 import { cacheKeys } from "@/lib/cache-keys";
+import { revalidateLivePulse } from "@/server/data/live-pulse-invalidation";
 import { prisma } from "@/lib/prisma";
 import { getCapperRoster, revalidateCapperRoster } from "@/server/data/capper-roster";
 import { getCapperNameDecisions } from "@/server/data/capper-name-decisions";
@@ -67,6 +68,7 @@ export async function fanOutImportedPicks(sourceUserId: string, copies: Recipien
           result.delivered += out.created.length;
           result.skippedDuplicates += out.skippedDuplicates.length;
           revalidateTag(cacheKeys.dashboard(recipientId));
+          if (out.created.length > 0) revalidateLivePulse(recipientId, out.insertedIndexes.map((i) => rows[i].gameTime));
           // Only a delivery that added a capper to this recipient's roster (the first one from a given source capper).
           if (out.cappersAdded > 0) revalidateCapperRoster(recipientId);
         } else {

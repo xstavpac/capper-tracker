@@ -13,6 +13,7 @@ import {
 } from "@/server/data/cappers";
 import { cacheKeys } from "@/lib/cache-keys";
 import { revalidateCapperRoster } from "@/server/data/capper-roster";
+import { revalidateLivePulse } from "@/server/data/live-pulse-invalidation";
 import type { Source } from "@prisma/client";
 
 // The Dashboard's pick aggregations cache per user and group by capper
@@ -134,6 +135,8 @@ export async function deleteCapperAction(capperId: string): Promise<DeleteCapper
   try {
     const result = await deleteCapper(user.id, capperId);
     revalidatePickStats(user.id);
+    // The capper's picks go with it (Pick.onDelete: Cascade): the Picks Pulse set changes when any did.
+    if (result.deletedPickCount > 0) revalidateLivePulse(user.id);
     revalidatePath("/cappers");
     revalidatePath("/dashboard");
     return { success: true, ...result };

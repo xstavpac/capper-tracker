@@ -4,6 +4,7 @@
 import { revalidateTag } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { cacheKeys } from "@/lib/cache-keys";
+import { revalidateLivePulse } from "@/server/data/live-pulse-invalidation";
 import { resolveAmbiguousPick } from "@/lib/parse-catalog";
 import {
   isReviewOptions,
@@ -209,6 +210,7 @@ export async function resolveReviewItem(userId: string, itemId: string, choiceId
     await acceptApiSubmissionForItem(item.ingestBatchId, itemId, acceptedPickFromRow(storedToPickRow(choice.pick, choice.capperName), pickId));
   }
   revalidateTag(cacheKeys.dashboard(userId));
+  revalidateLivePulse(userId, [storedToPickRow(choice.pick, choice.capperName).gameTime]);
   if (result.cappersAdded > 0) revalidateCapperRoster(userId);
   revalidateReviewQueue(userId);
   return { ok: true, pickId };

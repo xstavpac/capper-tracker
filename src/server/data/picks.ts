@@ -163,7 +163,8 @@ export async function carryManualGradeToCopies(sourceUserId: string, sourcePickI
   return count > 0 ? [...new Set(copies.map((c) => c.userId))] : [];
 }
 
-// Returns the updated pick and the recipient user ids whose copies the grade carried to.
+// Returns the updated pick, the recipient user ids whose copies the grade carried to, and the pick's previous
+// status and gameTime (the Picks Pulse busts only on a cancel / un-cancel of a pick on today's slate).
 export async function updatePickStatus(userId: string, pickId: string, status: PickStatus) {
   const pick = await prisma.pick.findFirst({ where: { id: pickId, userId } });
   if (!pick) {
@@ -189,7 +190,7 @@ export async function updatePickStatus(userId: string, pickId: string, status: P
   await clearGradeFailures([pickId]);
   // A copy has no copies of its own: only an original carries.
   const copyUserIds = pick.isRecipientCopy ? [] : await carryManualGradeToCopies(userId, pickId, status);
-  return { pick: updated, copyUserIds };
+  return { pick: updated, copyUserIds, previousStatus: pick.status, gameTime: pick.gameTime };
 }
 
 // Permanently removes one standalone Pick. Scoped by id + userId ONLY (never
