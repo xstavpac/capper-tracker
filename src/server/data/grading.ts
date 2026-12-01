@@ -9,6 +9,7 @@ import {
   getEspnGameSegments,
   LIVE_SPORTS,
   type OddsGame,
+  type ScoreGame,
 } from "@/server/data/odds";
 import { extractPasserRows, type PasserRow } from "@/server/data/nfl-passer-rows";
 import { gradeNhlPlayerProp } from "@/server/data/nhl-prop-grading";
@@ -285,8 +286,12 @@ async function keepFinalsWithPicks<T extends PickTeamPair & { commenceTime: stri
   return finalsWithPicks(finals, pairs, sportKey);
 }
 
-export async function persistFinalScores(sportKey: string, changes?: GameResultChange[]): Promise<number> {
+// `loadedGames`, when given, receives the sport's whole score feed as read here
+// (live and upcoming games too, not just finals): the grade-picks cron values its
+// live snapshots from it (live-snapshot-cron.ts) instead of fetching it again.
+export async function persistFinalScores(sportKey: string, changes?: GameResultChange[], loadedGames?: ScoreGame[]): Promise<number> {
   const games = await getLiveScoresForSport(sportKey);
+  if (loadedGames) loadedGames.push(...games);
   const allFinals = games.filter((g) => g.status === "final" && g.scores);
   const finals = PICK_GATED_SPORT_KEYS.has(sportKey) ? await keepFinalsWithPicks(sportKey, allFinals) : allFinals;
   const supportsFirstFive = sportKey === "baseball_mlb";
@@ -1549,6 +1554,10 @@ export const GRADING_PICK_SELECT = {
   gameNumber: true,
   propMarket: true,
   playerName: true,
+  // Not needed to grade: the grade-picks cron values its live snapshot from the
+  // pending picks it already read (live-snapshot-cron.ts). 12 bytes a row.
+  units: true,
+  odds: true,
 } satisfies Prisma.PickSelect;
 
 export type GradingPick = Prisma.PickGetPayload<{ select: typeof GRADING_PICK_SELECT }>;
@@ -1814,9 +1823,10 @@ export async function gradePickPool(
   // The cron passes the sport's shared pool (grading-run.ts); other callers
   // (page-load grading, tests) get one read for these picks alone.
   sharedPool?: CandidatePool
-): Promise<{ graded: number; notMatched: number; changedUserIds: Set<string> }> {
+  // gradedIds: the picks this pass moved out of PENDING (the cron's live snapshot drops them from its pending rows).
+): Promise<{ graded: number; notMatched: number; changedUserIds: Set<string>; gradedIds: string[] }> {
   const changedUserIds = new Set<string>();
-  if (picks.length === 0) return { graded: 0, notMatched: 0, changedUserIds };
+  if (picks.length === 0) return { graded: 0, notMatched: 0, changedUserIds, gradedIds: [] };
 
   const pool = sharedPool ?? (await loadCandidatePool(sportKey, picks.map((p) => p.gameTime.getTime())));
   const matches = await matchAgainstPool(picks, pool);
@@ -1879,7 +1889,7 @@ export async function gradePickPool(
 
   await recordGradeFailures(failures);
   await clearGradeFailures(gradedIds);
-  return { graded, notMatched, changedUserIds };
+  return { graded, notMatched, changedUserIds, gradedIds };
 }
 
 // Exported for grading-idempotency-acceptance-test.ts, same as gradePickPool.

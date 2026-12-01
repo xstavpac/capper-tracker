@@ -161,13 +161,28 @@ export function scoreLabel(g: ScoreGame, sportKey: string, full: SegmentScore | 
 const isFinalStatus = (s: ScoreGame["status"]) => s === "final";
 const isOverStatus = (s: ScoreGame["status"]) => s === "final" || s === "postponed" || s === "cancelled";
 
+// Picks the caller has already reduced to totals instead of rows: the grade-picks
+// cron's live snapshot (server/data/live-snapshot-cron.ts) passes the slate's
+// graded picks as one SQL aggregate, and picks that can only read Pending (games
+// more than 6 h out, leagues the score feed doesn't carry) as a count.
+export type LivePortfolioBase = {
+  // Official net units of the graded picks (each WIN rounded to the cent, as toLivePortfolioRows does).
+  net: number;
+  // Units of the graded picks (W / L / P), for unitsAtRisk.
+  risk: number;
+  settled: number;
+  pending: number;
+};
+
 // `now` is part of the signature for callers' clarity; the feed's own status, not
 // the clock, decides what is live (a delayed start reads Pending, not Winning).
-export function computeLivePortfolio(rows: LivePortfolioRow[], scoresBySport: ScoresBySport, now: Date): LivePortfolio {
+// `base` starts the totals from picks given as totals (see LivePortfolioBase);
+// the browser never passes one.
+export function computeLivePortfolio(rows: LivePortfolioRow[], scoresBySport: ScoresBySport, now: Date, base?: LivePortfolioBase): LivePortfolio {
   void now;
-  let net = 0;
-  let risk = 0;
-  const counts = { winning: 0, losing: 0, tied: 0, pending: 0, awaitingGrade: 0, settled: 0 };
+  let net = base?.net ?? 0;
+  let risk = base?.risk ?? 0;
+  const counts = { winning: 0, losing: 0, tied: 0, pending: base?.pending ?? 0, awaitingGrade: 0, settled: base?.settled ?? 0 };
   const perPick = new Map<string, LivePickView>();
 
   for (const row of rows) {

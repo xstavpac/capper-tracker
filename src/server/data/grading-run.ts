@@ -27,6 +27,7 @@ import {
   readNewFinalTimes,
   regradeFuzzyPool,
   type GameResultChange,
+  type GradingPick,
 } from "@/server/data/grading";
 import { gradeLegPool, readDuePendingLegs, readFuzzyGradedLegs, regradeFuzzyLegPool } from "@/server/data/parlay-grading";
 
@@ -42,6 +43,9 @@ export type SportGradingRun = {
   // Per-phase wall-clock for the route's grade-picks-run log line. gradeMs
   // includes the four set reads and the shared pool read.
   timing: { gradeMs: number; regradeMs: number; legGradeMs: number; legRegradeMs: number };
+  // What this run already holds, for the live snapshot (live-snapshot-cron.ts) - no extra read:
+  // the sport's id, the due pending picks read above (before grading) and the ones this run graded.
+  snapshot: { sportId: string | null; duePending: GradingPick[]; gradedIds: string[] };
 };
 
 // Which fuzzy picks this run re-checks.
@@ -125,6 +129,7 @@ export async function gradeSportRun(
       legGrading: { graded: 0, notMatched: 0, remaining: 0 },
       legRegrading: { checked: 0, upgraded: 0 },
       timing: { gradeMs: lap(), regradeMs: 0, legGradeMs: 0, legRegradeMs: 0 },
+      snapshot: { sportId: null, duePending: [], gradedIds: [] },
     };
   }
 
@@ -151,5 +156,6 @@ export async function gradeSportRun(
     legGrading: { ...legGraded, remaining: pendingLegs.remaining },
     legRegrading,
     timing: { gradeMs, regradeMs, legGradeMs, legRegradeMs },
+    snapshot: { sportId, duePending: pending.toProcess, gradedIds: graded.gradedIds },
   };
 }
