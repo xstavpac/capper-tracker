@@ -77,7 +77,8 @@ async function main() {
 
   try {
     const base = { capperId: capper.id, sportId: sport.id, units: 1, period: "FULL_GAME" as const, oddsSource: "STATED" as const };
-    const t20Time = at(20);
+    // 21 min out: inside the T-20 window (18-22) and more than 20 min after the insert, so T-20 is not skipped.
+    const t20Time = at(21);
     const t2Time = at(2);
     schedule.push({ home: HOME, away: AWAY, at: t20Time }, { home: HOME2, away: AWAY2, at: t2Time });
     const rows: PickInsertData[] = [
@@ -87,7 +88,7 @@ async function main() {
       { ...base, homeTeam: HOME2, awayTeam: AWAY2, betType: "MONEYLINE", betDetail: "Toronto Maple Leafs ML", odds: -150, pickedSide: "HOME", gameTime: t2Time },
       // C: a prop - no EV at all.
       { ...base, homeTeam: HOME, awayTeam: AWAY, betType: "PLAYER_PROP", betDetail: "Connor McDavid over 1.5 points", odds: -120, gameTime: t20Time, evImportPct: 9 },
-      // D: between the windows - not due.
+      // D: between the windows - not due (and imported 10 min out, so its T-20 is skipped at insert).
       { ...base, homeTeam: HOME, awayTeam: AWAY, betType: "MONEYLINE", betDetail: "Columbus Blue Jackets ML", odds: 150, pickedSide: "AWAY", gameTime: at(10) },
     ];
     const res = await createPicksWithEntitlementCheck(user.id, rows);
@@ -97,7 +98,7 @@ async function main() {
     const read = (id: string) =>
       prisma.pick.findUnique({
         where: { id },
-        select: { evStatus: true, evImportPct: true, evCurrentPct: true, evClosePct: true, evSource: true, evT20DoneAt: true, evT2DoneAt: true, evSharpOdds: true },
+        select: { evStatus: true, evImportPct: true, evCheckedAt: true, evCurrentPct: true, evClosePct: true, evSource: true, evT20DoneAt: true, evT2DoneAt: true, evSharpOdds: true },
       });
 
     const ra = await read(a);
@@ -125,7 +126,7 @@ async function main() {
     const rb2 = await read(b);
     expect("B at T-2: positive, closing = current, locked", [rb2?.evStatus, rb2?.evClosePct === rb2?.evCurrentPct && typeof rb2?.evClosePct === "number", rb2?.evT2DoneAt !== null], ["positive", true, true]);
     const rd = await read(d);
-    expect("D untouched", [rd?.evStatus, rd?.evT20DoneAt], ["unavailable", null]);
+    expect("D untouched (T-20 skipped at insert, never claimed)", [rd?.evStatus, rd?.evT20DoneAt !== null, rd?.evCurrentPct], ["unavailable", true, null]);
 
     // ---- a second run in the same minute claims nothing and buys nothing ----
     const before = fetches.served.length;
@@ -134,7 +135,7 @@ async function main() {
     expect("and makes no request", fetches.served.length, before);
 
     // ---- a failed request gives the claim back ----
-    const failTime = at(21);
+    const failTime = at(21.5);
     schedule.push({ home: "Vancouver Canucks", away: "Calgary Flames", at: failTime });
     const f = await createPicksWithEntitlementCheck(user.id, [
       { ...base, homeTeam: "Vancouver Canucks", awayTeam: "Calgary Flames", betType: "MONEYLINE", betDetail: "Canucks ML", odds: 120, pickedSide: "HOME", gameTime: failTime },
