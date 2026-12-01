@@ -506,7 +506,9 @@ export async function persistFinalScores(sportKey: string, changes?: GameResultC
           // Classified once, here, and never in the `update` branch above -
           // so flipping an already-counted game to preseason stays a
           // deliberate one-off, not a silent side effect of the next cron run.
-          isPreseason: isPreseasonGame(sportKey, new Date(g.commenceTime)),
+          // ESPN's season type for the game when the feed sent it; the
+          // configured date window (hand-updated once a year) only without it.
+          isPreseason: g.preseason ?? isPreseasonGame(sportKey, new Date(g.commenceTime)),
           favTeam: ledger?.favTeam ?? null,
           totalLine: ledger?.totalLine ?? null,
           lineSource: ledgerHasData ? "odds_snapshot" : null,

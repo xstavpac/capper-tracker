@@ -171,6 +171,11 @@ export type ScoreGame = {
   // place for display. persistFinalScores never writes a result from such a
   // game. Server-only: toClientScores drops it.
   scoreMissing?: true;
+  // ESPN's own season type for this game (event.season.type: 1 = preseason).
+  // Absent when the feed gave none (and for every non-ESPN sport):
+  // persistFinalScores then falls back to the configured date window.
+  // Server-only: toClientScores drops it.
+  preseason?: boolean;
 };
 
 export const LIVE_SPORTS = [
@@ -1245,6 +1250,10 @@ function withRecords(home: string | null, away: string | null): { homeRecord?: s
   return { ...(home ? { homeRecord: home } : {}), ...(away ? { awayRecord: away } : {}) };
 }
 
+// ESPN's season.type on a scoreboard event: 1 preseason, 2 regular season,
+// 3 postseason, 4 off-season.
+const ESPN_PRESEASON_TYPE = 1;
+
 // Maps one ESPN scoreboard event to our ScoreGame shape - shared by every
 // per-date fetch getEspnScores fans out (see below).
 function espnEventToScoreGame(
@@ -1281,6 +1290,7 @@ function espnEventToScoreGame(
     period: status === "live" ? (e.status?.period ?? null) : null,
     clock: status === "live" ? (e.status?.displayClock ?? null) : null,
     ...(home?.score == null || away?.score == null || home.score === "" || away.score === "" ? { scoreMissing: true as const } : {}),
+    ...(typeof e.season?.type === "number" ? { preseason: e.season.type === ESPN_PRESEASON_TYPE } : {}),
     ...(options.teamDetail
       ? {
           homeLocation: home?.team?.location,
@@ -1489,7 +1499,7 @@ export function getNcaabLiveScores(): Promise<ScoreGame[]> {
 export function toClientScores(games: ScoreGame[]): ScoreGame[] {
   return games
     .filter((g) => !g.fcsOnly)
-    .map(({ homeLocation, awayLocation, homeShortName, awayShortName, fcsOnly, scoreMissing, ...rest }) => rest);
+    .map(({ homeLocation, awayLocation, homeShortName, awayShortName, fcsOnly, scoreMissing, preseason, ...rest }) => rest);
 }
 
 // getLiveScoresForSport for anything that ends up in a response or in client
