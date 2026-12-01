@@ -71,6 +71,7 @@ const ALLOWLIST: Record<string, string[]> = {
   "src/server/data/pick-dedup.ts": ["existingPicksWhere, inside the insert transaction"],
   "src/server/data/picks-older.ts": ["Load older picks: keyset page, take: 51, at most 3 per click (18 columns)"],
   "src/server/data/picks.ts": [
+    "carryManualGradeToCopies: one pick's PENDING recipient copies (sourcePickId + status + the source's recipient ids), id + userId",
     "status PENDING (the pending-triage list)",
     "the Picks page's Eastern date range",
     "boardPicksInWindow (getPicksForGame / getPicksForGames): one sport, [earliest game - 6h, latest game + 6h]",
