@@ -53,10 +53,37 @@
 
 /* Optional live content over a banner's art (page-banner.tsx `overlay`): the Live banner's Picks Pulse. Only from 900px,
    where the art is, in reference units over the right-hand area; absolutely placed, so it never changes the card's height. */
-.bnr-overlay{display:none}
+.bnr-overlay{position:absolute;inset:0;z-index:2;pointer-events:none}
+.pp-wide-slot{height:100%}
+/* Below 900px: the phone Pulse (live-pulse.tsx PicksPulseNarrow). The overlay covers the card but only the link takes taps. It is
+   anchored to the card's bottom edge: counts above a 10px line, right-aligned, in the body's bottom padding. The link is at
+   least 44px tall (the tap target). Below 700px the Live banner's bottom padding is 33px (18 + 15) ALWAYS, which is exactly
+   that strip (6 pad + 10 line + 3 gap + 14 counts), so the tagline (which wraps to a second line there) is never overlapped
+   and the card never changes height when the Pulse comes or goes. From 700px the tagline is one line, the counts sit to the
+   right of it and the 18px padding is enough, so no change. */
+.bnr-pm,.bnr-pm-base{position:absolute;left:20px;right:20px;bottom:0}
+.bnr-pm{pointer-events:auto;min-height:44px;display:flex;flex-direction:column;justify-content:flex-end;gap:3px;padding-bottom:6px;border-radius:8px}
+.bnr-pm-base{pointer-events:none;height:10px;bottom:6px}
+.bnr-pm-base>span{position:absolute;left:0;right:0;top:50%;height:0;border-top:1.5px solid #3b82f6;opacity:.22}
+.bnr-pm-counts{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:0 10px;font-size:11px;font-weight:600;line-height:14px;color:#4b5563}
+.bnr-pm-count{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+.bnr-pm-cdot{display:inline-block;width:6px;height:6px;border-radius:9999px}
+.bnr-pm-plot{position:relative;display:block;height:10px}
+.bnr-pm-svg{display:block;width:100%;height:100%;overflow:visible}
+.bnr-pm-end{position:absolute;width:7px;height:7px;margin:-3.5px 0 0 -3.5px;border-radius:9999px;border:1.5px solid #fff;box-sizing:content-box}
+.bnr-pm-end::after{content:"";position:absolute;inset:-4px;border-radius:9999px;background:inherit;opacity:.3;animation:pp-m-dot 1.8s ease-in-out infinite}
+@keyframes pp-m-dot{0%,100%{transform:scale(1);opacity:.3}50%{transform:scale(1.7);opacity:.05}}
+@media (prefers-reduced-motion:reduce){.bnr-pm-end::after{animation:none}}
+@media (max-width:699px){
+  .bnr-card[data-banner="live"] .bnr-body{padding-bottom:33px}
+}
+@media (max-width:399px){
+  .bnr-pm-counts{gap:0 7px;font-size:10.5px}
+  .bnr-pm-count{gap:3px}
+}
 @media (min-width:900px){
-  .bnr-overlay{display:block;position:absolute;left:72.2cqw;top:1.2cqw;width:26.4cqw;height:9.5cqw}
-  .bnr-overlay>a{display:flex;height:100%;flex-direction:column;align-items:stretch;gap:.4cqw}
+  .bnr-overlay{inset:auto;z-index:auto;pointer-events:auto;display:block;position:absolute;left:72.2cqw;top:1.2cqw;width:26.4cqw;height:9.5cqw}
+  .pp-wide-slot>a{display:flex;height:100%;flex-direction:column;align-items:stretch;gap:.4cqw}
   .bnr-pulse-svg{display:block;width:100%;min-height:0;flex:1 1 0}
   .bnr-pulse-counts{display:flex;flex:none;flex-wrap:nowrap;justify-content:center;gap:.5cqw;overflow:hidden}
 }
