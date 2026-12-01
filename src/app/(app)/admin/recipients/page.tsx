@@ -26,7 +26,7 @@ export default async function RecipientsPage() {
         <p className="mt-1 text-sm text-muted-foreground">
           Recipients also receive the picks imported on the source account: Telegram ingest, the catalog import form and review-queue approvals. Manual picks are never sent.
           Pause and Resume apply from the next import; Resume does not catch up on picks imported while paused. Remove stops new picks only; nothing already delivered is removed.
-          Each delivered pick is an independent copy: editing, deleting or regrading the original does not change it.
+          Each delivered pick is an independent copy: editing or deleting the original does not change it, and automatic grading grades each copy on its own. Grading or cancelling the original by hand also sets its copies that are still pending.
         </p>
       </div>
 

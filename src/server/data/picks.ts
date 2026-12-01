@@ -135,6 +135,35 @@ export async function createPick(
   return result.created[0];
 }
 
+// A manual grade or cancel of an ORIGINAL pick carries to its recipient copies
+// (pick-recipients.ts) that are still PENDING: same status, same manual-grade
+// fields (fuzzy flag cleared, gradedAt stamped, grade-failure row cleared).
+// Copies already graded are never touched (the status: PENDING guard), and the
+// grade-picks cron never calls this, so automatic grading stays per copy.
+//
+// Reads: the source's recipient ids (pick_recipients, indexed on sourceUserId;
+// zero rows for a user with no recipients), then that recipient set's PENDING
+// copies of this one pick, id + userId only, through the (userId, status) index.
+// Returns the recipient user ids whose copies changed, for cache invalidation.
+export async function carryManualGradeToCopies(sourceUserId: string, sourcePickId: string, status: PickStatus): Promise<string[]> {
+  if (status === "PENDING") return [];
+  const recipients = await prisma.pickRecipient.findMany({ where: { sourceUserId }, select: { recipientUserId: true } });
+  if (recipients.length === 0) return [];
+  const copies = await prisma.pick.findMany({
+    where: { userId: { in: recipients.map((r) => r.recipientUserId) }, status: "PENDING", isRecipientCopy: true, sourcePickId },
+    select: { id: true, userId: true },
+  });
+  if (copies.length === 0) return [];
+  const ids = copies.map((c) => c.id);
+  const { count } = await prisma.pick.updateMany({
+    where: { id: { in: ids }, status: "PENDING" },
+    data: { status, gradedViaFuzzyMatch: false, gradedAt: new Date() },
+  });
+  await clearGradeFailures(ids);
+  return count > 0 ? [...new Set(copies.map((c) => c.userId))] : [];
+}
+
+// Returns the updated pick and the recipient user ids whose copies the grade carried to.
 export async function updatePickStatus(userId: string, pickId: string, status: PickStatus) {
   const pick = await prisma.pick.findFirst({ where: { id: pickId, userId } });
   if (!pick) {
@@ -158,7 +187,9 @@ export async function updatePickStatus(userId: string, pickId: string, status: P
   // manual grade has nothing left to explain, and a pick put back to PENDING
   // gets a fresh start.
   await clearGradeFailures([pickId]);
-  return updated;
+  // A copy has no copies of its own: only an original carries.
+  const copyUserIds = pick.isRecipientCopy ? [] : await carryManualGradeToCopies(userId, pickId, status);
+  return { pick: updated, copyUserIds };
 }
 
 // Permanently removes one standalone Pick. Scoped by id + userId ONLY (never
