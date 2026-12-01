@@ -23,6 +23,7 @@ import { dedupCategory } from "./duplicate-pick-detection";
 import { runAmbiguousHierarchy } from "./ambiguous-hierarchy";
 import { UNSUPPORTED_PROP_REASONS } from "./unsupported-prop-vocab";
 import type { RosterPlayer } from "@/server/data/nfl-roster";
+import { parseWithCodedRosterPass } from "@/lib/coded-prop-fixture";
 
 let failures = 0;
 function check(label: string, actual: unknown, expected: unknown) {
@@ -438,9 +439,9 @@ async function main() {
       check(`points with a unique NHL hit resolves NHL (${tag})`, outcome("Crosby over 0.5 points", { nba }), { sport: "NHL", betType: "PLAYER_PROP", team: [nhlTeamOf("Sidney Crosby")], desc: "Crosby over 0.5 points" });
       check(`an N+ assists line stores the Over form (${tag})`, outcome("Draisaitl 2+ assists", { nba }).desc, "Draisaitl Over 1.5 assists");
     }
-    // A team-prefixed or NHL-coded line never reaches the roster pass.
-    const coded = parseCatalog("Cap\nNHL Connor McDavid over 1.5 points", []).picks[0];
-    check('"NHL Connor McDavid over 1.5 points" is still a direct NHL pick', { sport: coded?.sportName, betType: coded?.betType }, { sport: "NHL", betType: "PLAYER_PROP" });
+    // A team-prefixed line never reaches the roster pass; an NHL-coded one reaches it with its code, so only the NHL roster can place it.
+    const coded = parseWithCodedRosterPass("Cap\nNHL Connor McDavid over 1.5 points")[0];
+    check('"NHL Connor McDavid over 1.5 points" is an NHL pick (NHL roster only)', { sport: coded?.sportName, betType: coded?.betType }, { sport: "NHL", betType: "PLAYER_PROP" });
     const prefixed = parseCatalog("Cap\nOilers McDavid over 1.5 points", []).picks[0];
     check('"Oilers McDavid over 1.5 points" is still a direct NHL pick', { sport: prefixed?.sportName, betType: prefixed?.betType, teams: prefixed?.teamNicknames }, { sport: "NHL", betType: "PLAYER_PROP", teams: ["oilers"] });
   }

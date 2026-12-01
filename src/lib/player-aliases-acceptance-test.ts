@@ -50,7 +50,7 @@ type Outcome = { sport?: string; betType?: string; team?: string[]; description?
 // One pasted line through the real import, read the way the import screen reads it.
 function importText(text: string, nbaRoster: RosterPlayer[] = NBA, nflRoster: RosterPlayer[] = NFL): Outcome {
   const parsed = parseCatalog(text, []);
-  const rec = recoverUnresolvedLines(parsed.unresolved, parsed.unresolvedCapperNames, [], nflRoster, parsed.picks, NHL, [], [], nbaRoster, parsed.unresolvedLeagues);
+  const rec = recoverUnresolvedLines(parsed.unresolved, parsed.unresolvedCapperNames, [], nflRoster, parsed.picks, NHL, [], [], nbaRoster, parsed.unresolvedLeagues, undefined, parsed.unresolvedCodes);
   const pick = parsed.picks[0] ?? rec.recovered[0];
   if (pick?.ambiguous) return { asks: pick.ambiguous.map((o) => o.label), betType: pick.betType };
   if (pick) return { sport: pick.sportName, betType: pick.betType, team: pick.teamNicknames, description: pick.description };
@@ -105,7 +105,7 @@ async function main() {
   {
     const nhlCode = importLine("NHL SGA over 1.5 points");
     check("'NHL SGA over 1.5 points' does not fire the NBA alias", nhlCode.team?.includes(teamOf("Shai Gilgeous-Alexander")!) ?? false, false);
-    check("...it stays an NHL line, with no NBA team", [nhlCode.sport, nhlCode.description], ["NHL", "SGA over 1.5 points"]);
+    check("...the NHL code keeps it to the NHL roster, which has no SGA: left for review, never an NBA pick", [nhlCode.sport, "unresolved" in nhlCode], [undefined, true]);
     const nhlHeader = importText("Cap\nNHL\nSGA over 1.5 points");
     check("an NHL sub-header does not fire it either", nhlHeader.team?.includes(teamOf("Shai Gilgeous-Alexander")!) ?? false, false);
     check("an NFL line never reads an NBA alias (KD)", importLine("KD over 80.5 rushing yards").team?.includes(teamOf("Kevin Durant")!) ?? false, false);

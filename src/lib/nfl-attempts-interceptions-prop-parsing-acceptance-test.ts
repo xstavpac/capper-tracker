@@ -9,6 +9,7 @@ import path from "node:path";
 import { parsePlayerProp, parsePlayerPropLine, parseAnyPlayerProp, normalizeNPlusPlayerProp, parseTouchdownProp } from "@/lib/bet-line";
 import { parseCatalog, parsePickText, detectUnsupportedPropLine } from "@/lib/parse-catalog";
 import { UNSUPPORTED_PROP_REASONS } from "@/lib/unsupported-prop-vocab";
+import { parseWithCodedRosterPass } from "@/lib/coded-prop-fixture";
 import { recoverUnresolvedLines } from "@/lib/recover-unresolved-lines";
 import { buildPickDisplayLabel } from "@/lib/pick-display-label";
 import { betTypeFilterCategory } from "@/lib/bet-type-filter";
@@ -102,9 +103,9 @@ for (const text of [
 }
 check("receiving targets never reads as REC_YDS via the catalog either", parseCatalog("Capper\nNFL Amon-Ra St. Brown over 5.5 receiving targets", ["Capper"]).picks.length, 0);
 
-// ---- catalog import: sport-prefixed lines import straight to PLAYER_PROP ----
+// ---- catalog import: sport-prefixed lines (no team) go to the roster pass with their code, which places them ----
 for (const text of ["Sam Darnold over 0.5 interceptions", "JK Dobbins over 13.5 rushing attempts", "Bijan Robinson over 17.5 carries", "Rodgers Over 34.5 Pass Attempts", "Patrick Mahomes over 22.5 completions", "Kyren Williams over 89.5 rush + receive yards"]) {
-  const r = parseCatalog("Capper\nNFL " + text, ["Capper"]);
+  const r = { picks: parseWithCodedRosterPass("Capper\nNFL " + text, ["Capper"]) };
   check(`catalog: "NFL ${text}" -> one NFL PLAYER_PROP`, r.picks.map((p) => [p.sportName, p.betType, p.description]), [["NFL", "PLAYER_PROP", text]]);
 }
 
@@ -200,8 +201,7 @@ const GRADE_ROSTER: RosterPlayer[] = [
   { externalPlayerId: "8439", playerName: "Aaron Rodgers", firstName: "Aaron", lastName: "Rodgers", team: "Pittsburgh Steelers", position: "QB" },
 ];
 async function importAndGrade(raw: string, game: (typeof GAMES)[keyof typeof GAMES]) {
-  const r = parseCatalog("Capper\nNFL " + raw, ["Capper"]);
-  const item = r.picks[0];
+  const item = parseWithCodedRosterPass("Capper\nNFL " + raw, ["Capper"])[0];
   const stored = parseAnyPlayerProp(item.description, item.sportName);
   const res = await resolvePlayerProp(
     { betDetail: item.description, propMarket: (stored?.propMarket ?? null) as PropMarket | null, playerName: stored?.playerName ?? null, homeTeam: game.home, awayTeam: game.away },

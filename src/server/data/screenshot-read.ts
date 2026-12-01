@@ -37,7 +37,7 @@ legs:
 - bet: the market and line exactly as written, without the odds: "-4.5", "ML", "O140.5", "Over 47.5", "25+ REB + AST", "Over 1.5 Total Bases", "F5 Under 4.5". Keep "N+" as written; never turn it into an over/under number. Copy every number and sign exactly.
 - odds: that leg's own American odds when printed for that leg ("+1500", "-110"); otherwise "". Never put a slip's total or combined parlay odds on any leg, and never on a straight bet that is not that bet's own price.
 
-Leave out entirely: a slip's total / combined odds, wager and payout amounts ("Wager", "To win", "Payout"), bet IDs, dates and game times, scores and results, team logos, badges and promos (Bet Protect+, Profit Boost, Odds Boost, SGP+ and the like), and any tweet, caption or chat text around the picks.
+Leave out entirely: a slip's total / combined odds, wager and payout amounts ("Wager", "To win", "Payout"), bet IDs, dates and game times, scores and results, team logos, badges and promos (Bet Protect+, Profit Boost, Odds Boost, SGP+ and the like), and any tweet, caption or chat text around the picks. The slip's header ("4 leg parlay", "Parlay", "SGP"), its total odds and any boost, rewards or points line are never a leg: the bet's legs array already says which selections belong together.
 
 Never invent or complete a pick, line, price or name you cannot read: leave that field "" - or, when a leg's selection or bet can't be read, leave that whole bet out.
 

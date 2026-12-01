@@ -11,7 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { PropMarket } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { parseCatalog } from "@/lib/parse-catalog";
+import { parseWithCodedRosterPass } from "@/lib/coded-prop-fixture";
 import { parseAnyPlayerProp } from "@/lib/bet-line";
 import { PICK_CATEGORY_VERSION } from "@/server/data/stats";
 import { createPicksWithEntitlementCheck, type PickInsertData } from "@/server/data/subscriptions";
@@ -55,7 +55,8 @@ async function main() {
 
     // Import: the parsed item and the prop columns exactly as bulkImportPicksAction derives them.
     const rows: PickInsertData[] = CASES.map(([raw, game], i) => {
-      const item = parseCatalog("Capper\nNFL " + raw, ["Capper"]).picks[0];
+      // The NFL-coded line names no team: placed by the roster pass (fixture roster), as the import does.
+      const item = parseWithCodedRosterPass("Capper\nNFL " + raw, ["Capper"])[0];
       const prop = parseAnyPlayerProp(item.description, item.sportName);
       return {
         capperId: capper.id,

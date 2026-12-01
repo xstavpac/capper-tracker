@@ -17,6 +17,7 @@ import {
 import { parseCatalog, detectUnsupportedPropLine, parseSupportedMlbProp } from "@/lib/parse-catalog";
 import { parseAnyPlayerProp, normalizeNPlusPlayerProp } from "@/lib/bet-line";
 import { UNSUPPORTED_PROP_REASONS } from "@/lib/unsupported-prop-vocab";
+import { parseWithCodedRosterPass } from "@/lib/coded-prop-fixture";
 
 let failures = 0;
 function check(label: string, actual: unknown, expected: unknown) {
@@ -138,9 +139,16 @@ check("gate: another sport's code wins (NBA LeBron James over 6.5 hits)", suppor
 check("gate: an NFL prop is never an MLB prop", supported("Josh Allen Over 275.5 Passing Yards"), false);
 
 // ---- parseCatalog routing ----------------------------------------------------------------------------------
+// A line with a leading league code and no team goes to the roster pass with its code (parseWithCodedRosterPass,
+// whose fixture roster has the player): the pick here is the one the import gets.
 function pickOf(line: string, capper = "Krash") {
-  const r = parseCatalog([capper, line].join("\n"));
-  return { picks: r.picks.map((p) => [p.capperName, p.sportName, p.betType, p.description]), unresolved: r.unresolved, parlays: r.parlays.length };
+  const text = [capper, line].join("\n");
+  const r = parseCatalog(text);
+  return {
+    picks: parseWithCodedRosterPass(text).map((p) => [p.capperName, p.sportName, p.betType, p.description]),
+    unresolved: r.unresolved.filter((_, i) => r.unresolvedCodes[i] === undefined),
+    parlays: r.parlays.length,
+  };
 }
 // Explicit sport -> an MLB PLAYER_PROP pick, N+ already normalized into the stored description.
 const EXPLICIT: [string, string][] = [
@@ -213,15 +221,16 @@ check("NHL-coded hits stays NHL-unsupported", [pickOf("NHL Connor McDavid 3+ hit
 check("NHL prop still imports", pickOf("NHL Ivan Demidov 2+ shots on goal").picks, [["Krash", "NHL", "PLAYER_PROP", "Ivan Demidov Over 1.5 shots on goal"]]);
 check("one capper, mixed paste: every MLB line kept and attributed", (() => {
   const r = parseCatalog(["Krash", "MLB Yankees ML", "Chris Sale over 5.5 Ks", "MLB Juan Soto 1+ hits", "Hoop Dealer", "NBA Nuggets ML"].join("\n"));
-  return [r.picks.map((p) => [p.capperName, p.sportName, p.betType]), r.unresolved, r.unresolvedCapperNames];
+  return [r.picks.map((p) => [p.capperName, p.sportName, p.betType]), r.unresolved, r.unresolvedCapperNames, r.unresolvedCodes];
 })(), [
   [
     ["Krash", "MLB", "MONEYLINE"],
-    ["Krash", "MLB", "PLAYER_PROP"],
     ["Hoop Dealer", "NBA", "MONEYLINE"],
   ],
-  ["Chris Sale over 5.5 Ks"],
-  ["Krash"],
+  // Both props go to the MLB roster pass; the coded one carries its code there.
+  ["Chris Sale over 5.5 Ks", "MLB Juan Soto 1+ hits"],
+  ["Krash", "Krash"],
+  { 1: "MLB" },
 ]);
 
 console.log(failures === 0 ? "\nALL PASS" : `\n${failures} FAILURE(S)`);

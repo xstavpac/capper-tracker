@@ -15,6 +15,7 @@
 import { parseCatalog, detectUnsupportedPropLine, parseSupportedNbaProp } from "@/lib/parse-catalog";
 import { UNSUPPORTED_PROP_REASONS } from "@/lib/unsupported-prop-vocab";
 import { recoverUnresolvedLines } from "@/lib/recover-unresolved-lines";
+import { parseWithCodedRosterPass } from "@/lib/coded-prop-fixture";
 import { parsePlayerProp, parsePlayerPropLine, parseTouchdownProp, normalizeNPlusPlayerProp } from "@/lib/bet-line";
 
 let failures = 0;
@@ -55,13 +56,25 @@ function expectParkedForRoster(line: string, capper = "Krash") {
 // NHL player props are SUPPORTED now (nhl-prop.ts), so an NHL market line is no
 // longer "unsupported". Two shapes, both still guaranteed never to be dropped,
 // a game TOTAL/MONEYLINE, or an ATP pick:
-//  - sport named ("NHL Ivan Demidov 2+ shots on goal"): imports as an NHL PLAYER_PROP;
+//  - sport named ("NHL Ivan Demidov 2+ shots on goal"): an NHL PLAYER_PROP - a pick when the line names a team,
+//    otherwise parked with its code (unresolvedCodes) for the NHL roster pass, which finds the player's team. Never
+//    a pick with no team: the import can't match one to a game;
 //  - sport-less ("Ivan Demidov 2+ shots on goal"): parked in `unresolved` (attributed
 //    to its capper) for the NHL-roster recovery pass (recover-unresolved-lines.ts).
-function expectNhlPick(line: string, capper = "Krash") {
+// A sport-named prop: a pick on its team, or (no team on the line) parked with its league code for that league's
+// roster pass. Either way exactly one entry, never a team-less pick.
+function expectCodedProp(sport: "NHL" | "MLB", line: string, capper: string) {
   const r = parseCatalog([capper, line].join("\n"));
-  check(`NHL pick imported: "${line}"`, r.picks.map((p) => [p.capperName, p.sportName, p.betType]), [[capper, "NHL", "PLAYER_PROP"]]);
-  check(`  nothing unresolved: "${line}"`, [r.unresolved.length, r.parlays.length], [0, 0]);
+  const outcome =
+    r.picks.length === 1 && r.unresolved.length === 0
+      ? [r.picks[0].capperName, r.picks[0].sportName, r.picks[0].betType, r.picks[0].teamNicknames.length > 0 ? "team" : "NO TEAM"]
+      : [r.unresolvedCapperNames[0], r.unresolvedCodes[0], r.picks.length, r.unresolved];
+  const expected = r.picks.length === 1 ? [capper, sport, "PLAYER_PROP", "team"] : [capper, sport, 0, [line]];
+  check(`${sport} pick with its team, or parked with its code: "${line}"`, outcome, expected);
+  check(`  no parlays: "${line}"`, r.parlays.length, 0);
+}
+function expectNhlPick(line: string, capper = "Krash") {
+  expectCodedProp("NHL", line, capper);
   check(`  no longer flagged unsupported: "${line}"`, detectUnsupportedPropLine(line), null);
 }
 function expectNhlAwaitingRoster(line: string, capper = "Krash") {
@@ -73,14 +86,12 @@ function expectNhlAwaitingRoster(line: string, capper = "Krash") {
 }
 
 // MLB player props are SUPPORTED now (mlb-prop.ts): same two shapes as NHL - sport named
-// ("MLB Chris Sale over 5.5 K") imports as an MLB PLAYER_PROP; sport-less ("Sale 3+ Ks") is parked in
+// ("MLB Chris Sale over 5.5 K") is an MLB PLAYER_PROP (a pick on its team, else parked with its code: expectCodedProp); sport-less ("Sale 3+ Ks") is parked in
 // `unresolved` (attributed to its capper) for the MLB-roster recovery pass. Never dropped, a game
 // TOTAL/MONEYLINE, or an ATP pick. Lines with no grader (stolen bases, hits allowed...) stay
 // unsupported with the MLB reason.
 function expectMlbPick(line: string, capper = "Krash") {
-  const r = parseCatalog([capper, line].join("\n"));
-  check(`MLB pick imported: "${line}"`, r.picks.map((p) => [p.capperName, p.sportName, p.betType]), [[capper, "MLB", "PLAYER_PROP"]]);
-  check(`  nothing unresolved: "${line}"`, [r.unresolved.length, r.parlays.length], [0, 0]);
+  expectCodedProp("MLB", line, capper);
   check(`  no longer flagged unsupported: "${line}"`, detectUnsupportedPropLine(line), null);
 }
 function expectMlbAwaitingRoster(line: string, capper = "Krash") {
@@ -231,8 +242,8 @@ function main() {
 
   // NFL props still classify PLAYER_PROP; tennis still resolves to ATP.
   {
-    const r = parseCatalog("Krash\nNFL Gibbs Over 65.5 Rushing Yards");
-    check("NFL prop still PLAYER_PROP", r.picks.map((p) => [p.sportName, p.betType]), [["NFL", "PLAYER_PROP"]]);
+    const r = parseWithCodedRosterPass("Krash\nNFL Gibbs Over 65.5 Rushing Yards");
+    check("NFL prop still PLAYER_PROP", r.map((p) => [p.sportName, p.betType]), [["NFL", "PLAYER_PROP"]]);
     const t = parseCatalog("Krash\nSinner ML");
     check("tennis 'Sinner ML' still ATP", t.picks.map((p) => [p.sportName, p.betType]), [["ATP", "MONEYLINE"]]);
     check("NFL prop is not flagged by the MLB/NHL detector", detectUnsupportedPropLine("Puka Nacua Anytime TD"), null);
@@ -387,16 +398,16 @@ function main() {
     ["Josh Allen 300+ pass and rush yards", "Josh Allen Over 299.5 pass and rush yards", "PASS_RUSH_YDS"],
   ];
   for (const [line, expectedDescription, market] of nPlus) {
-    const r = parseCatalog("Krash\nNFL " + line);
-    check(`N+ imports: "${line}"`, r.picks.map((p) => [p.sportName, p.betType, p.description]), [["NFL", "PLAYER_PROP", expectedDescription]]);
+    const r = parseWithCodedRosterPass("Krash\nNFL " + line);
+    check(`N+ imports: "${line}"`, r.map((p) => [p.sportName, p.betType, p.description]), [["NFL", "PLAYER_PROP", expectedDescription]]);
     check(`  market ${market}`, parsePlayerProp(expectedDescription)?.propMarket, market);
     check(`  not flagged unsupported: "${line}"`, detectUnsupportedPropLine(line), null);
   }
   // TD N+ text is not rewritten to an over/under line (it stays "2+ TDs"); parseTouchdownProp
   // reads the threshold itself (TD_COUNT) and it is no longer flagged unsupported.
   {
-    const r = parseCatalog("Krash\nNFL Puka Nacua 2+ TDs");
-    check("TD N+ text untouched", r.picks.map((p) => [p.betType, p.description]), [["PLAYER_PROP", "Puka Nacua 2+ TDs"]]);
+    const r = parseWithCodedRosterPass("Krash\nNFL Puka Nacua 2+ TDs");
+    check("TD N+ text untouched", r.map((p) => [p.betType, p.description]), [["PLAYER_PROP", "Puka Nacua 2+ TDs"]]);
     check("TD N+ is a graded count (OVER 1.5), not flagged unsupported", [parseTouchdownProp("Puka Nacua 2+ TDs")?.unsupported ?? null, parseTouchdownProp("Puka Nacua 2+ TDs")?.count], [null, { line: 1.5, direction: "OVER" }]);
   }
   // Unsupported NFL stats in N+ form route to unresolved (never yardage picks -
@@ -441,8 +452,8 @@ function main() {
     "Derrick Henry over 15.5 carries",
     "Derrick Henry o15.5 carries",
   ]) {
-    const r = parseCatalog("Krash\nNFL " + line);
-    check(`supported NFL prop unaffected: "${line}"`, r.picks.map((p) => [p.sportName, p.betType, p.description]), [["NFL", "PLAYER_PROP", line]]);
+    const r = parseWithCodedRosterPass("Krash\nNFL " + line);
+    check(`supported NFL prop unaffected: "${line}"`, r.map((p) => [p.sportName, p.betType, p.description]), [["NFL", "PLAYER_PROP", line]]);
     check(`  not flagged: "${line}"`, detectUnsupportedPropLine(line), null);
   }
   // An over/under line already present is never rewritten; headers with "3+" stay headers.

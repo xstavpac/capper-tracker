@@ -12,6 +12,7 @@
 // gaining a yards reading, and TD props.
 import { parsePlayerProp, parsePlayerPropLine, type PlayerPropMarket } from "@/lib/bet-line";
 import { parseCatalog, matchingSportsForPickContext } from "@/lib/parse-catalog";
+import { parseWithCodedRosterPass } from "@/lib/coded-prop-fixture";
 import { recoverUnresolvedLines } from "@/lib/recover-unresolved-lines";
 
 let failures = 0;
@@ -56,7 +57,7 @@ function main() {
           parsePlayerPropLine(normal)
         );
 
-        const pc = parseCatalog(`Capper\nNFL ${reversed}`, ["Capper"]);
+        const pc = { picks: parseWithCodedRosterPass(`Capper\nNFL ${reversed}`, ["Capper"]) };
         check(`parseCatalog: 'NFL ${reversed}' -> NFL PLAYER_PROP`, [pc.picks[0]?.sportName, pc.picks[0]?.betType], ["NFL", "PLAYER_PROP"]);
 
         // Bare line (no sport prefix) goes through roster recovery.

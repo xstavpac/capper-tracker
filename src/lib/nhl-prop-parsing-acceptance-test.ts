@@ -11,6 +11,7 @@ import path from "node:path";
 import { parseNhlPlayerProp, nhlAnytimeGoalSide } from "@/lib/nhl-prop";
 import { parsePlayerProp, parseAnyPlayerProp, normalizeNPlusPlayerProp, parsePlayerPropLine } from "@/lib/bet-line";
 import { parseCatalog, parsePickText, detectUnsupportedPropLine } from "@/lib/parse-catalog";
+import { parseWithCodedRosterPass } from "@/lib/coded-prop-fixture";
 import { recoverUnresolvedLines } from "@/lib/recover-unresolved-lines";
 import { UNSUPPORTED_PROP_REASONS } from "@/lib/unsupported-prop-vocab";
 import { extractNhlRosterPlayers } from "@/server/data/nhl-roster";
@@ -189,8 +190,8 @@ function main() {
     const r = parseCatalog("Krash\nNick Paul over 2.5 shots on goal\nDustin Wolf over 24.5 saves");
     check("tennis-surname collisions (Paul, Wolf) never become ATP picks", r.picks.length, 0);
     check("...they park in unresolved for roster recovery", r.unresolved, ["Nick Paul over 2.5 shots on goal", "Dustin Wolf over 24.5 saves"]);
-    const named = parseCatalog("Krash\nNHL Sidney Crosby 4+ shots on goal");
-    check("sport-tagged NHL prop imports as an NHL PLAYER_PROP with the Over line", named.picks.map((x) => [x.sportName, x.betType, x.description]), [["NHL", "PLAYER_PROP", "Sidney Crosby Over 3.5 shots on goal"]]);
+    const named = parseWithCodedRosterPass("Krash\nNHL Sidney Crosby 4+ shots on goal");
+    check("sport-tagged NHL prop imports as an NHL PLAYER_PROP with the Over line", named.map((x) => [x.sportName, x.betType, x.description]), [["NHL", "PLAYER_PROP", "Sidney Crosby Over 3.5 shots on goal"]]);
     const header = parseCatalog("Saves Sam\nMLB Yankees ML");
     check("a capper named 'Saves Sam' stays a header", header.picks.map((x) => x.capperName), ["Saves Sam"]);
   }

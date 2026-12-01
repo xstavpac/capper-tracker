@@ -2,6 +2,7 @@
 // Pure - no network, no database. Run with: npx tsx src/lib/nfl-pass-tds-prop-parsing-acceptance-test.ts
 import { parsePlayerProp, parseTouchdownProp, parsePlayerPropLine, isAnytimeTdPick, normalizeNPlusPlayerProp } from "@/lib/bet-line";
 import { parsePickText, parseCatalog, detectUnsupportedPropLine } from "@/lib/parse-catalog";
+import { parseWithCodedRosterPass } from "@/lib/coded-prop-fixture";
 import { buildPickDisplayLabel } from "@/lib/pick-display-label";
 import { betTypeFilterCategory } from "@/lib/bet-type-filter";
 
@@ -53,9 +54,9 @@ check("passing yards unaffected", parsePlayerProp("Josh Allen Over 275.5 Passing
 check("passing + rushing yards unaffected", parsePlayerProp("Josh Allen Over 300.5 Passing and Rushing Yards")?.propMarket, "PASS_RUSH_YDS");
 check("not flagged unsupported", detectUnsupportedPropLine("Deshaun watson over 0.5 passing touchdowns"), null);
 
-// ---- catalog import: with a sport prefix it imports straight to PLAYER_PROP; without one it parks for roster recovery ----
+// ---- catalog import: with or without a sport prefix it parks for roster recovery (the prefix goes with it as its code); the roster places it ----
 {
-  const withSport = parseCatalog("Capper\nNFL Deshaun Watson over 0.5 passing touchdowns", ["Capper"]);
+  const withSport = { picks: parseWithCodedRosterPass("Capper\nNFL Deshaun Watson over 0.5 passing touchdowns", ["Capper"]) };
   check("sport-prefixed line imports as PLAYER_PROP", [withSport.picks.length, withSport.picks[0]?.betType], [1, "PLAYER_PROP"]);
   const bare = parseCatalog("Capper\nDeshaun watson over 0.5 passing touchdowns", ["Capper"]);
   check("bare line is parked for roster recovery (not dropped)", [bare.picks.length, bare.unresolved], [0, ["Deshaun watson over 0.5 passing touchdowns"]]);
