@@ -135,11 +135,11 @@ export function isSportInSeason(sportKey: string, referenceDate: Date = new Date
 // other sport's `seasonStart` already sits at/after its regular-season
 // opener - see SPORT_SEASON_CONFIG - so this returns false for them).
 //
-// Used by persistFinalScores to stamp GameResult.isPreseason once at create
-// time, which recomputeTeamTendencies then filters on. Evaluated against the
-// CURRENTLY configured window, which is fine because it is only ever asked
-// about a game as that game goes final - within its own season, before the
-// annual config roll-over.
+// The FALLBACK for persistFinalScores' GameResult.isPreseason stamp: the score
+// feed's own season type (ScoreGame.preseason, ESPN) wins whenever it is there,
+// so this decides only a game the feed didn't classify. It is evaluated against
+// the CURRENTLY configured window, so it is wrong for a new season until
+// regularSeasonStart is rolled forward.
 export function isPreseasonGame(sportKey: string, gameDate: Date): boolean {
   const window = SPORT_SEASON_CONFIG[sportKey];
   if (!window?.regularSeasonStart) return false;
