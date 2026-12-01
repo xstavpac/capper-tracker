@@ -1,0 +1,78 @@
+// Picks Pulse: the Live tab banner's line. It draws the Momentum card's Live series
+// (lib/live-points.ts points, merged server rows + this tab's own) with the same rules as
+// buildLiveMomentum: straight segments, and a dotted tail from the last point to the current
+// value only when the last point is more than LIVE_TAIL_AFTER_MS old. No axes or labels; the
+// only text is the count row. Pure and client-safe.
+import { LIVE_TAIL_AFTER_MS } from "@/lib/momentum";
+import type { LivePoint } from "@/lib/live-points";
+
+// The art area in banner units (1 unit = .1cqw of the banner card, the unit components/banners/live.tsx draws in).
+export const PULSE_W = 264;
+export const PULSE_H = 74;
+const PAD_X = 5;
+const PAD_Y = 7;
+// Shortest x span, so a first point does not stretch across the whole width.
+const MIN_SPAN_MS = 30 * 60 * 1000;
+
+export type PulseInput = {
+  // At least one of today's picks has started or settled (LivePortfolioCtx.visible).
+  visible: boolean;
+  points: LivePoint[];
+  now: number;
+  // The live net right now (portfolio.netUnits).
+  current: number;
+};
+
+export type PulseShape = {
+  // "M x y L x y ..." through the points, straight segments.
+  line: string;
+  // The dotted tail's own path (last point -> now at the current value), or null.
+  tail: string | null;
+  end: { x: number; y: number };
+  // The zero baseline's y, or null when 0 is outside the plotted range.
+  zeroY: number | null;
+  tone: "green" | "red";
+};
+
+const r1 = (n: number) => Math.round(n * 10) / 10;
+
+// null = the empty state: nothing started today, or no point yet, so the banner keeps its heartbeat.
+export function buildPulse(input: PulseInput): PulseShape | null {
+  const { points, now, current } = input;
+  if (!input.visible || points.length === 0) return null;
+  const last = points[points.length - 1];
+  const tail = now - last.t > LIVE_TAIL_AFTER_MS ? { t: now, v: Math.round(current * 100) / 100 } : null;
+  const all = tail ? [...points, tail] : points;
+  const xStart = points[0].t;
+  const xEnd = Math.max(last.t, now, xStart + MIN_SPAN_MS);
+  let lo = Math.min(...all.map((p) => p.v), 0);
+  let hi = Math.max(...all.map((p) => p.v), 0);
+  if (hi - lo < 1) {
+    lo -= 0.5;
+    hi += 0.5;
+  }
+  const x = (t: number) => r1(PAD_X + ((t - xStart) / (xEnd - xStart)) * (PULSE_W - 2 * PAD_X));
+  const y = (v: number) => r1(PULSE_H - PAD_Y - ((v - lo) / (hi - lo)) * (PULSE_H - 2 * PAD_Y));
+  const line = points.map((p, i) => (i === 0 ? "M" : "L") + x(p.t) + " " + y(p.v)).join(" ");
+  const endPoint = tail ?? last;
+  return {
+    line,
+    tail: tail ? "M" + x(last.t) + " " + y(last.v) + " L" + x(tail.t) + " " + y(tail.v) : null,
+    end: { x: x(endPoint.t), y: y(endPoint.v) },
+    zeroY: lo < 0 && hi > 0 ? y(0) : null,
+    tone: current >= 0 ? "green" : "red",
+  };
+}
+
+export type PulseCountsIn = { winning: number; losing: number; tied: number; pending: number; awaitingGrade: number; settled: number };
+
+// The count row's pills: winning, losing, pending (zeros left out).
+export function pulseCountPills(c: PulseCountsIn): { key: "winning" | "losing" | "pending"; n: number; label: string }[] {
+  return (
+    [
+      { key: "winning", n: c.winning, label: c.winning + " winning" },
+      { key: "losing", n: c.losing, label: c.losing + " losing" },
+      { key: "pending", n: c.pending, label: c.pending + " pending" },
+    ] as const
+  ).filter((p) => p.n > 0).map((p) => ({ ...p }));
+}

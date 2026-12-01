@@ -1,7 +1,7 @@
 import { Flows, Nodes, STANDARD, SharedDefs, glowId, vars, type BannerDef } from "./banner-parts";
 
 // The Live banner (banners/bettingview-live-banner.html): the transmitter icon with its shockwave rings and
-// pulsing red core (only this banner has them), five trails, the waveform and the HOME / AWAY chip.
+// pulsing red core (only this banner has them), five trails, the waveform. (The HOME / AWAY chip is gone; Picks Pulse sits over the waveform's area.)
 // The text is HTML (page-banner.tsx). No red broadcast icon on the right: the old one is gone.
 
 const T1 = "M62 57 C220 40 380 50 520 52 S800 40 1000 36";
@@ -109,21 +109,14 @@ export const LIVE_BANNER: BannerDef = {
           <stop offset="1" stopColor="#1d4ed8" />
         </linearGradient>
       </defs>
-      {/* waveform (static) + subtle traveling highlight */}
+      {/* waveform (static) + subtle traveling highlight; Picks Pulse hides it while it has a line (live.css) */}
+      <g className="bnr-lv-heart">
       <path d={WAVE} fill="none" stroke={`url(#bnr-wave-${k})`} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
       <path className="bnr-lv-wavehl" pathLength={100} d={WAVE} />
       <g className="bnr-lv-wball">
         <circle r="5" fill="#fff" opacity=".7" filter={`url(#${glowId(k)})`} />
         <circle r="2.3" fill="#fff" />
       </g>
-      {/* HOME / AWAY */}
-      <rect x="886" y="13" width="100" height="36" rx="9" fill="#fff" fillOpacity=".5" stroke="#fff" strokeOpacity=".8" />
-      <g fontSize="9.5" fontWeight="800" fill="#0b3b99" textAnchor="middle">
-        <rect x="893" y="19" width="38" height="24" rx="6" fill="#eaf3ff" stroke="#8bb8f0" />
-        <text x="912" y="34.5">HOME</text>
-        <circle cx="936" cy="31" r="1.6" fill="#0b2a6b" />
-        <rect x="941" y="19" width="38" height="24" rx="6" fill="#eaf3ff" stroke="#8bb8f0" />
-        <text x="960" y="34.5">AWAY</text>
       </g>
     </>
   ),
