@@ -19,7 +19,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { prisma } from "@/lib/prisma";
 import { resolvePickPrice } from "@/lib/odds-source";
-import { parseCatalog } from "@/lib/parse-catalog";
+import { parseWithCodedRosterPass } from "@/lib/coded-prop-fixture";
 import type { OddsGame } from "./odds";
 
 const env = process.env as Record<string, string | undefined>;
@@ -205,8 +205,9 @@ async function main() {
   // ---- 3. the capper's own price is kept ----
   expect("a stated price is never sent to the feed lookup", preview.odds[stated], undefined);
   expect("stated +140 is kept over the feed's +105", resolvePickPrice(items[stated], 105), { odds: 140, oddsSource: "STATED" });
-  const { picks } = parseCatalog("Some Capper\nNHL Connor McDavid anytime goal scorer +140", ["Some Capper"]);
-  expect("parseCatalog reads that line's price as the capper's own", [picks.length, picks[0]?.odds, picks[0]?.hasExplicitOdds], [1, 140, true]);
+  // The NHL-coded line names no team: the roster pass places it (fixture roster), keeping the stated price.
+  const picks = parseWithCodedRosterPass("Some Capper\nNHL Connor McDavid anytime goal scorer +140", ["Some Capper"]);
+  expect("the import reads that line's price as the capper's own", [picks.length, picks[0]?.odds, picks[0]?.hasExplicitOdds], [1, 140, true]);
 
   // ---- 4. NFL unchanged ----
   expect("NFL anytime TD still priced from player_anytime_td", storedAs(kelceTd), { odds: 120, oddsSource: "MARKET" });

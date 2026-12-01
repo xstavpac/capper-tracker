@@ -176,7 +176,35 @@ function splitMlpLegs(text: string): { legs: [string, string]; explicitUnits: nu
 // "Tatum 20+ Reb", "Ast" and "Celtics ML"): it starts with a stat word, so it goes back onto the leg before it.
 const STAT_CONTINUATION_RE =
   /^(?:pts|points?|reb(?:ounds?|s)?|boards|asts?|assists?|stl|steals?|blk|blocks?|3pm|threes|sog|shots(?:\s+on\s+goal)?|hits|runs|rbis?|yds|yards|tds?|receptions|rec)\b/i;
-const LEADING_LEAGUE_CODE = /^(NFL|NBA|MLB|NHL|NCAAF|NCAAB|WNBA|CBB|CFB|KBO)\b\s*[:-]?\s*/i;
+const LEADING_LEAGUE_CODE = /^(NFL|NBA|MLB|NHL|NCAAF|NCAAB|NCAAM|WNBA|CBB|CFB|KBO)\b\s*[:\-–—]?\s*/i;
+
+// A player prop written with its league's code first ("NHL Tim Stützle Anytime Goal Scorer +209", "nfl: Josh Allen
+// o250.5 pass yds", "MLB Chris Sale o5.5 K") and no team named. Without the code such a line is parked in
+// `unresolved` for the roster pass, which finds the player's team. With it, the line used to become a pick with no
+// team at all, which the import can never match to a game ("couldn't match to today's schedule"). Now the code goes
+// to the roster pass with the line (unresolvedCodes) and limits it to that league's roster, the way a CBB / NCAAF
+// code keeps a shared school in that league. null for any other line: a prop that names a team keeps the ordinary
+// path. (NBA props are parked before this check whatever the line says - see parseSupportedNbaProp in parseCatalog.)
+export type PropLineCode = "NFL" | "NHL" | "MLB";
+export function codedPlayerPropLeague(text: string): PropLineCode | null {
+  const trimmed = text.trim();
+  const code = LEADING_LEAGUE_CODE.exec(trimmed);
+  if (!code) return null;
+  const league = code[1].toUpperCase();
+  if (league !== "NFL" && league !== "NHL" && league !== "MLB") return null;
+  const body = trimmed.slice(code[0].length).trim();
+  // A stat with no grader ("receiving targets") keeps its own unsupported reason, never a roster lookup.
+  if (!body || findTeamNicknames(body, league).length > 0 || detectUnsupportedPropLine(trimmed)) return null;
+  const prop = league === "NFL" ? parsePlayerProp(body) : league === "NHL" ? parseNhlPlayerProp(body) : parseSupportedMlbProp(body);
+  return prop ? league : null;
+}
+
+// The text after a line's leading league code, for the roster pass, which is told the code separately.
+export function withoutLeadingLeagueCode(text: string): string {
+  const trimmed = text.trim();
+  const code = LEADING_LEAGUE_CODE.exec(trimmed);
+  return code ? trimmed.slice(code[0].length).trim() : trimmed;
+}
 
 // An MLP line the two-leg parlay import can't take - three or more legs, or a player prop among them - rewritten as
 // a bet slip: "N leg parlay" (with the line's units) and one line per leg, each carrying the line's league code. The
@@ -291,7 +319,7 @@ function isBoilerplateLabel(text: string): boolean {
 // as a whole line once the emoji / punctuation around it is stripped, so a capper
 // name that merely contains one of these words ("Five Star CBB") is not a header.
 const SECTION_HEADER =
-  /^(?:(cbb|ncaab|ncaa basketball|college basketball|college hoops|men'?s college basketball)|(cfb|ncaaf|college football))(?: (?:picks|plays|bets|card))?$/i;
+  /^(?:(cbb|ncaab|ncaam|ncaa basketball|college basketball|college hoops|men'?s college basketball)|(cfb|ncaaf|college football))(?: (?:picks|plays|bets|card))?$/i;
 
 export function sectionHeaderSport(line: string): "NCAAB" | "NCAAF" | null {
   const core = line.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, "").replace(/\s+/g, " ");
@@ -302,9 +330,10 @@ export function sectionHeaderSport(line: string): "NCAAB" | "NCAAF" | null {
 
 // Shorthand cappers write on the line itself for the two college leagues. Read
 // like the league's own code, after KNOWN_SPORTS, so "NCAAB" is still preferred
-// when both appear.
+// when both appear. NCAAM (men's college basketball) is CBB's other spelling.
 const LEAGUE_CODE_ALIASES: [RegExp, string][] = [
   [/\bcbb\b/i, "NCAAB"],
+  [/\bncaam\b/i, "NCAAB"],
   [/\bcfb\b/i, "NCAAF"],
 ];
 
@@ -2065,7 +2094,10 @@ export function isPlayerPropSurnameCollision(text: string, phrase: string): bool
 function detectSport(text: string, allowNicknameFallback = true, allowAliases = true): { sportName: string; rest: string; leadingText: string } {
   const sliceAt = (sportName: string, match: RegExpMatchArray) => {
     const index = match.index ?? 0;
-    const rest = text.slice(index + match[0].length).replace(/^[:\s]+/, "");
+    let rest = text.slice(index + match[0].length).replace(/^[:\s]+/, "");
+    // "NCAAB - Indiana -4": a dash with a space after it, right after a code that opens the line, separates the
+    // code from the pick. Only there: "-4" (no space) is a line, and text before a code keeps its own reading.
+    if (!text.slice(0, index).trim()) rest = rest.replace(/^[-–—]\s+/, "");
     return { sportName, rest, leadingText: text.slice(0, index) };
   };
   for (const code of KNOWN_SPORTS) {
@@ -2641,7 +2673,7 @@ export function withCollegeBasketballOptions(key: string, options: AmbiguousOpti
 }
 
 // A line naming its league outright was settled by the code, not by a school.
-const EXPLICIT_COLLEGE_LEAGUE = /\b(?:NCAA[FB]|CBB|CFB)\b/i;
+const EXPLICIT_COLLEGE_LEAGUE = /\b(?:NCAA[FBM]|CBB|CFB)\b/i;
 
 // A parsed pick on a school both sports share becomes that pair's question. A pick
 // with a code on the line or a section header above it (sportExplicit), a
@@ -2766,7 +2798,7 @@ const SPORT_CONTEXT_SIGNALS: Record<string, RegExp[]> = {
   // Only what names the league outright: a shared school's bet reads the same in
   // both sports otherwise.
   NCAAF: [/\bcfb\b/i, /\bcollege\s+football\b/i],
-  NCAAB: [/\bcbb\b/i, /\bcollege\s+(?:basketball|hoops)\b/i],
+  NCAAB: [/\bcbb\b/i, /\bncaam\b/i, /\bcollege\s+(?:basketball|hoops)\b/i],
 };
 
 // "points" / "pts" separate the NBA from the leagues that score in runs or
@@ -3607,6 +3639,9 @@ export function parseCatalog(
   // reb"). Only recorded for NBA-prop lines parked for the roster pass, where it
   // settles a points / assists line the way a code on the line itself would.
   unresolvedLeagues: Record<number, "NBA" | "NHL">;
+  // unresolved-line index -> the league code written first on a player-prop line that names no team ("NHL Tim
+  // Stützle Anytime Goal Scorer"): see codedPlayerPropLeague. The roster pass reads only that league's roster.
+  unresolvedCodes: Record<number, PropLineCode>;
   // Lines that were read as capper names (the final fallback below) but look
   // pick-like - a digit, "+", or known market vocabulary. They still become
   // the active header exactly as before; this is a side list for logging.
@@ -3657,6 +3692,7 @@ export function parseCatalog(
   // and asks for a capper, never attributes them to a placeholder.
   const unresolvedCapperNames: string[] = [];
   const unresolvedLeagues: Record<number, "NBA" | "NHL"> = {};
+  const unresolvedCodes: Record<number, PropLineCode> = {};
   let blockLeague: { league: "NBA" | "NHL"; capper: string } | null = null;
   let currentCapper = "";
   const droppedAsHeaders: DroppedLine[] = [];
@@ -4134,6 +4170,13 @@ export function parseCatalog(
         if (blockLeague && blockLeague.capper === currentCapper) unresolvedLeagues[unresolved.length - 1] = blockLeague.league;
         continue;
       }
+      const inlineCode = codedPlayerPropLeague(remainder);
+      if (inlineCode) {
+        unresolved.push(line);
+        unresolvedCapperNames.push(inlineOwner);
+        unresolvedCodes[unresolved.length - 1] = inlineCode;
+        continue;
+      }
       const inlineDetected = withFeedSport(remainder, detectSport(remainder));
       const inlineTrailing = trailingCollegeBet(inlineDetected);
       const inlineSectioned = applySection(remainder, inlineTrailing ? { ...inlineDetected, rest: inlineTrailing } : inlineDetected, inlineMatch);
@@ -4314,6 +4357,15 @@ export function parseCatalog(
       unresolved.push(strippedText);
       unresolvedCapperNames.push(currentCapper);
       if (blockLeague && blockLeague.capper === currentCapper) unresolvedLeagues[unresolved.length - 1] = blockLeague.league;
+      continue;
+    }
+    // A player prop with its league's code first and no team: parked for the roster pass with the code
+    // (codedPlayerPropLeague), where the same line without the code would have gone.
+    const lineCode = codedPlayerPropLeague(pickText);
+    if (lineCode) {
+      unresolved.push(strippedText);
+      unresolvedCapperNames.push(currentCapper);
+      unresolvedCodes[unresolved.length - 1] = lineCode;
       continue;
     }
     // Every line here has bet content or a league code - a header never gets
@@ -4575,6 +4627,7 @@ export function parseCatalog(
     unresolved,
     unresolvedCapperNames,
     unresolvedLeagues,
+    unresolvedCodes,
     droppedAsHeaders,
     rejectedHeaders,
     slips: slips.filter((slip) => slip.legs.length > 0),

@@ -33,6 +33,8 @@ import {
   playerAmbiguityKey,
   findTeamNicknames,
   TEAM_NICKNAME_CANONICAL,
+  withoutLeadingLeagueCode,
+  type PropLineCode,
   type AmbiguousOption,
   type ParsedPick,
 } from "@/lib/parse-catalog";
@@ -128,7 +130,11 @@ export function recoverUnresolvedLines(
   // (parseCatalog's unresolvedLeagues).
   leagueHints: Record<number, "NBA" | "NHL"> = {},
   // The clock the near-miss game window is measured from (tests pin it).
-  now: number = Date.now()
+  now: number = Date.now(),
+  // unresolved-line index -> the league code written first on that line (parseCatalog's unresolvedCodes:
+  // "NHL Tim Stützle Anytime Goal Scorer"). The line is read without the code, and only that league's roster
+  // can place it: a player the code's league doesn't have stays unresolved, never placed in another league.
+  lineCodes: Record<number, PropLineCode> = {}
 ): RecoverUnresolvedResult {
   const recovered: ParsedPick[] = [];
   const stillUnresolved: string[] = [];
@@ -312,9 +318,12 @@ export function recoverUnresolvedLines(
     // resolve. Computed from `line`, not used to change it: isPlayerProp/
     // nonPlayerPropResolutions below are keyed by the exact original `line`
     // string from the lookups built above.
-    const { gameNumber, rest: lineForParsing } = extractGameNumber(line);
+    // A line with a league code on it is read without the code (`body`); `line` stays its key and its raw text.
+    const code = lineCodes[i];
+    const body = code ? withoutLeadingLeagueCode(line) : line;
+    const { gameNumber, rest: lineForParsing } = extractGameNumber(body);
 
-    const nba = nbaProps.get(line);
+    const nba = code ? undefined : nbaProps.get(line);
     if (nba && nbaRoster.length > 0) {
       // Which player, and for points / assists which league - see nba-roster-fallback.ts.
       const res = resolveNbaPropAgainstRosters(line, nba.prop, {
@@ -368,15 +377,15 @@ export function recoverUnresolvedLines(
       continue;
     }
 
-    if (isNhlProp.has(line)) {
+    if (code ? code === "NHL" : isNhlProp.has(line)) {
       // Same conservative policy as the NFL branch below: resolves only on
       // EXACTLY ONE distinct NHL player; a shared surname asks the user.
-      const res = resolvePlayerPropAgainstRoster(line, nhlRoster, slateFor("NHL"), "NHL");
+      const res = resolvePlayerPropAgainstRoster(body, nhlRoster, slateFor("NHL"), "NHL");
       // A sport-less points/assists line gets its sport only from a UNIQUE NHL
       // roster hit (see isNhlProp above); a shared surname is no such evidence,
       // so that line stays unresolved instead of prompting with NHL players.
-      const sportIsEvident = !isSportlessStatLine(line);
-      const nhlTyped = parseNhlPlayerProp(line)!.playerName;
+      const sportIsEvident = code === "NHL" || !isSportlessStatLine(line);
+      const nhlTyped = parseNhlPlayerProp(body)!.playerName;
       if (res.status === "ambiguous" && (res.tier === "surname" || res.tier === "near-miss") && sportIsEvident) {
         recovered.push(awaitingPlayerChoice(capperName, "NHL", line, lineForParsing, gameNumber, nhlTyped, res.matches, res.tier === "near-miss"));
         continue;
@@ -406,11 +415,11 @@ export function recoverUnresolvedLines(
       continue;
     }
 
-    if (isMlbProp.has(line)) {
+    if (code ? code === "MLB" : isMlbProp.has(line)) {
       // Same conservative policy: resolves only on EXACTLY ONE position-fitting MLB player. A name
       // 2+ of them share asks the user unless a complete slate has exactly one of their teams on it;
       // a name that is ambiguous between SPORTS stays unresolved.
-      const res = resolveMlbPropAgainstRoster(line, mlbRoster, slateFor("MLB"), [nhlRoster]);
+      const res = resolveMlbPropAgainstRoster(body, mlbRoster, slateFor("MLB"), [nhlRoster]);
       if (res.status === "ambiguous" && (res.reason === "shared-name" || res.reason === "near-miss")) {
         recovered.push(awaitingPlayerChoice(capperName, "MLB", line, lineForParsing, gameNumber, res.typedName, res.matches, res.reason === "near-miss"));
         continue;
@@ -443,23 +452,23 @@ export function recoverUnresolvedLines(
     // MLB/NHL player props have no roster or team path yet - never let the
     // live-team fallback match a word inside a player's name to a team.
     // (Supported NHL markets took the isNhlProp branch above.)
-    if (detectUnsupportedPropLine(line) || strictNba(line)) {
+    if (!code && (detectUnsupportedPropLine(line) || strictNba(line))) {
       stillUnresolved.push(line);
       continue;
     }
 
-    if (isPlayerProp.has(line)) {
+    if (code ? code === "NFL" : isPlayerProp.has(line)) {
       // The slate only ever breaks a bare-surname collision (when complete)
       // or places a near-miss name (its ~36-hour window) - an exact full name
       // never reads it. What it can't settle goes to the user, never to a guess.
-      const typed = parsePlayerProp(line)!.playerName;
+      const typed = parsePlayerProp(body)!.playerName;
       let team: string;
       // The roster's name when the typed one was only a near-miss of it.
       let rosterName: string | null = null;
-      if (isQbOnlyPropMarket(parsePlayerProp(line)?.propMarket)) {
+      if (isQbOnlyPropMarket(parsePlayerProp(body)?.propMarket)) {
         // QB-only market: resolves against quarterbacks and reports WHY it failed (a non-QB, an unknown
         // name, no game in the window) instead of the generic unresolved message.
-        const qb = resolvePassingTdQuarterback(line, roster, slateFor("NFL"));
+        const qb = resolvePassingTdQuarterback(body, roster, slateFor("NFL"));
         if (qb?.status === "ambiguous") {
           recovered.push(awaitingPlayerChoice(capperName, "NFL", line, lineForParsing, gameNumber, typed, qb.matches, qb.tier === "near-miss"));
           continue;
@@ -472,7 +481,7 @@ export function recoverUnresolvedLines(
         team = qb.team;
         if (qb.via === "fuzzy") rosterName = qb.playerName;
       } else {
-        const res = resolvePlayerPropAgainstRoster(line, roster, slateFor("NFL"));
+        const res = resolvePlayerPropAgainstRoster(body, roster, slateFor("NFL"));
         if (res.status === "ambiguous" && (res.tier === "surname" || res.tier === "near-miss")) {
           recovered.push(awaitingPlayerChoice(capperName, "NFL", line, lineForParsing, gameNumber, typed, res.matches, res.tier === "near-miss"));
           continue;

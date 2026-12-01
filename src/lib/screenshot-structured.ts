@@ -108,6 +108,29 @@ const units = (s: string): number | null => {
   return m ? parseFloat(m[1]) : null;
 };
 
+// A "leg" that is really the slip's own header or summary: "4 leg parlay", "Parlay", "SGP", the slip's total
+// ("+7021"), a boost / rewards / points banner. The prompt says to leave these out, but a reply can still put one
+// in a leg. It is not a selection, so it is dropped: never a text line, never a leg. The slip's grouping is the
+// bet's legs array, and only buildBlocks writes the "N leg parlay" line, from the count of real legs.
+const SLIP_SUMMARY_RE = new RegExp(
+  "^(?:" +
+    [
+      "\\d{1,2}\\s*-?\\s*legs?\\b.*", // "4 leg parlay", "3-Leg SGP"
+      "(?:parlay|sgp\\+?|same\\s+game\\s+parlay)\\b.*", // "Parlay", "SGP +1450"
+      "(?:profit|odds|parlay)\\s+boost\\b.*", // "Profit Boost 25%"
+      "(?:boost(?:ed)?|rewards?|bet\\s+protect)\\b.*", // "Boosted", "Rewards", "Bet Protect+"
+      "(?:earn\\s+)?\\d[\\d,]*\\s+(?:reward\\s+)?points?\\s+(?:earned|reward|rewards)\\b.*", // "250 points earned"
+      "earn\\s+\\d[\\d,]*\\s+points?\\b.*",
+      "(?:total\\s+)?odds\\b.*", // "Total odds +7021"
+      "[+-]?\\d{3,6}", // a bare price: the slip's total
+    ].join("|") +
+    ")$",
+  "i"
+);
+function isSlipSummary(leg: ScreenshotLeg): boolean {
+  return SLIP_SUMMARY_RE.test(clean(leg.selection));
+}
+
 function legLine(leg: ScreenshotLeg): string | null {
   const selection = clean(leg.selection);
   if (!selection) return null;
@@ -120,7 +143,9 @@ export type BuiltReading = { blocks: ScreenshotBlock[]; pickCount: number; parla
  * The text box lines for a reading. A straight bet is one line ("NCAAB Lindenwood/Mizz St O140.5 -110"). A bet with
  * several legs is a slip: "2 leg parlay" and one line per leg with that leg's own odds - never the slip's total, which
  * the import computes from the legs. A bet with a leg that has no readable selection is left out whole (a parlay
- * missing a leg is not that parlay).
+ * missing a leg is not that parlay). A leg that is only the slip's header or summary (isSlipSummary) is not a leg.
+ * Each leg line starts with its league code when the reply gave one ("NHL Tim Stützle Anytime Goal Scorer +209"),
+ * which the parser reads for team picks and player props alike.
  */
 export function buildBlocks(reading: ScreenshotReading): BuiltReading {
   const blocks: ScreenshotBlock[] = [];
@@ -132,7 +157,7 @@ export function buildBlocks(reading: ScreenshotReading): BuiltReading {
     const name = clean(c.name);
     const lines: string[] = [];
     for (const bet of c.bets) {
-      const legs = bet.legs.map(legLine);
+      const legs = bet.legs.filter((leg) => !isSlipSummary(leg)).map(legLine);
       if (legs.length === 0 || legs.some((l) => l === null)) continue;
       const u = units(bet.units);
       if (legs.length === 1) {

@@ -103,7 +103,7 @@ export async function recoverUnresolvedPicks(
   // getImportFeedTeamsAction), so both passes agree on which lines are unresolved.
   const feedTeams = await getImportFeedTeams();
 
-  const { picks, unresolved, unresolvedCapperNames, unresolvedLeagues } = parseCatalog(text, knownCapperNames, rosterFullNames, feedTeams);
+  const { picks, unresolved, unresolvedCapperNames, unresolvedLeagues, unresolvedCodes } = parseCatalog(text, knownCapperNames, rosterFullNames, feedTeams);
   if (unresolved.length === 0) return { recovered: [], stillUnresolved: [], reasons: {} };
 
   // Always fetched once there is anything unresolved: team lines match against
@@ -149,5 +149,5 @@ export async function recoverUnresolvedPicks(
     }
   }
 
-  return recoverUnresolvedLines(unresolved, unresolvedCapperNames, liveTeams, roster, picks, nhlRoster, mlbRoster, completeSports, nbaRoster, unresolvedLeagues);
+  return recoverUnresolvedLines(unresolved, unresolvedCapperNames, liveTeams, roster, picks, nhlRoster, mlbRoster, completeSports, nbaRoster, unresolvedLeagues, undefined, unresolvedCodes);
 }
