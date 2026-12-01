@@ -269,8 +269,8 @@ export default async function PicksPage({
   };
   const livePicks = ledgerPicks.filter((p) => p.phase === "live").length;
   // The live portfolio: today's slate only (the same Eastern day the sections use), from rows already
-  // loaded - the Momentum card's Live mode and the ledger's chips share one score poll, run only while
-  // Live is selected (components/picks/live-portfolio.tsx).
+  // loaded - the Momentum card's Live mode and the ledger's chips share one score poll, run in both
+  // card modes (components/picks/live-portfolio.tsx).
   const liveToday = !isRange && startDateKey === todayKey;
   const liveRows = liveToday ? toLivePortfolioRows(picks) : [];
   const liveFilterKey = [filters.capperId ?? "", sportIdFilter ?? "", filters.status ?? "", betTypeFilter ?? ""].join("|");
