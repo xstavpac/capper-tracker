@@ -382,6 +382,24 @@ export const STATEMENT_LABELS: StatementLabel[] = [
         )),
   },
   {
+    label: "Fuzzy gate: last OK run",
+    source: "loadFuzzyRecheckGate (grading-run.ts): the previous OK grade-picks run's start, once per cron run",
+    matches: (s) => reads(s, "cron_runs") && has(s, /"cron_runs"\."name" = \$\d+ AND "cron_runs"\."status" = /) && has(s, /"cron_runs"\."startedAt" < \$\d+/),
+  },
+  {
+    label: "Fuzzy gate: new finals",
+    source: "readNewFinalTimes (grading.ts): game times of finals stored since the last OK run, per sport per cron run (gameDate only)",
+    matches: (s) =>
+      reads(s, "game_results") &&
+      whereIs(s, /^"game_results"\."sportKey" = \$\d+ AND "game_results"\."createdAt" >= \$\d+ AND "game_results"\."gameDate" >= \$\d+$/),
+  },
+  {
+    label: "Game results by externalId",
+    source:
+      "gradeSportRun's fuzzy gate (grading-run.ts: game times of finals this run's score refresh corrected) and reconcileStarters (stat-snapshots.ts)",
+    matches: (s) => reads(s, "game_results") && whereIs(s, /^"game_results"\."sportKey" = \$\d+ AND "game_results"\."externalId" IN \$\d+(?:,\s?\$\d+)*$/),
+  },
+  {
     label: "Game results linescore by id",
     source: "CandidatePool.loadLinescores (grading.ts): linescoreJson for matched games whose pick reads a period score",
     matches: (s) => reads(s, "game_results") && /^SELECT "game_results"\."id", "game_results"\."linescoreJson" FROM /.test(s.text),
