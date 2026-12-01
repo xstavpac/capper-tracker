@@ -121,6 +121,8 @@ for (const s of SET_CHANGES) {
     "src/server/data/pick-recipients.ts",
     // uniqueKey only, which the Pulse does not read
     "src/server/data/pick-unique-key.ts",
+    // +EV columns only (ev*), which the Pulse does not read
+    "src/server/data/ev-check.ts",
     // backfills run from scripts (no Next context): the 15 min TTL backstop
     "src/server/data/backfill-ml-side.ts",
     "src/server/data/backfill-pick-category.ts",

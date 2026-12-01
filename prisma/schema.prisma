@@ -459,6 +459,23 @@ model Pick {
     // full row by any write that changes a key field (restampUniqueKeys, lib/pick-unique-key.ts UNIQUE_KEY_FIELDS).
     // null only for rows not yet backfilled (scripts/backfill-unique-key.ts). No index: readers filter userId + gameTime.
 
+  // +EV (lib/ev.ts, server/data/ev-check.ts). Forward-only: all null on every pick created before these columns, and
+  // on every pick that gets no EV at all (props, periods, team totals, a DEFAULTED price, a game already started at
+  // insert). evStatus non-null = a full-game ML / spread / total pick the ev-check cron rechecks at T-20 and T-2.
+  // Nothing writes any of these after evT2DoneAt is set or after gameTime.
+  evImportPct  Float? // EV% at import, against the pick's logged odds
+  evCurrentPct Float? // EV% at the latest check
+  evClosePct   Float? // EV% at the T-2 check: the closing-line snapshot
+  evFairProb   Float? // devigged fair probability of the pick's side at the latest check
+  evSource     String? // 'pinnacle' | 'consensus' (CHECK constraint)
+  evStatus     String? // 'positive' | 'confirmed' | 'flipped' | 'negative' | 'unavailable' (CHECK constraint)
+  evSharpLine  Float? // the spread/total number the fair price is for, or the number the market moved to when unavailable
+  evSharpOdds  Int? // Pinnacle's price for the pick's side at the latest check (null for consensus)
+  evCheckedAt  DateTime? // when the latest EV number was computed
+  evT20DoneAt  DateTime? // T-20 check done (or skipped: imported less than 20 min before the start)
+  evT2DoneAt   DateTime? // T-2 check done: EV is locked from here on
+  evAlertedAt  DateTime? // Telegram +EV alert sent (PR 3)
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -488,6 +505,8 @@ model Pick {
   // Likewise NOT EXPRESSIBLE HERE: picks_user_capper_streak_idx ON picks
   //   (userId, capperId, gameTime DESC, createdAt DESC, (id COLLATE "C") DESC) INCLUDE (status, units, odds)
   // (migration 20260930090000_add_picks_capper_streak_index) - the /cappers Hottest/Coldest streak lookup.
+  // Likewise NOT EXPRESSIBLE HERE: picks_ev_due_idx ON picks ("gameTime") WHERE "evStatus" IS NOT NULL AND
+  //   "evT2DoneAt" IS NULL (migration 20261201140000_add_pick_ev_columns) - the ev-check cron's per-minute due query.
   @@map("picks")
 }
 
