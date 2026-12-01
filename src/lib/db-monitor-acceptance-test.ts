@@ -120,6 +120,7 @@ expect(
     "Heavy Consensus upsert",
     "Migrate deploy (build-time)",
     "NFL roster names (bulk import)",
+    "NFL situational rates read",
     "NFL team stat upsert",
     "Odds for tendencies",
     "Platform rates read",
@@ -140,6 +141,7 @@ expect(
     "Tendency history (model)",
     "Tendency snapshot upsert",
     "Tendency upsert",
+    "Zone model game results (removed feature)",
   ]
 );
 expect("label names are unique", new Set(STATEMENT_LABELS.map((l) => l.label)).size, STATEMENT_LABELS.length);

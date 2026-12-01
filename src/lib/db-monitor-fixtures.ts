@@ -349,10 +349,10 @@ export const STATEMENT_FIXTURES: StatementFixture[] = [
     "expectFlags": []
   },
   {
-    "name": "control: NFL situational read",
+    "name": "NFL situational rates read",
     "run": "52f483d",
     "sql": "SELECT \"public\".\"game_results\".\"id\", \"public\".\"game_results\".\"homeTeam\", \"public\".\"game_results\".\"awayTeam\", \"public\".\"game_results\".\"homeScore\", \"public\".\"game_results\".\"awayScore\", \"public\".\"game_results\".\"gameDate\", \"public\".\"game_results\".\"isPreseason\", \"public\".\"game_results\".\"quartersJson\", \"public\".\"game_results\".\"scoringPlaysJson\", \"public\".\"game_results\".\"homeTurnovers\", \"public\".\"game_results\".\"awayTurnovers\" FROM \"public\".\"game_results\" WHERE (\"public\".\"game_results\".\"sportKey\" = $1 AND \"public\".\"game_results\".\"isPreseason\" = $2 AND (\"public\".\"game_results\".\"quartersJson\" IS NOT NULL OR \"public\".\"game_results\".\"scoringPlaysJson\" IS NOT NULL OR \"public\".\"game_results\".\"homeTurnovers\" IS NOT NULL)) OFFSET $3",
-    "expectLabel": null,
+    "expectLabel": "NFL situational rates read",
     "expectFlags": []
   },
   {
@@ -710,6 +710,13 @@ export const STATEMENT_FIXTURES: StatementFixture[] = [
     "run": "fix/grading-shared-pool (local capture 2026-11-30)",
     "sql": "SELECT \"public\".\"game_results\".\"id\", \"public\".\"game_results\".\"linescoreJson\" FROM \"public\".\"game_results\" WHERE \"public\".\"game_results\".\"id\" IN ($1) OFFSET $2",
     "expectLabel": "Game results linescore by id",
+    "expectFlags": []
+  },
+  {
+    "name": "zone model game results (removed in #398)",
+    "run": "52f483d (same text as prod pg_stat_statements queryid 3888080139516898880)",
+    "sql": "SELECT \"public\".\"game_results\".\"id\", \"public\".\"game_results\".\"homeTeam\", \"public\".\"game_results\".\"awayTeam\", \"public\".\"game_results\".\"homeScore\", \"public\".\"game_results\".\"awayScore\", \"public\".\"game_results\".\"favTeam\", \"public\".\"game_results\".\"totalLine\", \"public\".\"game_results\".\"gameDate\" FROM \"public\".\"game_results\" WHERE \"public\".\"game_results\".\"sportKey\" = $1 OFFSET $2",
+    "expectLabel": "Zone model game results (removed feature)",
     "expectFlags": []
   }
 ];
