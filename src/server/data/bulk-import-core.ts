@@ -31,6 +31,8 @@ import { findAltLinePrice } from "@/server/data/alt-line-odds";
 import { findNbaPropPrice, NBA_SPORT_KEY } from "@/server/data/nba-prop-odds";
 import { resolvePickPrice, postedOddsCapture, unpricedReasonFor, type OddsNullReason, type PickOddsSource, type PostedOddsCapture } from "@/lib/odds-source";
 import { createPricingOddsLoader, type PricingOddsLoader } from "@/server/data/fresh-odds";
+import { evImportFields } from "@/server/data/ev-check";
+import type { EvImportFields } from "@/lib/ev-stamp";
 import { extractLine, parsePlayerPropLine, parseAnyPlayerProp, isAnytimeTdPick } from "@/lib/bet-line";
 import { nhlAnytimeGoalSide } from "@/lib/nhl-prop";
 import { normalizeNbaNPlus, parseNbaProp } from "@/lib/nba-prop";
@@ -285,6 +287,10 @@ export async function resolveGameAndOdds(
   enteredLive: boolean;
   // The matched game starts more than FAR_FUTURE_HOURS after the import (lib/far-future-game.ts). False when unmatched.
   farFuture: boolean;
+  // The import's +EV result for a full-game ML / spread / total (ev-check.ts evImportFields): computed from the odds this
+  // import already loaded, only with a pricing loader, a matched game that has not started and a real (not DEFAULTED)
+  // price. Empty otherwise. Spread into the pick row; lib/ev-stamp.ts turns it into EV columns at insert.
+  ev: EvImportFields;
 }> {
   let homeTeam = item.description;
   let awayTeam = "-";
@@ -585,6 +591,21 @@ export async function resolveGameAndOdds(
         : null,
   });
 
+  const ev: EvImportFields =
+    matched && liveSportKey && pricing && oddsSource !== "DEFAULTED" && gameTime.getTime() > importedAt.getTime()
+      ? await evImportFields({
+          sportKey: liveSportKey,
+          game: { homeTeam, awayTeam, commenceTime: gameTime.toISOString() },
+          betType: item.betType,
+          period: item.period,
+          pickedSide,
+          totalSide: item.totalSide,
+          line: extractLine(item.betType, item.description) ?? item.inferredLine ?? null,
+          odds,
+          loader: pricing.forGame({ homeTeam, awayTeam, commenceTime: gameTime.toISOString() }),
+        })
+      : {};
+
   return {
     homeTeam,
     awayTeam,
@@ -592,6 +613,7 @@ export async function resolveGameAndOdds(
     odds,
     oddsSource,
     posted,
+    ev,
     resolvable,
     matched,
     pickedSide,
@@ -995,6 +1017,7 @@ export async function importPicksForUser(
         odds,
         oddsSource,
         posted,
+        ev,
         resolvable,
         matched,
         pickedSide,
@@ -1078,6 +1101,7 @@ export async function importPicksForUser(
         odds,
         oddsSource,
         ...posted,
+        ...ev,
         line: extractedLine ?? item.inferredLine ?? null,
         period: item.period,
         units: item.units,
@@ -1291,6 +1315,7 @@ export function createPickRowResolver({ realTimeIngest = false }: { realTimeInge
           odds: r.odds,
           oddsSource: r.oddsSource,
           ...r.posted,
+          ...r.ev,
           line: extractedLine ?? item.inferredLine ?? null,
           period: item.period,
           units: item.units,

@@ -12,6 +12,8 @@ import {
 } from "@/lib/entitlements";
 import { pickCategory, PICK_CATEGORY_VERSION } from "@/server/data/stats";
 import { computeUniqueKey } from "@/lib/pick-unique-key";
+import { evInsertColumns, type EvImportFields } from "@/lib/ev-stamp";
+import { LIVE_SPORTS } from "@/server/data/odds";
 
 function toSubscriptionState(
   sub: { plan: string; status: string; currentPeriodEnd: Date | null; cancelAtPeriodEnd: boolean } | null
@@ -131,7 +133,7 @@ export type PickInsertData = {
   // Only ever set by pick-recipients.ts, on a copy delivered to a recipient (never on a user's own pick).
   isRecipientCopy?: boolean;
   sourcePickId?: string | null;
-};
+} & EvImportFields; // the import's +EV result (ev-check.ts evImportFields); turned into EV columns at insert (lib/ev-stamp.ts)
 
 // Explicit interactive-transaction bounds for the entitlement + insert transaction
 // (Prisma's defaults are maxWait 2 s / timeout 5 s).
@@ -266,9 +268,16 @@ export async function insertPicksInTransaction(
   // will fail its foreign key anyway) - leave it at the unstamped default
   // rather than guess a sport for the category.
   // uniqueKey (lib/pick-unique-key.ts) is keyed from the row plus the category stamped here, i.e. the row as stored.
+  // +EV columns (lib/ev-stamp.ts): decided once, here, from the row as stored and the import's EV result on it.
+  const evNow = new Date();
+  const evStamp = (row: PickInsertData) => {
+    const sportName = sportNameById.get(row.sportId);
+    const sportHasOdds = Boolean(sportName && LIVE_SPORTS.some((s) => s.label.toUpperCase() === sportName.toUpperCase()));
+    return evInsertColumns(row, { sportHasOdds, now: evNow });
+  };
   const stamp = (row: PickInsertData) => {
     const cat = categoryStamp(row);
-    return { ...cat, uniqueKey: computeUniqueKey({ ...row, ...cat }) };
+    return { ...cat, uniqueKey: computeUniqueKey({ ...row, ...cat }), ...evStamp(row) };
   };
   const categoryStamp = (row: PickInsertData) => {
     const sportName = sportNameById.get(row.sportId);
