@@ -129,7 +129,7 @@ export function MomentumCard({
   const shownDays = shown.range === "7D" ? "7" : "30";
 
   // Live mode has no unique dedup (the live portfolio counts every pick), so it is always all picks.
-  const liveM = useMemo(() => (liveMode && lp && tz ? buildLiveMomentum(lp.points, { now: lp.now, tz }) : null), [liveMode, lp, tz]);
+  const liveM = useMemo(() => (liveMode && lp && tz ? buildLiveMomentum(lp.points, { now: lp.now, tz, current: lp.portfolio.netUnits }) : null), [liveMode, lp, tz]);
   const net = liveMode && lp ? lp.portfolio.netUnits : shown.m ? shown.m.net : shownRanged || shown.unique ? 0 : tileNet;
   const down = net < 0;
   const pill = PILL[shown.m ? shown.m.trend : "flat"];
@@ -352,6 +352,18 @@ function Chart({
             width={44}
           />
           <ReferenceLine y={0} stroke="#a8b3c4" strokeWidth={1.25} strokeDasharray="5 5" />
+          {m.tail && last && (
+            // Live only: the last point is over 2 minutes old, so a dotted segment carries the line to the current value.
+            <ReferenceLine
+              className="pk-live-tail"
+              segment={[{ x: last.t, y: last.v }, { x: m.tail.t, y: m.tail.v }]}
+              stroke={dotColor(m.tail.v)}
+              strokeWidth={2.5}
+              strokeDasharray="2 6"
+              strokeLinecap="round"
+              ifOverflow="visible"
+            />
+          )}
           {!m.empty && (
             <Tooltip
               cursor={{ stroke: "#64748b", strokeDasharray: "3 3" }}

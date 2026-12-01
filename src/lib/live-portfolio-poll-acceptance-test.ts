@@ -202,6 +202,8 @@ function game(status: ScoreGame["status"], g: Partial<ScoreGame> = {}): ScoreGam
   check("momentum-card: the Area's curve comes from the prop", /type=\{curve\}/.test(card), true);
   check("...defaulting to monotone (Settled / 7D / 30D)", /curve = "monotone"/.test(card), true);
   check("...and only the Live chart passes linear", (card.match(/curve="linear"/g) ?? []).length === 1 && /<Chart m=\{liveM\}[^>]*curve="linear"/.test(card), true);
+  check("...the Live chart gets the current live net for its dotted tail", /buildLiveMomentum\(lp\.points, \{ now: lp\.now, tz, current: lp\.portfolio\.netUnits \}\)/.test(card), true);
+  check("...and draws the tail only when buildLiveMomentum returns one (dotted)", /\{m\.tail && last && \(/.test(card) && /strokeDasharray="2 6"/.test(card), true);
 }
 
 if (failures > 0) {
