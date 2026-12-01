@@ -1,6 +1,6 @@
 import { revalidateTag } from "next/cache";
 import { persistFinalScores, type GameResultChange } from "@/server/data/grading";
-import { gradeSportRun } from "@/server/data/grading-run";
+import { gradeSportRun, loadFuzzyRecheckGate } from "@/server/data/grading-run";
 import { RESOLVABLE_SPORT_KEYS, LIVE_SPORTS, scoreFeedFetches } from "@/server/data/odds";
 import { trackScoreSync, withFeedSyncs } from "@/server/data/feed-syncs";
 import { cacheKeys } from "@/lib/cache-keys";
@@ -60,6 +60,10 @@ async function run(): Promise<Response> {
 
   // Each league's score pull is recorded in feed_syncs (one statement after
   // the batch) for the ops console's Feed health tab.
+  // Which fuzzy-graded picks this run re-checks (grading-run.ts): one
+  // cron_runs read for the whole run, before any sport.
+  const fuzzyGate = await loadFuzzyRecheckGate();
+
   const results = await withFeedSyncs("scores", (scoreSyncs) => Promise.all(
     RESOLVABLE_SPORT_KEYS.map(async (sportKey) => {
       const sportName = LIVE_SPORTS.find((s) => s.key === sportKey)?.label;
@@ -78,7 +82,7 @@ async function run(): Promise<Response> {
         legGrading,
         legRegrading,
         timing: { gradeMs, regradeMs, legGradeMs, legRegradeMs },
-      } = await gradeSportRun(sportKey, sportName);
+      } = await gradeSportRun(sportKey, sportName, { fuzzyGate, changes: gameResultChanges });
 
       return {
         sport: sportKey,

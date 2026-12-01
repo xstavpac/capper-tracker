@@ -718,5 +718,40 @@ export const STATEMENT_FIXTURES: StatementFixture[] = [
     "sql": "SELECT \"public\".\"game_results\".\"id\", \"public\".\"game_results\".\"homeTeam\", \"public\".\"game_results\".\"awayTeam\", \"public\".\"game_results\".\"homeScore\", \"public\".\"game_results\".\"awayScore\", \"public\".\"game_results\".\"favTeam\", \"public\".\"game_results\".\"totalLine\", \"public\".\"game_results\".\"gameDate\" FROM \"public\".\"game_results\" WHERE \"public\".\"game_results\".\"sportKey\" = $1 OFFSET $2",
     "expectLabel": "Zone model game results (removed feature)",
     "expectFlags": []
+  },
+  {
+    "name": "fuzzy gate: last OK grade-picks run",
+    "run": "fix/grading-fuzzy-gate (local capture 2026-12-01)",
+    "sql": "SELECT \"public\".\"cron_runs\".\"id\", \"public\".\"cron_runs\".\"startedAt\" FROM \"public\".\"cron_runs\" WHERE (\"public\".\"cron_runs\".\"name\" = $1 AND \"public\".\"cron_runs\".\"status\" = CAST($2::text AS \"public\".\"CronRunStatus\") AND \"public\".\"cron_runs\".\"startedAt\" < $3) ORDER BY \"public\".\"cron_runs\".\"startedAt\" DESC LIMIT $4 OFFSET $5",
+    "expectLabel": "Fuzzy gate: last OK run",
+    "expectFlags": []
+  },
+  {
+    "name": "fuzzy gate: finals stored since the last run",
+    "run": "fix/grading-fuzzy-gate (local capture 2026-12-01)",
+    "sql": "SELECT \"public\".\"game_results\".\"id\", \"public\".\"game_results\".\"gameDate\" FROM \"public\".\"game_results\" WHERE (\"public\".\"game_results\".\"sportKey\" = $1 AND \"public\".\"game_results\".\"createdAt\" >= $2 AND \"public\".\"game_results\".\"gameDate\" >= $3) OFFSET $4",
+    "expectLabel": "Fuzzy gate: new finals",
+    "expectFlags": []
+  },
+  {
+    "name": "fuzzy grading, gated (narrow select, two +-6 h windows)",
+    "run": "fix/grading-fuzzy-gate (local capture 2026-12-01)",
+    "sql": "SELECT \"public\".\"picks\".\"id\", \"public\".\"picks\".\"userId\", \"public\".\"picks\".\"gameTime\", \"public\".\"picks\".\"homeTeam\", \"public\".\"picks\".\"awayTeam\", \"public\".\"picks\".\"betDetail\", \"public\".\"picks\".\"betType\"::text, \"public\".\"picks\".\"period\"::text, \"public\".\"picks\".\"line\", \"public\".\"picks\".\"pickedSide\"::text, \"public\".\"picks\".\"gameNumber\", \"public\".\"picks\".\"propMarket\"::text, \"public\".\"picks\".\"playerName\", \"public\".\"picks\".\"status\"::text FROM \"public\".\"picks\" WHERE (\"public\".\"picks\".\"sportId\" = $1 AND \"public\".\"picks\".\"status\" IN (CAST($2::text AS \"public\".\"PickStatus\"),CAST($3::text AS \"public\".\"PickStatus\"),CAST($4::text AS \"public\".\"PickStatus\")) AND \"public\".\"picks\".\"gradedViaFuzzyMatch\" = $5 AND \"public\".\"picks\".\"gameTime\" >= $6 AND ((\"public\".\"picks\".\"gameTime\" >= $7 AND \"public\".\"picks\".\"gameTime\" <= $8) OR (\"public\".\"picks\".\"gameTime\" >= $9 AND \"public\".\"picks\".\"gameTime\" <= $10))) ORDER BY \"public\".\"picks\".\"gameTime\" DESC LIMIT $11 OFFSET $12",
+    "expectLabel": "Fuzzy grading",
+    "expectFlags": []
+  },
+  {
+    "name": "fuzzy grading, daily sweep (narrow select)",
+    "run": "fix/grading-fuzzy-gate (local capture 2026-12-01)",
+    "sql": "SELECT \"public\".\"picks\".\"id\", \"public\".\"picks\".\"userId\", \"public\".\"picks\".\"gameTime\", \"public\".\"picks\".\"homeTeam\", \"public\".\"picks\".\"awayTeam\", \"public\".\"picks\".\"betDetail\", \"public\".\"picks\".\"betType\"::text, \"public\".\"picks\".\"period\"::text, \"public\".\"picks\".\"line\", \"public\".\"picks\".\"pickedSide\"::text, \"public\".\"picks\".\"gameNumber\", \"public\".\"picks\".\"propMarket\"::text, \"public\".\"picks\".\"playerName\", \"public\".\"picks\".\"status\"::text FROM \"public\".\"picks\" WHERE (\"public\".\"picks\".\"sportId\" = $1 AND \"public\".\"picks\".\"status\" IN (CAST($2::text AS \"public\".\"PickStatus\"),CAST($3::text AS \"public\".\"PickStatus\"),CAST($4::text AS \"public\".\"PickStatus\")) AND \"public\".\"picks\".\"gradedViaFuzzyMatch\" = $5 AND \"public\".\"picks\".\"gameTime\" >= $6) ORDER BY \"public\".\"picks\".\"gameTime\" DESC LIMIT $7 OFFSET $8",
+    "expectLabel": "Fuzzy grading",
+    "expectFlags": []
+  },
+  {
+    "name": "game results by externalId (fuzzy gate: in-run corrections)",
+    "run": "fix/grading-fuzzy-gate (local capture 2026-12-01)",
+    "sql": "SELECT \"public\".\"game_results\".\"id\", \"public\".\"game_results\".\"gameDate\" FROM \"public\".\"game_results\" WHERE (\"public\".\"game_results\".\"sportKey\" = $1 AND \"public\".\"game_results\".\"externalId\" IN ($2,$3)) OFFSET $4",
+    "expectLabel": "Game results by externalId",
+    "expectFlags": []
   }
 ];

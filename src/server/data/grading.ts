@@ -1882,7 +1882,7 @@ export async function gradePickPool(
 
 // Exported for grading-idempotency-acceptance-test.ts, same as gradePickPool.
 export async function regradeFuzzyPool(
-  picks: Pick[],
+  picks: FuzzyRegradePick[],
   sportKey: string,
   sportName: string,
   sharedPool?: CandidatePool
@@ -2005,18 +2005,50 @@ export async function regradeAllFuzzyMatchedPicks(
   return regradeFuzzyPool(await readFuzzyGradedPicks(sportId), sportKey, sportName);
 }
 
+// The columns the fuzzy re-grade reads: everything a grading pass reads
+// (GRADING_PICK_SELECT - matching, resolveOutcome, gradePlayerProp) plus the
+// stored status it compares the re-grade against. It used to read every column.
+export const FUZZY_REGRADE_PICK_SELECT = { ...GRADING_PICK_SELECT, status: true } satisfies Prisma.PickSelect;
+export type FuzzyRegradePick = Prisma.PickGetPayload<{ select: typeof FUZZY_REGRADE_PICK_SELECT }>;
+
 // regradeAllFuzzyMatchedPicks' pick set: one sport's fuzzy-graded picks inside
 // the regrade lookback, newest first, at most REGRADE_MAX_ROWS.
-export async function readFuzzyGradedPicks(sportId: string): Promise<Pick[]> {
+//
+// recheckNear (the cron's fuzzy-recheck gate, grading-run.ts): only the picks
+// whose game time is within +-6 h (MAX_GAME_TIME_DRIFT_MS, the matching window)
+// of one of these times - the game times of finals that are new since the last
+// check. A pick with no such final can't have gained an exact match, which is
+// the only thing the re-grade acts on. An empty list reads nothing.
+// Left out: every fuzzy pick in the lookback, as before.
+export async function readFuzzyGradedPicks(sportId: string, recheckNear?: number[]): Promise<FuzzyRegradePick[]> {
+  const windows = recheckNear ? mergedTimeWindows(recheckNear, MAX_GAME_TIME_DRIFT_MS) : null;
+  if (windows && windows.length === 0) return [];
   return prisma.pick.findMany({
     where: {
       sportId,
       status: { in: ["WIN", "LOSS", "PUSH"] },
       gradedViaFuzzyMatch: true,
-      gameTime: { gte: regradeLookbackCutoff() },
+      gameTime: { gte: regradeLookbackCutoff(new Date(Date.now())) },
+      ...(windows ? { OR: windows.map((w) => ({ gameTime: { gte: new Date(w.start), lte: new Date(w.end) } })) } : {}),
     },
+    select: FUZZY_REGRADE_PICK_SELECT,
     orderBy: { gameTime: "desc" },
     take: REGRADE_MAX_ROWS,
   });
+}
+
+// The game times of finals stored for this sport since `since` (createdAt is
+// set once, on insert, by the DB) that can matter to a fuzzy pick in the
+// lookback - for the fuzzy-recheck gate. Only gameDate is read.
+export async function readNewFinalTimes(sportKey: string, since: Date): Promise<number[]> {
+  const rows = await prisma.gameResult.findMany({
+    where: {
+      sportKey,
+      createdAt: { gte: since },
+      gameDate: { gte: new Date(regradeLookbackCutoff(new Date(Date.now())).getTime() - MAX_GAME_TIME_DRIFT_MS) },
+    },
+    select: { gameDate: true },
+  });
+  return rows.map((r) => r.gameDate.getTime());
 }
 
