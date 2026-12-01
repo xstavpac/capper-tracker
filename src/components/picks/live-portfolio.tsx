@@ -25,6 +25,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
+import type { ScoreGame } from "@/server/data/odds";
 import { useSafePoll } from "@/lib/use-safe-poll";
 import { fetchMultiSportLiveScores, LIVE_POLL_INTERVAL_MS } from "@/components/live/use-live-scores";
 import {
@@ -50,6 +51,10 @@ import {
   timedSnapshotDue,
   type LivePoint,
 } from "@/lib/live-points";
+
+// One sport's scores a page already polls itself (the Live tab's board poll). The provider reads them
+// instead of requesting that sport again.
+export type FeedScores = { sportKey: string; games: ScoreGame[] };
 
 export type LivePortfolioCtx = {
   // The selected day is today, so the Momentum card offers its Live mode.
@@ -130,6 +135,9 @@ export function LivePortfolioProvider({
   unfiltered,
   serverNowMs,
   available,
+  feed = null,
+  refreshOnFinal = true,
+  initialLive = false,
   children,
 }: {
   rows: LivePortfolioRow[];
@@ -138,22 +146,34 @@ export function LivePortfolioProvider({
   unfiltered: boolean;
   serverNowMs: number;
   available: boolean;
+  // The Live tab: the board's own score poll covers this sport, so this provider never requests it.
+  feed?: FeedScores | null;
+  // false on the Live tab: a final is still noted (its snapshot write), but the page is not refreshed.
+  refreshOnFinal?: boolean;
+  // /picks?momentum=live: the Momentum card opens on its Live view.
+  initialLive?: boolean;
   children: ReactNode;
 }) {
   const router = useRouter();
   // Not persisted: every load, and every move off today, starts on Settled.
-  const [liveOn, setLiveOn] = useState(false);
+  const [liveOn, setLiveOn] = useState(initialLive);
   useEffect(() => {
     if (!available) setLiveOn(false);
   }, [available]);
   const live = liveOn && available;
   const [now, setNow] = useState(serverNowMs);
-  const [scores, setScores] = useState<ScoresBySport | null>(null);
+  const [polled, setScores] = useState<ScoresBySport | null>(null);
   const rowsRef = useRef(rows);
   rowsRef.current = rows;
+  const feedKey = feed?.sportKey ?? null;
+  // The polled sports plus the feed's own sport, as one score set.
+  const scores = useMemo<ScoresBySport | null>(() => (feed ? { ...(polled ?? {}), [feed.sportKey]: feed.games } : polled), [polled, feed]);
 
   const plan = useMemo(() => pollPlan(rows, new Date(now)), [rows, now]);
-  const polling = available && plan.sportKeys.length > 0;
+  // Something is in play (clock, window expiry), and the part of it this provider has to request itself.
+  const inPlay = available && plan.sportKeys.length > 0;
+  const pollKeys = useMemo(() => plan.sportKeys.filter((k) => k !== feedKey), [plan.sportKeys, feedKey]);
+  const polling = available && pollKeys.length > 0;
 
   // The clock, today only: every 15 s while something is in play (window
   // expiry, the stale note); otherwise one timer to the next start. Timers
@@ -163,7 +183,7 @@ export function LivePortfolioProvider({
   }, [available]);
   useEffect(() => {
     if (!available) return;
-    if (polling) {
+    if (inPlay) {
       const id = setInterval(() => setNow(Date.now()), ACTIVE_CLOCK_MS);
       return () => clearInterval(id);
     }
@@ -171,10 +191,12 @@ export function LivePortfolioProvider({
     const wait = Math.min(Math.max(plan.nextStartAt - Date.now() + 1_000, 1_000), MAX_TIMER_MS);
     const id = setTimeout(() => setNow(Date.now()), wait);
     return () => clearTimeout(id);
-  }, [available, polling, plan.nextStartAt]);
+  }, [available, inPlay, plan.nextStartAt]);
 
   const gateRef = useRef<FinalRefreshGate | null>(null);
-  if (gateRef.current === null) gateRef.current = new FinalRefreshGate(() => router.refresh());
+  if (gateRef.current === null) gateRef.current = new FinalRefreshGate(() => {
+      if (refreshOnFinal) router.refresh();
+    });
   useEffect(() => () => gateRef.current?.dispose(), []);
 
   // Server rows are read and written only for today's slate, unfiltered.
@@ -186,9 +208,9 @@ export function LivePortfolioProvider({
   const [writeReq, setWriteReq] = useState<{ source: 2 | 3; seq: number } | null>(null);
   const seqRef = useRef(0);
 
-  const onData = useCallback((data: ScoresBySport) => {
-    setScores(data);
-    setNow(Date.now());
+  // One score set seen (a poll tick, or the feed's own tick): a final earns its snapshot write, and
+  // a timed one is due when nothing was saved in the last 5 minutes.
+  const observe = useCallback((data: ScoresBySport) => {
     const finals = gateRef.current?.observe(gameStatusesForRows(rowsRef.current, data)) ?? [];
     if (!snapshotsRef.current) return;
     const t = Date.now();
@@ -200,6 +222,25 @@ export function LivePortfolioProvider({
       setWriteReq({ source: SNAPSHOT_SOURCE.clientTimed, seq: ++seqRef.current });
     }
   }, []);
+  const feedRef = useRef(feed);
+  feedRef.current = feed;
+  const polledRef = useRef(polled);
+  polledRef.current = polled;
+  const onData = useCallback(
+    (data: ScoresBySport) => {
+      setScores(data);
+      setNow(Date.now());
+      observe(feedRef.current ? { ...data, [feedRef.current.sportKey]: feedRef.current.games } : data);
+    },
+    [observe]
+  );
+  // The feed's own ticks (the board's poll): same bookkeeping, no request of ours.
+  useEffect(() => {
+    if (!feed || !available || plan.sportKeys.length === 0) return;
+    setNow(Date.now());
+    observe({ ...(polledRef.current ?? {}), [feed.sportKey]: feed.games });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [feed]);
 
   const portfolio = useMemo(() => computeLivePortfolio(rows, scores ?? {}, new Date(now)), [rows, scores, now]);
   const visible = hasLiveOrSettled(rows, new Date(now));
@@ -210,7 +251,7 @@ export function LivePortfolioProvider({
   // point whenever the net moves. Held back until the first scores land while
   // games are in play, so a load doesn't plot a false drop to the settled-only net.
   const [localPoints, setLocalPoints] = useState<LivePoint[]>([]);
-  const ready = available && visible && (!polling || scores !== null);
+  const ready = available && visible && (!polling || polled !== null);
   useEffect(() => {
     if (!ready) return;
     setLocalPoints((prev) => appendLivePoint(prev, Date.now(), portfolio.netUnits));
@@ -266,7 +307,7 @@ export function LivePortfolioProvider({
 
   return (
     <LivePortfolioContext.Provider value={value}>
-      {polling && <ScorePoller key={plan.key} sportKeys={plan.sportKeys} rowsRef={rowsRef} onData={onData} />}
+      {polling && <ScorePoller key={plan.key + "|" + feedKey} sportKeys={pollKeys} rowsRef={rowsRef} onData={onData} />}
       {children}
     </LivePortfolioContext.Provider>
   );

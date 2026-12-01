@@ -94,6 +94,7 @@ export default async function PicksPage({
     capperId?: string;
     sportId?: string;
     status?: string;
+    momentum?: string;
     betType?: string;
     date?: string;
     startDate?: string;
@@ -321,7 +322,7 @@ export default async function PicksPage({
             countText={picks.length + " pick" + (picks.length === 1 ? "" : "s")}
           />
 
-          <LivePortfolioProvider rows={liveRows} dayKey={todayKey} unfiltered={liveUnfiltered} serverNowMs={now.getTime()} available={liveToday}>
+          <LivePortfolioProvider rows={liveRows} dayKey={todayKey} unfiltered={liveUnfiltered} serverNowMs={now.getTime()} available={liveToday} initialLive={searchParams.momentum === "live"}>
 
           <PicksSummaryStrip
             summary={summary}

@@ -3,6 +3,7 @@ import { SHELL_CONTAINER } from "@/components/layout/shell";
 import { LiveBannerRow } from "@/components/live/live-banner-row";
 import { PageBanner } from "@/components/dashboard/page-banner";
 import { SITE_FONT } from "@/components/dashboard/themed-page";
+import { PicksPulse } from "@/components/live/live-pulse";
 import { ParlaySlipButton, ParlaySlipActionBar } from "@/components/parlay/parlay-slip-button";
 
 // The /live banner: the shared page banner (with its motto), and under it the league pills with the Parlay slip and the Feed/Grid toggle at their right end. The league and the view are links (query params the page
@@ -17,7 +18,7 @@ export function LiveBanner({ activeSport, isGrid }: { activeSport: string; isGri
 
   return (
     <>
-      <PageBanner variant="live" title="Live" motto="EVERY GAME · EVERY SCORE" />
+      <PageBanner variant="live" title="Live" motto="EVERY GAME · EVERY SCORE" overlay={<PicksPulse />} />
       {/* The league pills: under the banner, in the same container (the banner's strip cancels main's padding the same way), so the first pill lines up with the banner's left edge. No background of their own. */}
       {/* Outside ThemedPage, so it takes the site's typeface here. flow-root keeps the row's margins inside this
           wrapper (they used to collapse through it and show <main>'s own background as a band above and below);

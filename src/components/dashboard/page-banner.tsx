@@ -39,6 +39,7 @@ export function PageBanner({
   title,
   motto,
   titleAside,
+  overlay,
   children,
 }: {
   variant: BannerVariant;
@@ -46,6 +47,9 @@ export function PageBanner({
   motto?: string;
   // Controls on the title line, after the title (the caller adds its own margin).
   titleAside?: ReactNode;
+  // Live content laid over the art's right side from 900px up (the Live banner's Picks Pulse); the card's
+  // proportions are fixed there, so it can't change the banner's height. Hidden below 900px, where the art is.
+  overlay?: ReactNode;
   children?: ReactNode;
 }) {
   const uid = useId().replace(/[^a-zA-Z0-9]/g, "");
@@ -86,6 +90,7 @@ export function PageBanner({
               {def.art(uid + "f")}
               {def.icon(uid + "f")}
             </svg>
+            {overlay && <div className="bnr-overlay">{overlay}</div>}
             <div className="bnr-body">
               {/* Below 900px: the icon alone, in the flow */}
               <svg className="bnr-micon" viewBox={`${cx - pad} ${cy - pad} ${pad * 2} ${pad * 2}`} overflow="hidden" aria-hidden="true">

@@ -13,7 +13,9 @@ import { resolveGridLiveSelection } from "@/lib/grid-live-selection";
 import { resolveInitialScope } from "@/lib/live-list-scope";
 import { LiveListScopeProvider } from "@/components/live/live-list-scope";
 import { LiveCategoryPanel } from "@/components/live/live-category-panel";
-import { easternDateKey } from "@/lib/dates";
+import { easternDateKey, easternDefaultDayKey } from "@/lib/dates";
+import { getLivePulseRows } from "@/server/data/live-pulse-rows";
+import { LivePulseProvider, PulseScoresFeed } from "@/components/live/live-pulse";
 import { ThemedPage } from "@/components/dashboard/themed-page";
 import { LiveBanner } from "@/components/live/live-banner";
 import { LiveScoresProvider } from "@/components/live/use-live-scores";
@@ -44,10 +46,15 @@ export default async function LivePage({
   // The Heavy Consensus hit rate is the viewer's own, cached per viewer (24 h TTL,
   // cleared by refresh-scores); each game's consensus itself is worked out from the
   // picks below, client-side, so it costs no query of its own.
-  const [{ odds, scores, expanderPicksByGame }, sportCategoryPanel, heavyRate] = await Promise.all([
+  // Picks Pulse (the banner's line): the viewer's picks on today's slate, every sport, from a per-user cached read
+  // (live-pulse-rows.ts: Data Cache, busted by the same tag as every pick write, 60 s backstop).
+  const pulseNow = new Date();
+  const pulseDayKey = easternDefaultDayKey(pulseNow);
+  const [{ odds, scores, expanderPicksByGame }, sportCategoryPanel, heavyRate, pulseRows] = await Promise.all([
     getLiveBoardData(user.id, activeSport, sportLabel),
     hasSportSpecificCategories ? getSportCategoryPanelData(user.id, sportLabel) : Promise.resolve(null),
     getHeavyConsensusRate(user.id),
+    getLivePulseRows(user.id, pulseDayKey).catch(() => []),
   ]);
   const sportCategoryBreakdown = sportCategoryPanel?.breakdown ?? [];
 
@@ -164,7 +171,7 @@ export default async function LivePage({
   );
 
   return (
-    <>
+    <LivePulseProvider rows={pulseRows} dayKey={pulseDayKey} serverNowMs={pulseNow.getTime()} activeSport={activeSport} boardMounted={showGrid || showFeed} initialScores={scores}>
     {/* The banner: league chips (links, like the view toggle - see isGrid above), the
         Feed/Grid toggle and the Parlay slip control. */}
     <LiveBanner activeSport={activeSport} isGrid={isGrid} />
@@ -183,6 +190,7 @@ export default async function LivePage({
           {/* A category-panel row sends the viewer to its game on whichever board is mounted. */}
           <LiveGameJumpProvider>
           <LiveListScopeProvider key={activeSport} sportKey={activeSport} initialShowAll={initialScope.showAll} statusFilter={statusFilter}>
+          <PulseScoresFeed sportKey={activeSport} />
           {categoryPanel}
           {/* Grid Live's board fills the themed page's width; Feed's LiveScoreboard sits in the same full-width column. */}
           {showGrid && initialSelection && (
@@ -222,6 +230,6 @@ export default async function LivePage({
         </>
       )}
     </ThemedPage>
-    </>
+    </LivePulseProvider>
   );
 }

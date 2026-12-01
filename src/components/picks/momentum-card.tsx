@@ -134,8 +134,19 @@ export function MomentumCard({
   const down = net < 0;
   const pill = PILL[shown.m ? shown.m.trend : "flat"];
 
+  // /picks?momentum=live (the Live banner's Picks Pulse link): the provider opened the card on Live; bring it into view once.
+  const cardRef = useRef<HTMLElement>(null);
+  const scrolledRef = useRef(false);
+  useEffect(() => {
+    if (scrolledRef.current || !canLive) return;
+    if (new URLSearchParams(window.location.search).get("momentum") !== "live") return;
+    scrolledRef.current = true;
+    cardRef.current?.scrollIntoView({ block: "start", behavior: "smooth" });
+  }, [canLive]);
+
   return (
     <section
+      ref={cardRef}
       aria-label="Today's Momentum"
       className={
         // The /cappers panel container (panel-shell.tsx TINTS): green while up, red while down.

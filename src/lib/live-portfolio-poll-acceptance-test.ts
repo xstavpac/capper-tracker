@@ -146,7 +146,7 @@ function game(status: ScoreGame["status"], g: Partial<ScoreGame> = {}): ScoreGam
   const src = readFileSync(join(__dirname, "..", "components", "picks", "live-portfolio.tsx"), "utf8");
   const calls = src.match(/router\.refresh\(\)/g) ?? [];
   check("live-portfolio.tsx calls router.refresh() exactly once", calls.length, 1);
-  check("...and that call is the FinalRefreshGate callback", /new FinalRefreshGate\(\(\) => router\.refresh\(\)\)/.test(src), true);
+  check("...and that call is the FinalRefreshGate callback", /new FinalRefreshGate\(\(\) => \{\s*if \(refreshOnFinal\) router\.refresh\(\);\s*\}\)/.test(src), true);
   check("...and polls only through useSafePoll", /useSafePoll</.test(src) && !/setInterval\([^)]*fetch/.test(src), true);
 }
 
