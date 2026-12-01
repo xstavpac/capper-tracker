@@ -5,6 +5,7 @@ import { requireUser } from "@/server/auth";
 import { createPick, DuplicatePickError, updatePickStatus, deletePick, getCapperLeagueRecords, type CapperLeagueRecords } from "@/server/data/picks";
 import type { PickCategoryKey } from "@/server/data/stats";
 import { cacheKeys } from "@/lib/cache-keys";
+import { revalidateLivePulse, statusChangeAltersPulseSet } from "@/server/data/live-pulse-invalidation";
 import type { BetType, PickStatus, Period } from "@prisma/client";
 import { isInvalidOdds } from "@/lib/pick-validation";
 import { parseOlderPicksCursor, parseOlderPicksQuery, type OlderPicksCursor } from "@/lib/older-picks";
@@ -63,6 +64,7 @@ export async function createPickAction(formData: FormData): Promise<ActionResult
     return { success: false, error: "Game time is required." };
   }
 
+  const gameTime = new Date(gameTimeRaw);
   try {
     await createPick(user.id, {
       capperId,
@@ -77,7 +79,7 @@ export async function createPickAction(formData: FormData): Promise<ActionResult
       period,
       units,
       sportsbook,
-      gameTime: new Date(gameTimeRaw),
+      gameTime,
       notes,
     }, { allowDuplicate });
   } catch (err) {
@@ -89,6 +91,8 @@ export async function createPickAction(formData: FormData): Promise<ActionResult
   }
 
   revalidatePickStats(user.id);
+  // A new pick on today's slate changes the Live tab's Picks Pulse set.
+  revalidateLivePulse(user.id, [gameTime]);
   revalidatePath("/picks");
   revalidatePath("/dashboard");
   revalidatePath("/cappers");
@@ -102,8 +106,10 @@ export async function updatePickStatusAction(
   const user = await requireUser();
 
   let copyUserIds: string[];
+  let previousStatus: PickStatus;
+  let gameTime: Date;
   try {
-    ({ copyUserIds } = await updatePickStatus(user.id, pickId, status));
+    ({ copyUserIds, previousStatus, gameTime } = await updatePickStatus(user.id, pickId, status));
   } catch (err) {
     const message = err instanceof Error ? err.message : "Something went wrong.";
     return { success: false, error: message };
@@ -112,6 +118,11 @@ export async function updatePickStatusAction(
   revalidatePickStats(user.id);
   // Recipients whose pending copies the manual grade carried to (updatePickStatus).
   for (const id of copyUserIds) revalidatePickStats(id);
+  // Picks Pulse: only a cancel / un-cancel changes its pick set (it leaves cancelled picks out); a manual
+  // WIN / LOSS / PUSH is grading, which the Pulse does not need (live-pulse-invalidation.ts). Copies carry
+  // the same status from PENDING, so they change set exactly when the new status is CANCELLED.
+  if (statusChangeAltersPulseSet(previousStatus, status)) revalidateLivePulse(user.id, [gameTime]);
+  if (status === "CANCELLED") for (const id of copyUserIds) revalidateLivePulse(id, [gameTime]);
   revalidatePath("/picks");
   revalidatePath("/picks/pending");
   revalidatePath("/dashboard");
@@ -135,6 +146,8 @@ export async function deletePickAction(pickId: string): Promise<ActionResult> {
   }
 
   revalidatePickStats(user.id);
+  // The pick's day is not read back: bust the current slate's Pulse entry unconditionally.
+  revalidateLivePulse(user.id);
   revalidatePath("/picks");
   revalidatePath("/picks/pending");
   revalidatePath("/dashboard");

@@ -1,4 +1,5 @@
 import { Flows, Nodes, STANDARD, SharedDefs, glowId, vars, type BannerDef } from "./banner-parts";
+import { LiveHeartbeat } from "@/components/live/live-pulse";
 
 // The Live banner (banners/bettingview-live-banner.html): the transmitter icon with its shockwave rings and
 // pulsing red core (only this banner has them), five trails, the waveform. (The HOME / AWAY chip is gone; Picks Pulse sits over the waveform's area.)
@@ -109,7 +110,9 @@ export const LIVE_BANNER: BannerDef = {
           <stop offset="1" stopColor="#1d4ed8" />
         </linearGradient>
       </defs>
-      {/* waveform (static) + subtle traveling highlight; Picks Pulse hides it while it has a line (live.css) */}
+      {/* waveform (static) + subtle traveling highlight: NOT rendered while Picks Pulse has a line (LiveHeartbeat,
+          live-pulse.tsx) - the Pulse replaces it, never overlays it */}
+      <LiveHeartbeat>
       <g className="bnr-lv-heart">
       <path d={WAVE} fill="none" stroke={`url(#bnr-wave-${k})`} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
       <path className="bnr-lv-wavehl" pathLength={100} d={WAVE} />
@@ -118,6 +121,7 @@ export const LIVE_BANNER: BannerDef = {
         <circle r="2.3" fill="#fff" />
       </g>
       </g>
+      </LiveHeartbeat>
     </>
   ),
   icon: (k) => (

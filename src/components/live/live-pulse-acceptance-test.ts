@@ -2,6 +2,8 @@
 // empty state, and the network rule - the board's own poll covers the active sport, so the provider's
 // /api/live/scores?sports= request never names it (no sport polled twice), while another sport's started pick
 // is still polled. A tab with no board polls the active sport itself. A final never refreshes the page here.
+// The switch with the banner's heartbeat (banners/live.tsx art): with a line up the heartbeat is NOT in the DOM
+// (LiveHeartbeat, a conditional render - not CSS); with nothing started it is, and the Pulse is not.
 //
 // Real components on a jsdom document; global fetch is replaced and counted. No database.
 // Run: npx tsx src/components/live/live-pulse-acceptance-test.ts
@@ -90,6 +92,7 @@ async function main() {
   const { AppRouterContext } = await import("next/dist/shared/lib/app-router-context.shared-runtime");
   const { LivePulseProvider, PulseScoresFeed, PicksPulse } = await import("./live-pulse");
   const { LiveScoresProvider } = await import("./use-live-scores");
+  const { LIVE_BANNER } = await import("@/components/banners/live");
   const tick = () => new Promise((r) => setTimeout(r, 0));
   let refreshes = 0;
   const router = { push() {}, replace() {}, prefetch() {}, refresh: () => void refreshes++, back() {}, forward() {} };
@@ -106,7 +109,8 @@ async function main() {
       activeSport: NBA,
       boardMounted,
       initialScores: [NBA_GAME as never],
-      children: [h(PicksPulse, { key: "p" }), board && h("div", { key: "b" }, board)],
+      // The banner's art (the heartbeat) beside the Pulse overlay, both under the provider as on /live.
+      children: [h("svg", { key: "art" }, LIVE_BANNER.art("t")), h(PicksPulse, { key: "p" }), board && h("div", { key: "b" }, board)],
     });
     await React.act(async () => {
       root.render(h(AppRouterContext.Provider, { value: router as never }, tree));
@@ -129,6 +133,8 @@ async function main() {
   const link = a.container.querySelector("a");
   expect("the area is one link to /picks on the Live view", link?.getAttribute("href"), "/picks?momentum=live");
   expect("...with its aria-label", link?.getAttribute("aria-label"), "Picks Pulse: open live chart");
+  check("Pulse up: the heartbeat is not rendered (replaced, not overlaid)", a.container.querySelector(".bnr-lv-heart") === null && a.container.querySelector(".bnr-pulse") !== null);
+  check("...nor any of its parts (waveform highlight, travelling ball)", a.container.querySelector(".bnr-lv-wavehl, .bnr-lv-wball") === null);
   check("...a line and a count row (2 winning)", !!link?.querySelector("svg path") && (link?.textContent ?? "").includes("2 winning"), link?.textContent ?? "");
   expect("no page refresh on this tab", refreshes, 0);
   const posts = calls.filter((c) => c.method === "POST");
@@ -145,8 +151,16 @@ async function main() {
 
   console.log("\n########## nothing started today: the empty state ##########");
   calls.length = 0;
+  const later = { ...row("n", NBA, "Los Angeles Lakers", "Boston Celtics"), gameTimeIso: new Date(Date.now() + 3 * 3_600_000).toISOString() };
+  const d = await mount([later], true);
+  check("picks today, none started: the heartbeat is rendered and there is no Pulse", d.container.querySelector(".bnr-lv-heart") !== null && d.container.querySelector(".bnr-pulse") === null);
+  await React.act(async () => d.root.unmount());
+  d.container.remove();
+
+  calls.length = 0;
   const c = await mount([], true);
   check("no link, so the banner keeps its heartbeat", !c.container.querySelector("a"));
+  check("empty state: the heartbeat IS rendered, and the Pulse is not", c.container.querySelector(".bnr-lv-heart") !== null && c.container.querySelector(".bnr-pulse") === null);
   check("no provider poll", !scoreUrls().some((u) => u.includes("sports=")), JSON.stringify(scoreUrls()));
   await React.act(async () => c.root.unmount());
   c.container.remove();

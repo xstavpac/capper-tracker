@@ -22,9 +22,11 @@ export const cacheKeys = {
   // delete (revalidateCapperRoster, capper-roster.ts).
   cappersRoster: (userId: string) => `cappers-roster:${userId}`,
   // The Live tab's Picks Pulse rows: the user's picks on one slate day (all sports), already reduced to the
-  // live-portfolio rows. Read only from the user's picks, so the dashboard(userId) TAG covers it (every pick
-  // write and grading pass busts it); the day is in the key so a slate rollover is a fresh entry.
-  livePulseRows: (userId: string, dayKey: string) => `live-pulse-rows:v1:${userId}:${dayKey}`,
+  // live-portfolio rows; the day is in the key so a slate rollover is a fresh entry. TAGGED with livePulseTag below,
+  // NOT the dashboard tag: grading does not bust it (the Pulse settles pending picks on live scores), only a change
+  // to the day's pick set does (server/data/live-pulse-invalidation.ts).
+  livePulseRows: (userId: string, dayKey: string) => `live-pulse-rows:v2:${userId}:${dayKey}`,
+  livePulseTag: (userId: string, dayKey: string) => `live-pulse:${userId}:${dayKey}`,
   // Every feature flag with the users it is switched on for - one entry shared
   // by all users (see feature-flags.ts). Nothing writes flags at request time
   // (they are flipped in SQL), so there is no revalidateTag for it: TTL only.

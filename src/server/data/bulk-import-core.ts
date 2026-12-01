@@ -5,6 +5,7 @@
 import { revalidatePath, revalidateTag } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { cacheKeys } from "@/lib/cache-keys";
+import { revalidateLivePulse } from "@/server/data/live-pulse-invalidation";
 import { importRowCapError } from "@/lib/import-limits";
 import { insertPicksDeduped, sportKeyForName, type DedupInsertResult, type DedupPickRow } from "@/server/data/pick-dedup";
 import { getCapperRoster, revalidateCapperRoster } from "@/server/data/capper-roster";
@@ -1176,6 +1177,8 @@ export async function importPicksForUser(
   // getDashboardSummary) - revalidatePath does not reliably evict
   // unstable_cache entries.
   revalidateTag(cacheKeys.dashboard(user.id));
+  // Picks Pulse: only when a created pick is on today's slate (live-pulse-invalidation.ts).
+  if (result.allowed && result.created.length > 0) revalidateLivePulse(user.id, result.insertedIndexes.map((i) => toInsert[i].gameTime));
   // The roster cache holds only capper id / name / colour / favourite, which an import changes only by adding a capper.
   if (result.allowed && result.cappersAdded > 0) revalidateCapperRoster(user.id);
   revalidatePath("/picks");

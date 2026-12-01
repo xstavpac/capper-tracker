@@ -2,11 +2,15 @@
 // live-portfolio rows the /picks page builds (toLivePortfolioRows) - so the banner's line is the
 // Momentum card's Live series.
 //
-// Egress: ONE statement (picks JOIN sports for the sport name), 14 narrow columns, bounded by
-// user + the slate day's gameTime window, cancelled picks left out in SQL. It runs only on a cache
-// miss: the result is held in the Data Cache under livePulseRows(userId, dayKey), TAGGED with
-// dashboard(userId) - the tag every pick write and grading pass already revalidates
-// (docs/cache-invalidation-contract.md) - with a 60 s TTL as the backstop for a missed bust.
+// Egress: ONE statement (picks JOIN sports for the sport name), bounded by user + the slate day's gameTime
+// window, cancelled picks left out in SQL. A graded pick (WIN / LOSS / PUSH) counts at its official net, which
+// needs only units, odds and status (computeLivePortfolio's settled branch; gameTime keeps hasLiveOrSettled and
+// the row honest), so the nine columns only a PENDING pick uses - the settle spec's inputs (betType, betDetail,
+// line, period, pickedSide), the feed match's (homeTeam, awayTeam, gameNumber) and the sport - come back NULL for
+// it. It runs only on a cache miss: the result is held in the Data Cache under livePulseRows(userId, dayKey),
+// TAGGED with livePulseTag(userId, dayKey) - busted only when the day's pick set changes
+// (live-pulse-invalidation.ts), never by grading - with a 15 min TTL as the backstop (it also brings in grades
+// for markets the browser cannot settle, e.g. player props, and pickedSide backfills run outside Next).
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { cacheKeys } from "@/lib/cache-keys";
@@ -15,31 +19,39 @@ import type { LivePortfolioRow } from "@/lib/live-portfolio";
 import { cachedByTag } from "@/server/data/cached";
 import { toLivePortfolioRows, type LivePortfolioSourcePick } from "@/server/data/live-portfolio-rows";
 
-export const LIVE_PULSE_ROWS_TTL_SECONDS = 60;
+export const LIVE_PULSE_ROWS_TTL_SECONDS = 15 * 60;
 
+// NULL in the nine pending-only columns for a graded pick.
 type PulseRowRaw = {
   id: string;
   units: number;
   odds: number;
-  betType: string;
+  status: string;
+  gameTime: Date;
+  betType: string | null;
   betDetail: string | null;
   line: number | null;
-  period: string;
+  period: string | null;
   pickedSide: string | null;
-  homeTeam: string;
-  awayTeam: string;
-  gameTime: Date;
+  homeTeam: string | null;
+  awayTeam: string | null;
   gameNumber: number | null;
-  status: string;
-  sportName: string;
+  sportName: string | null;
 };
 
 // The statement, exported so the byte measurement and the tests use exactly this text.
 export function livePulseRowsQuery(userId: string, start: Date, end: Date) {
   return Prisma.sql`
-    SELECT p.id, p.units, p.odds, p."betType"::text AS "betType", p."betDetail", p.line, p.period::text AS period,
-      p."pickedSide"::text AS "pickedSide", p."homeTeam", p."awayTeam", p."gameTime", p."gameNumber", p.status::text AS status,
-      s.name AS "sportName"
+    SELECT p.id, p.units, p.odds, p.status::text AS status, p."gameTime",
+      CASE WHEN p.status = 'PENDING' THEN p."betType"::text END AS "betType",
+      CASE WHEN p.status = 'PENDING' THEN p."betDetail" END AS "betDetail",
+      CASE WHEN p.status = 'PENDING' THEN p.line END AS line,
+      CASE WHEN p.status = 'PENDING' THEN p.period::text END AS period,
+      CASE WHEN p.status = 'PENDING' THEN p."pickedSide"::text END AS "pickedSide",
+      CASE WHEN p.status = 'PENDING' THEN p."homeTeam" END AS "homeTeam",
+      CASE WHEN p.status = 'PENDING' THEN p."awayTeam" END AS "awayTeam",
+      CASE WHEN p.status = 'PENDING' THEN p."gameNumber" END AS "gameNumber",
+      CASE WHEN p.status = 'PENDING' THEN s.name END AS "sportName"
     FROM picks p
     JOIN sports s ON s.id = p."sportId"
     WHERE p."userId" = ${userId} AND p."gameTime" >= ${start} AND p."gameTime" < ${end} AND p.status <> 'CANCELLED'`;
@@ -54,17 +66,18 @@ async function readLivePulseRows(userId: string, dayKey: string): Promise<LivePo
         id: r.id,
         units: Number(r.units),
         odds: Number(r.odds),
-        betType: r.betType,
+        // A graded pick's pending-only fields are NULL; toLivePortfolioRows reads none of them for it.
+        betType: r.betType ?? "",
         betDetail: r.betDetail,
         line: r.line === null ? null : Number(r.line),
-        period: r.period,
+        period: r.period ?? "",
         pickedSide: r.pickedSide,
-        homeTeam: r.homeTeam,
-        awayTeam: r.awayTeam,
+        homeTeam: r.homeTeam ?? "",
+        awayTeam: r.awayTeam ?? "",
         gameTime: new Date(r.gameTime),
         gameNumber: r.gameNumber,
         status: r.status,
-        sport: { name: r.sportName },
+        sport: { name: r.sportName ?? "" },
       }) as LivePortfolioSourcePick
   );
   return toLivePortfolioRows(picks);
@@ -75,6 +88,6 @@ export function getLivePulseRows(userId: string, dayKey: string): Promise<LivePo
     cacheKeys.livePulseRows(userId, dayKey),
     LIVE_PULSE_ROWS_TTL_SECONDS,
     () => readLivePulseRows(userId, dayKey),
-    [cacheKeys.dashboard(userId)]
+    [cacheKeys.livePulseTag(userId, dayKey)]
   );
 }
