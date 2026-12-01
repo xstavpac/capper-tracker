@@ -11,6 +11,10 @@ export const PULSE_W = 264;
 export const PULSE_H = 74;
 const PAD_X = 5;
 const PAD_Y = 7;
+// The phone line's own box (the banner's bottom strip below 900px, live-pulse.tsx PicksPulseNarrow): wide and thin,
+// drawn stretched, with the end dot laid over it by percentage.
+export const PULSE_NARROW = { w: 300, h: 100, padX: 1, padY: 14 } as const;
+export type PulseGeom = { w: number; h: number; padX: number; padY: number };
 // Shortest x span, so a first point does not stretch across the whole width.
 const MIN_SPAN_MS = 30 * 60 * 1000;
 
@@ -37,8 +41,9 @@ export type PulseShape = {
 const r1 = (n: number) => Math.round(n * 10) / 10;
 
 // null = the empty state: nothing started today, or no point yet, so the banner keeps its heartbeat.
-export function buildPulse(input: PulseInput): PulseShape | null {
+export function buildPulse(input: PulseInput, geom: PulseGeom = { w: PULSE_W, h: PULSE_H, padX: PAD_X, padY: PAD_Y }): PulseShape | null {
   const { points, now, current } = input;
+  const { w: W, h: H, padX, padY } = geom;
   if (!input.visible || points.length === 0) return null;
   const last = points[points.length - 1];
   const tail = now - last.t > LIVE_TAIL_AFTER_MS ? { t: now, v: Math.round(current * 100) / 100 } : null;
@@ -51,8 +56,8 @@ export function buildPulse(input: PulseInput): PulseShape | null {
     lo -= 0.5;
     hi += 0.5;
   }
-  const x = (t: number) => r1(PAD_X + ((t - xStart) / (xEnd - xStart)) * (PULSE_W - 2 * PAD_X));
-  const y = (v: number) => r1(PULSE_H - PAD_Y - ((v - lo) / (hi - lo)) * (PULSE_H - 2 * PAD_Y));
+  const x = (t: number) => r1(padX + ((t - xStart) / (xEnd - xStart)) * (W - 2 * padX));
+  const y = (v: number) => r1(H - padY - ((v - lo) / (hi - lo)) * (H - 2 * padY));
   const line = points.map((p, i) => (i === 0 ? "M" : "L") + x(p.t) + " " + y(p.v)).join(" ");
   const endPoint = tail ?? last;
   return {
