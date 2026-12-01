@@ -23,7 +23,7 @@ import {
 } from "@/server/data/nfl-rushing-receiving-rows";
 import { indexNflBoxScore, isOffensePlayer, matchNflPlayerName, type BoxPlayer } from "@/server/data/nfl-boxscore-match";
 import type { RosterPlayer } from "@/server/data/nfl-roster";
-import { closestByTime, sameEasternDay } from "@/lib/dates";
+import { closestByTime, easternDateKey, sameEasternDay } from "@/lib/dates";
 import { isPreseasonGame } from "@/lib/sport-seasons";
 import { threeWayWording } from "@/lib/nhl-three-way";
 import { settleOutcome, segmentFromLinescore, ncaabGradesPeriod, type SettleOutcome, type SettleSpec, type SegmentScore } from "@/lib/settle";
@@ -110,6 +110,25 @@ export function deriveLedgerFields(
   const totalLine = totals?.outcomes.find((o) => o.point !== undefined)?.point ?? null;
 
   return { favTeam, totalLine };
+}
+
+// Can a final take ledger fields from TODAY's odds snapshot at all? Only when it
+// starts on today's ET day (todayKey = easternDateKey(now), the day getOddsForSport
+// reads). Every game in today's snapshot starts on today's ET day or later: the
+// seed and the backfill both drop games that had already started when they fetched
+// (odds.ts), and the NFL-prop / NHL goal-scorer passes only enrich games already
+// there. deriveLedgerFields only accepts a same-ET-day match, so a final from an
+// earlier day (including one that started before midnight ET and ended after it)
+// always gets {favTeam: null, totalLine: null} from today's snapshot. Reading the
+// snapshot for it changes nothing; this lets persistFinalScores skip that read.
+// An unparseable commenceTime returns true, which keeps the old behavior (read).
+//
+// Known pre-existing gap, deliberately left alone here: such a final never gets
+// ledger fields, because the only snapshot consulted is today's.
+export function finalCanLedgerFromTodaySnapshot(commenceTime: string, todayKey: string): boolean {
+  const start = new Date(commenceTime);
+  if (!Number.isFinite(start.getTime())) return true;
+  return easternDateKey(start) === todayKey;
 }
 
 // What persistFinalScores needs to know about a game's already-persisted
@@ -330,9 +349,13 @@ export async function persistFinalScores(sportKey: string, changes?: GameResultC
   // finals, or whose finals are all already ledgered, never reads the odds
   // blob at all. A cache hit costs nothing extra; a miss just means no
   // ledger fields for this batch, same as any other day the fetch failed.
+  // Only a final on today's ET day counts (finalCanLedgerFromTodaySnapshot):
+  // an earlier day's final gets nulls from today's snapshot either way, so a run
+  // whose only unledgered finals are from earlier days skips the read.
+  const todayKey = easternDateKey(new Date());
   const anyNeedsLedger = scoredFinals.some((g) => {
     const ex = existingById.get(g.id);
-    return !ex || ex.favTeam === null;
+    return (!ex || ex.favTeam === null) && finalCanLedgerFromTodaySnapshot(g.commenceTime, todayKey);
   });
   const oddsGames = anyNeedsLedger ? await getOddsForSport(sportKey) : [];
 
