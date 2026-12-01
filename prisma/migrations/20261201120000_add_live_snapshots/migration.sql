@@ -7,7 +7,7 @@ CREATE TABLE "live_snapshots" (
     "id" BIGSERIAL NOT NULL,
     "userId" TEXT NOT NULL,
     "slateDate" DATE NOT NULL,
-    "ts" TIMESTAMPTZ(3) NOT NULL,
+    "ts" TIMESTAMP(3) NOT NULL,
     "netCents" INTEGER NOT NULL,
     "winning" SMALLINT NOT NULL,
     "losing" SMALLINT NOT NULL,

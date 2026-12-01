@@ -2084,7 +2084,7 @@ model LiveSnapshot {
   userId        String
   user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   slateDate     DateTime @db.Date // the Eastern slate key (/picks todayKey), as a date
-  ts            DateTime @db.Timestamptz(3)
+  ts            DateTime // UTC, like every other timestamp in this schema
   netCents      Int // live net units x 100
   winning       Int      @db.SmallInt
   losing        Int      @db.SmallInt
