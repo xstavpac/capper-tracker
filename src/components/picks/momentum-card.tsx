@@ -224,7 +224,7 @@ export function MomentumCard({
               <p className="flex h-full items-center justify-center text-sm font-medium text-muted-foreground">No games in progress yet</p>
             ) : liveM ? (
               <div className={"h-full transition-opacity " + (lp.stale ? "opacity-60 grayscale" : "")}>
-                <Chart m={liveM} tz={tz ?? "UTC"} uid={uid} isToday down={down} ranged={false} />
+                <Chart m={liveM} tz={tz ?? "UTC"} uid={uid} isToday down={down} ranged={false} curve="linear" />
               </div>
             ) : (
               <p className="flex h-full items-center justify-center text-sm font-medium text-muted-foreground">Waiting for the first score…</p>
@@ -283,7 +283,25 @@ function LiveStats({ lp }: { lp: LivePortfolioCtx }) {
   );
 }
 
-function Chart({ m, tz, uid, isToday, down, ranged }: { m: NonNullable<ReturnType<typeof buildMomentum>>; tz: string; uid: string; isToday: boolean; down: boolean; ranged: boolean }) {
+// `curve`: Live draws straight segments between snapshots (a smoothed curve would invent values between
+// them); Settled / 7D / 30D keep the monotone curve.
+function Chart({
+  m,
+  tz,
+  uid,
+  isToday,
+  down,
+  ranged,
+  curve = "monotone",
+}: {
+  m: NonNullable<ReturnType<typeof buildMomentum>>;
+  tz: string;
+  uid: string;
+  isToday: boolean;
+  down: boolean;
+  ranged: boolean;
+  curve?: "monotone" | "linear";
+}) {
   const tickLabel = new Map(m.xTicks.map((t) => [t.t, t.label]));
   const last = m.points[m.points.length - 1];
   const grid = down ? "#f2dfe1" : "#dcefe2";
@@ -342,7 +360,7 @@ function Chart({ m, tz, uid, isToday, down, ranged }: { m: NonNullable<ReturnTyp
             />
           )}
           <Area
-            type="monotone"
+            type={curve}
             dataKey="v"
             baseValue={0}
             // One colour needs no gradient (and a zero-height flat line has no bounding box to paint one on).

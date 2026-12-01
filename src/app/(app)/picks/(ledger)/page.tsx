@@ -273,7 +273,8 @@ export default async function PicksPage({
   // card modes (components/picks/live-portfolio.tsx).
   const liveToday = !isRange && startDateKey === todayKey;
   const liveRows = liveToday ? toLivePortfolioRows(picks) : [];
-  const liveFilterKey = [filters.capperId ?? "", sportIdFilter ?? "", filters.status ?? "", betTypeFilter ?? ""].join("|");
+  // The live line's server snapshots are the whole slate's net, so only the unfiltered view reads or writes them.
+  const liveUnfiltered = !filters.capperId && !sportIdFilter && !filters.status && !betTypeFilter;
   const laterPicks = ledgerPicks.filter((p) => p.phase === "pending").length;
 
   // The Settled header's own record and net units (same units math as each row's Won / Lost pill).
@@ -320,7 +321,7 @@ export default async function PicksPage({
             countText={picks.length + " pick" + (picks.length === 1 ? "" : "s")}
           />
 
-          <LivePortfolioProvider rows={liveRows} userId={user.id} dayKey={todayKey} filterKey={liveFilterKey} serverNowMs={now.getTime()} available={liveToday}>
+          <LivePortfolioProvider rows={liveRows} dayKey={todayKey} unfiltered={liveUnfiltered} serverNowMs={now.getTime()} available={liveToday}>
 
           <PicksSummaryStrip
             summary={summary}

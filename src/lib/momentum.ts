@@ -294,7 +294,7 @@ export function momentumMatchesTile(momentumNet: number, tileNet: number): boole
 }
 
 // The card's Live mode: the live portfolio's own points ({t, v}: "if every game ended at the current
-// score", recorded on this device - lib/live-portfolio-store.ts) on the same axes and gradient as the
+// score": the server's snapshots plus the open tab's own points - lib/live-points.ts) on the same axes and gradient as the
 // settled series, so components/picks/momentum-card.tsx draws both with one chart. No zero start point:
 // the first live point already carries the day's settled net. The axis runs to `now` (min 2 h span).
 export function buildLiveMomentum(raw: { t: number; v: number }[], opts: { now: number; tz: string }): Momentum | null {
