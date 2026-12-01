@@ -527,6 +527,8 @@ async function main() {
       manualUpdates.push(args);
       return { ...stale, ...args.data };
     });
+    // No recipients: the manual grade has no copies to carry to.
+    patch("pickRecipient.findMany", async () => []);
     await updatePickStatus("user-stale", "stale", "WIN");
     expect(
       "manual grading of the stale pick still works (status set, gradedAt stamped)",

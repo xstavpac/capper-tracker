@@ -7,7 +7,9 @@
 //     only ever copied once, when it is imported;
 //   - the copy is an ordinary pick on the recipient's account (their own capper, their own duplicate check), marked
 //     isRecipientCopy with sourcePickId, and bypasses the Free-plan limit (admin-granted);
-//   - copies are independent: edits, deletes and regrades of the source pick do not propagate;
+//   - copies are independent: edits, deletes and automatic (cron / page-load) grades of the source pick do not
+//     propagate. One exception: a MANUAL grade or cancel of the source sets its still-PENDING copies the same way
+//     (carryManualGradeToCopies in picks.ts); copies already graded are never touched;
 //   - cross-user aggregates (platform_category_rates, grading health, backtests) skip isRecipientCopy rows.
 // Delivery is best-effort: a failure is logged and never fails or rolls back the source's import.
 import { revalidateTag } from "next/cache";

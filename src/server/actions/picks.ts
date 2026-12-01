@@ -101,14 +101,17 @@ export async function updatePickStatusAction(
 ): Promise<ActionResult> {
   const user = await requireUser();
 
+  let copyUserIds: string[];
   try {
-    await updatePickStatus(user.id, pickId, status);
+    ({ copyUserIds } = await updatePickStatus(user.id, pickId, status));
   } catch (err) {
     const message = err instanceof Error ? err.message : "Something went wrong.";
     return { success: false, error: message };
   }
 
   revalidatePickStats(user.id);
+  // Recipients whose pending copies the manual grade carried to (updatePickStatus).
+  for (const id of copyUserIds) revalidatePickStats(id);
   revalidatePath("/picks");
   revalidatePath("/picks/pending");
   revalidatePath("/dashboard");
