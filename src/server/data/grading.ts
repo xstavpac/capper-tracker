@@ -9,6 +9,7 @@ import {
   getEspnGameSegments,
   LIVE_SPORTS,
   type OddsGame,
+  type ScoreGame,
 } from "@/server/data/odds";
 import { extractPasserRows, type PasserRow } from "@/server/data/nfl-passer-rows";
 import { gradeNhlPlayerProp } from "@/server/data/nhl-prop-grading";
@@ -285,8 +286,12 @@ async function keepFinalsWithPicks<T extends PickTeamPair & { commenceTime: stri
   return finalsWithPicks(finals, pairs, sportKey);
 }
 
-export async function persistFinalScores(sportKey: string, changes?: GameResultChange[]): Promise<number> {
+// `loadedGames`, when given, receives the sport's whole score feed as read here
+// (live and upcoming games too, not just finals): the grade-picks cron values its
+// live snapshots from it (live-snapshot-cron.ts) instead of fetching it again.
+export async function persistFinalScores(sportKey: string, changes?: GameResultChange[], loadedGames?: ScoreGame[]): Promise<number> {
   const games = await getLiveScoresForSport(sportKey);
+  if (loadedGames) loadedGames.push(...games);
   const allFinals = games.filter((g) => g.status === "final" && g.scores);
   const finals = PICK_GATED_SPORT_KEYS.has(sportKey) ? await keepFinalsWithPicks(sportKey, allFinals) : allFinals;
   const supportsFirstFive = sportKey === "baseball_mlb";
@@ -1553,6 +1558,14 @@ export const GRADING_PICK_SELECT = {
 
 export type GradingPick = Prisma.PickGetPayload<{ select: typeof GRADING_PICK_SELECT }>;
 
+// The grade-picks cron's due pending read (readDuePendingPicks) only: the grading
+// columns plus the stake and price, which grading doesn't need but the cron's live
+// snapshot values the same rows with (live-snapshot-cron.ts) - 12 bytes a row, on
+// this read alone. Page-load grading and the fuzzy re-grade keep GRADING_PICK_SELECT.
+export const DUE_PENDING_PICK_SELECT = { ...GRADING_PICK_SELECT, units: true, odds: true } satisfies Prisma.PickSelect;
+
+export type DuePendingPick = Prisma.PickGetPayload<{ select: typeof DUE_PENDING_PICK_SELECT }>;
+
 // Which PENDING picks the grading pass looks at this run, on top of the sport
 // / user each caller adds:
 //   - a game inside the regrade lookback that has started, or starts within
@@ -1814,9 +1827,10 @@ export async function gradePickPool(
   // The cron passes the sport's shared pool (grading-run.ts); other callers
   // (page-load grading, tests) get one read for these picks alone.
   sharedPool?: CandidatePool
-): Promise<{ graded: number; notMatched: number; changedUserIds: Set<string> }> {
+  // gradedIds: the picks this pass moved out of PENDING (the cron's live snapshot drops them from its pending rows).
+): Promise<{ graded: number; notMatched: number; changedUserIds: Set<string>; gradedIds: string[] }> {
   const changedUserIds = new Set<string>();
-  if (picks.length === 0) return { graded: 0, notMatched: 0, changedUserIds };
+  if (picks.length === 0) return { graded: 0, notMatched: 0, changedUserIds, gradedIds: [] };
 
   const pool = sharedPool ?? (await loadCandidatePool(sportKey, picks.map((p) => p.gameTime.getTime())));
   const matches = await matchAgainstPool(picks, pool);
@@ -1879,7 +1893,7 @@ export async function gradePickPool(
 
   await recordGradeFailures(failures);
   await clearGradeFailures(gradedIds);
-  return { graded, notMatched, changedUserIds };
+  return { graded, notMatched, changedUserIds, gradedIds };
 }
 
 // Exported for grading-idempotency-acceptance-test.ts, same as gradePickPool.
@@ -1957,7 +1971,7 @@ export async function gradeAllPendingPicks(
 
 // gradeAllPendingPicks' pick set: one sport's due PENDING picks, oldest first,
 // at most maxPicks, plus the due backlog left over.
-export async function readDuePendingPicks(sportId: string, maxPicks: number): Promise<{ toProcess: GradingPick[]; remaining: number }> {
+export async function readDuePendingPicks(sportId: string, maxPicks: number): Promise<{ toProcess: DuePendingPick[]; remaining: number }> {
   // Picks older than the lookback are excluded from auto-grading: they stay
   // PENDING (visible, and manually gradeable via updatePickStatus), but an
   // unmatchable one (bad import: no game, gameTime = import time) can no
@@ -1974,7 +1988,7 @@ export async function readDuePendingPicks(sportId: string, maxPicks: number): Pr
   const gradeable = { sportId, status: "PENDING" as const, ...gradeCandidateWhere() };
   const fetched = await prisma.pick.findMany({
     where: gradeable,
-    select: GRADING_PICK_SELECT,
+    select: DUE_PENDING_PICK_SELECT,
     orderBy: { gameTime: "asc" },
     take: maxPicks + 1,
   });
