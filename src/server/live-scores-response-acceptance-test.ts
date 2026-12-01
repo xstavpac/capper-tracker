@@ -102,8 +102,10 @@ async function main() {
     }
   };
   walk(src);
-  const expected = ["app/api/live/scores/route.ts"];
-  check("requireSession is imported by no other file", JSON.stringify(users.sort()) === JSON.stringify(expected), users.join(", "));
+  // The snapshots route needs the app user, but maps the session's Supabase id to it inside its own SQL
+  // (server/data/live-snapshots.ts), so it too skips the users read.
+  const expected = ["app/api/live/scores/route.ts", "app/api/live/snapshots/route.ts"];
+  check("requireSession is imported only by the scores and snapshots routes", JSON.stringify(users.sort()) === JSON.stringify(expected), users.join(", "));
 
   const sessionSrc = readFileSync(join(src, "server/auth-session.ts"), "utf8");
   check("auth-session reads no database", !/prisma/.test(sessionSrc));

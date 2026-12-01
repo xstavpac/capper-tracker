@@ -3,6 +3,7 @@
 //   npx tsx src/lib/momentum-acceptance-test.ts
 import {
   buildLiveMomentum,
+  LIVE_TAIL_AFTER_MS,
   buildMomentum,
   clockLabel,
   floorToHour,
@@ -226,6 +227,17 @@ check("live: gradient split from the values' range", [lm.lineGreen, lm.areaGreen
 check("live: y axis is the settled card's", [lm.yTicks, lm.yDomain], [yAxisFor(-2.25, 3).ticks, yAxisFor(-2.25, 3).domain]);
 const lmLate = buildLiveMomentum(livePts, { now: at("2026-11-08T04:30:00"), tz: CT })!;
 check("live: the axis runs on to now", lmLate.xEnd, at("2026-11-08T04:30:00"));
+
+// ---- Live mode: the dotted tail to the current value ----
+const lastT = livePts[2].t;
+check("tail threshold is 2 minutes", LIVE_TAIL_AFTER_MS, 120_000);
+check("tail: none without a current value", buildLiveMomentum(livePts, { now: lastT + 10 * 60_000, tz: CT })!.tail, null);
+check("tail: none when the last point is 2 minutes old or newer", buildLiveMomentum(livePts, { now: lastT + LIVE_TAIL_AFTER_MS, tz: CT, current: 5 })!.tail, null);
+const tailed = buildLiveMomentum(livePts, { now: lastT + LIVE_TAIL_AFTER_MS + 1, tz: CT, current: 7.456 })!;
+check("tail: last point over 2 minutes old -> from it to (now, current)", tailed.tail, { t: lastT + LIVE_TAIL_AFTER_MS + 1, v: 7.46 });
+check("tail: net stays the last drawn point's", tailed.net, 3);
+check("tail: the y axis makes room for the current value", tailed.yDomain, yAxisFor(-2.25, 7.46).domain);
+check("tail: a settled series never has one", buildMomentum([], 0, { now: at("2026-11-08T05:30:00"), isToday: true, tz: CT }).tail ?? null, null);
 
 if (failures > 0) {
   console.log(`\n${failures} FAILED`);

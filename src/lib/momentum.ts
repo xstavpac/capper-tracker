@@ -157,7 +157,13 @@ export type Momentum = {
   // Share of a gradient's height (top = 0) that is green: 1 all green, 0 all red.
   lineGreen: number;
   areaGreen: number;
+  // Live mode only: a dotted segment from the last point to the current live value, drawn when that
+  // point is older than LIVE_TAIL_AFTER_MS (stale scores, or a tab just shown again). Null otherwise.
+  tail?: { t: number; v: number } | null;
 };
+
+// The Live line's last point must be older than this before the dotted "now" segment appears.
+export const LIVE_TAIL_AFTER_MS = 2 * 60 * 1000;
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -294,10 +300,12 @@ export function momentumMatchesTile(momentumNet: number, tileNet: number): boole
 }
 
 // The card's Live mode: the live portfolio's own points ({t, v}: "if every game ended at the current
-// score", recorded on this device - lib/live-portfolio-store.ts) on the same axes and gradient as the
+// score": the server's snapshots plus the open tab's own points - lib/live-points.ts) on the same axes and gradient as the
 // settled series, so components/picks/momentum-card.tsx draws both with one chart. No zero start point:
 // the first live point already carries the day's settled net. The axis runs to `now` (min 2 h span).
-export function buildLiveMomentum(raw: { t: number; v: number }[], opts: { now: number; tz: string }): Momentum | null {
+// `current` is the live net right now: when the last point is more than LIVE_TAIL_AFTER_MS old it becomes
+// the dotted tail's end (at `now`), and the y axis makes room for it.
+export function buildLiveMomentum(raw: { t: number; v: number }[], opts: { now: number; tz: string; current?: number }): Momentum | null {
   if (raw.length === 0) return null;
   const points: MomentumPoint[] = raw.map((p, i) => ({
     t: p.t,
@@ -308,13 +316,15 @@ export function buildLiveMomentum(raw: { t: number; v: number }[], opts: { now: 
   const last = points[points.length - 1];
   const xStart = floorToHour(points[0].t, opts.tz);
   const xEnd = Math.max(last.t, opts.now, xStart + MIN_SPAN_MS);
-  const vals = points.map((p) => p.v);
+  const tail = opts.current !== undefined && opts.now - last.t > LIVE_TAIL_AFTER_MS ? { t: opts.now, v: round2(opts.current) } : null;
+  const vals = points.map((p) => p.v).concat(tail ? [tail.v] : []);
   const vmin = Math.min(...vals);
   const vmax = Math.max(...vals);
   const y = yAxisFor(vmin, vmax);
   return {
     empty: false,
     points,
+    tail,
     net: last.v,
     xStart,
     xEnd,

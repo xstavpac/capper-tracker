@@ -14,6 +14,14 @@
 // it. Past dates have no rows, so nothing polls. A game going final earns one debounced page refresh
 // (FinalRefreshGate) so its official grade lands; an ordinary tick never
 // refreshes the page.
+//
+// The Live line (lib/live-points.ts): the server's live_snapshots rows for today's
+// slate plus the points this tab draws in memory. The rows are fetched once on
+// load and again when the tab comes back into view (only rows newer than the
+// newest held) - never polled. An unfiltered tab also writes rows: one when a
+// game it watches goes final, and one on a score tick when nothing was saved in
+// the last 5 minutes (the server's insert enforces both gaps). A filtered view
+// has its own net, so it neither reads nor writes rows: its line starts at load.
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
@@ -33,7 +41,15 @@ import {
   type LivePortfolioRow,
   type ScoresBySport,
 } from "@/lib/live-portfolio";
-import { appendLivePoint, livePointsKey, loadLivePoints, pruneLivePoints, safeLocalStorage, saveLivePoints, type LivePoint } from "@/lib/live-portfolio-store";
+import {
+  appendLivePoint,
+  mergeLivePoints,
+  newestT,
+  pointsFromSnapshotRows,
+  SNAPSHOT_SOURCE,
+  timedSnapshotDue,
+  type LivePoint,
+} from "@/lib/live-points";
 
 export type LivePortfolioCtx = {
   // The selected day is today, so the Momentum card offers its Live mode.
@@ -84,22 +100,42 @@ function ScorePoller({
   return null;
 }
 
+// Today's rows newer than `since` (all when null), as [ts ms, netCents].
+async function fetchSnapshotRows(dayKey: string, since: number | null, signal: AbortSignal): Promise<[number, number][]> {
+  const q = "day=" + encodeURIComponent(dayKey) + (since === null ? "" : "&since=" + since);
+  const res = await fetch("/api/live/snapshots?" + q, { cache: "no-store", signal });
+  if (!res.ok) throw new Error("live snapshots " + res.status);
+  const data = await res.json();
+  return Array.isArray(data?.rows) ? data.rows : [];
+}
+
+function postSnapshot(dayKey: string, source: 2 | 3, p: LivePortfolio): void {
+  const c = p.counts;
+  const body = {
+    day: dayKey,
+    source,
+    netCents: Math.round(p.netUnits * 100),
+    counts: { winning: c.winning, losing: c.losing, tied: c.tied, pending: c.pending, awaitingGrade: c.awaitingGrade, graded: c.settled },
+  };
+  // Best effort: a failed write only means one fewer point on the server's line.
+  fetch("/api/live/snapshots", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).catch(() => {});
+}
+
 const ACTIVE_CLOCK_MS = 15_000;
 const MAX_TIMER_MS = 30 * 60 * 1000;
 
 export function LivePortfolioProvider({
   rows,
-  userId,
   dayKey,
-  filterKey,
+  unfiltered,
   serverNowMs,
   available,
   children,
 }: {
   rows: LivePortfolioRow[];
-  userId: string;
   dayKey: string;
-  filterKey: string;
+  // No capper / sport / result / bet-type chip: the view whose net is the user's whole slate.
+  unfiltered: boolean;
   serverNowMs: number;
   available: boolean;
   children: ReactNode;
@@ -141,40 +177,87 @@ export function LivePortfolioProvider({
   if (gateRef.current === null) gateRef.current = new FinalRefreshGate(() => router.refresh());
   useEffect(() => () => gateRef.current?.dispose(), []);
 
+  // Server rows are read and written only for today's slate, unfiltered.
+  const snapshots = available && unfiltered;
+  const snapshotsRef = useRef(snapshots);
+  snapshotsRef.current = snapshots;
+  // The newest snapshot this tab knows of (loaded, or written by it), for the 5-minute gap.
+  const lastSavedRef = useRef<number | null>(null);
+  const [writeReq, setWriteReq] = useState<{ source: 2 | 3; seq: number } | null>(null);
+  const seqRef = useRef(0);
+
   const onData = useCallback((data: ScoresBySport) => {
     setScores(data);
     setNow(Date.now());
-    gateRef.current?.observe(gameStatusesForRows(rowsRef.current, data));
+    const finals = gateRef.current?.observe(gameStatusesForRows(rowsRef.current, data)) ?? [];
+    if (!snapshotsRef.current) return;
+    const t = Date.now();
+    if (finals.length > 0) {
+      lastSavedRef.current = t;
+      setWriteReq({ source: SNAPSHOT_SOURCE.clientFinal, seq: ++seqRef.current });
+    } else if (timedSnapshotDue(lastSavedRef.current, t)) {
+      lastSavedRef.current = t;
+      setWriteReq({ source: SNAPSHOT_SOURCE.clientTimed, seq: ++seqRef.current });
+    }
   }, []);
 
   const portfolio = useMemo(() => computeLivePortfolio(rows, scores ?? {}, new Date(now)), [rows, scores, now]);
   const visible = hasLiveOrSettled(rows, new Date(now));
   const stale = scores !== null && scoresAreStale(oldestLiveFetchedAt(rows, scores), now);
 
-  // Chart points, recorded whenever today's page is open (either card mode, so
-  // the Live line has no gap for time spent on Settled): the saved day, then a
-  // point whenever the net moves. Held back
-  // until the first scores land while games are in play, so a reload doesn't
-  // plot a false drop to the settled-only net.
-  const storageKey = livePointsKey(userId, dayKey, filterKey);
-  const [points, setPoints] = useState<LivePoint[]>([]);
-  const [loadedKey, setLoadedKey] = useState<string | null>(null);
-  useEffect(() => {
-    if (!available) return;
-    const storage = safeLocalStorage();
-    pruneLivePoints(storage, dayKey);
-    setPoints(loadLivePoints(storage, storageKey));
-    setLoadedKey(storageKey);
-  }, [available, storageKey, dayKey]);
-  const ready = available && loadedKey === storageKey && visible && (!polling || scores !== null);
+  // This tab's points, in memory only, recorded whenever today's page is open
+  // (either card mode, so the Live line has no gap for time spent on Settled): a
+  // point whenever the net moves. Held back until the first scores land while
+  // games are in play, so a load doesn't plot a false drop to the settled-only net.
+  const [localPoints, setLocalPoints] = useState<LivePoint[]>([]);
+  const ready = available && visible && (!polling || scores !== null);
   useEffect(() => {
     if (!ready) return;
-    setPoints((prev) => {
-      const next = appendLivePoint(prev, Date.now(), portfolio.netUnits);
-      if (next !== prev) saveLivePoints(safeLocalStorage(), storageKey, next);
-      return next;
-    });
-  }, [ready, portfolio.netUnits, storageKey]);
+    setLocalPoints((prev) => appendLivePoint(prev, Date.now(), portfolio.netUnits));
+  }, [ready, portfolio.netUnits]);
+
+  // The server's rows: on load, then only newer ones each time the tab is shown again.
+  const [serverPoints, setServerPoints] = useState<LivePoint[]>([]);
+  const serverRef = useRef<LivePoint[]>([]);
+  useEffect(() => {
+    if (!snapshots) return;
+    let ctrl: AbortController | null = null;
+    const load = () => {
+      ctrl?.abort();
+      const mine = new AbortController();
+      ctrl = mine;
+      fetchSnapshotRows(dayKey, newestT(serverRef.current), mine.signal).then(
+        (rows) => {
+          if (mine.signal.aborted || rows.length === 0) return;
+          serverRef.current = mergeLivePoints(serverRef.current, pointsFromSnapshotRows(rows));
+          setServerPoints(serverRef.current);
+          const newest = newestT(serverRef.current);
+          if (newest !== null && (lastSavedRef.current === null || newest > lastSavedRef.current)) lastSavedRef.current = newest;
+        },
+        () => {}
+      );
+    };
+    load();
+    const onVisible = () => {
+      if (document.visibilityState === "visible") load();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      ctrl?.abort();
+    };
+  }, [snapshots, dayKey]);
+
+  // A write asked for by a score tick, sent with the portfolio that tick produced.
+  const portfolioRef = useRef(portfolio);
+  portfolioRef.current = portfolio;
+  useEffect(() => {
+    if (!writeReq || !ready || !snapshotsRef.current) return;
+    postSnapshot(dayKey, writeReq.source, portfolioRef.current);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [writeReq]);
+
+  const points = useMemo(() => mergeLivePoints(serverPoints, localPoints), [serverPoints, localPoints]);
 
   const value = useMemo<LivePortfolioCtx>(
     () => ({ available, live, setLive: setLiveOn, portfolio, visible, stale, points, now }),

@@ -1,6 +1,7 @@
-// The /picks live portfolio's poll guards, staleness rule and chart storage
-// (lib/live-portfolio.ts, lib/live-portfolio-store.ts), plus a source check that
-// the component refreshes the page only through FinalRefreshGate.
+// The /picks live portfolio's poll guards, staleness rule and Live-line points
+// (lib/live-portfolio.ts, lib/live-points.ts), plus source checks that the component
+// refreshes the page only through FinalRefreshGate, keeps nothing on the device and
+// reads snapshots only on load / tab shown, and that only the Live chart is linear.
 // Run: npx tsx src/lib/live-portfolio-poll-acceptance-test.ts
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -14,7 +15,7 @@ import {
   STALE_SCORES_MS,
   type LivePortfolioRow,
 } from "@/lib/live-portfolio";
-import { appendLivePoint, livePointsKey, loadLivePoints, MAX_LIVE_POINTS, pruneLivePoints, saveLivePoints } from "@/lib/live-portfolio-store";
+import { appendLivePoint, MAX_LIVE_POINTS, mergeLivePoints, newestT, pointsFromSnapshotRows, SNAPSHOT_SOURCE, TIMED_SNAPSHOT_GAP_MS, timedSnapshotDue } from "@/lib/live-points";
 import type { ScoreGame } from "@/server/data/odds";
 
 let failures = 0;
@@ -164,76 +165,7 @@ function game(status: ScoreGame["status"], g: Partial<ScoreGame> = {}): ScoreGam
   check("a final game's age doesn't make the panel stale", oldestLiveFetchedAt(rows, { [NBA]: [game("live", { fetchedAt: recent }), other("final", old)] }), Date.parse(recent));
 }
 
-// --- localStorage
-class MemStorage implements Storage {
-  private m = new Map<string, string>();
-  get length() {
-    return this.m.size;
-  }
-  clear() {
-    this.m.clear();
-  }
-  getItem(k: string) {
-    return this.m.has(k) ? (this.m.get(k) as string) : null;
-  }
-  key(i: number) {
-    return Array.from(this.m.keys())[i] ?? null;
-  }
-  removeItem(k: string) {
-    this.m.delete(k);
-  }
-  setItem(k: string, v: string) {
-    this.m.set(k, v);
-  }
-}
-const throwing = {
-  get length(): number {
-    throw new Error("denied");
-  },
-  getItem() {
-    throw new Error("denied");
-  },
-  setItem() {
-    throw new Error("quota");
-  },
-  removeItem() {
-    throw new Error("denied");
-  },
-  key() {
-    throw new Error("denied");
-  },
-  clear() {},
-} as unknown as Storage;
-{
-  const s = new MemStorage();
-  const key = livePointsKey("u1", "2026-11-30", "|||");
-  check("missing key -> []", loadLivePoints(s, key), []);
-  s.setItem(key, "{not json");
-  check("corrupt JSON -> []", loadLivePoints(s, key), []);
-  s.setItem(key, JSON.stringify({ t: 1, v: 2 }));
-  check("not an array -> []", loadLivePoints(s, key), []);
-  s.setItem(key, JSON.stringify([{ t: 1, v: 2 }, { t: "x", v: 1 }, null, { t: 3, v: -1 }]));
-  check("bad entries dropped, good kept", loadLivePoints(s, key), [{ t: 1, v: 2 }, { t: 3, v: -1 }]);
-  check("no storage at all -> []", loadLivePoints(null, key), []);
-  check("throwing storage: load -> []", loadLivePoints(throwing, key), []);
-  let threw = false;
-  try {
-    saveLivePoints(throwing, key, [{ t: 1, v: 1 }]);
-    pruneLivePoints(throwing, "2026-11-30");
-  } catch {
-    threw = true;
-  }
-  check("throwing storage: save and prune don't throw", threw, false);
-
-  saveLivePoints(s, key, [{ t: 1, v: 1 }]);
-  saveLivePoints(s, livePointsKey("u1", "2026-11-29", "|||"), [{ t: 1, v: 1 }]);
-  saveLivePoints(s, livePointsKey("u2", "2026-11-28", "c1|||"), [{ t: 1, v: 1 }]);
-  s.setItem("unrelated", "keep");
-  pruneLivePoints(s, "2026-11-30");
-  check("prune keeps today", s.getItem(key) !== null, true);
-  check("prune drops prior days (any user / filter)", [s.getItem(livePointsKey("u1", "2026-11-29", "|||")), s.getItem(livePointsKey("u2", "2026-11-28", "c1|||"))], [null, null]);
-  check("prune leaves other keys alone", s.getItem("unrelated"), "keep");
-}
+// --- the Live line's points (lib/live-points.ts)
 {
   let pts = appendLivePoint([], 1, 0);
   check("initial point", pts, [{ t: 1, v: 0 }]);
@@ -245,9 +177,37 @@ const throwing = {
   for (let i = 0; i < MAX_LIVE_POINTS + 50; i++) big = appendLivePoint(big, i, i % 2);
   check("capped at MAX_LIVE_POINTS, oldest dropped", [big.length, big[0].t], [MAX_LIVE_POINTS, 50]);
 }
+{
+  check("server rows -> points (cents to units)", pointsFromSnapshotRows([[10, 125], [20, -340]]), [{ t: 10, v: 1.25 }, { t: 20, v: -3.4 }]);
+  const server = [{ t: 10, v: 1 }, { t: 30, v: 3 }];
+  const local = [{ t: 20, v: 2 }, { t: 30, v: 9 }, { t: 40, v: 4 }];
+  check("merge: sorted by time, one per ts, second set wins a tie", mergeLivePoints(local, server), [{ t: 10, v: 1 }, { t: 20, v: 2 }, { t: 30, v: 3 }, { t: 40, v: 4 }]);
+  check("merge of a refetch's newer rows onto held rows", mergeLivePoints(server, [{ t: 50, v: 5 }]), [...server, { t: 50, v: 5 }]);
+  check("newest ts held, or null", [newestT(server), newestT([])], [30, null]);
+  check("timed write: due with nothing saved", timedSnapshotDue(null, 1_000), true);
+  check("timed write: not due 4:59 after the last", timedSnapshotDue(0, TIMED_SNAPSHOT_GAP_MS - 1_000), false);
+  check("timed write: due at 5:00", timedSnapshotDue(0, TIMED_SNAPSHOT_GAP_MS), true);
+  check("the gap is 5 minutes", TIMED_SNAPSHOT_GAP_MS, 300_000);
+  check("sources: 1 cron, 2 client timed, 3 client final", SNAPSHOT_SOURCE, { cron: 1, clientTimed: 2, clientFinal: 3 });
+}
+
+// --- nothing on the device; snapshots read on load / tab shown only; Live alone draws straight segments
+{
+  const src = readFileSync(join(__dirname, "..", "components", "picks", "live-portfolio.tsx"), "utf8");
+  check("live-portfolio.tsx never touches localStorage", /localStorage|sessionStorage/.test(src), false);
+  check("...reads snapshots only on load and on visibilitychange (no timer around the fetch)", /addEventListener\("visibilitychange"/.test(src) && !/set(Interval|Timeout)\([^)]*fetchSnapshotRows/.test(src), true);
+  check("...fetchSnapshotRows: defined once, called from one place (the load)", (src.match(/fetchSnapshotRows\(/g) ?? []).length, 2);
+  check("...writes only when the view is unfiltered and today", /const snapshots = available && unfiltered;/.test(src), true);
+  const card = readFileSync(join(__dirname, "..", "components", "picks", "momentum-card.tsx"), "utf8");
+  check("momentum-card: the Area's curve comes from the prop", /type=\{curve\}/.test(card), true);
+  check("...defaulting to monotone (Settled / 7D / 30D)", /curve = "monotone"/.test(card), true);
+  check("...and only the Live chart passes linear", (card.match(/curve="linear"/g) ?? []).length === 1 && /<Chart m=\{liveM\}[^>]*curve="linear"/.test(card), true);
+  check("...the Live chart gets the current live net for its dotted tail", /buildLiveMomentum\(lp\.points, \{ now: lp\.now, tz, current: lp\.portfolio\.netUnits \}\)/.test(card), true);
+  check("...and draws the tail only when buildLiveMomentum returns one (dotted)", /\{m\.tail && last && \(/.test(card) && /strokeDasharray="2 6"/.test(card), true);
+}
 
 if (failures > 0) {
   console.log(`\n${failures} failure(s)`);
   process.exit(1);
 }
-console.log("\nAll live portfolio poll / storage checks passed");
+console.log("\nAll live portfolio poll / point checks passed");

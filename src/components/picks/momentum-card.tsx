@@ -129,7 +129,7 @@ export function MomentumCard({
   const shownDays = shown.range === "7D" ? "7" : "30";
 
   // Live mode has no unique dedup (the live portfolio counts every pick), so it is always all picks.
-  const liveM = useMemo(() => (liveMode && lp && tz ? buildLiveMomentum(lp.points, { now: lp.now, tz }) : null), [liveMode, lp, tz]);
+  const liveM = useMemo(() => (liveMode && lp && tz ? buildLiveMomentum(lp.points, { now: lp.now, tz, current: lp.portfolio.netUnits }) : null), [liveMode, lp, tz]);
   const net = liveMode && lp ? lp.portfolio.netUnits : shown.m ? shown.m.net : shownRanged || shown.unique ? 0 : tileNet;
   const down = net < 0;
   const pill = PILL[shown.m ? shown.m.trend : "flat"];
@@ -224,7 +224,7 @@ export function MomentumCard({
               <p className="flex h-full items-center justify-center text-sm font-medium text-muted-foreground">No games in progress yet</p>
             ) : liveM ? (
               <div className={"h-full transition-opacity " + (lp.stale ? "opacity-60 grayscale" : "")}>
-                <Chart m={liveM} tz={tz ?? "UTC"} uid={uid} isToday down={down} ranged={false} />
+                <Chart m={liveM} tz={tz ?? "UTC"} uid={uid} isToday down={down} ranged={false} curve="linear" />
               </div>
             ) : (
               <p className="flex h-full items-center justify-center text-sm font-medium text-muted-foreground">Waiting for the first score…</p>
@@ -283,7 +283,25 @@ function LiveStats({ lp }: { lp: LivePortfolioCtx }) {
   );
 }
 
-function Chart({ m, tz, uid, isToday, down, ranged }: { m: NonNullable<ReturnType<typeof buildMomentum>>; tz: string; uid: string; isToday: boolean; down: boolean; ranged: boolean }) {
+// `curve`: Live draws straight segments between snapshots (a smoothed curve would invent values between
+// them); Settled / 7D / 30D keep the monotone curve.
+function Chart({
+  m,
+  tz,
+  uid,
+  isToday,
+  down,
+  ranged,
+  curve = "monotone",
+}: {
+  m: NonNullable<ReturnType<typeof buildMomentum>>;
+  tz: string;
+  uid: string;
+  isToday: boolean;
+  down: boolean;
+  ranged: boolean;
+  curve?: "monotone" | "linear";
+}) {
   const tickLabel = new Map(m.xTicks.map((t) => [t.t, t.label]));
   const last = m.points[m.points.length - 1];
   const grid = down ? "#f2dfe1" : "#dcefe2";
@@ -334,6 +352,18 @@ function Chart({ m, tz, uid, isToday, down, ranged }: { m: NonNullable<ReturnTyp
             width={44}
           />
           <ReferenceLine y={0} stroke="#a8b3c4" strokeWidth={1.25} strokeDasharray="5 5" />
+          {m.tail && last && (
+            // Live only: the last point is over 2 minutes old, so a dotted segment carries the line to the current value.
+            <ReferenceLine
+              className="pk-live-tail"
+              segment={[{ x: last.t, y: last.v }, { x: m.tail.t, y: m.tail.v }]}
+              stroke={dotColor(m.tail.v)}
+              strokeWidth={2.5}
+              strokeDasharray="2 6"
+              strokeLinecap="round"
+              ifOverflow="visible"
+            />
+          )}
           {!m.empty && (
             <Tooltip
               cursor={{ stroke: "#64748b", strokeDasharray: "3 3" }}
@@ -342,7 +372,7 @@ function Chart({ m, tz, uid, isToday, down, ranged }: { m: NonNullable<ReturnTyp
             />
           )}
           <Area
-            type="monotone"
+            type={curve}
             dataKey="v"
             baseValue={0}
             // One colour needs no gradient (and a zero-height flat line has no bounding box to paint one on).
