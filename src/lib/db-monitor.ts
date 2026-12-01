@@ -476,6 +476,14 @@ export const STATEMENT_LABELS: StatementLabel[] = [
     matches: (s) => inserts(s, "situational_rate_snapshots"),
   },
   {
+    // Every non-preseason NFL final with captured game facts, all history, quarter and
+    // scoring-play JSON included: all-time rates, once per daily cron run. The per-team
+    // variant (getNflTeamSituationalRates) has no app caller.
+    label: "NFL situational rates read",
+    source: "getAllNflTeamSituationalRates (nfl-game-pulse-situations.ts), via captureSituationalRateSnapshots (refresh-scores cron, daily)",
+    matches: (s) => reads(s, "game_results") && has(s, /"game_results"\."quartersJson" IS NOT NULL/),
+  },
+  {
     label: "NFL team stat upsert",
     source: "captureNflTeamStatSnapshots (stat-snapshots.ts)",
     matches: (s) => inserts(s, "nfl_team_stat_snapshots"),
@@ -595,6 +603,14 @@ export const STATEMENT_LABELS: StatementLabel[] = [
     label: "DB Monitor: self-read (baselines)",
     source: "readBaselines (query-stat-snapshots.ts, db-stats-snapshot cron)",
     matches: (s) => reads(s, "query_stat_baselines") && s.where === "",
+  },
+  // ---- Retired reads still in the counters ----
+  {
+    // A sport's whole game_results history, unordered. No current code sends it: the page and
+    // zone-model.ts were removed in #398. The entry stays until pg_stat_statements drops it.
+    label: "Zone model game results (removed feature)",
+    source: "computeZoneModel (zone-model.ts, the admin-only /zone-model page) - removed in #398",
+    matches: (s) => reads(s, "game_results") && whereIs(s, GR_SPORT_ONLY) && has(s, /"game_results"\."favTeam"/) && !has(s, /ORDER BY/),
   },
   // ---- Hybrid generator ----
   {
