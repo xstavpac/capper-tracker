@@ -292,3 +292,37 @@ export function buildMomentum(
 export function momentumMatchesTile(momentumNet: number, tileNet: number): boolean {
   return Math.abs(momentumNet - tileNet) <= 0.01;
 }
+
+// The card's Live mode: the live portfolio's own points ({t, v}: "if every game ended at the current
+// score", recorded on this device - lib/live-portfolio-store.ts) on the same axes and gradient as the
+// settled series, so components/picks/momentum-card.tsx draws both with one chart. No zero start point:
+// the first live point already carries the day's settled net. The axis runs to `now` (min 2 h span).
+export function buildLiveMomentum(raw: { t: number; v: number }[], opts: { now: number; tz: string }): Momentum | null {
+  if (raw.length === 0) return null;
+  const points: MomentumPoint[] = raw.map((p, i) => ({
+    t: p.t,
+    v: round2(p.v),
+    change: i === 0 ? 0 : round2(p.v - raw[i - 1].v),
+    prevT: i === 0 ? null : raw[i - 1].t,
+  }));
+  const last = points[points.length - 1];
+  const xStart = floorToHour(points[0].t, opts.tz);
+  const xEnd = Math.max(last.t, opts.now, xStart + MIN_SPAN_MS);
+  const vals = points.map((p) => p.v);
+  const vmin = Math.min(...vals);
+  const vmax = Math.max(...vals);
+  const y = yAxisFor(vmin, vmax);
+  return {
+    empty: false,
+    points,
+    net: last.v,
+    xStart,
+    xEnd,
+    xTicks: xTicksFor(xStart, xEnd, opts.tz),
+    yTicks: y.ticks,
+    yDomain: y.domain,
+    trend: "flat",
+    lineGreen: greenShare(vmin, vmax),
+    areaGreen: greenShare(Math.min(vmin, 0), Math.max(vmax, 0)),
+  };
+}

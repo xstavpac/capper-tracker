@@ -2,6 +2,7 @@
 // series, the axes, the trend pill and the agreement with the Net Units tile. Pure - no DB. Run with:
 //   npx tsx src/lib/momentum-acceptance-test.ts
 import {
+  buildLiveMomentum,
   buildMomentum,
   clockLabel,
   floorToHour,
@@ -206,6 +207,25 @@ check(
 );
 const uniBuilt = buildMomentum(uniSeries.events, uniSeries.unstamped, { now: at("2026-11-08T05:30:00"), isToday: true, tz: CT });
 check("unique series builds through buildMomentum: one step to -1u", [uniBuilt.points.length, uniBuilt.net], [2, -1]);
+
+// ---- Live mode: the live portfolio's own points on the same axes ----
+check("no live points, no chart", buildLiveMomentum([], { now: at("2026-11-08T01:00:00"), tz: CT }), null);
+const livePts = [
+  { t: at("2026-11-08T00:10:00"), v: 1.5 },
+  { t: at("2026-11-08T00:40:00"), v: -2.25 },
+  { t: at("2026-11-08T01:05:00"), v: 3 },
+];
+const lm = buildLiveMomentum(livePts, { now: at("2026-11-08T01:20:00"), tz: CT })!;
+check(
+  "live: points kept as recorded (no zero start), change and previous time per point, net = last point",
+  [lm.points.map((p) => [p.t, p.v, p.change, p.prevT]), lm.net, lm.empty],
+  [[[livePts[0].t, 1.5, 0, null], [livePts[1].t, -2.25, -3.75, livePts[0].t], [livePts[2].t, 3, 5.25, livePts[1].t]], 3, false]
+);
+check("live: axis starts on the first point's local hour and spans at least 2 h", [lm.xStart, lm.xEnd], [at("2026-11-08T00:00:00"), at("2026-11-08T02:00:00")]);
+check("live: gradient split from the values' range", [lm.lineGreen, lm.areaGreen], [greenShare(-2.25, 3), greenShare(-2.25, 3)]);
+check("live: y axis is the settled card's", [lm.yTicks, lm.yDomain], [yAxisFor(-2.25, 3).ticks, yAxisFor(-2.25, 3).domain]);
+const lmLate = buildLiveMomentum(livePts, { now: at("2026-11-08T04:30:00"), tz: CT })!;
+check("live: the axis runs on to now", lmLate.xEnd, at("2026-11-08T04:30:00"));
 
 if (failures > 0) {
   console.log(`\n${failures} FAILED`);

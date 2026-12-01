@@ -41,7 +41,7 @@ import type { PickStatus } from "@prisma/client";
 import { PageBanner } from "@/components/dashboard/page-banner";
 import { ThemedPage } from "@/components/dashboard/themed-page";
 import { TINTS } from "@/components/dashboard/panel-shell";
-import { LivePortfolioPanel, LivePortfolioProvider } from "@/components/picks/live-portfolio";
+import { LivePortfolioProvider } from "@/components/picks/live-portfolio";
 import { toLivePortfolioRows } from "@/server/data/live-portfolio-rows";
 
 // betTypeOptionsForChipSet/firstHalfLabelPrefixForChipSet/
@@ -269,7 +269,8 @@ export default async function PicksPage({
   };
   const livePicks = ledgerPicks.filter((p) => p.phase === "live").length;
   // The live portfolio: today's slate only (the same Eastern day the sections use), from rows already
-  // loaded - the panel and the ledger's chips share one score poll (components/picks/live-portfolio.tsx).
+  // loaded - the Momentum card's Live mode and the ledger's chips share one score poll, run only while
+  // Live is selected (components/picks/live-portfolio.tsx).
   const liveToday = !isRange && startDateKey === todayKey;
   const liveRows = liveToday ? toLivePortfolioRows(picks) : [];
   const liveFilterKey = [filters.capperId ?? "", sportIdFilter ?? "", filters.status ?? "", betTypeFilter ?? ""].join("|");
@@ -319,8 +320,7 @@ export default async function PicksPage({
             countText={picks.length + " pick" + (picks.length === 1 ? "" : "s")}
           />
 
-          <LivePortfolioProvider rows={liveRows} userId={user.id} dayKey={todayKey} filterKey={liveFilterKey} serverNowMs={now.getTime()}>
-          <LivePortfolioPanel />
+          <LivePortfolioProvider rows={liveRows} userId={user.id} dayKey={todayKey} filterKey={liveFilterKey} serverNowMs={now.getTime()} available={liveToday}>
 
           <PicksSummaryStrip
             summary={summary}
