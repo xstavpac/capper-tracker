@@ -41,6 +41,7 @@ import {
   runCapperLeagueHistory,
 } from "@/server/data/catalog-disambiguation-checks";
 import { recoverUnresolvedPicks } from "@/server/data/recover-unresolved-core";
+import { createRequestOddsLoader, type OddsLoader } from "@/server/data/odds";
 import { getImportFeedTeams } from "@/server/data/import-feed-teams";
 import { getCachedNflRosterFullNames } from "@/server/data/nfl-roster-cache";
 import { getCapperRoster } from "@/server/data/capper-roster";
@@ -98,6 +99,10 @@ export type CatalogImportHooks = {
   // obvious variant of one saved capper is filed under it; and a name that is still unknown is never created here:
   // its picks go to the review queue with a one-click "create capper". Unset (the form): exactly as before.
   guardCapperNames?: boolean;
+  // Where every odds read in this import comes from. Unset (every production caller): one createRequestOddsLoader()
+  // for the whole call, so recovery, the disambiguation checks, the duplicate / missing-total checks and the import's
+  // pricing read each sport's snapshot once between them. A test passes its own to compare against unshared reads.
+  oddsLoader?: OddsLoader;
 };
 
 export type CatalogImportResult = {
@@ -236,16 +241,19 @@ export function toItem(p: ParsedPick, capperName: string, inferredLine?: number)
 
 // The server-side twin of autoResolveAmbiguousPicks (lib/resolve-ambiguous-catalog.ts), which wires
 // the same hierarchy to the session-checked actions.
+// getOdds: the caller's request-wide odds loader, for the checks that read the odds board (wide schedule, league
+// activity). Unset: each check reads through getOddsForSport, as before.
 export function autoResolveAmbiguousPicksForServer(
   picks: ParsedPick[],
   priorChoices: Record<string, AmbiguousOption> = {},
-  userId?: string
+  userId?: string,
+  getOdds?: OddsLoader
 ): Promise<AutoResolveResult> {
   return runAmbiguousHierarchy(picks, priorChoices, {
     runScheduleCheck: runTeamScheduleCheck,
-    runWideScheduleCheck: runTeamWideScheduleCheck,
+    runWideScheduleCheck: (queries) => runTeamWideScheduleCheck(queries, getOdds),
     runInProgressCheck: runTeamInProgressCheck,
-    runLeagueActivityCheck: (sports, referenceDate) => runLeagueActivityCheck(sports, referenceDate.toISOString()),
+    runLeagueActivityCheck: (sports, referenceDate) => runLeagueActivityCheck(sports, referenceDate.toISOString(), getOdds),
     runCollegeLineCheck,
     // Without a user there is no history to read.
     ...(userId ? { getCapperLeagueHistory: (names: string[]) => runCapperLeagueHistory(userId, names) } : {}),
@@ -260,6 +268,11 @@ export async function runCatalogImportForUser(
   day: string,
   hooks: CatalogImportHooks = {}
 ): Promise<CatalogImportResult> {
+  // One odds loader for the whole import: each sport's snapshot is read at most once, however many steps ask for it.
+  // Separate getOddsForSport calls could each go to the database: the shared cache stores a miss's value without
+  // waiting, so a second call moments later can miss again (seen in production as one Telegram message reading the
+  // same snapshot two or three times).
+  const getOdds = hooks.oddsLoader ?? createRequestOddsLoader();
   const hookSkippedLog: SkippedLineEntry[] = [];
   const emit = (raw: string, outcome: LineOutcome) => hooks.onLineOutcome?.(raw, outcome);
   const rejectEntries = (entries: SkippedLineEntry[]) => {
@@ -316,7 +329,7 @@ export async function runCatalogImportForUser(
   let recoveryRan = true;
   if (unresolved.length > 0) {
     try {
-      const res = await recoverUnresolvedPicks(parseText, existingCapperNames);
+      const res = await recoverUnresolvedPicks(parseText, existingCapperNames, getOdds);
       effective = [...parsedPicks, ...res.recovered];
       unresolvedAfter = res.stillUnresolved;
       reasons = res.reasons;
@@ -407,7 +420,7 @@ export async function runCatalogImportForUser(
     hookSkippedLog.push(...prep.skipped);
     rejectEntries(prep.skipped);
   }
-  const resolved = await autoResolveAmbiguousPicksForServer(toResolve, {}, userId);
+  const resolved = await autoResolveAmbiguousPicksForServer(toResolve, {}, userId, getOdds);
   // A pair the user already answered is not asked again (SAME files it under the saved capper, DIFFERENT keeps
   // the typed name as its own capper); a pair never answered is always a question, never resolved here.
   const fuzzySuggestion = (name: string): string | undefined => {
@@ -471,8 +484,8 @@ export async function runCatalogImportForUser(
 
   // Duplicate check (skip by default) and missing-total-line check (held by default).
   const dupItems = afterFuzzy.map((p) => ({ ...toItem(p, p.capperName), period: p.period }));
-  const flags = dupItems.length > 0 ? await checkDuplicatePicksForUser(userId, dupItems, hooks.dayRule) : {};
-  const totalFlags = afterFuzzy.length > 0 ? await previewMissingTotalLinesCore(afterFuzzy.map((p) => toItem(p, p.capperName)), hooks.dayRule) : {};
+  const flags = dupItems.length > 0 ? await checkDuplicatePicksForUser(userId, dupItems, hooks.dayRule, getOdds) : {};
+  const totalFlags = afterFuzzy.length > 0 ? await previewMissingTotalLinesCore(afterFuzzy.map((p) => toItem(p, p.capperName)), hooks.dayRule, getOdds) : {};
 
   const toImport: BulkImportItem[] = [];
   // Parallel to toImport: the parsed pick each item came from (a held far-future item becomes a question about it).
@@ -504,6 +517,7 @@ export async function runCatalogImportForUser(
           dayRule: hooks.dayRule,
           skipRecipientFanOut: hooks.skipRecipientFanOut === true,
           onItemOutcome: hooks.onLineOutcome ? (i, o) => emit(toImportPicks[i].raw, itemOutcome(toImportPicks[i], o)) : undefined,
+          getOdds,
         })
       : null;
   for (const p of repeated) emit(p.raw, { status: "rejected", capperName: p.capperName, reason: "duplicate_in_request" });

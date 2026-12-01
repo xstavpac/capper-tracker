@@ -3,7 +3,7 @@ import { parseCatalog, parseSupportedMlbProp } from "@/lib/parse-catalog";
 import type { LiveTeam } from "@/lib/live-team-fallback";
 import { recoverUnresolvedLines, type RecoverUnresolvedResult } from "@/lib/recover-unresolved-lines";
 import { parsePlayerProp } from "@/lib/bet-line";
-import { getLiveScoresForSport, getOddsForSport, LIVE_SPORTS, RESOLVABLE_SPORT_KEYS } from "@/server/data/odds";
+import { getLiveScoresForSport, getOddsForSport, LIVE_SPORTS, RESOLVABLE_SPORT_KEYS, type OddsLoader } from "@/server/data/odds";
 import { getCachedNflRoster } from "@/server/data/nfl-roster-cache";
 import { getCachedNhlRoster } from "@/server/data/nhl-roster-cache";
 import { getCachedMlbRoster } from "@/server/data/mlb-roster-cache";
@@ -60,7 +60,8 @@ export type { RecoverUnresolvedResult };
 // The score feed only spans ~yesterday..tomorrow and the odds board only lists
 // games not yet started, so losing either one can hide a team that does have
 // a game this week - and "only one candidate is playing" would then be false.
-async function gatherLiveTeamNames(): Promise<{ teams: LiveTeam[]; completeSports: string[] }> {
+// getOdds: see recoverUnresolvedPicks.
+export async function gatherLiveTeamNames(getOdds: OddsLoader = getOddsForSport): Promise<{ teams: LiveTeam[]; completeSports: string[] }> {
   const out: LiveTeam[] = [];
   const completeSports: string[] = [];
   await Promise.all(
@@ -69,7 +70,7 @@ async function gatherLiveTeamNames(): Promise<{ teams: LiveTeam[]; completeSport
       let failed = false;
       const [scores, odds] = await Promise.all([
         getLiveScoresForSport(key).catch(() => ((failed = true), [])),
-        getOddsForSport(key).catch(() => ((failed = true), [])),
+        getOdds(key).catch(() => ((failed = true), [])),
       ]);
       if (!failed && scores.length > 0 && odds.length > 0) completeSports.push(label);
       for (const g of [...scores, ...odds]) {
@@ -81,9 +82,12 @@ async function gatherLiveTeamNames(): Promise<{ teams: LiveTeam[]; completeSport
   return { teams: out, completeSports };
 }
 
+// getOdds: the request's one odds loader when the caller has one (the catalog ingest passes its own, so the odds
+// board read here is shared with the rest of that import). Defaults to getOddsForSport, as before.
 export async function recoverUnresolvedPicks(
   text: string,
-  knownCapperNames: string[] = []
+  knownCapperNames: string[] = [],
+  getOdds: OddsLoader = getOddsForSport
 ): Promise<RecoverUnresolvedResult> {
   // Fetched BEFORE parseCatalog (unlike before this function threaded roster
   // data into parseCatalog itself) - findAmbiguousNickname's player-prop
@@ -109,7 +113,7 @@ export async function recoverUnresolvedPicks(
   // Always fetched once there is anything unresolved: team lines match against
   // it, and any player-prop line may turn out to be a shared surname, which
   // only a complete slate is allowed to settle (see gatherLiveTeamNames).
-  const { teams: liveTeams, completeSports } = await gatherLiveTeamNames();
+  const { teams: liveTeams, completeSports } = await gatherLiveTeamNames(getOdds);
 
   // The NHL roster is read only when some unresolved line is an NHL prop, so a
   // paste with none pays no extra query. A failed read (table not migrated yet,
