@@ -211,6 +211,7 @@ model User {
   pickRecipientsAsRecipient PickRecipient[] @relation("PickRecipientTarget")
   apiTokens                 ApiToken[]
   screenshotReadUsage       ScreenshotReadUsage[]
+  liveSnapshots             LiveSnapshot[]
 
   @@map("users")
 }
@@ -2071,4 +2072,28 @@ model PickRecipient {
   @@unique([sourceUserId, recipientUserId])
   @@index([sourceUserId, status])
   @@map("pick_recipients")
+}
+
+// The /picks Momentum card's Live line ("if every game ended at the current score"), one row per moment, per
+// user. Throwaway: kept for the current slate only and deleted by the grade-picks cron at its first run at or
+// after 6:00 AM America/Chicago (every row whose slateDate is before easternDefaultDayKey). Rows come from the
+// cron (source 1, every run while the user has live picks) and from an open /picks tab (source 2 every 5 min,
+// source 3 on a game going final). Never read back with RETURNING; read by (userId, slateDate, ts > since).
+model LiveSnapshot {
+  id            BigInt   @id @default(autoincrement())
+  userId        String
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  slateDate     DateTime @db.Date // the Eastern slate key (/picks todayKey), as a date
+  ts            DateTime // UTC, like every other timestamp in this schema
+  netCents      Int // live net units x 100
+  winning       Int      @db.SmallInt
+  losing        Int      @db.SmallInt
+  tied          Int      @db.SmallInt
+  pending       Int      @db.SmallInt
+  awaitingGrade Int      @db.SmallInt
+  graded        Int      @db.SmallInt
+  source        Int      @db.SmallInt // 1 cron, 2 client every 5 min, 3 client on a final
+
+  @@index([userId, slateDate, ts])
+  @@map("live_snapshots")
 }
