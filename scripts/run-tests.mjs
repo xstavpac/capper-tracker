@@ -68,6 +68,8 @@ const NEEDS_DB = new Set([
   "src/server/data/momentum-daily-unique-parity-acceptance-test.ts",
   // Its own query-logging client: the grade-picks cron live snapshot statement counts.
   "src/server/data/live-snapshot-cron-statements-acceptance-test.ts",
+  // The same: its own query-logging client, odds_snapshots reads per sport across one catalog import.
+  "src/server/data/ingest-shared-odds-loader-statements-acceptance-test.ts",
   // The same: odds_snapshots statement counts for persistFinalScores' ledger read.
   "src/server/data/persist-final-scores-ledger-guard-statements-acceptance-test.ts",
 ]);

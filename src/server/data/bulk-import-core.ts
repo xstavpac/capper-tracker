@@ -685,8 +685,12 @@ export type MissingTotalLineResult = {
 // number - extractLine returning non-null means the capper specified an
 // actual (possibly alternate) line, which must never be overridden.
 // dayRule: the bot API's day rule (see resolveGameAndOdds), so the proposed line is the matched game's. Unset elsewhere.
-export async function previewMissingTotalLinesCore(items: ResolvableItem[], dayRule?: TokenDayRule): Promise<Record<number, MissingTotalLineResult>> {
-  const getOdds = createRequestOddsLoader();
+// getOdds: the caller's request-wide odds loader (the catalog ingest shares one across every step); a fresh one otherwise.
+export async function previewMissingTotalLinesCore(
+  items: ResolvableItem[],
+  dayRule?: TokenDayRule,
+  getOdds: OddsLoader = createRequestOddsLoader()
+): Promise<Record<number, MissingTotalLineResult>> {
 
   const results: Record<number, MissingTotalLineResult> = {};
   await Promise.all(
@@ -745,9 +749,14 @@ export type { DuplicateFlag };
 // Read-only, same pattern as previewBulkImportOdds: keyed by each item's
 // position in the input array so the caller can remap into `parsed` indices.
 // dayRule: the bot API's day rule (see resolveGameAndOdds), so "same game" is the game the import will match. Unset elsewhere.
-export async function checkDuplicatePicksForUser(userId: string, items: DuplicateCheckItem[], dayRule?: TokenDayRule): Promise<Record<number, DuplicateFlag>> {
+// getOdds: as on previewMissingTotalLinesCore.
+export async function checkDuplicatePicksForUser(
+  userId: string,
+  items: DuplicateCheckItem[],
+  dayRule?: TokenDayRule,
+  getOdds: OddsLoader = createRequestOddsLoader()
+): Promise<Record<number, DuplicateFlag>> {
   const user = { id: userId };
-  const getOdds = createRequestOddsLoader();
 
   // The review screen's read-only preview: the cached roster is enough (any capper write busts it).
   const existingCappers = await getCapperRoster(user.id);
@@ -915,6 +924,7 @@ export async function importPicksForUser(
     dayRule,
     skipRecipientFanOut = false,
     onItemOutcome,
+    getOdds = createRequestOddsLoader(),
   }: {
     realTimeIngest?: boolean;
     holdFarFuture?: boolean;
@@ -922,10 +932,12 @@ export async function importPicksForUser(
     dayRule?: TokenDayRule;
     skipRecipientFanOut?: boolean;
     onItemOutcome?: (itemIndex: number, outcome: ImportItemOutcome) => void;
+    // The caller's request-wide odds loader (the catalog ingest shares one across every step); a fresh one otherwise.
+    // The unmatched-line retry below still takes a fresh loader of its own, as before.
+    getOdds?: OddsLoader;
   } = {}
 ): Promise<BulkImportResult> {
   const user = { id: userId };
-  const getOdds = createRequestOddsLoader();
 
   // Refused before any work. See import-limits.ts for the number and its reasoning.
   const capError = importRowCapError(items.length);

@@ -7,6 +7,7 @@ import {
   getBoardOddsForSport,
   getNcaafUpcomingFcsGames,
   RESOLVABLE_SPORT_KEYS,
+  type OddsLoader,
 } from "@/server/data/odds";
 import { SPORT_LABEL_TO_KEY } from "@/lib/sport-seasons";
 import { hasGameWithinActivityWindow, type ScheduleCheckQuery } from "@/lib/ambiguous-hierarchy";
@@ -88,7 +89,9 @@ export async function runTeamInProgressCheck(queries: ScheduleCheckQuery[]): Pro
 // consults the full posted-schedule odds feed - a team playing later this
 // week still counts. Only ever called for the runner-up candidate(s) of a
 // key the near-term check already narrowed to one match.
-export async function runTeamWideScheduleCheck(queries: ScheduleCheckQuery[]): Promise<Record<string, boolean>> {
+// getOdds: the request's one odds loader (createRequestOddsLoader) when the caller has one - the catalog ingest
+// passes its own so each sport's snapshot is read once per request. Defaults to getOddsForSport, as before.
+export async function runTeamWideScheduleCheck(queries: ScheduleCheckQuery[], getOdds: OddsLoader = getOddsForSport): Promise<Record<string, boolean>> {
   const result: Record<string, boolean> = {};
   await Promise.all(
     queries.map(async ({ nickname, sport, upcomingOnly }) => {
@@ -98,7 +101,7 @@ export async function runTeamWideScheduleCheck(queries: ScheduleCheckQuery[]): P
         result[mapKey] = false;
         return;
       }
-      const { game } = await resolveGameForNickname(sportKey, nickname, { upcomingOnly });
+      const { game } = await resolveGameForNickname(sportKey, nickname, { upcomingOnly, getOdds });
       result[mapKey] = game !== null;
       console.log(
         "[catalog-disambiguation] wide schedule tiebreaker check:",
@@ -122,9 +125,11 @@ export async function runTeamWideScheduleCheck(queries: ScheduleCheckQuery[]): P
 // A league is reported `false` only when its feeds were read and hold no game
 // in the window. A league with no feed wired up (KBO, CFL) or whose read threw
 // is left out of the result - "couldn't tell", which the hierarchy never drops.
+// getOdds: as on runTeamWideScheduleCheck.
 export async function runLeagueActivityCheck(
   sports: string[],
-  referenceIso: string
+  referenceIso: string,
+  getOdds: OddsLoader = getOddsForSport
 ): Promise<Record<string, boolean>> {
   const referenceDate = new Date(referenceIso);
   const result: Record<string, boolean> = {};
@@ -134,7 +139,7 @@ export async function runLeagueActivityCheck(
       if (!sportKey || !RESOLVABLE_SPORT_KEYS.includes(sportKey)) return;
       try {
         let active = hasGameWithinActivityWindow(await getLiveScoresForSport(sportKey), referenceDate);
-        if (!active) active = hasGameWithinActivityWindow(await getOddsForSport(sportKey), referenceDate);
+        if (!active) active = hasGameWithinActivityWindow(await getOdds(sportKey), referenceDate);
         if (!active && sportKey === "americanfootball_ncaaf") {
           active = hasGameWithinActivityWindow(await getNcaafUpcomingFcsGames(), referenceDate);
         }
