@@ -51,6 +51,7 @@ import {
   timedSnapshotDue,
   type LivePoint,
 } from "@/lib/live-points";
+import { liveWindowCutoff } from "@/lib/live-chart-window";
 
 // One sport's scores a page already polls itself (the Live tab's board poll). The provider reads them
 // instead of requesting that sport again.
@@ -68,6 +69,9 @@ export type LivePortfolioCtx = {
   stale: boolean;
   points: LivePoint[];
   now: number;
+  // Where the Live line starts (lib/live-chart-window.ts): the game time by which a quarter of these
+  // rows' picks have started, or null with no rows.
+  chartFrom: number | null;
 };
 
 const LivePortfolioContext = createContext<LivePortfolioCtx | null>(null);
@@ -299,10 +303,11 @@ export function LivePortfolioProvider({
   }, [writeReq]);
 
   const points = useMemo(() => mergeLivePoints(serverPoints, localPoints), [serverPoints, localPoints]);
+  const chartFrom = useMemo(() => liveWindowCutoff(rows.map((r) => Date.parse(r.gameTimeIso))), [rows]);
 
   const value = useMemo<LivePortfolioCtx>(
-    () => ({ available, live, setLive: setLiveOn, portfolio, visible, stale, points, now }),
-    [available, live, portfolio, visible, stale, points, now]
+    () => ({ available, live, setLive: setLiveOn, portfolio, visible, stale, points, now, chartFrom }),
+    [available, live, portfolio, visible, stale, points, now, chartFrom]
   );
 
   return (
