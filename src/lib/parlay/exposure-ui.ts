@@ -75,3 +75,36 @@ export function ticketStateText(s: TicketState): string {
   if (s.result === "PUSH" || s.result === "CANCELLED") return "Push";
   return s.settled ? "Settled · some legs not graded" : "Open";
 }
+
+// ---------------------------------------------------------------------------
+// The panel's hero: tiles and the slot bar.
+// ---------------------------------------------------------------------------
+// "Heavy overlap" under Unique legs: fewer than 60% of the leg slots are distinct bets.
+export const HEAVY_OVERLAP_RATIO = 0.6;
+export const heavyOverlap = (e: Pick<Exposure, "uniqueLegs" | "totalLegs">) => e.totalLegs > 0 && e.uniqueLegs / e.totalLegs < HEAVY_OVERLAP_RATIO;
+
+// "Bears ML — loses → 5 of 6 tickets die".
+export function biggestRiskText(e: Exposure): string | null {
+  const r = e.biggestRisk;
+  return r ? `${r.label} — loses → ${r.count} of ${r.of} ticket${r.of === 1 ? "" : "s"} die${r.count === 1 ? "s" : ""}` : null;
+}
+
+// Where the leg slots go: each leg on 2+ tickets (the top MAX_BAR_LEGS, most tickets first) its own segment, sized by
+// its tickets; the rest one grey segment ("7 legs on 1 ticket each", or "9 other leg slots" when some of them are on
+// more than one).
+export const MAX_BAR_LEGS = 5;
+export type SlotSegment = { key: string | null; label: string; slots: number };
+
+export function slotSegments(e: Exposure): SlotSegment[] {
+  const keys = Object.values(e.perKeyCounts).sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+  const top = keys.filter((k) => k.count >= 2).slice(0, MAX_BAR_LEGS);
+  const topKeys = new Set(top.map((k) => k.key));
+  const rest = keys.filter((k) => !topKeys.has(k.key));
+  const out: SlotSegment[] = top.map((k) => ({ key: k.key, label: `${k.label} · ${k.count}`, slots: k.count }));
+  const restSlots = rest.reduce((s, k) => s + k.count, 0);
+  if (restSlots > 0) {
+    const allSingles = rest.every((k) => k.count === 1);
+    out.push({ key: null, label: allSingles ? `${rest.length} leg${rest.length === 1 ? "" : "s"} on 1 ticket each` : `${restSlots} other leg slots`, slots: restSlots });
+  }
+  return out;
+}
