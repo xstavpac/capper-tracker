@@ -141,11 +141,17 @@ export type MomentumPoint = {
   // Only the 7D/30D daily series sets these (momentum-daily.ts): the tooltip shows them instead of a clock time.
   label?: string;
   prevLabel?: string | null;
+  // Settled view only (evenlySpaced): the point's position on an evenly spaced x axis (its index).
+  // t stays the real time, for the tooltip.
+  x?: number;
 };
 export type MomentumTick = { t: number; label: string; dayStart: boolean };
 export type MomentumTrend = "up" | "down" | "flat";
 
 export type Momentum = {
+  // Settled view (evenlySpaced): the x axis is the points' index, not time; xStart / xEnd / xTicks are
+  // in that unit and the chart plots `x`. Absent / false: a real-time axis on `t`.
+  even?: boolean;
   empty: boolean;
   points: MomentumPoint[];
   net: number;
@@ -296,6 +302,27 @@ export function buildMomentum(
     lineGreen: greenShare(vmin, vmax),
     areaGreen: greenShare(Math.min(vmin, 0), Math.max(vmax, 0)),
   };
+}
+
+// How many time labels the evenly spaced axis carries at most: the start, the end and a few between.
+export const EVEN_TICK_COUNT = 5;
+
+// The Settled view on an evenly spaced x axis: each grading event (point) one step apart, so a long
+// quiet stretch between an early game and the evening slate no longer flattens most of the chart.
+// Values, net, trend, y axis and gradients are unchanged; only x moves to the point's index. The axis
+// labels the real time ("9:15PM") under the first point, the last and up to EVEN_TICK_COUNT - 2 evenly
+// chosen points between. An empty series keeps its real-time axis (the "No picks graded" state).
+export function evenlySpaced(m: Momentum, tz: string): Momentum {
+  if (m.empty || m.points.length === 0) return m;
+  const points = m.points.map((p, i) => ({ ...p, x: i }));
+  const lastIdx = points.length - 1;
+  const idx = new Set<number>();
+  const n = Math.min(EVEN_TICK_COUNT, points.length);
+  for (let k = 0; k < n; k++) idx.add(n === 1 ? 0 : Math.round((k * lastIdx) / (n - 1)));
+  const xTicks: MomentumTick[] = Array.from(idx)
+    .sort((a, b) => a - b)
+    .map((i) => ({ t: i, label: hourLabel(points[i].t, tz), dayStart: false }));
+  return { ...m, even: true, points, xStart: 0, xEnd: Math.max(lastIdx, 1), xTicks };
 }
 
 // The card's agreement check with the Net Units tile (dev-only use in the component).
