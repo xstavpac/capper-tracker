@@ -26,8 +26,13 @@ type CurrentRow = { queryid: string; calls: number; rows: number; query: string 
 // baseline label), with the statement text only for queryids that need labelling - no
 // baseline yet, or a label that needsClassification (lib/query-stat-snapshots.ts): a few KB
 // each, once per queryid. The monitor's and the snapshot's own statements are left out.
+// Regex backslashes are doubled (Prisma.sql takes cooked strings); the text actually sent is
+// checked in sql-regex-backslash-acceptance-test.ts.
 async function readCurrent(): Promise<CurrentStat[]> {
-  return prisma.$queryRaw<CurrentRow[]>(Prisma.sql`
+  return prisma.$queryRaw<CurrentRow[]>(READ_CURRENT_SQL);
+}
+
+export const READ_CURRENT_SQL = Prisma.sql`
     WITH re AS (
       SELECT '(^|[^.\\w"]|"?public"?\\.)"?(' || string_agg(tablename, '|') || ')"?($|[^\\w"])' AS pattern
       FROM pg_tables WHERE schemaname = 'public'
@@ -45,8 +50,7 @@ async function readCurrent(): Promise<CurrentStat[]> {
       AND s.query NOT LIKE '%pg_stat_statements%'
       AND s.query NOT LIKE '%query_stat_baselines%'
       AND s.query NOT LIKE '%query_stat_daily%'
-  `);
-}
+  `;
 
 async function readBaselines(): Promise<Baseline[]> {
   return prisma.$queryRaw<Baseline[]>(Prisma.sql`
