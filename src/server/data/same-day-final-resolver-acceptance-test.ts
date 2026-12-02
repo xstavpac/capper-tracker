@@ -93,8 +93,20 @@ async function main() {
   {
     const r = resolveTokenDayGameFromFeeds(armyScores, [], team(NCAAB, armyNick), ARMY_AT, null, dayRule(ARMY_AT, "Army ML"), [ALBANY_LISTING], NCAAB);
     expect("(a) Army ML at 1:12 PM CT 12-02 -> UMBC @ Army 401912233 (today's FINAL, not Sat's game)", id(r), "401912233");
-    const hold = await telegramFinalHold(NCAAB, [armyNick], r.game, "2026-12-02", ARMY_AT, findFinal);
+    expect("(a) the matched game is same-day and FINAL in the score feed at receipt", [r.game?.status, r.game && easternDateKey(new Date(r.game.commenceTime))], ["final", "2026-12-02"]);
+    // The hold comes from the matched game's own status: the per-team lookup (only for a match on another day) is
+    // never asked here.
+    let lookups = 0;
+    const countingFind = async (...a: Parameters<typeof findFinal>) => (lookups++, findFinal(...a));
+    const hold = await telegramFinalHold(NCAAB, [armyNick], r.game, "2026-12-02", ARMY_AT, countingFind);
     expect("(a) Telegram: held, on today's final game", hold && { nickname: hold.nickname, game: hold.game.id }, { nickname: armyNick, game: "401912233" });
+    expect("(a) ...decided by the matched game's status, no extra lookup", lookups, 0);
+    const coreSrc = readFileSync(path.join(__dirname, "bulk-import-core.ts"), "utf8");
+    expect(
+      "(a) a final hold goes to Needs review (issue 'finished') and skips the insert",
+      /if \(finalHold && onFarFutureHeld\) \{[\s\S]{0,400}?onFarFutureHeld\(i, row, \{ issue: "finished"[\s\S]{0,120}?continue;/.test(coreSrc),
+      true
+    );
   }
 
   // ---- Telegram: the opponent named ----
