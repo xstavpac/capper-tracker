@@ -26,6 +26,28 @@ export const EXPECTED_HEAVY_MAX_AVG_ROWS = 5000;
 export const EXPECTED_HEAVY_NOTE = "expected (daily cron, full history)";
 
 // ---------------------------------------------------------------------------
+// DB Health
+// ---------------------------------------------------------------------------
+
+// Red dot: a session idle in transaction longer than this (it holds its locks
+// and its snapshot, which keeps vacuum from cleaning up)...
+export const DB_HEALTH_IDLE_IN_TX_MAX_SECONDS = 5 * 60;
+// ...or more client connections than this share of max_connections...
+export const DB_HEALTH_CONNECTIONS_MAX_SHARE = 0.8;
+// ...or a table whose dead tuples are more than this share of its live rows,
+// judged only for tables with more than DB_HEALTH_DEAD_TUPLE_MIN_ROWS live rows.
+export const DB_HEALTH_DEAD_TUPLE_MAX_SHARE = 0.2;
+export const DB_HEALTH_DEAD_TUPLE_MIN_ROWS = 10_000;
+
+// Page list sizes (each one bounds the page read).
+export const DB_HEALTH_TOP_TABLES = 15;
+export const DB_HEALTH_UNUSED_INDEX_LIMIT = 15;
+export const DB_HEALTH_TEMP_SPILLER_LIMIT = 5;
+export const DB_HEALTH_DEAD_TUPLE_LIST_LIMIT = 10;
+// Statement text kept per temp spiller, whitespace collapsed.
+export const DB_HEALTH_STATEMENT_CHARS = 120;
+
+// ---------------------------------------------------------------------------
 // Crons
 // ---------------------------------------------------------------------------
 

@@ -16,13 +16,16 @@ import { importsAlert } from "@/lib/import-health";
 import { importsStatusSql } from "@/server/data/import-runs";
 import type { AdminTabAlerts, AdminTabKey } from "@/lib/admin-tabs";
 import { getFeedHealthSummary } from "@/server/data/feed-health";
+import { dbHealthDotAlert } from "@/lib/db-health";
+import { DB_HEALTH_STATUS_SQL, parseDbHealthStatus, type DbHealthStatusJson } from "@/server/data/db-health";
 
 // The ops console's red dots, for the admin layout, cached for
 // ADMIN_STATUS_CACHE_SECONDS in one entry shared by the admins - so a page
 // load costs nothing on a hit. On a miss it costs TWO statements (plus Feed
 // health's own, cached separately - getFeedHealthSummary):
 //   1. the combined status statement below: one scalar subquery per tab
-//      (each tab's PR adds its own), a few small rows in all;
+//      (each tab's PR adds its own), a few small rows in all - DB Health's is
+//      catalog counters only (DB_HEALTH_STATUS_SQL, ~100 B);
 //   2. the DB Monitor's counters-only read (loadRowThresholdCounters): no statement text,
 //      a few rows - not the page's full pg_stat_statements read.
 // The tab pages read their own data fresh, so a dot can trail its page by up
@@ -36,6 +39,7 @@ type StatusRow = {
   stuckCount: number;
   oldestStuck: Parameters<typeof parseStuck>[0] | null;
   imports: { failed: number; fallback: number };
+  dbHealth: DbHealthStatusJson;
 };
 
 async function loadStatusRow(): Promise<StatusRow> {
@@ -48,7 +52,8 @@ async function loadStatusRow(): Promise<StatusRow> {
       (SELECT json_agg(s) FROM (${LATEST_SNAPSHOTS_SQL}) s) AS "oddsSnapshots",
       ${grading.count} AS "stuckCount",
       ${grading.oldest} AS "oldestStuck",
-      ${importsStatusSql(now)} AS imports
+      ${importsStatusSql(now)} AS imports,
+      ${DB_HEALTH_STATUS_SQL} AS "dbHealth"
   `);
   return row;
 }
@@ -62,6 +67,12 @@ const CHECKS: StatusCheck[] = [
     // pg_stat_statements or the snapshot table throws, and the dot says so.
     tab: "db-monitor",
     run: async () => rowThresholdDotAlert(rowThresholdAlerts(await loadRowThresholdCounters(DB_ROW_THRESHOLD_DEFAULT), DB_ROW_THRESHOLD_DEFAULT)),
+  },
+  {
+    // Idle-in-transaction age, connections vs max_connections, dead-tuple share on
+    // tables over 10k live rows: catalog counters inside the combined status statement.
+    tab: "db-health",
+    run: async (status) => dbHealthDotAlert(parseDbHealthStatus((await status()).dbHealth)),
   },
   {
     tab: "crons",

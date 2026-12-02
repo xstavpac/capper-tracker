@@ -38,6 +38,38 @@ Every threshold is in `src/lib/admin-thresholds.ts`.
 
 (Each tab's PR fills in its row's exact read and cost.)
 
+DB Health's dot: red when a client session has been idle in transaction for
+more than 5 min (`DB_HEALTH_IDLE_IN_TX_MAX_SECONDS`), when client connections
+are above 80% of max_connections (`DB_HEALTH_CONNECTIONS_MAX_SHARE`), or when
+a table with more than 10k live rows has dead tuples above 20% of them
+(`DB_HEALTH_DEAD_TUPLE_*`). Its read is `DB_HEALTH_STATUS_SQL`
+(`server/data/db-health.ts`): `pg_stat_activity` counts and
+`pg_stat_user_tables` cut in SQL. It's one json value of about 100 B inside
+the combined status statement, with no statement text.
+
+## DB Health
+
+`/admin/db-health` (`server/data/db-health.ts`, `lib/db-health.ts`) shows:
+- database size;
+- the top 15 tables by total size: heap / TOAST / index size, estimated rows,
+  seq vs index scans, dead tuples, last vacuum and analyze;
+- tables over the dead-tuple threshold;
+- unused non-unique indexes in `public` (idx_scan = 0);
+- cache hit ratio;
+- temp files and bytes since the database stats reset, plus the top 5
+  `pg_stat_statements` temp spillers;
+- connections by state.
+
+It runs one read-only statement per load: uncached, no polling, and it never
+resets a counter.
+
+Cost: about 4.2 KB per load (measured on prod 2026-12-01). A spiller whose
+baseline has no label yet also sends its full text so `labelFor` can label it.
+On 2026-12-01 that was 25.8 KB for 3 statements, and it lasts until the daily
+snapshot classifies them. The read runs under `SET LOCAL work_mem = 32MB`,
+like the DB Monitor's read, because the spillers' text comes from
+`pg_stat_statements(true)`.
+
 ## Crons
 
 Every route under `/api/cron` hands its work to `runCronLogged(name, run)`
