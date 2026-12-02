@@ -8,6 +8,7 @@
 // these actions are rendered under plain Node by their tests, where @/server/auth can't load (React's cache()).
 import { parseSaveTicketInput } from "@/lib/parlay/my-parlays";
 import type { MyParlaysData } from "@/server/data/my-parlays";
+import type { EligibleUnused } from "@/lib/parlay/eligible-unused";
 
 const session = () => import("@/server/auth");
 const data = () => import("@/server/data/my-parlays");
@@ -43,6 +44,18 @@ export async function deleteSentParlayAction(id: unknown): Promise<{ ok: boolean
   } catch (err) {
     console.error("[my-parlays] delete failed", err instanceof Error ? err.message : String(err));
     return { ok: false };
+  }
+}
+
+// Eligible picks unused, read when the My Parlays panel opens (never on a generator render). minWinPct is the card's
+// localStorage value and is clamped server-side; leagues are checked against Live's list.
+export async function getEligibleUnusedAction(minWinPct: unknown, leagues: unknown): Promise<EligibleUnused | null> {
+  try {
+    const user = await (await session()).requireUser();
+    return await (await import("@/server/data/my-parlays-eligible")).getEligibleUnused(user.id, minWinPct, leagues);
+  } catch (err) {
+    console.error("[my-parlays] eligible read failed", err instanceof Error ? err.message : String(err));
+    return null;
   }
 }
 

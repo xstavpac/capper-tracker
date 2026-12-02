@@ -11,8 +11,12 @@
 //     A middle - a result where both legs win - is named when there is one: bothWinWindow (swap-classify.ts) for an
 //     ML against the other team's spread, and the same margin arithmetic for two opposite spreads, an over and an
 //     under of one total, and a prop's over and under. Otherwise a plain hedge.
-//   - Unused: slip picks (the browser's slip, passed in) whose exposure key is on no open ticket.
+//   - One counting rule: every count here - most riding on, the slot bar and its legend, the ×N tags, the summary
+//     lines - is perKeyCounts, keyed by that line-agnostic exposure key, and every ordering is `ranked`.
+//   - Most riding on (biggestRisk): the key on the most tickets, or a TIE (every key sharing that count) - never one
+//     picked from a tie.
 //   - summaryLines: rule-written sentences (no AI), kinds Heavy on / Hedged / Stacked / Watch.
+//   - "Eligible picks unused" is not here: the server works it out (server/data/my-parlays-eligible.ts).
 import { betKeyOf } from "@/lib/parlay/selection";
 import { classifyPair, describePick, describeProp, sameGame, type ParlayCandidate } from "@/lib/parlay/relationship-classifier";
 import { contrarianMatch } from "@/lib/parlay/contrarian-match";
@@ -178,6 +182,9 @@ export type KeyCount = {
   key: string;
   label: string;
   count: number;
+  // Leg slots: every saved leg with this key (a ticket holding it twice counts twice). What the slot bar sizes by,
+  // so the bar's slots always sum to totalLegs. Equal to `count` unless one ticket holds the key twice.
+  legs: number;
   ticketIds: string[];
   ticketNumbers: number[];
   // The distinct lines it is on (null for a market with none), each with its tickets.
@@ -196,7 +203,10 @@ export type SummaryKind = "HEAVY" | "HEDGED" | "STACKED" | "WATCH";
 export const SUMMARY_KIND_LABEL: Record<SummaryKind, string> = { HEAVY: "Heavy on", HEDGED: "Hedged", STACKED: "Stacked", WATCH: "Watch" };
 export type SummaryLine = { kind: SummaryKind; text: string; keys: string[]; ticketIds: string[] };
 
-export type BiggestRisk = { key: string; label: string; count: number; of: number; survivors: number[] };
+// ONE: a single key on the most tickets. TIE: 2+ keys share that count - all of them, in `ranked` order.
+export type BiggestRisk =
+  | { kind: "ONE"; key: string; label: string; count: number; of: number; survivors: number[] }
+  | { kind: "TIE"; legs: { key: string; label: string }[]; count: number; of: number };
 
 export type Exposure = {
   openTickets: number;
@@ -205,8 +215,10 @@ export type Exposure = {
   biggestRisk: BiggestRisk | null;
   hedgePairs: HedgePair[];
   stackedGroups: StackedGroup[];
-  unused: string[];
   perKeyCounts: Record<string, KeyCount>;
+  // Every key, most tickets first (ties: the earlier game, then the label). The one order the bar, the legend,
+  // biggestRisk and the summary lines read.
+  ranked: KeyCount[];
   summaryLines: SummaryLine[];
   // Internals the per-leg tags read (legTags).
   entries: Entry[];
@@ -240,8 +252,15 @@ export const ticketLegBet = (l: Ticket["legs"][number]): ExposureBet => ({
   lineAdjusted: l.lineAdjusted,
 });
 
-// slipPicks: the browser slip's picks (this device), with their ids.
-export function computeExposure(openTickets: readonly Ticket[], slipPicks: readonly (BoardBet & { pickId: string })[] = []): Exposure {
+// "Bears ML" / "Bears ML and Over 44.5" / "Bears ML, Over 44.5 and Lions -3".
+export function labelList(labels: readonly string[]): string {
+  if (labels.length <= 1) return labels.join("");
+  return labels.slice(0, -1).join(", ") + " and " + labels[labels.length - 1];
+}
+
+const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
+
+export function computeExposure(openTickets: readonly Ticket[]): Exposure {
   const entries: Entry[] = [];
   for (const t of openTickets) {
     for (const l of t.legs) {
@@ -254,7 +273,8 @@ export function computeExposure(openTickets: readonly Ticket[], slipPicks: reado
   // Per exposure key: the tickets it is on (once per ticket), and each line's own tickets.
   const perKeyCounts: Record<string, KeyCount> = {};
   for (const e of entries) {
-    const k = (perKeyCounts[e.key] ??= { key: e.key, label: e.label, count: 0, ticketIds: [], ticketNumbers: [], lines: [] });
+    const k = (perKeyCounts[e.key] ??= { key: e.key, label: e.label, count: 0, legs: 0, ticketIds: [], ticketNumbers: [], lines: [] });
+    k.legs++;
     if (!k.ticketIds.includes(e.ticketId)) {
       k.ticketIds.push(e.ticketId);
       k.ticketNumbers.push(e.number);
@@ -308,33 +328,44 @@ export function computeExposure(openTickets: readonly Ticket[], slipPicks: reado
   const hedgePairs = Array.from(pairs.values());
   for (const h of hedgePairs) for (const s of [h.a, h.b]) s.ticketNumbers.sort((x, y) => x - y);
 
-  // Unused slip picks: their exposure key on no open ticket.
-  const unused = slipPicks.filter((p) => !perKeyCounts[exposureKeyOf(betKeyOfBet(boardBet(p)))]).map((p) => p.pickId);
-
-  // Biggest risk: the key on the most tickets (ties: the earlier game, then the label).
+  // The one order: most tickets first (ties: the earlier game, then the label).
   const n = openTickets.length;
-  const byCount = Object.values(perKeyCounts).sort((x, y) => {
+  const firstGame = new Map<string, string>();
+  for (const e of entries) {
+    const g = firstGame.get(e.key);
+    if (g === undefined || e.bet.gameTime < g) firstGame.set(e.key, e.bet.gameTime);
+  }
+  const ranked = Object.values(perKeyCounts).sort((x, y) => {
     if (y.count !== x.count) return y.count - x.count;
-    const gx = entries.find((e) => e.key === x.key)!.bet.gameTime;
-    const gy = entries.find((e) => e.key === y.key)!.bet.gameTime;
+    const gx = firstGame.get(x.key)!;
+    const gy = firstGame.get(y.key)!;
     return gx !== gy ? (gx < gy ? -1 : 1) : x.label.localeCompare(y.label);
   });
-  const top = byCount[0];
   const survivorsOf = (k: KeyCount) => openTickets.filter((t) => !k.ticketIds.includes(t.id)).map((t) => t.number).sort((x, y) => x - y);
-  const biggestRisk: BiggestRisk | null = top ? { key: top.key, label: top.label, count: top.count, of: n, survivors: survivorsOf(top) } : null;
+
+  // Most riding on: the key on the most tickets, or every key tied on that count - never one picked from a tie.
+  const top = ranked[0];
+  const tied = top ? ranked.filter((k) => k.count === top.count) : [];
+  const biggestRisk: BiggestRisk | null = !top
+    ? null
+    : tied.length >= 2
+      ? { kind: "TIE", legs: tied.map((k) => ({ key: k.key, label: k.label })), count: top.count, of: n }
+      : { kind: "ONE", key: top.key, label: top.label, count: top.count, of: n, survivors: survivorsOf(top) };
+  // A tie on 2+ parlays gets one summary line naming every tied leg.
+  const tiedKeys = new Set(biggestRisk?.kind === "TIE" && biggestRisk.count >= 2 ? tied.map((k) => k.key) : []);
+  const heavy = (count: number) => count >= 2 && count * 2 > n;
+  const wouldLose = (count: number) => (count === n ? `all ${plural(n, "parlay")} would lose` : `${count} of ${plural(n, "parlay")} would lose`);
 
   // Sentences.
   const summaryLines: SummaryLine[] = [];
-  for (const k of byCount) {
-    if (k.count < 2 || k.count * 2 <= n) continue;
-    const survivors = survivorsOf(k);
-    const tail =
-      survivors.length === 0
-        ? `if it loses, all ${n} tickets lose`
-        : survivors.length === 1
-          ? `if it loses, only ticket #${survivors[0]} survives`
-          : `if it loses, only tickets ${ticketList(survivors)} survive`;
-    summaryLines.push({ kind: "HEAVY", text: `${k.label} is on ${k.count} of ${n} tickets — ${tail}.`, keys: [k.key], ticketIds: [...k.ticketIds] });
+  if (tiedKeys.size > 0) {
+    const text = `${labelList(tied.map((k) => k.label))} are each on ${top.count} of ${plural(n, "parlay")} — if any one misses, ${wouldLose(top.count)}.`;
+    const ticketIds = Array.from(new Set(tied.flatMap((k) => k.ticketIds)));
+    summaryLines.push({ kind: heavy(top.count) ? "HEAVY" : "WATCH", text, keys: tied.map((k) => k.key), ticketIds });
+  }
+  for (const k of ranked) {
+    if (tiedKeys.has(k.key) || !heavy(k.count)) continue;
+    summaryLines.push({ kind: "HEAVY", text: `${k.label} is on ${k.count} of ${plural(n, "parlay")} — if it misses, ${wouldLose(k.count)}.`, keys: [k.key], ticketIds: [...k.ticketIds] });
   }
   for (const h of hedgePairs) {
     const both = `${h.a.label} (${ticketList(h.a.ticketNumbers)}) and ${h.b.label} (${ticketList(h.b.ticketNumbers)})`;
@@ -345,13 +376,10 @@ export function computeExposure(openTickets: readonly Ticket[], slipPicks: reado
     const at = g.lines.map((l) => `${l.label} (${ticketList(l.ticketNumbers)})`).join(", ");
     summaryLines.push({ kind: "STACKED", text: `Same bet at ${g.lines.length} lines: ${at}.`, keys: [g.key], ticketIds: [...g.ticketIds] });
   }
-  for (const k of byCount) {
-    if (k.count >= 3 && k.count * 2 <= n) {
-      summaryLines.push({ kind: "WATCH", text: `${k.label} is on ${k.count} of ${n} tickets.`, keys: [k.key], ticketIds: [...k.ticketIds] });
+  for (const k of ranked) {
+    if (!tiedKeys.has(k.key) && k.count >= 3 && !heavy(k.count)) {
+      summaryLines.push({ kind: "WATCH", text: `${k.label} is on ${k.count} of ${plural(n, "parlay")}.`, keys: [k.key], ticketIds: [...k.ticketIds] });
     }
-  }
-  if (unused.length > 0) {
-    summaryLines.push({ kind: "WATCH", text: `${unused.length} slip pick${unused.length === 1 ? " isn't" : "s aren't"} on any ticket.`, keys: [], ticketIds: [] });
   }
 
   return {
@@ -361,8 +389,8 @@ export function computeExposure(openTickets: readonly Ticket[], slipPicks: reado
     biggestRisk,
     hedgePairs,
     stackedGroups,
-    unused,
     perKeyCounts,
+    ranked,
     summaryLines,
     entries,
     openTicketIds: openTickets.map((t) => t.id),

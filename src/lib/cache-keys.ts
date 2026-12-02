@@ -32,6 +32,9 @@ export const cacheKeys = {
   // (picks by id, own-graded legs by id), so grading never busts it.
   myParlaysRows: (userId: string) => `my-parlays-rows:v2:${userId}`,
   myParlaysTag: (userId: string) => `my-parlays:${userId}`,
+  // My Parlays' Eligible picks unused (server/data/my-parlays-eligible.ts), per user, gate and league set. TAGGED
+  // with myParlaysTag (a save or delete changes which picks are on no parlay); a short TTL covers the rest.
+  myParlaysEligible: (userId: string, gate: number, leagues: readonly string[]) => `my-parlays-eligible:v1:${userId}:${gate}:${[...leagues].sort().join(",")}`,
   // Every feature flag with the users it is switched on for - one entry shared
   // by all users (see feature-flags.ts). Nothing writes flags at request time
   // (they are flipped in SQL), so there is no revalidateTag for it: TTL only.

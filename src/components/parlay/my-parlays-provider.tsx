@@ -1,12 +1,10 @@
 "use client";
 
 // My Parlays on /parlay: the user's saved tickets (loaded by the page, server/data/my-parlays.ts), refreshed after a
-// save or a delete - never polled. Works out which tickets are open and how they overlap (lib/parlay/exposure.ts),
-// with the slip's picks (this device's slip) for "not on any ticket".
+// save or a delete - never polled. Works out which tickets are open and how they overlap (lib/parlay/exposure.ts).
 //
 // Information only: the tags, notice and panel read this; nothing that builds a parlay does.
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { useParlayPool } from "@/components/parlay/parlay-pool-context";
 import { MyParlaysContext, type MyParlaysData, type MyParlaysValue } from "@/components/parlay/my-parlays-context";
 import { computeExposure, legTags, openTicketsOf, type ExposureBet } from "@/lib/parlay/exposure";
 import { deleteSentParlayAction, getMyParlaysAction } from "@/server/actions/my-parlays";
@@ -18,7 +16,6 @@ export function MyParlaysProvider({ initial, children }: { initial: MyParlaysDat
   const [data, setData] = useState<MyParlaysData>(initial);
   const [now, setNow] = useState(() => new Date());
   const [panelOpen, setPanelOpen] = useState(false);
-  const { pool } = useParlayPool();
 
   useEffect(() => {
     const t = setInterval(() => setNow(new Date()), CLOCK_MS);
@@ -48,7 +45,7 @@ export function MyParlaysProvider({ initial, children }: { initial: MyParlaysDat
   );
 
   const open = useMemo(() => openTicketsOf(data.tickets, data, now), [data, now]);
-  const exposure = useMemo(() => computeExposure(open, pool), [open, pool]);
+  const exposure = useMemo(() => computeExposure(open), [open]);
   const tagsFor = useCallback((bet: ExposureBet, ownTicketId?: string) => legTags(exposure, bet, ownTicketId), [exposure]);
 
   const value = useMemo<MyParlaysValue>(

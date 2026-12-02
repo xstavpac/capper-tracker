@@ -5,7 +5,7 @@
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { computeExposure, boardBet, betKeyOfBet, legTags, type ExposureBet } from "@/lib/parlay/exposure";
-import { biggestRiskText, countTone, heavyIfSent, heavyOn, heavyOverlap, slotSegments, hybridBet, saveFooterText, tagViews, ticketPriceText, ticketStateText } from "@/lib/parlay/exposure-ui";
+import { countTone, mostRidingOn, MAX_BAR_LEGS, heavyIfSent, heavyOn, heavyOverlap, slotSegments, hybridBet, saveFooterText, tagViews, ticketPriceText, ticketStateText } from "@/lib/parlay/exposure-ui";
 import { hybridTicketLeg, type Ticket, type TicketLeg } from "@/lib/parlay/my-parlays";
 import { ExposureTags, HeavyIfSentNotice, SaveFooter } from "@/components/parlay/exposure-tags";
 import { MyParlaysContext, EMPTY_MY_PARLAYS } from "@/components/parlay/my-parlays-context";
@@ -60,6 +60,7 @@ check("×N tones: grey 1-2, amber 3, orange 4+", [1, 2, 3, 4, 9].map(countTone),
 // --- header ---
 check("heavy on: 2 of 3", heavyOn(computeExposure([ticket(1, [leg("MONEYLINE", "Bears ML")]), ticket(2, [leg("MONEYLINE", "Bears ML")]), ticket(3, [leg("TOTAL", "Over 44.5", 44.5)])])), "Bears ML");
 check("not heavy: 2 of 4", heavyOn(computeExposure([1, 2, 3, 4].map((n) => ticket(n, [leg(n <= 2 ? "MONEYLINE" : "TOTAL", n <= 2 ? "Bears ML" : "Over 4" + n + ".5", n <= 2 ? null : 40 + n + 0.5)])))), null);
+check("heavy on: a tie names how many, not one of them", heavyOn(computeExposure([ticket(1, [leg("MONEYLINE", "Bears ML"), leg("TOTAL", "Over 44.5", 44.5)]), ticket(2, [leg("MONEYLINE", "Bears ML"), leg("TOTAL", "Over 44.5", 44.5)]), ticket(3, [leg("SPREAD", "Bears -3.5", -3.5)])])), "2 legs");
 check("one ticket alone is not heavy", heavyOn(computeExposure([ticket(1, [leg("MONEYLINE", "Bears ML")])])), null);
 check("footer text", saveFooterText(7), "Sending saves this as ticket #7 in My Parlays.");
 
@@ -83,10 +84,61 @@ check("state words", [
 {
   const e = computeExposure([1, 2, 3].map((n) => ticket(n, [leg("MONEYLINE", "Bears ML"), leg("TOTAL", n === 3 ? "Under 50.5" : "Over 44.5", n === 3 ? 50.5 : 44.5)])));
   check("hero: 3 unique of 6 -> Heavy overlap (0.5 < 0.6)", [e.uniqueLegs, e.totalLegs, heavyOverlap(e)], [3, 6, true]);
-  check("hero: biggest risk text", biggestRiskText(e), "Bears ML — loses → 3 of 3 tickets die");
-  check("hero: slot segments", slotSegments(e).map((g) => [g.label, g.slots]), [["Bears ML · 3", 3], ["Over 44.5 · 2", 2], ["1 leg on 1 ticket each", 1]]);
+  check("hero: most riding on", mostRidingOn(e), { name: "Bears ML", title: "Bears ML", sub: "3 of 3 parlays would lose", tied: [] });
+  check("hero: slot segments", slotSegments(e).map((g) => [g.label, g.slots]), [["Bears ML · 3", 3], ["Over 44.5 · 2", 2], ["1 leg on 1 parlay each", 1]]);
   check("hero: 4 of 5 is not heavy overlap", heavyOverlap({ uniqueLegs: 4, totalLegs: 5 }), false);
-  check("hero: nothing open", [biggestRiskText(computeExposure([])), slotSegments(computeExposure([])), heavyOverlap(computeExposure([]))], [null, [], false]);
+  check("hero: nothing open", [mostRidingOn(computeExposure([])), slotSegments(computeExposure([])), heavyOverlap(computeExposure([]))], [null, [], false]);
+}
+
+// --- one counting rule: Most riding on is always in the bar; the bar's slots sum to totalLegs ---
+// Legs on their own games, so the earlier-game tie-break and the alphabet disagree (the prod bug: "Minnesota +8.5",
+// the earliest game, was Biggest risk at 2 of 3 while the bar - sorted by label, capped at 5 - left it out).
+const gameAt = (n: number) => ({ eventId: "g" + n, leagueName: "NBA", homeTeam: "Home " + n, awayTeam: "Away " + n, gameTime: `2099-01-01T${String(10 + n).padStart(2, "0")}:00:00.000Z` });
+const legOn = (n: number, detail: string): TicketLeg => ({ ...leg("SPREAD", detail, Number(detail.split(" ").pop())), ...gameAt(n) });
+function inBar(e: ReturnType<typeof computeExposure>) {
+  const keys = new Set(slotSegments(e).map((g) => g.key));
+  const r = e.biggestRisk;
+  // On 1 parlay only, a leg is inside the grey "on 1 parlay each" segment.
+  return !r || r.count < 2 || (r.kind === "ONE" ? keys.has(r.key) : r.legs.every((l) => keys.has(l.key)));
+}
+const slotsSum = (e: ReturnType<typeof computeExposure>) => slotSegments(e).reduce((s, g) => s + g.slots, 0);
+{
+  const names = ["Minnesota +8.5", "Atlanta -2.5", "Boston -4.5", "Celtics +3.5", "Denver -1.5", "Lakers +6.5"];
+  // Every one on #1 and #2, plus a single on #3: six legs tied at 2 of 3.
+  const t = [ticket(1, names.map((d, i) => legOn(i, d))), ticket(2, names.map((d, i) => legOn(i, d))), ticket(3, [legOn(9, "Utah +9.5")])];
+  const e = computeExposure(t);
+  check("prod case: a 6-way tie, not one leg", mostRidingOn(e)?.name, "6 legs tied");
+  check("prod case: tie subline", mostRidingOn(e)?.sub, "each on 2 of 3 parlays");
+  check("prod case: every tied leg is in the bar (past MAX_BAR_LEGS)", [inBar(e), slotSegments(e).filter((g) => g.key).length > MAX_BAR_LEGS], [true, true]);
+  check("prod case: Minnesota +8.5 is in the legend", slotSegments(e).some((g) => g.label === "Minnesota +8.5 · 2"), true);
+  check("prod case: slots sum to totalLegs", [slotsSum(e), e.totalLegs], [13, 13]);
+  // One more ticket with Minnesota: it alone is on the most, and first in the bar.
+  const e2 = computeExposure([...t, ticket(4, [legOn(0, "Minnesota +8.5")])]);
+  check("one on top: Minnesota +8.5, first segment", [mostRidingOn(e2)?.name, slotSegments(e2)[0].label], ["Minnesota +8.5", "Minnesota +8.5 · 3"]);
+}
+{
+  // Many shapes: the top is always in the bar, and the slots always sum to totalLegs.
+  let seed = 7;
+  const rnd = (n: number) => ((seed = (seed * 1103515245 + 12345) % 2147483648), seed % n);
+  let ok = 0;
+  const bad: string[] = [];
+  for (let run = 0; run < 300; run++) {
+    const tickets = Array.from({ length: 1 + rnd(7) }, (_, ti) => {
+      const used = new Set<number>();
+      const legs: TicketLeg[] = [];
+      for (let k = 0; k < 1 + rnd(8); k++) {
+        const g = rnd(12);
+        if (used.has(g)) continue;
+        used.add(g);
+        legs.push(legOn(g, ["Zeta", "Alpha", "Mid", "Beta"][g % 4] + " " + g + " +" + (g + 0.5)));
+      }
+      return ticket(ti + 1, legs);
+    });
+    const e = computeExposure(tickets);
+    if (inBar(e) && slotsSum(e) === e.totalLegs) ok++;
+    else bad.push(String(run));
+  }
+  check("300 shapes: top in the bar and slots = totalLegs", [ok, bad.slice(0, 5)], [300, []]);
 }
 
 // --- without a provider the components render nothing (the generator's tests mount them bare) ---

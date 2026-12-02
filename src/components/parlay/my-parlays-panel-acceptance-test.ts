@@ -1,6 +1,6 @@
 // Proof for the My Parlays panel (my-parlays-panel.tsx) and its button, mounted in a DOM with the real providers:
 // the big picture tiles and slot bar, the summary lines and tap-to-highlight, Open | Settled, delete, and the
-// "Not on any ticket" chips. The server actions are stubbed. Pure: no DB.
+// Eligible picks unused tile (read once per open). The server actions are stubbed. Pure: no DB.
 // Run with:
 //   npx tsx src/components/parlay/my-parlays-panel-acceptance-test.ts
 import { JSDOM } from "jsdom";
@@ -34,6 +34,7 @@ const TICKETS: Ticket[] = [
 const INITIAL: MyParlaysData = { tickets: TICKETS, maxNumber: 4, pickStatuses: { "won-pick": "WIN" }, ownStatuses: {} };
 
 const deleted: string[] = [];
+const eligibleCalls: unknown[][] = [];
 function stub(relativePath: string, exports: Record<string, unknown>) {
   const path = require.resolve(relativePath);
   require.cache[path] = { id: path, filename: path, loaded: true, exports } as unknown as NodeJS.Module;
@@ -46,6 +47,10 @@ stub("../../server/actions/my-parlays", {
     return { ok: true };
   },
   saveSentParlayAction: async () => ({ ok: false, error: "not used" }),
+  getEligibleUnusedAction: async (...args: unknown[]) => {
+    eligibleCalls.push(args);
+    return { minWinPct: 55, count: 2, items: [] };
+  },
 });
 
 async function main() {
@@ -81,7 +86,7 @@ async function main() {
   win.document.body.appendChild(el);
   const root = createRoot(el);
   await act(() =>
-    root.render(h(ParlayPoolProvider, { userId: "u1", children: null }, h(MyParlaysProvider, { initial: INITIAL, children: null }, h(Probe), h(MyParlaysButton), h(MyParlaysPanel))))
+    root.render(h(ParlayPoolProvider, { userId: "u1", children: null }, h(MyParlaysProvider, { initial: INITIAL, children: null }, h(Probe), h(MyParlaysButton), h(MyParlaysPanel, { leagues: ["NFL", "NBA"] }))))
   );
   await settle();
 
@@ -114,14 +119,15 @@ async function main() {
   const tile = (k: string) => $(`[data-hero-tile="${k}"]`)?.textContent;
   check("tile: open tickets", tile("open"), "Open tickets3");
   check("tile: unique legs 4 of 5, no Heavy overlap (0.8)", tile("unique"), "Unique legs4 of 5");
-  check("tile: biggest risk", tile("risk"), "Biggest riskBears ML — loses → 2 of 3 tickets die");
+  check("tile: most riding on", tile("risk"), "Most riding onBears ML2 of 3 parlays would lose");
   check("tile: hedges 1 pair", tile("hedges"), "Hedges1 pair");
-  check("tile: unused slip picks 1", tile("unused"), "Unused slip picks1");
-  check("slot bar: Bears ML 2, the rest grey (3 legs on 1 ticket each)", $("[data-slot-bar]")?.getAttribute("aria-label"), "Bears ML · 2, 3 legs on 1 ticket each");
+  check("tile: eligible picks unused (from the server)", tile("unused"), "Eligible picks unused2");
+  check("eligible: read once on open, with the stored gate (55 default) and the leagues in scope", eligibleCalls, [[55, ["NFL", "NBA"]]]);
+  check("slot bar: Bears ML 2, the rest grey (3 legs on 1 parlay each)", $("[data-slot-bar]")?.getAttribute("aria-label"), "Bears ML · 2, 3 legs on 1 parlay each");
 
   // --- (2) what's going on: tap to highlight ---
   const lines = $$("[data-summary-line]");
-  check("summary kinds", lines.map((l) => l.getAttribute("data-summary-line")), ["HEAVY", "HEDGED", "WATCH"]);
+  check("summary kinds", lines.map((l) => l.getAttribute("data-summary-line")), ["HEAVY", "HEDGED"]);
   const dimmed = () => $$("[data-ticket]").filter((t) => t.className.includes("opacity-35")).map((t) => t.getAttribute("data-ticket"));
   const litLegs = () => $$("[data-ticket-leg][data-lit]").map((l) => l.closest("[data-ticket]")!.getAttribute("data-ticket") + ":" + (l.querySelector("p")?.firstChild?.textContent ?? ""));
   check("nothing dimmed at first", dimmed(), []);
@@ -143,8 +149,6 @@ async function main() {
   check("open legs say Pending / Not graded yet (no pick)", $$("[data-ticket='1'] [data-leg-status]").map((s) => s.textContent), ["Not graded yet", "Not graded yet"]);
   check("ticket #1's Bears ML is tagged ×2 and ↔ #3", ["×2", "↔ #3 Packers +3.5"].map((t) => ($("[data-ticket='1']")?.textContent ?? "").includes(t)), [true, true]);
 
-  // --- (4) not on any ticket ---
-  check("unused chips: only the Celtics ML", $$("[data-unused-pick]").map((c) => c.getAttribute("data-unused-pick")), ["s-celtics"]);
 
   // --- Settled ---
   await click($("[data-view='SETTLED']"));
@@ -156,7 +160,7 @@ async function main() {
   await click($("[data-delete-ticket='3']"));
   await settle();
   check("delete: the action is called with the ticket id", deleted, ["t3"]);
-  check("delete: ticket #3 is gone, the hedge with it", [$$("[data-ticket]").map((t) => t.getAttribute("data-ticket")), $$("[data-summary-line]").map((l) => l.getAttribute("data-summary-line"))], [["2", "1"], ["HEAVY", "WATCH"]]);
+  check("delete: ticket #3 is gone, the hedge with it", [$$("[data-ticket]").map((t) => t.getAttribute("data-ticket")), $$("[data-summary-line]").map((l) => l.getAttribute("data-summary-line"))], [["2", "1"], ["HEAVY"]]);
   check("delete: the button now says 2", text("[data-my-parlays-button]")?.startsWith("My Parlays (2)"), true);
 
   // --- 44px targets ---

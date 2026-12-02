@@ -28,7 +28,7 @@ export default async function ParlayPage() {
       <ThemedPage>
         <ParlayWorkspace leagues={LIVE_SPORTS.map((s) => s.label)} hasFavorites={hasFavorites} />
       </ThemedPage>
-      <MyParlaysPanel />
+      <MyParlaysPanel leagues={LIVE_SPORTS.map((s) => s.label)} />
     </MyParlaysProvider>
   );
 }
