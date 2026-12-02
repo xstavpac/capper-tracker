@@ -17,6 +17,8 @@ import "@/components/picks/picks-skin.css";
 import "@/components/dashboard/category-tile.css";
 import "@/components/parlay/combined-mix-box.css";
 
+import { ClientErrorListener } from "@/components/client-error-listener";
+
 export const metadata: Metadata = {
   title: "Bettingview",
   description: "Track the performance of every sports betting capper you follow.",
@@ -28,7 +30,10 @@ export const viewport: Viewport = { viewportFit: "cover" };
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en">
-      <body className="bg-background text-foreground antialiased">{children}</body>
+      <body className="bg-background text-foreground antialiased">
+        <ClientErrorListener />
+        {children}
+      </body>
     </html>
   );
 }

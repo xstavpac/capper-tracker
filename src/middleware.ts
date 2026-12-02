@@ -24,6 +24,8 @@ const PUBLIC_ROUTES = [
   // components/marketing/live-ticker.tsx) polls this from a logged-out
   // visitor's browser - it has no session to be public alongside.
   /^\/api\/public\//,
+  // Client error reports (app/api/client-error/route.ts): a crash on a signed-out page is reported too. Logs only, rate-limited.
+  /^\/api\/client-error$/,
 ];
 
 // Routes whose content never depends on session state - safe to leave
