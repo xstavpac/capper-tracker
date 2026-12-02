@@ -348,6 +348,15 @@ export function gameStatusesForRows(rows: LivePortfolioRow[], scoresBySport: Sco
 // One debounced router.refresh() per game that goes final while the page
 // watches it - never on an ordinary tick. A game first seen already final is
 // not a transition: GradeDuePicks grades those after paint.
+//
+// The default timer functions are wrappers, never the bare setTimeout / clearTimeout: the gate calls them as
+// this.schedule(...) / this.cancel(...), and a browser's native setTimeout called with the gate as `this` throws
+// "TypeError: Illegal invocation" (Node's does not, so only a real browser showed it). That throw, inside the
+// score-tick effect on the first game going final, took down /live and /picks while games were live
+// (lib/live-portfolio-strict-this-acceptance-test.ts).
+const defaultSchedule = (fn: () => void, ms: number): ReturnType<typeof setTimeout> => setTimeout(fn, ms);
+const defaultCancel = (t: ReturnType<typeof setTimeout>): void => clearTimeout(t);
+
 export class FinalRefreshGate {
   private last = new Map<string, ScoreGame["status"]>();
   private refreshed = new Set<string>();
@@ -356,8 +365,8 @@ export class FinalRefreshGate {
   constructor(
     private readonly refresh: () => void,
     private readonly debounceMs = 3_000,
-    private readonly schedule: (fn: () => void, ms: number) => ReturnType<typeof setTimeout> = setTimeout,
-    private readonly cancel: (t: ReturnType<typeof setTimeout>) => void = clearTimeout
+    private readonly schedule: (fn: () => void, ms: number) => ReturnType<typeof setTimeout> = defaultSchedule,
+    private readonly cancel: (t: ReturnType<typeof setTimeout>) => void = defaultCancel
   ) {}
 
   // Feed one poll's statuses; returns the games that just went final.
