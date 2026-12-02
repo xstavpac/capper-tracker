@@ -108,8 +108,9 @@ function readsBySport(window: Logged[]): Record<string, number> {
   const out: Record<string, number> = {};
   for (const q of window) {
     if (!isFullRowSnapshotRead(q.query)) continue;
-    const sport = (q.params.match(/"([a-z]+_[a-z_]+)"/) ?? [])[1] ?? "?";
-    out[sport] = (out[sport] ?? 0) + 1;
+    // Prisma batches concurrent findUniques into one `IN (...)` statement: count every sport key it carries.
+    const sports = [...q.params.matchAll(/"([a-z]+_[a-z_]+)"/g)].map((m) => m[1]);
+    for (const sport of sports.length ? sports : ["?"]) out[sport] = (out[sport] ?? 0) + 1;
   }
   return out;
 }
@@ -190,6 +191,7 @@ async function main() {
 
   const sharedCounts = Object.values(shared.reads);
   check("shared: at least NBA's row was read", (shared.reads.basketball_nba ?? 0) > 0, true);
+  check("shared: every in-season sport's row was read", Object.keys(shared.reads).sort(), [...sports].sort());
   check("shared: exactly one full-row odds_snapshots read per sport", sharedCounts.every((n) => n === 1), true);
   check("unshared: the same import read NBA's row more than once", (unshared.reads.basketball_nba ?? 0) > 1, true);
   const total = (r: Record<string, number>) => Object.values(r).reduce((a, b) => a + b, 0);
