@@ -6,6 +6,9 @@
 //     WINNING = +winUnits(units, odds), LOSING = -units, TIED = 0.
 //     An over/under in play stays Pending (0, not at risk) until the number has
 //     passed the line (liveOverUnderOutcome): then Over WINNING, Under LOSING.
+//     A spread in play stays Pending until its slice's first segment is done
+//     (liveSpreadReady: Q1 / P1 / 10 NCAAB minutes / three innings, or halfway
+//     through a 1H / F5 / quarter / period slice).
 //   - A game that is final but not graded yet counts provisionally on the final
 //     score (settleOutcome), shown as "Final · awaiting grade".
 //   - Everything else (game not started, no feed match, a slice that hasn't
@@ -232,6 +235,8 @@ export function computeLivePortfolio(rows: LivePortfolioRow[], scoresBySport: Sc
       sportKey: row.sportKey,
       currentPeriod: currentPeriod(g),
       score: full,
+      clock: g.clock ?? null,
+      inningHalf: g.inningHalf ?? null,
     });
     if (state === "PENDING") {
       pending();

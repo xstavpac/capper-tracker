@@ -246,6 +246,11 @@ export type ProvisionalGameState = {
   currentPeriod: number | null;
   // The current full-game score, or null when the feed has none.
   score: SegmentScore | null;
+  // The period clock as the feed shows it ("4:32" mm:ss left, or "45.2" seconds
+  // left), ESPN sports only; null / absent when the feed gives none.
+  clock?: string | null;
+  // MLB only: "Top" / "Middle" / "Bottom" / "End" of the current inning.
+  inningHalf?: string | null;
 };
 
 const QUARTER_SPORTS = new Set(["basketball_nba", "basketball_wnba", "americanfootball_nfl", "americanfootball_ncaaf"]);
@@ -307,6 +312,85 @@ export function liveOverUnderOutcome(value: number, line: number, direction: "OV
 
 const isOverUnder = (betType: string) => betType === "TOTAL" || betType === "TEAM_TOTAL";
 
+// Minutes in one regulation period of the clocked sports (the feed's own unit:
+// quarters, NCAAB halves, NHL periods), and how many periods regulation has.
+const PERIOD_MINUTES: Record<string, number> = {
+  basketball_nba: 12,
+  basketball_wnba: 10,
+  americanfootball_nfl: 15,
+  americanfootball_ncaaf: 15,
+  [SETTLE_NCAAB_SPORT_KEY]: 20,
+  [NHL_SPORT_KEY]: 20,
+};
+const REGULATION_PERIODS: Record<string, number> = {
+  basketball_nba: 4,
+  basketball_wnba: 4,
+  americanfootball_nfl: 4,
+  americanfootball_ncaaf: 4,
+  [SETTLE_NCAAB_SPORT_KEY]: 2,
+  [NHL_SPORT_KEY]: 3,
+  [MLB_SPORT_KEY]: 9,
+};
+
+// Minutes left on a period clock: "4:32" -> 4.53, "45.2" (seconds, the last
+// minute) -> 0.75. Null when it can't be read.
+export function clockMinutesLeft(clock: string | null | undefined): number | null {
+  const c = (clock ?? "").trim();
+  const mmss = /^(\d{1,2}):(\d{2})(?:\.\d+)?$/.exec(c);
+  if (mmss) return Number(mmss[1]) + Number(mmss[2]) / 60;
+  const secs = /^(\d{1,2}(?:\.\d+)?)$/.exec(c);
+  if (secs) return Number(secs[1]) / 60;
+  return null;
+}
+
+// How far the game is into a pick's slice, in the sport's own unit: game
+// minutes for the clocked sports, half-innings for MLB. Null when the feed
+// can't tell (no period). A clock that can't be read counts only the periods
+// already finished (never more than has been played).
+function sliceElapsed(range: { first: number }, game: ProvisionalGameState): number | null {
+  const p = game.currentPeriod;
+  if (p === null) return null;
+  if (game.sportKey === MLB_SPORT_KEY) {
+    const half = (game.inningHalf ?? "").toLowerCase();
+    const done = half.startsWith("end") ? 2 * p : half.startsWith("mid") || half.startsWith("bot") ? 2 * p - 1 : 2 * (p - 1);
+    return done - 2 * (range.first - 1);
+  }
+  const len = PERIOD_MINUTES[game.sportKey];
+  if (len === undefined) return null;
+  const left = clockMinutesLeft(game.clock);
+  return (p - range.first) * len + (left === null ? 0 : Math.max(0, len - left));
+}
+
+// How far into the slice a spread waits before it is valued live, in
+// sliceElapsed's unit, or null for a sport with no such measure.
+//   - full game: the game's first segment - Q1 (NBA, WNBA, NFL, NCAAF), P1 (NHL),
+//     the first 10 minutes (NCAAB, whose halves are 20), three innings (MLB:
+//     from the top of the 4th);
+//   - a period slice (1H, F5, Q1-Q4, P1-P3, 2H): halfway through it.
+export function spreadWaitFor(range: { first: number; last: number }, sportKey: string): number | null {
+  const regulation = REGULATION_PERIODS[sportKey];
+  if (regulation === undefined) return null;
+  const mlb = sportKey === MLB_SPORT_KEY;
+  if (range.first === 1 && range.last === Infinity) {
+    if (mlb) return 6;
+    if (sportKey === SETTLE_NCAAB_SPORT_KEY) return 10;
+    return PERIOD_MINUTES[sportKey] ?? null;
+  }
+  const periods = (range.last === Infinity ? regulation : Math.min(range.last, regulation)) - range.first + 1;
+  if (periods <= 0) return null;
+  return mlb ? periods : (periods * (PERIOD_MINUTES[sportKey] ?? 0)) / 2;
+}
+
+// A spread is held PENDING early in its slice: at 0-0 every favourite would
+// read Losing and every underdog Winning, a tip-off cliff that is not a result.
+// True once the slice is far enough along (spreadWaitFor) to value it live.
+// Live display only: official grading is settleOutcome's and never reads this.
+export function liveSpreadReady(range: { first: number; last: number }, game: ProvisionalGameState): boolean {
+  const wait = spreadWaitFor(range, game.sportKey);
+  const elapsed = sliceElapsed(range, game);
+  return wait !== null && elapsed !== null && elapsed >= wait;
+}
+
 // What the pick is doing right now. `segment` is the slice's score from
 // segmentFromLinescore when the feed carried a linescore for it, else null.
 //   - game not started (or postponed / cancelled): PENDING.
@@ -323,7 +407,9 @@ const isOverUnder = (betType: string) => betType === "TOTAL" || betType === "TEA
 // LOSING for either team - that is how it settles if regulation ended now.
 // A final game reads the same way; the official result is settleOutcome's.
 // Over/unders whose slice is still in play are the exception: see
-// liveOverUnderOutcome (PENDING until the number passes the line).
+// liveOverUnderOutcome (PENDING until the number passes the line). Spreads in
+// play wait for liveSpreadReady (the slice's first segment, or half of a
+// period slice) before they read Winning / Losing / Tied.
 export function provisionalOutcome(
   spec: SettleSpec,
   segment: SegmentScore | null,
@@ -347,6 +433,7 @@ export function provisionalOutcome(
   // or unknown for the slice) follows liveOverUnderOutcome. A slice already over
   // (a 1H total in Q3 from the linescore) and a final game settle as usual.
   const sliceInPlay = game.status === "live" && (p === null || p <= range.last);
+  if (sliceInPlay && spec.betType === "SPREAD" && !liveSpreadReady(range, game)) return "PENDING";
   if (sliceInPlay && isOverUnder(spec.betType) && spec.period !== "REGULATION") {
     if (spec.line === null || spec.totalSide === null) return "PENDING";
     if (spec.betType === "TOTAL") return liveOverUnderOutcome(scores.home + scores.away, spec.line, spec.totalSide);
