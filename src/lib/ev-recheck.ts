@@ -2,7 +2,23 @@
 // one claimed pick is written back with. No I/O here.
 import { totalSideFromText } from "./bet-line";
 import { closestByTime } from "./dates";
-import { checkEv, evSpecForPick, evUnavailableReasonFor, recheckStatus, type EvEvent, type EvMarketKey, type EvStatus, type EvUnavailableReason } from "./ev";
+import {
+  checkEv,
+  checkEvPinnacleAlt,
+  EV_SHARP_BOOK,
+  evAltMarketFor,
+  evSpecForPick,
+  evUnavailableReasonFor,
+  recheckStatus,
+  type EvAltMarketKey,
+  type EvCheck,
+  type EvEvent,
+  type EvMarketKey,
+  type EvPickSpec,
+  type EvSource,
+  type EvStatus,
+  type EvUnavailableReason,
+} from "./ev";
 import { teamOrientation } from "./score-orientation";
 
 export type EvCheckKind = "t20" | "t2";
@@ -131,7 +147,7 @@ export type EvUpdate = {
   evStatus: EvStatus;
   evCurrentPct?: number;
   evFairProb?: number;
-  evSource?: "pinnacle" | "consensus";
+  evSource?: EvSource;
   evSharpOdds?: number | null;
   evSharpLine?: number | null;
   evCheckedAt?: Date;
@@ -140,23 +156,32 @@ export type EvUpdate = {
   evUnavailableReason?: EvUnavailableReason | null;
 };
 
-export function planEvUpdate(pick: ClaimedPick, event: EvEvent | null, now: Date, missReason: EvUnavailableReason = "event_unmatched"): EvUpdate {
-  const prev = (pick.evStatus as EvStatus) ?? "unavailable";
-  const spec = evSpecForPick({
+export function specForClaimedPick(pick: Pick<ClaimedPick, "betType" | "period" | "pickedSide" | "betDetail" | "line">): EvPickSpec | null {
+  return evSpecForPick({
     betType: pick.betType,
     period: pick.period,
     pickedSide: pick.pickedSide,
     totalSide: pick.betType === "TOTAL" ? totalSideFromText(pick.betDetail) : null,
     line: pick.line,
   });
+}
+
+export function planEvUpdate(pick: ClaimedPick, event: EvEvent | null, now: Date, missReason: EvUnavailableReason = "event_unmatched"): EvUpdate {
+  const spec = specForClaimedPick(pick);
   const result = spec && event ? checkEv(event, spec, pick.odds) : null;
+  return updateFromCheck(pick, result, now, !spec ? "market_missing" : missReason);
+}
+
+// The write-back for one check result (null = nothing to check against; `missReason` says why).
+export function updateFromCheck(pick: ClaimedPick, result: EvCheck | null, now: Date, missReason: EvUnavailableReason): EvUpdate {
+  const prev = (pick.evStatus as EvStatus) ?? "unavailable";
   const closing = pick.kind === "t2" ? { evClosePct: result?.ok ? result.pct : null } : {};
   if (!result || !result.ok) {
     return {
       evStatus: recheckStatus(prev, null),
       ...(result && !result.ok && result.sharpLine !== null ? { evSharpLine: result.sharpLine } : {}),
       ...closing,
-      evUnavailableReason: result ? evUnavailableReasonFor(result.reason) : !spec ? "market_missing" : missReason,
+      evUnavailableReason: result ? evUnavailableReasonFor(result.reason) : missReason,
     };
   }
   return {
@@ -170,4 +195,58 @@ export function planEvUpdate(pick: ClaimedPick, event: EvEvent | null, now: Date
     ...closing,
     evUnavailableReason: null,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Pinnacle alternate lines (T-20 / T-2 only)
+// ---------------------------------------------------------------------------
+
+// At most this many per-event alternate-line calls in one cron run (each 1 credit per market requested). The rest
+// are skipped and logged, and their picks stay unavailable (line_mismatch).
+export const EV_ALT_MAX_CALLS_PER_RUN = 40;
+
+// One per-event request for Pinnacle's alternate lines: only Pinnacle, only the alternate market(s) the event's
+// mismatched picks need.
+export function evAltOddsUrl(args: { baseUrl: string; sportKey: string; eventId: string; apiKey: string; markets: EvAltMarketKey[] }): string {
+  const params = new URLSearchParams({
+    apiKey: args.apiKey,
+    bookmakers: EV_SHARP_BOOK,
+    markets: args.markets.join(","),
+    oddsFormat: "american",
+  });
+  return `${args.baseUrl}/sports/${args.sportKey}/events/${encodeURIComponent(args.eventId)}/odds?${params.toString()}`;
+}
+
+// A pick the main check left at line_mismatch, with the event it matched (in the pick's orientation).
+export type AltCandidate<E> = { pick: ClaimedPick; event: E & { id: string } };
+export type AltRequest<E> = { eventId: string; event: E & { id: string }; markets: EvAltMarketKey[]; picks: ClaimedPick[] };
+
+// Groups the candidates into one request per event (all its mismatched picks, only the markets they need, in a
+// fixed order), and cuts the list at `budget` requests. Events in first-seen order.
+export function planAltRequests<E>(candidates: AltCandidate<E>[], budget: number): { requests: AltRequest<E>[]; skipped: AltRequest<E>[] } {
+  const byEvent = new Map<string, AltRequest<E> & { need: Set<EvAltMarketKey> }>();
+  for (const c of candidates) {
+    const spec = specForClaimedPick(c.pick);
+    const alt = spec ? evAltMarketFor(spec.market) : null;
+    if (!alt) continue;
+    const r = byEvent.get(c.event.id) ?? { eventId: c.event.id, event: c.event, markets: [], picks: [], need: new Set<EvAltMarketKey>() };
+    r.need.add(alt);
+    r.picks.push(c.pick);
+    byEvent.set(c.event.id, r);
+  }
+  const all = [...byEvent.values()].map(({ need, ...r }) => ({
+    ...r,
+    markets: (["alternate_spreads", "alternate_totals"] as const).filter((m) => need.has(m)),
+  }));
+  const n = Math.max(0, budget);
+  return { requests: all.slice(0, n), skipped: all.slice(n) };
+}
+
+// One mismatched pick re-priced from the alternate-line response (the event's bookmakers, pick orientation).
+// Priced -> a full EV update with source pinnacle_alt; otherwise null (the main check's update stands).
+export function planAltUpdate(pick: ClaimedPick, event: EvEvent, now: Date): EvUpdate | null {
+  const spec = specForClaimedPick(pick);
+  if (!spec) return null;
+  const r = checkEvPinnacleAlt(event, spec, pick.odds);
+  return r.ok ? updateFromCheck(pick, r, now, "line_mismatch") : null;
 }

@@ -33,7 +33,7 @@ export type EvBadgeData = {
   importPct: number | null;
   currentPct: number | null;
   fairProb: number | null;
-  source: "pinnacle" | "consensus" | null;
+  source: "pinnacle" | "consensus" | "pinnacle_alt" | null;
   checkedAt: string | null; // ISO
   sharpLine: number | null;
   sharpOdds: number | null;
@@ -51,7 +51,7 @@ export function evBadgeData(p: Partial<EvBadgeColumns> & { betType: string; line
     importPct: p.evImportPct ?? null,
     currentPct: p.evCurrentPct ?? null,
     fairProb: p.evFairProb ?? null,
-    source: p.evSource === "pinnacle" || p.evSource === "consensus" ? p.evSource : null,
+    source: p.evSource === "pinnacle" || p.evSource === "consensus" || p.evSource === "pinnacle_alt" ? p.evSource : null,
     checkedAt: checked === null ? null : typeof checked === "string" ? checked : new Date(checked).toISOString(),
     sharpLine: p.evSharpLine ?? null,
     sharpOdds: p.evSharpOdds ?? null,
@@ -91,7 +91,14 @@ export function evBadgeView(d: EvBadgeData | null | undefined): EvBadgeView | nu
   const text = formatEvPct(pct);
   const struck = d.status === "flipped" && d.importPct !== null && Number.isFinite(d.importPct) ? formatEvPct(d.importPct) : null;
   const fairText = d.fairProb !== null ? "Fair probability " + (d.fairProb * 100).toFixed(1) + "%" : null;
-  const sourceText = d.source === "pinnacle" ? "Source: Pinnacle (no-vig)" : d.source === "consensus" ? "Source: consensus of 3+ books" : null;
+  const sourceText =
+    d.source === "pinnacle"
+      ? "Source: Pinnacle (no-vig)"
+      : d.source === "pinnacle_alt"
+        ? "Source: Pinnacle alternate line (no-vig)"
+        : d.source === "consensus"
+          ? "Source: consensus of 3+ books"
+          : null;
   let movedText: string | null = null;
   if (d.status === "flipped") {
     const lineMoved = d.sharpLine !== null && d.line !== null && d.sharpLine !== d.line;

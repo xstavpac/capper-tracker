@@ -20,7 +20,9 @@ export const EV_SHARP_BOOK = "pinnacle";
 
 export type EvMarketKey = "h2h" | "spreads" | "totals";
 export type EvSide = "home" | "away" | "over" | "under";
-export type EvSource = "pinnacle" | "consensus";
+// pinnacle_alt: Pinnacle's alternate_spreads / alternate_totals at the pick's exact number (ev-check cron only, when
+// the main market is off the number: see checkEvPinnacleAlt).
+export type EvSource = "pinnacle" | "consensus" | "pinnacle_alt";
 export type EvStatus = "positive" | "confirmed" | "flipped" | "negative" | "unavailable";
 
 // The slice of an Odds API event this reads (OddsGame's shape, without importing server code).
@@ -161,6 +163,41 @@ export function checkEv(event: EvEvent, spec: EvPickSpec, pickOdds: number): EvC
   const fair = fairProbability(event, spec);
   if (!fair.ok) return fair;
   return { ok: true, pct: evPct(fair.fairProb, pickOdds), fairProb: fair.fairProb, source: fair.source, sharpOdds: fair.sharpOdds, sharpLine: fair.sharpLine };
+}
+
+// The alternate-line market that carries a main market's other numbers (per-event endpoint only).
+export type EvAltMarketKey = "alternate_spreads" | "alternate_totals";
+export function evAltMarketFor(market: EvMarketKey): EvAltMarketKey | null {
+  return market === "spreads" ? "alternate_spreads" : market === "totals" ? "alternate_totals" : null;
+}
+
+// A spread / total pick priced from Pinnacle's ALTERNATE line at the pick's exact number. Both sides must be listed:
+// a spread's +x / -x (team names as in the main market), a total's Over / Under at the same x. Devigged the same way
+// as the main market. Anything else is unavailable (line_mismatch): no interpolation, no other book.
+export function checkEvPinnacleAlt(event: EvEvent, spec: EvPickSpec, pickOdds: number): EvCheck {
+  if (!Number.isFinite(profitPerUnit(pickOdds))) return { ok: false, reason: "bad_odds", sharpLine: null };
+  const altKey = evAltMarketFor(spec.market);
+  if (!altKey || spec.line === null || !Number.isFinite(spec.line)) return { ok: false, reason: "bad_spec", sharpLine: null };
+  const market = event.bookmakers.find((b) => b.key === EV_SHARP_BOOK)?.markets.find((m) => m.key === altKey);
+  if (!market) return { ok: false, reason: "line_mismatch", sharpLine: null };
+  let mine: EvOutcome | undefined;
+  let other: EvOutcome | undefined;
+  if (altKey === "alternate_totals") {
+    const [me, them] = spec.side === "over" ? ["Over", "Under"] : spec.side === "under" ? ["Under", "Over"] : [null, null];
+    if (!me) return { ok: false, reason: "bad_spec", sharpLine: null };
+    mine = market.outcomes.find((o) => o.name === me && o.point === spec.line);
+    other = market.outcomes.find((o) => o.name === them && o.point === spec.line);
+  } else {
+    if (spec.side !== "home" && spec.side !== "away") return { ok: false, reason: "bad_spec", sharpLine: null };
+    const myTeam = spec.side === "home" ? event.homeTeam : event.awayTeam;
+    const theirTeam = spec.side === "home" ? event.awayTeam : event.homeTeam;
+    mine = market.outcomes.find((o) => o.name === myTeam && o.point === spec.line);
+    other = market.outcomes.find((o) => o.name === theirTeam && o.point === -spec.line!);
+  }
+  if (!mine || !other) return { ok: false, reason: "line_mismatch", sharpLine: null };
+  const probs = devigTwoWay(mine.price, other.price);
+  if (!probs) return { ok: false, reason: "line_mismatch", sharpLine: null };
+  return { ok: true, pct: evPct(probs[0], pickOdds), fairProb: probs[0], source: "pinnacle_alt", sharpOdds: mine.price, sharpLine: spec.line };
 }
 
 // Why the latest check (import, T-20 or T-2) could not price a pick: picks."evUnavailableReason" (CHECK constraint).
