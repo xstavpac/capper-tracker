@@ -16,14 +16,14 @@ export function tagViews(tags: LegTags, openTickets: number): TagView[] {
   const out: TagView[] = [];
   if (tags.count > 0) {
     const list = tags.ticketNumbers.map((n) => "#" + n).join(", ");
-    out.push({ kind: "COUNT", text: "×" + tags.count, title: `On ${tags.count} of your ${openTickets} open ticket${openTickets === 1 ? "" : "s"} (${list})`, tone: countTone(tags.count) });
+    out.push({ kind: "COUNT", text: "×" + tags.count, title: `On parlay${tags.count === 1 ? "" : "s"} ${list} (${tags.count} of your ${openTickets} open)`, tone: countTone(tags.count) });
   }
   for (const h of tags.hedges) {
     const text = `↔ #${h.number} ${h.label}` + (h.middle ? ` · ${h.middle}` : "");
-    out.push({ kind: "HEDGE", text, title: `Opposite side of ticket #${h.number}'s ${h.label}` + (h.middle ? ` — ${h.middle}` : ""), tone: "blue" });
+    out.push({ kind: "HEDGE", text, title: `Opposite side of parlay #${h.number}'s ${h.label}` + (h.middle ? ` — ${h.middle}` : ""), tone: "blue" });
   }
-  if (tags.stacked) out.push({ kind: "STACKED", text: "Stacked", title: "The same bet is on an open ticket at another line", tone: "purple" });
-  if (tags.isNew) out.push({ kind: "NEW", text: "New", title: "On none of your open tickets", tone: "green" });
+  if (tags.stacked) out.push({ kind: "STACKED", text: "Stacked", title: "The same bet is on an open parlay at another line", tone: "purple" });
+  if (tags.isNew) out.push({ kind: "NEW", text: "New", title: "On none of your open parlays", tone: "green" });
   return out;
 }
 
@@ -42,7 +42,7 @@ export function heavyIfSent(exposure: Exposure, legs: readonly { bet: ExposureBe
     const count = now + 1;
     if (count * 2 > after && (!best || count > best.count)) best = { label: l.label, count };
   }
-  return best ? `If you send this, ${best.label} would be on ${best.count} of ${after} tickets.` : null;
+  return best ? `If you send this, ${best.label} would be on ${best.count} of ${after} parlays.` : null;
 }
 
 // The header's "Heavy on <leg>": a leg on more than half of the open tickets (and on 2+). The one on the most; a tie
@@ -53,7 +53,7 @@ export function heavyOn(exposure: Exposure): string | null {
   return r.kind === "TIE" ? `${r.legs.length} legs` : r.label;
 }
 
-export const saveFooterText = (nextNumber: number) => `Sending saves this as ticket #${nextNumber} in My Parlays.`;
+export const saveFooterText = (nextNumber: number) => `Sending saves this as parlay #${nextNumber} in My Parlays.`;
 
 // A Hybrid leg (HybridLeg's fields read here) as the bet its ticket leg would store - the same identity a saved
 // Hybrid leg gets (my-parlays.ts hybridTicketLeg), so its tags match what sending it would save.

@@ -42,19 +42,20 @@ check("×N tones: grey 1-2, amber 3, orange 4+", [1, 2, 3, 4, 9].map(countTone),
   const fresh = tagViews(legTags(e, cand("TOTAL", "Over 44.5", 44.5)), e.openTickets);
   check("an unrelated bet: New green", fresh.map((v) => [v.kind, v.text, v.tone]), [["NEW", "New", "green"]]);
   check("no open tickets: no tags at all (not even New)", tagViews(legTags(computeExposure([]), cand("TOTAL", "Over 44.5", 44.5)), 0), []);
-  check("the ×N title lists the tickets", ml[0].title, "On 3 of your 5 open tickets (#1, #2, #3)");
+  check("the ×N title lists the parlays", ml[0].title, "On parlays #1, #2, #3 (3 of your 5 open)");
+  check("no tag says ticket", [...ml, ...sp, ...fresh].some((v) => /ticket/i.test(v.title + v.text)), false);
 }
 
 // --- the notice: more than half of the tickets after sending ---
 {
   const six = [1, 2, 3, 4, 5, 6].map((n) => ticket(n, n === 6 ? [leg("TOTAL", "Over 44.5", 44.5)] : [leg("MONEYLINE", "Bears ML")]));
   const e = computeExposure(six);
-  check("Bears ML on 5 of 6: sending makes 6 of 7", heavyIfSent(e, [{ bet: cand("MONEYLINE", "Bears ML"), label: "Bears ML" }, { bet: cand("TOTAL", "Under 41.5", 41.5), label: "Under 41.5" }]), "If you send this, Bears ML would be on 6 of 7 tickets.");
+  check("Bears ML on 5 of 6: sending makes 6 of 7", heavyIfSent(e, [{ bet: cand("MONEYLINE", "Bears ML"), label: "Bears ML" }, { bet: cand("TOTAL", "Under 41.5", 41.5), label: "Under 41.5" }]), "If you send this, Bears ML would be on 6 of 7 parlays.");
   const two = computeExposure([ticket(1, [leg("MONEYLINE", "Bears ML")]), ticket(2, [leg("TOTAL", "Over 44.5", 44.5)]), ticket(3, [leg("TOTAL", "Over 41.5", 41.5)]), ticket(4, [leg("TOTAL", "Under 50.5", 50.5)])]);
   check("1 of 4 -> 2 of 5: not more than half, no notice", heavyIfSent(two, [{ bet: cand("MONEYLINE", "Bears ML"), label: "Bears ML" }]), null);
   check("no tickets yet: no notice on the first parlay", heavyIfSent(computeExposure([]), [{ bet: cand("MONEYLINE", "Bears ML"), label: "Bears ML" }]), null);
-  check("1 of 1 -> 2 of 2: notice", heavyIfSent(computeExposure([ticket(1, [leg("MONEYLINE", "Bears ML")])]), [{ bet: cand("MONEYLINE", "Bears ML"), label: "Bears ML" }]), "If you send this, Bears ML would be on 2 of 2 tickets.");
-  check("Bears -2.5 counts toward Bears spread at -3.5 (same exposure key)", heavyIfSent(computeExposure([ticket(1, [leg("SPREAD", "Bears -3.5", -3.5)])]), [{ bet: cand("SPREAD", "Bears -2.5", -2.5), label: "Bears -2.5" }]), "If you send this, Bears -2.5 would be on 2 of 2 tickets.");
+  check("1 of 1 -> 2 of 2: notice", heavyIfSent(computeExposure([ticket(1, [leg("MONEYLINE", "Bears ML")])]), [{ bet: cand("MONEYLINE", "Bears ML"), label: "Bears ML" }]), "If you send this, Bears ML would be on 2 of 2 parlays.");
+  check("Bears -2.5 counts toward Bears spread at -3.5 (same exposure key)", heavyIfSent(computeExposure([ticket(1, [leg("SPREAD", "Bears -3.5", -3.5)])]), [{ bet: cand("SPREAD", "Bears -2.5", -2.5), label: "Bears -2.5" }]), "If you send this, Bears -2.5 would be on 2 of 2 parlays.");
 }
 
 // --- header ---
@@ -62,7 +63,7 @@ check("heavy on: 2 of 3", heavyOn(computeExposure([ticket(1, [leg("MONEYLINE", "
 check("not heavy: 2 of 4", heavyOn(computeExposure([1, 2, 3, 4].map((n) => ticket(n, [leg(n <= 2 ? "MONEYLINE" : "TOTAL", n <= 2 ? "Bears ML" : "Over 4" + n + ".5", n <= 2 ? null : 40 + n + 0.5)])))), null);
 check("heavy on: a tie names how many, not one of them", heavyOn(computeExposure([ticket(1, [leg("MONEYLINE", "Bears ML"), leg("TOTAL", "Over 44.5", 44.5)]), ticket(2, [leg("MONEYLINE", "Bears ML"), leg("TOTAL", "Over 44.5", 44.5)]), ticket(3, [leg("SPREAD", "Bears -3.5", -3.5)])])), "2 legs");
 check("one ticket alone is not heavy", heavyOn(computeExposure([ticket(1, [leg("MONEYLINE", "Bears ML")])])), null);
-check("footer text", saveFooterText(7), "Sending saves this as ticket #7 in My Parlays.");
+check("footer text", saveFooterText(7), "Sending saves this as parlay #7 in My Parlays.");
 
 // --- ticket words ---
 check("est. price of -110 x -110", ticketPriceText([{ odds: -110 }, { odds: -110 }]), "+264");
@@ -159,8 +160,8 @@ check("SaveFooter bare", renderToStaticMarkup(React.createElement(SaveFooter)), 
   const inCtx = (el: React.ReactElement) => renderToStaticMarkup(React.createElement(MyParlaysContext.Provider, { value }, el));
   const html = inCtx(React.createElement(ExposureTags, { bet: cand("MONEYLINE", "Bears ML") }));
   check("tags render ×2 and the hedge", [html.includes(">×2<"), html.includes("↔ #3 Packers +3.5")], [true, true]);
-  check("notice renders", inCtx(React.createElement(HeavyIfSentNotice, { legs: [{ bet: cand("MONEYLINE", "Bears ML"), label: "Bears ML" }] })).includes("would be on 3 of 4 tickets"), true);
-  check("footer renders the next number", inCtx(React.createElement(SaveFooter)).includes("ticket #4"), true);
+  check("notice renders", inCtx(React.createElement(HeavyIfSentNotice, { legs: [{ bet: cand("MONEYLINE", "Bears ML"), label: "Bears ML" }] })).includes("would be on 3 of 4 parlays"), true);
+  check("footer renders the next number", inCtx(React.createElement(SaveFooter)).includes("parlay #4"), true);
 }
 
 console.log(failures === 0 ? "\nAll checks passed." : `\n${failures} check(s) FAILED.`);
