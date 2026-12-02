@@ -520,9 +520,10 @@ const fixture = (name: string) => {
 
   const data = src("src/server/data/db-monitor.ts");
   const load = data.slice(data.indexOf("export async function loadDbMonitorSnapshot"), data.indexOf("export async function resetPgStatStatements"));
-  expect("monitor read: one statement, uncached", [(load.match(/\$queryRaw/g) ?? []).length, /cachedByTag|unstable_cache/.test(data)], [1, false]);
+  const monitorSql = data.slice(data.indexOf("export function dbMonitorSql"), data.indexOf("export async function loadDbMonitorSnapshot"));
+  expect("monitor read: one statement (the dbMonitorSql builder), uncached", [(load.match(/\$queryRaw/g) ?? []).length, /\$queryRaw<Row\[\]>\(dbMonitorSql\(/.test(load), /cachedByTag|unstable_cache/.test(data)], [1, true, false]);
   expect("monitor read: work_mem raised for that transaction only (no temp spill)", /\$transaction\(\[\s*prisma\.\$executeRaw`SET LOCAL work_mem = '32MB'`/.test(load), true);
-  expect("monitor read: SQL ranks a candidate pool by the selected order, larger than the list", [/ORDER BY CASE WHEN \$\{sort\}::text = 'rows'/.test(load), /LIMIT \$\{CANDIDATE_POOL\}/.test(load)], [true, true]);
+  expect("monitor read: SQL ranks a candidate pool by the selected order, larger than the list", [/ORDER BY CASE WHEN \$\{sort\}::text = 'rows'/.test(monitorSql), /LIMIT \$\{CANDIDATE_POOL\}/.test(monitorSql)], [true, true]);
   const counters = data.slice(data.indexOf("export async function loadRowThresholdCounters"));
   expect(
     "red-dot read: counters only (pg_stat_statements(false)), no query text, cut at the threshold in SQL",
