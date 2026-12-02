@@ -13,7 +13,10 @@
 // Any leg in the list (sent or not) can be removed from THIS slip with its X: the link, "Open FanDuel", the
 // same-game notice and the worse-line banner are worked out again from the legs left, here in the browser - no
 // new request, no new generation, and the stored pick is untouched. Each removed leg can be put back (Undo).
-import { useEffect, useState } from "react";
+//
+// The "Open FanDuel" tap also saves the legs that went into the link as a ticket in My Parlays (once per set of
+// legs: a second tap on the same link saves nothing). The save never blocks or changes the FanDuel tab.
+import { useEffect, useRef, useState } from "react";
 import { LABEL, PILL_OUTLINE, PILL_PRIMARY } from "@/components/parlay/parlay-controls";
 import {
   buildFanDuelBetslipUrl,
@@ -24,10 +27,13 @@ import {
   type FanDuelSentLine,
 } from "@/lib/parlay/fanduel-link";
 import { incompleteSameGameGroups } from "@/lib/parlay/same-game-display";
+import { standardTicketInput, type TicketGame } from "@/lib/parlay/my-parlays";
+import { saveSentParlayAction } from "@/server/actions/my-parlays";
 
 // gameId / gameLabel are what group legs by game for the same-game notice; a
 // leg without them is simply in no group.
-export type SendLeg = { pickId: string; betDetail: string; gameId?: string; gameLabel?: string };
+// ticket: the game the leg is shown under, for the My Parlays save; a leg without it is left out of the ticket.
+export type SendLeg = { pickId: string; betDetail: string; gameId?: string; gameLabel?: string; ticket?: TicketGame };
 
 const SEND_TIMEOUT_MS = 35_000;
 
@@ -145,12 +151,30 @@ function LegLine({ leg, betDetail, onRemove }: { leg: FanDuelLegResult; betDetai
 // otherwise nothing is shown for none. `onOpened` runs when the user opens
 // FanDuel's betslip - the generator clears the slip then.
 // `className` replaces the wrapper's top rule and padding (for a caller whose own box frames it).
-export function SendToFanDuel({ legs, keepWhenEmpty, onOpened, className }: { legs: SendLeg[]; keepWhenEmpty?: boolean; onOpened?: () => void; className?: string }) {
+export function SendToFanDuel({
+  legs,
+  keepWhenEmpty,
+  onOpened,
+  onSaved,
+  ticketMode,
+  className,
+}: {
+  legs: SendLeg[];
+  keepWhenEmpty?: boolean;
+  onOpened?: () => void;
+  // After the tap's ticket is saved (My Parlays refreshes from it).
+  onSaved?: () => void;
+  // Set: the tap saves a ticket in My Parlays in this mode. Absent: nothing is saved.
+  ticketMode?: "STANDARD" | "YOUR_PICKS";
+  className?: string;
+}) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<FanDuelLinkResponse | null>(null);
   // Legs taken out of this slip, in the order they were removed (Undo puts any one back).
   const [removed, setRemoved] = useState<string[]>([]);
+  // The links already saved as a ticket (a second tap on the same link saves nothing).
+  const savedLinks = useRef(new Set<string>());
 
   // An answer for different legs no longer describes this parlay.
   const legsKey = legs.map((l) => l.pickId).join(",");
@@ -197,6 +221,21 @@ export function SendToFanDuel({ legs, keepWhenEmpty, onOpened, className }: { le
   const allRemoved = remaining !== null && result!.legs.length > 0 && remaining.legs.length === 0;
   const remove = (pickId: string) => setRemoved((r) => (r.includes(pickId) ? r : [...r, pickId]));
   const undo = (pickId: string) => setRemoved((r) => r.filter((id) => id !== pickId));
+  const open = () => {
+    const url = remaining?.url;
+    if (ticketMode && url && !savedLinks.current.has(url)) {
+      const games = new Map(legs.flatMap((l) => (l.ticket ? [[l.pickId, l.ticket] as const] : [])));
+      const input = standardTicketInput(ticketMode, sent, games);
+      if (input) {
+        savedLinks.current.add(url);
+        void saveSentParlayAction(input).then((r) => {
+          if (r.ok) onSaved?.();
+          else savedLinks.current.delete(url);
+        }, () => savedLinks.current.delete(url));
+      }
+    }
+    onOpened?.();
+  };
 
   return (
     <div className={className ?? "border-t border-[#0F1420]/[0.08] py-3 dark:border-white/10"}>
@@ -275,7 +314,7 @@ export function SendToFanDuel({ legs, keepWhenEmpty, onOpened, className }: { le
             </>
           ) : (
             remaining!.url && (
-              <a href={remaining!.url} target="_blank" rel="noopener noreferrer" onClick={onOpened} className={PILL_PRIMARY + " mt-2.5"}>
+              <a href={remaining!.url} target="_blank" rel="noopener noreferrer" onClick={open} className={PILL_PRIMARY + " mt-2.5"}>
                 Open FanDuel
               </a>
             )

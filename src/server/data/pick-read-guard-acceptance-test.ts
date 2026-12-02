@@ -66,6 +66,10 @@ const ALLOWLIST: Record<string, string[]> = {
     "readRetryWaitingPicks: grade-picks live snapshot, only when the run's aggregate reports one - userId IN the live users, PENDING, gameTime in today's slate up to now + 6 h, nextAttemptAt in the future, id NOT IN the rows already held; grading columns + sportId",
   ],
   "src/server/data/parlay-slip-picks.ts": ["id IN the slip's pick ids (<= MAX_POOL_REQUEST_PICKS)"],
+  "src/server/data/my-parlays.ts": [
+    "getLegPickStatuses: id IN the saved tickets' pick ids (<= MAX_TICKETS_READ x MAX_PARLAY_LEGS), select id + status",
+    "readPickBetRows: id IN one ticket's pick ids (<= MAX_PARLAY_LEGS), select the bet columns",
+  ],
   "src/server/data/pick-unique-key.ts": [
     "restampUniqueKeys: id IN the ids a backfill just wrote, chunks of 500, key columns only",
     "backfillUniqueKeys: keyset batches by id, take: batchSize, key columns only, optionally only TEXT: keys (one-off CLI backfill)",

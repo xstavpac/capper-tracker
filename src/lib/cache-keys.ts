@@ -27,6 +27,11 @@ export const cacheKeys = {
   // to the day's pick set does (server/data/live-pulse-invalidation.ts).
   livePulseRows: (userId: string, dayKey: string) => `live-pulse-rows:v2:${userId}:${dayKey}`,
   livePulseTag: (userId: string, dayKey: string) => `live-pulse:${userId}:${dayKey}`,
+  // My Parlays: the user's saved tickets and their legs (server/data/my-parlays.ts). TAGGED with myParlaysTag, busted
+  // only by a save or a delete - a ticket's contents never change after that, and leg statuses are read separately
+  // (picks by id, own-graded legs by id), so grading never busts it.
+  myParlaysRows: (userId: string) => `my-parlays-rows:v1:${userId}`,
+  myParlaysTag: (userId: string) => `my-parlays:${userId}`,
   // Every feature flag with the users it is switched on for - one entry shared
   // by all users (see feature-flags.ts). Nothing writes flags at request time
   // (they are flipped in SQL), so there is no revalidateTag for it: TTL only.

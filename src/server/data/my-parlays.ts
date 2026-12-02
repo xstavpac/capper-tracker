@@ -1,0 +1,143 @@
+// My Parlays' reads and writes (SentParlay / SentParlayLeg). The rules live in lib/parlay/my-parlays.ts; this file is
+// the I/O. Every query is scoped to the userId the caller took from the session.
+//
+// Reads:
+//   - getMyParlays: the user's tickets + legs sent in the last TICKET_WINDOW_MS (at most MAX_TICKETS_READ), cached
+//     per user under cacheKeys.myParlaysTag(userId) and busted only by a save or a delete (revalidateMyParlays).
+//   - getLegPickStatuses: SELECT id, status FROM picks WHERE id IN (...) for the legs that take their pick's grade.
+//     Never cached with the tickets, so grading never busts the ticket cache.
+import { Prisma } from "@prisma/client";
+import { revalidateTag } from "next/cache";
+import { prisma } from "@/lib/prisma";
+import { cacheKeys } from "@/lib/cache-keys";
+import { cachedByTag } from "@/server/data/cached";
+import {
+  MAX_TICKETS_READ,
+  TICKET_WINDOW_MS,
+  buildTicketLegs,
+  pickIdsToRead,
+  type PickBetRow,
+  type SaveTicketInput,
+  type Ticket,
+  type TicketMode,
+} from "@/lib/parlay/my-parlays";
+
+// A backstop only: the tag is busted on every save and delete.
+export const MY_PARLAYS_TTL_SECONDS = 60 * 60;
+
+const LEG_SELECT = {
+  id: true,
+  legIndex: true,
+  pickId: true,
+  eventId: true,
+  betKey: true,
+  leagueName: true,
+  homeTeam: true,
+  awayTeam: true,
+  gameTime: true,
+  betType: true,
+  period: true,
+  betDetail: true,
+  line: true,
+  odds: true,
+  lineAdjusted: true,
+  pickedSide: true,
+  playerName: true,
+  propMarket: true,
+} as const;
+
+export async function readMyParlays(userId: string, now: Date = new Date()): Promise<Ticket[]> {
+  const rows = await prisma.sentParlay.findMany({
+    where: { userId, sentAt: { gte: new Date(now.getTime() - TICKET_WINDOW_MS) } },
+    orderBy: { number: "desc" },
+    take: MAX_TICKETS_READ,
+    select: { id: true, number: true, sentAt: true, mode: true, legs: { select: LEG_SELECT, orderBy: { legIndex: "asc" } } },
+  });
+  return rows.map((r) => ({
+    id: r.id,
+    number: r.number,
+    sentAt: r.sentAt.toISOString(),
+    mode: r.mode as TicketMode,
+    legs: r.legs.map((l) => ({ ...l, gameTime: l.gameTime.toISOString() })),
+  }));
+}
+
+export function getMyParlays(userId: string): Promise<Ticket[]> {
+  return cachedByTag(cacheKeys.myParlaysRows(userId), MY_PARLAYS_TTL_SECONDS, () => readMyParlays(userId), [cacheKeys.myParlaysTag(userId)]);
+}
+
+export async function getLegPickStatuses(userId: string, tickets: readonly Ticket[]): Promise<Record<string, string>> {
+  const ids = pickIdsToRead(tickets);
+  if (ids.length === 0) return {};
+  const rows = await prisma.pick.findMany({ where: { userId, id: { in: ids } }, select: { id: true, status: true } });
+  return Object.fromEntries(rows.map((r) => [r.id, r.status]));
+}
+
+export type MyParlaysData = { tickets: Ticket[]; pickStatuses: Record<string, string> };
+
+export async function loadMyParlays(userId: string): Promise<MyParlaysData> {
+  const tickets = await getMyParlays(userId);
+  return { tickets, pickStatuses: await getLegPickStatuses(userId, tickets) };
+}
+
+export function revalidateMyParlays(userId: string): void {
+  revalidateTag(cacheKeys.myParlaysTag(userId));
+}
+
+// The pick legs' own bets, from the user's own rows only (an id that isn't theirs reads nothing).
+async function readPickBetRows(userId: string, pickIds: string[]): Promise<Map<string, PickBetRow>> {
+  if (pickIds.length === 0) return new Map();
+  const rows = await prisma.pick.findMany({
+    where: { userId, id: { in: pickIds } },
+    select: { id: true, betType: true, period: true, betDetail: true, line: true, pickedSide: true, playerName: true, propMarket: true, homeTeam: true, awayTeam: true },
+  });
+  return new Map(rows.map((r) => [r.id, r]));
+}
+
+const MAX_NUMBER_RETRIES = 3;
+
+// Saves one ticket under the user's next number. null when no leg is left (every pick gone or not the user's).
+export async function saveSentParlay(userId: string, input: SaveTicketInput): Promise<{ id: string; number: number } | null> {
+  const rows = await readPickBetRows(userId, input.legs.flatMap((l) => (l.kind === "PICK" ? [l.pickId] : [])));
+  const legs = buildTicketLegs(input, rows);
+  if (!legs) return null;
+  const data = legs.map((l, legIndex) => ({
+    legIndex,
+    pickId: l.pickId,
+    eventId: l.eventId,
+    betKey: l.betKey,
+    leagueName: l.leagueName,
+    homeTeam: l.homeTeam,
+    awayTeam: l.awayTeam,
+    gameTime: new Date(l.gameTime),
+    betType: l.betType as Prisma.SentParlayLegCreateWithoutSentParlayInput["betType"],
+    period: l.period as Prisma.SentParlayLegCreateWithoutSentParlayInput["period"],
+    betDetail: l.betDetail,
+    line: l.line,
+    odds: l.odds,
+    lineAdjusted: l.lineAdjusted,
+    pickedSide: l.pickedSide,
+    playerName: l.playerName,
+    propMarket: l.propMarket as Prisma.SentParlayLegCreateWithoutSentParlayInput["propMarket"],
+  }));
+  // The next number is max + 1; two saves racing for it collide on (userId, number) and the loser retries.
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await prisma.$transaction(async (tx) => {
+        const max = await tx.sentParlay.aggregate({ where: { userId }, _max: { number: true } });
+        const number = (max._max.number ?? 0) + 1;
+        const created = await tx.sentParlay.create({ data: { userId, number, mode: input.mode, legs: { create: data } }, select: { id: true, number: true } });
+        return created;
+      });
+    } catch (err) {
+      const clash = err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002";
+      if (!clash || attempt + 1 >= MAX_NUMBER_RETRIES) throw err;
+    }
+  }
+}
+
+// Deletes one of the user's tickets (legs cascade). Filtered by id AND userId: another user's id deletes nothing.
+export async function deleteSentParlay(userId: string, id: string): Promise<boolean> {
+  const { count } = await prisma.sentParlay.deleteMany({ where: { id, userId } });
+  return count === 1;
+}
