@@ -10,10 +10,15 @@
 //   8. no live meaning for the slice / bet -> PENDING
 //   9. an over/under whose slice is in play -> PENDING until the number passes
 //      the line, then Over WINNING / Under LOSING (liveOverUnderOutcome)
+//  10. a spread in play -> PENDING until the slice's first segment is done
+//      (liveSpreadReady), then valued as before
 // Pure: imports lib/settle.ts only. Run with:
 //   npx tsx src/lib/settle-provisional-acceptance-test.ts
 import {
+  clockMinutesLeft,
+  liveSpreadReady,
   provisionalOutcome,
+  spreadWaitFor,
   segmentFromLinescore,
   segmentPeriodRange,
   type ProvisionalGameState,
@@ -174,8 +179,49 @@ expect("final game, total exactly on the line -> TIED (normal settle)", provisio
 // Moneylines and spreads are unchanged by the over/under rule.
 expect("ML unchanged: home up mid-game -> WINNING", provisionalOutcome(spec({}), null, game({ score: s(18, 12) })), "WINNING");
 expect("ML unchanged: home down mid-game -> LOSING", provisionalOutcome(spec({}), null, game({ score: s(18, 26) })), "LOSING");
-expect("spread unchanged: -5.5 favourite at 0-0 -> LOSING", provisionalOutcome(spec({ betType: "SPREAD", line: -5.5 }), null, game({ currentPeriod: 1, score: s(0, 0) })), "LOSING");
-expect("spread unchanged: +5.5 dog at 0-0 -> WINNING", provisionalOutcome(spec({ betType: "SPREAD", line: 5.5 }), null, game({ currentPeriod: 1, score: s(0, 0) })), "WINNING");
+
+// 10. Spreads wait for the slice's first segment (liveSpreadReady) before they are valued live.
+const sp = (o: Partial<SettleSpec>) => spec({ betType: "SPREAD", ...o });
+expect("clock 4:32 -> 4.53 min", Math.round((clockMinutesLeft("4:32") ?? 0) * 100) / 100, 4.53);
+expect("clock 45.2 s -> 0.75 min", Math.round((clockMinutesLeft("45.2") ?? 0) * 100) / 100, 0.75);
+expect("clock unreadable -> null", clockMinutesLeft("Halftime"), null);
+expect("NBA -5.5 favourite at tip-off 0-0 -> PENDING (was LOSING)", provisionalOutcome(sp({ line: -5.5 }), null, game({ currentPeriod: 1, clock: "12:00", score: s(0, 0) })), "PENDING");
+expect("NBA +5.5 dog at tip-off 0-0 -> PENDING (was WINNING)", provisionalOutcome(sp({ line: 5.5 }), null, game({ currentPeriod: 1, clock: "12:00", score: s(0, 0) })), "PENDING");
+expect("NBA spread late in Q1 (0:30 left) -> PENDING", provisionalOutcome(sp({ line: -5.5 }), null, game({ currentPeriod: 1, clock: "0:30", score: s(30, 20) })), "PENDING");
+expect("NBA spread at end of Q1 (0:00) -> valued (WINNING)", provisionalOutcome(sp({ line: -5.5 }), null, game({ currentPeriod: 1, clock: "0:00", score: s(30, 20) })), "WINNING");
+expect("NBA spread in Q2 -> valued (LOSING)", provisionalOutcome(sp({ line: -12.5 }), null, game({ currentPeriod: 2, clock: "11:40", score: s(30, 20) })), "LOSING");
+expect("NBA spread in Q1 with no clock -> PENDING", provisionalOutcome(sp({ line: -5.5 }), null, game({ currentPeriod: 1, score: s(30, 20) })), "PENDING");
+expect("spread with no period from the feed -> PENDING", provisionalOutcome(sp({ line: -5.5 }), null, game({ currentPeriod: null, score: s(30, 20) })), "PENDING");
+expect("NFL spread in Q2 -> valued", provisionalOutcome(sp({ line: -3 }), null, game({ sportKey: "americanfootball_nfl", currentPeriod: 2, clock: "14:00", score: s(7, 0) })), "WINNING");
+expect("NFL spread in Q1 at 7-0 -> PENDING", provisionalOutcome(sp({ line: -3 }), null, game({ sportKey: "americanfootball_nfl", currentPeriod: 1, clock: "2:00", score: s(7, 0) })), "PENDING");
+expect("NHL puck line in P1 -> PENDING", provisionalOutcome(sp({ line: -1.5 }), null, game({ sportKey: "icehockey_nhl", currentPeriod: 1, clock: "1:00", score: s(2, 0) })), "PENDING");
+expect("NHL puck line in P2 -> valued", provisionalOutcome(sp({ line: -1.5 }), null, game({ sportKey: "icehockey_nhl", currentPeriod: 2, clock: "19:00", score: s(2, 0) })), "WINNING");
+expect("NCAAB spread 11:00 left in the 1st half (9 min played) -> PENDING", provisionalOutcome(sp({ line: -4.5 }), null, game({ sportKey: "basketball_ncaab", currentPeriod: 1, clock: "11:00", score: s(20, 10) })), "PENDING");
+expect("NCAAB spread 10:00 left in the 1st half (10 min played) -> valued", provisionalOutcome(sp({ line: -4.5 }), null, game({ sportKey: "basketball_ncaab", currentPeriod: 1, clock: "10:00", score: s(20, 10) })), "WINNING");
+expect("NCAAB spread, 1st half, no clock -> PENDING until halftime", provisionalOutcome(sp({ line: -4.5 }), null, game({ sportKey: "basketball_ncaab", currentPeriod: 1, score: s(20, 10) })), "PENDING");
+expect("NCAAB spread, 2nd half, no clock -> valued", provisionalOutcome(sp({ line: -4.5 }), null, game({ sportKey: "basketball_ncaab", currentPeriod: 2, score: s(40, 30) })), "WINNING");
+expect("MLB run line in the 3rd -> PENDING", provisionalOutcome(sp({ line: -1.5 }), null, game({ sportKey: "baseball_mlb", currentPeriod: 3, inningHalf: "Bottom", score: s(3, 0) })), "PENDING");
+expect("MLB run line at the top of the 4th -> valued", provisionalOutcome(sp({ line: -1.5 }), null, game({ sportKey: "baseball_mlb", currentPeriod: 4, inningHalf: "Top", score: s(3, 0) })), "WINNING");
+expect("MLB run line at the end of the 3rd -> valued", provisionalOutcome(sp({ line: -1.5 }), null, game({ sportKey: "baseball_mlb", currentPeriod: 3, inningHalf: "End", score: s(3, 0) })), "WINNING");
+// Period slices: halfway through the slice.
+expect("NBA 1H spread in Q1 -> PENDING", provisionalOutcome(sp({ period: "FIRST_HALF", line: -3.5 }), null, game({ currentPeriod: 1, clock: "3:00", score: s(25, 15) })), "PENDING");
+expect("NBA 1H spread in Q2 -> valued", provisionalOutcome(sp({ period: "FIRST_HALF", line: -3.5 }), null, game({ currentPeriod: 2, clock: "11:00", score: s(25, 15) })), "WINNING");
+expect("NBA Q1 spread with 6:30 left -> PENDING", provisionalOutcome(sp({ period: "FIRST_QUARTER", line: -1.5 }), null, game({ currentPeriod: 1, clock: "6:30", score: s(12, 8) })), "PENDING");
+expect("NBA Q1 spread with 6:00 left -> valued", provisionalOutcome(sp({ period: "FIRST_QUARTER", line: -1.5 }), null, game({ currentPeriod: 1, clock: "6:00", score: s(12, 8) })), "WINNING");
+expect("MLB F5 run line top of the 3rd -> PENDING", provisionalOutcome(sp({ period: "FIRST_HALF", line: -0.5 }), null, game({ sportKey: "baseball_mlb", currentPeriod: 3, inningHalf: "Top", score: s(1, 0) })), "PENDING");
+expect("MLB F5 run line bottom of the 3rd -> valued", provisionalOutcome(sp({ period: "FIRST_HALF", line: -0.5 }), null, game({ sportKey: "baseball_mlb", currentPeriod: 3, inningHalf: "Bottom", score: s(1, 0) })), "WINNING");
+expect("wait: NBA full game = 12 min", spreadWaitFor({ first: 1, last: Infinity }, "basketball_nba"), 12);
+expect("wait: NBA 2H = 12 min (to the end of Q3)", spreadWaitFor({ first: 3, last: Infinity }, "basketball_nba"), 12);
+expect("wait: NCAAB 1H = 10 min", spreadWaitFor({ first: 1, last: 1 }, "basketball_ncaab"), 10);
+expect("wait: NHL P2 = 10 min", spreadWaitFor({ first: 2, last: 2 }, "icehockey_nhl"), 10);
+expect("wait: MLB 2H = 4 half-innings (top of the 8th)", spreadWaitFor({ first: 6, last: Infinity }, "baseball_mlb"), 4);
+expect("ready: NBA 2H spread with 1:00 left in Q3 -> not yet", liveSpreadReady({ first: 3, last: Infinity }, game({ currentPeriod: 3, clock: "1:00" })), false);
+expect("ready: NBA 2H spread at the end of Q3 (halfway) -> yes", liveSpreadReady({ first: 3, last: Infinity }, game({ currentPeriod: 3, clock: "0:00" })), true);
+expect("ready: NBA 2H spread in Q4 -> yes", liveSpreadReady({ first: 3, last: Infinity }, game({ currentPeriod: 4, clock: "11:59" })), true);
+expect("final game, spread -> normal settle (from 0-0 rules: none)", provisionalOutcome(sp({ line: -5.5 }), null, game({ status: "final", currentPeriod: null, score: s(100, 98) })), "LOSING");
+// Moneylines are unchanged: valued from the opening tip.
+expect("ML unchanged at tip-off 0-0 -> TIED", provisionalOutcome(spec({}), null, game({ currentPeriod: 1, clock: "12:00", score: s(0, 0) })), "TIED");
+expect("ML unchanged early in Q1, home up -> WINNING", provisionalOutcome(spec({}), null, game({ currentPeriod: 1, clock: "10:00", score: s(5, 2) })), "WINNING");
 
 if (failures > 0) {
   console.log(`\n${failures} assertion(s) failed`);

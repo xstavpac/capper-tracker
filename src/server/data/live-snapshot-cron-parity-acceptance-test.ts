@@ -82,10 +82,12 @@ const T = NOW.getTime();
 const G1 = ["Los Angeles Lakers", "Boston Celtics"] as const; // live, Lakers 50-40
 const G2 = ["Denver Nuggets", "Utah Jazz"] as const; // final, Nuggets 101-99
 const G3 = ["New York Knicks", "Miami Heat"] as const; // live, tied 60-60
+const G4 = ["Chicago Bulls", "Detroit Pistons"] as const; // live, Q1 6:00 left, Bulls 4-0
 const games: ScoreGame[] = [
   game("g1", G1[0], G1[1], T - H, "live", 50, 40),
   game("g2", G2[0], G2[1], T - 3 * H, "final", 101, 99),
   game("g3", G3[0], G3[1], T - 0.5 * H, "live", 60, 60),
+  { ...game("g4", G4[0], G4[1], T - 0.1 * H, "live", 4, 0), period: 1, clock: "6:00" },
 ];
 const at = (g: readonly [string, string], startMs: number) => ({ homeTeam: g[0], awayTeam: g[1], gameTime: new Date(startMs) });
 
@@ -156,6 +158,9 @@ const slate: Fixture[] = [
   pick({ ...at(G1, T - H), betType: "TOTAL", betDetail: "Over 180.5", line: 180.5, pickedSide: null, odds: -110, units: 1 }), // 90 so far, not past the line: pending (an open over/under)
   pick({ ...at(G1, T - H), betType: "TOTAL", betDetail: "Under 85.5", line: 85.5, pickedSide: null, odds: -110, units: 1 }), // 90 already past 85.5: losing, on both sides
   pick({ ...at(G3, T - 0.5 * H), odds: -105, units: 2 }), // tied
+  pick({ ...at(G1, T - H), betType: "SPREAD", betDetail: "Lakers -5.5", line: -5.5, odds: -110, units: 1 }), // Q3, up 10: winning
+  pick({ ...at(G4, T - 0.1 * H), betType: "SPREAD", betDetail: "Bulls -5.5", line: -5.5, odds: -110, units: 1 }), // Q1: pending (was losing)
+  pick({ ...at(G4, T - 0.1 * H), betType: "SPREAD", betDetail: "Pistons +5.5", line: 5.5, pickedSide: "AWAY", odds: -110, units: 1 }), // Q1: pending (was winning)
   // final, not graded yet: awaiting grade (Nuggets won 101-99)
   pick({ ...at(G2, T - 3 * H), odds: -160, units: 1.6 }),
   // waiting on a grading retry: the due read skips it; valued on the final like the browser does
@@ -172,7 +177,7 @@ const slate: Fixture[] = [
   check("mixed slate: cron value == client value (net, at risk, ROI, every count)", view(r.cron), view(r.client));
   check("...the rows held are complete", r.complete, true);
   check("...the user counts as live", r.live, true);
-  check("...sanity: the client's counts", r.client.counts, { winning: 1, losing: 2, tied: 1, pending: 3, awaitingGrade: 2, settled: 6 });
+  check("...sanity: the client's counts", r.client.counts, { winning: 2, losing: 2, tied: 1, pending: 5, awaitingGrade: 2, settled: 6 });
 }
 
 // ---- a pick graded during this very run: read as PENDING before grading, WIN by the aggregate
