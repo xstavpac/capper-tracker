@@ -1,30 +1,33 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { dismissReviewItemAction, resolveReviewItemAction } from "@/server/actions/ingest-review";
-import type { ReviewCard } from "@/server/data/ingest-review-queue";
-import { playerLineIsNearMiss } from "@/lib/ingest-review-options";
-import { candidateLabel, reviewSourceLine } from "@/lib/review-card-labels";
 import {
-  CapperFuzzyPrompt,
-  ChoiceButton,
-  ChoiceRow,
-  QuestionItem,
-  TotalLineExplainer,
-  ambiguousReasonText,
-  promptButtonClass,
-} from "@/components/import/review-question-ui";
+  dismissReviewItemAction,
+  ensureGameChoicesAction,
+  resolveReviewItemAction,
+  resolveReviewItemOnGameAction,
+  searchReviewGamesAction,
+} from "@/server/actions/ingest-review";
+import type { ReviewCard, ReviewCardChoice } from "@/server/data/ingest-review-queue";
+import type { ReviewSearchGame } from "@/server/data/ingest-review";
+import { playerLineIsNearMiss } from "@/lib/ingest-review-options";
+import { candidateLabel, gameChipDay, gameChipOpponent, gameChipStatus, gameIssueText } from "@/lib/review-card-labels";
+import { playerQuestionShort } from "@/components/import/review-question-ui";
 
-// "Needs review" on the Catalog Import page: the questions the unattended Telegram ingest and bot API tokens parked
-// instead of asking, and the ones left unanswered on a screenshot import. Each card's line under the pick text says who, from where, and when ("Five Star · Telegram bot
-// token · 2:14 AM"); times are the viewer's own, so they appear after mount (like the header's LocalDate).
-// Renders nothing at all when there is nothing pending and nothing just answered, so a user without a queue sees no
-// section and no layout shift. The list is the server's latest snapshot (a screenshot import on the same page adds to
-// it) minus the cards answered here; answering also refreshes the layout so the sidebar badge follows.
+// "Needs review" on the Catalog Import page: the picks the unattended Telegram ingest and bot API tokens parked
+// instead of guessing, and the ones left unanswered on a screenshot import - as compact inbox rows (2026-12-02):
+//   left   - the pick, its league, "capper · received time", and one amber line saying what is wrong
+//   middle - "LOG TO": one chip per answer; a game question shows the team's games (best match first, highlighted)
+//            plus "Other game…" (an inline search). One click logs the pick and removes the row.
+//   right  - dismiss (X)
+// Times are the viewer's own, so they appear after mount. Renders nothing when there is nothing pending and nothing
+// just answered. Answering refreshes the layout so the sidebar badge (same pending count) follows.
 
-// The distinct answers behind a team / player question: a near-miss capper name multiplies each answer into
-// "... - as <capper>" variants, which are one answer to the person reading the question.
+type Answer = { ok: true; pickLabel?: string } | { ok: false; message: string };
+
+// The distinct answers behind a team / player question (a near-miss capper name multiplies each into " - as X"
+// variants, which are one answer to the reader).
 function baseOptions(card: ReviewCard) {
   const seen = new Set<string>();
   const out: { label: string; playerName?: string; typedName?: string; nearMiss?: boolean }[] = [];
@@ -34,7 +37,6 @@ function baseOptions(card: ReviewCard) {
     seen.add(label);
     out.push({ label, playerName: c.playerName ?? label.split(" — ")[0], ...(c.typedName ? { typedName: c.typedName } : {}) });
   }
-  // Parked before typedName was stored: a near-miss is told from a shared name by comparing the roster names with the line.
   if (card.questionType === "PLAYER_AMBIGUITY" && !out.some((o) => o.typedName)) {
     const near = playerLineIsNearMiss(card.lineText, out.map((o) => o.playerName ?? ""));
     return out.map((o) => ({ ...o, nearMiss: near }));
@@ -42,7 +44,42 @@ function baseOptions(card: ReviewCard) {
   return out;
 }
 
-type Answer = Awaited<ReturnType<typeof resolveReviewItemAction>>;
+// The amber line for every question that is not a game choice.
+function issueText(card: ReviewCard): string {
+  switch (card.questionType) {
+    case "AMBIGUOUS_TEAM":
+      return "Which team?";
+    case "PLAYER_AMBIGUITY":
+      return playerQuestionShort(baseOptions(card)) + " - which one?";
+    case "MISSING_TOTAL_LINE": {
+      const first = card.choices[0];
+      return first?.lineReason === "garbled" ? "Couldn't read the total's number" : "No total line in the pick";
+    }
+    case "CAPPER_FUZZY": {
+      const suggestion = card.choices.find((c) => c.id === "use-suggestion")?.capperName;
+      return suggestion ? `New capper name - same as "${suggestion}"?` : "New capper name";
+    }
+    default:
+      return "Which game?";
+  }
+}
+
+const CHIP =
+  "inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-3 text-left text-[13px] font-medium text-foreground transition disabled:cursor-not-allowed disabled:opacity-50";
+const PLAIN_CHIP = CHIP + " border-[#E2E6EE] bg-white hover:border-[#C9D0DD] hover:bg-[#F7F9FC] dark:border-white/10 dark:bg-white/[0.04] dark:hover:bg-white/[0.08]";
+const BEST_CHIP = CHIP + " border-2 border-blue-500 bg-blue-50 hover:bg-blue-100 dark:border-blue-400 dark:bg-blue-500/15 dark:hover:bg-blue-500/25";
+const PILL = "rounded-full px-1.5 py-0.5 text-[10.5px] font-semibold uppercase leading-none tracking-[0.04em]";
+
+function StatusPill({ status, text }: { status: "preview" | "live" | "final"; text: string }) {
+  if (!text) return null;
+  const tone =
+    status === "final"
+      ? "bg-slate-200 text-slate-700 dark:bg-white/10 dark:text-slate-200"
+      : status === "live"
+        ? "bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300"
+        : "bg-slate-100 text-slate-600 dark:bg-white/[0.06] dark:text-slate-300";
+  return <span className={PILL + " " + tone}>{text}</span>;
+}
 
 export function ReviewQueue({ initialCards }: { initialCards: ReviewCard[] }) {
   const router = useRouter();
@@ -52,30 +89,42 @@ export function ReviewQueue({ initialCards }: { initialCards: ReviewCard[] }) {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const [, startTransition] = useTransition();
-  // false on the server and the first client render, so both print the same text; then the viewer's timezone.
+  // false on the server and the first client render, so both print the same text; then the viewer's clock and zone.
   const [local, setLocal] = useState(false);
-  useEffect(() => setLocal(true), []);
+  const [nowMs, setNowMs] = useState(0);
+  useEffect(() => {
+    setLocal(true);
+    setNowMs(Date.now());
+  }, []);
+
+  // Game rows held before the chips existed: built once on the server, then re-read.
+  const asked = useRef(false);
+  const legacyIds = cards.filter((c) => c.questionType === "FAR_FUTURE_GAME" && !c.gameInfo).map((c) => c.id);
+  useEffect(() => {
+    if (asked.current || legacyIds.length === 0) return;
+    asked.current = true;
+    ensureGameChoicesAction(legacyIds)
+      .then((r) => {
+        if (r.filled > 0) startTransition(() => router.refresh());
+      })
+      .catch(() => undefined);
+  }, [legacyIds, router]);
 
   if (cards.length === 0 && confirmations.length === 0) return null;
-
-  function clearError(id: string) {
-    setErrors((prev) => {
-      const next = { ...prev };
-      delete next[id];
-      return next;
-    });
-  }
 
   async function answer(card: ReviewCard, run: () => Promise<Answer>, doneText: (pickLabel?: string) => string) {
     if (busy) return;
     setBusy(card.id);
-    clearError(card.id);
+    setErrors((prev) => {
+      const next = { ...prev };
+      delete next[card.id];
+      return next;
+    });
     try {
       const res = await run();
       if (res.ok) {
         setAnswered((prev) => new Set(prev).add(card.id));
         setConfirmations((prev) => [...prev, { key: card.id, text: doneText(res.pickLabel) }]);
-        // The layout (sidebar badge) re-reads the revalidated count.
         startTransition(() => router.refresh());
       } else {
         setErrors((prev) => ({ ...prev, [card.id]: res.message }));
@@ -87,105 +136,313 @@ export function ReviewQueue({ initialCards }: { initialCards: ReviewCard[] }) {
     }
   }
 
+  const logChoice = (card: ReviewCard, c: ReviewCardChoice, label: string) =>
+    answer(
+      card,
+      () => resolveReviewItemAction(card.id, c.id),
+      (pick) => "Logged " + (pick ?? label) + " for " + (c.capperName ?? card.capperName) + "."
+    );
+
   return (
-    <section
-      aria-labelledby="needs-review-title"
-      className="mb-5 rounded-card border border-amber-400 bg-amber-50/60 p-5 text-amber-900 shadow-soft dark:border-amber-500/60 dark:bg-amber-500/5 dark:text-amber-200"
-    >
-      <h2 id="needs-review-title" className="text-base font-semibold">
-        {cards.length > 0 ? "Needs review (" + cards.length + ")" : "All caught up"}
-      </h2>
-      {cards.length > 0 && <p className="mt-0.5 text-sm">Picks from your Telegram feed, bots or screenshots that need an answer before they can be logged.</p>}
+    <section aria-labelledby="needs-review-title" className="mb-5 rounded-[20px] border border-[#E6E9F0] bg-white dark:border-border dark:bg-card">
+      <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-[#EEF0F5] px-5 py-3.5 dark:border-white/10">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span aria-hidden className="h-2 w-2 shrink-0 rounded-full bg-amber-500" />
+          <h2 id="needs-review-title" className="text-[15px] font-semibold tracking-[-0.01em] text-foreground">
+            Needs review
+          </h2>
+          <span className="text-[13px] text-muted-foreground">
+            {cards.length > 0 ? cards.length + (cards.length === 1 ? " pick waiting for an answer" : " picks waiting for an answer") : "All caught up"}
+          </span>
+        </div>
+        <span className="text-xs text-muted-foreground">Telegram · bots · screenshots</span>
+      </header>
 
       <div aria-live="polite">
         {confirmations.map((c) => (
-          <p key={c.key} className="mt-2 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800 dark:bg-emerald-500/10 dark:text-emerald-300">
+          <p key={c.key} className="border-b border-[#EEF0F5] px-5 py-2 text-[13px] text-emerald-700 dark:border-white/10 dark:text-emerald-300">
             {c.text}
           </p>
         ))}
       </div>
 
-      <ul className="mt-3 space-y-2 text-xs">
-        {cards.map((card) => {
-          const isPlayer = card.questionType === "PLAYER_AMBIGUITY";
-          const isTeam = card.questionType === "AMBIGUOUS_TEAM";
-          const first = card.choices[0];
-          const choiceButtons = card.choices.map((c) => (
-            <ChoiceButton
-              key={c.id}
-              disabled={busy !== null || !c.playable}
-              onClick={() =>
-                answer(
-                  card,
-                  () => resolveReviewItemAction(card.id, c.id),
-                  (label) => "Logged " + (label ?? c.label) + " for " + (c.capperName ?? card.capperName) + "."
-                )
-              }
-            >
-              {isTeam ? candidateLabel(c.label, c.game, local) : c.label}
-            </ChoiceButton>
-          ));
-          const dismiss = (
-            <button
-              type="button"
-              disabled={busy !== null}
-              onClick={() => answer(card, () => dismissReviewItemAction(card.id), () => "Dismissed: " + card.lineText)}
-              className={promptButtonClass + " !border-border !text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"}
-            >
-              Dismiss
-            </button>
-          );
-          const unmatched = card.choices.find((c) => !c.playable && c.unmatched)?.unmatched;
-          return (
-            <QuestionItem
-              key={card.id}
-              id={"review-item-" + card.id}
-              text={card.lineText}
-              meta={reviewSourceLine(card, local)}
-            >
-              {(isTeam || isPlayer) && (
-                <>
-                  <div className="mt-1.5 text-xs">{ambiguousReasonText(isPlayer, baseOptions(card))}</div>
-                  <ChoiceRow>
-                    {choiceButtons}
-                    {dismiss}
-                  </ChoiceRow>
-                </>
-              )}
-              {card.questionType === "MISSING_TOTAL_LINE" && (
-                <>
-                  {first?.inferredLine !== undefined && <TotalLineExplainer reason={first.lineReason ?? "missing"} inferredLine={first.inferredLine} />}
-                  <ChoiceRow>
-                    {choiceButtons}
-                    {dismiss}
-                  </ChoiceRow>
-                </>
-              )}
-              {card.questionType === "CAPPER_FUZZY" && (
-                <CapperFuzzyPrompt name={card.capperName} suggestion={card.choices.find((c) => c.id === "use-suggestion")?.capperName ?? ""}>
-                  {choiceButtons}
-                  {dismiss}
-                </CapperFuzzyPrompt>
-              )}
-              {card.questionType === "FAR_FUTURE_GAME" && (
-                <>
-                  <div className="mt-1.5 text-xs">This pick matched a game days after the message. Is this the right game?</div>
-                  <ChoiceRow>
-                    {choiceButtons}
-                    {dismiss}
-                  </ChoiceRow>
-                </>
-              )}
-              {unmatched && <div className="mt-1 text-xs text-muted-foreground">Some answers are unavailable: {unmatched}</div>}
-              {errors[card.id] && (
-                <div role="alert" className="mt-1.5 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-800 dark:bg-red-500/10 dark:text-red-300">
-                  {errors[card.id]}
-                </div>
-              )}
-            </QuestionItem>
-          );
-        })}
+      <ul className="divide-y divide-[#EEF0F5] dark:divide-white/10">
+        {cards.map((card) => (
+          <ReviewRow
+            key={card.id}
+            card={card}
+            local={local}
+            nowMs={nowMs}
+            disabled={busy !== null}
+            error={errors[card.id]}
+            onChoice={(c, label) => logChoice(card, c, label)}
+            onOtherGame={(g, side) =>
+              answer(
+                card,
+                () => resolveReviewItemOnGameAction(card.id, g.sportName, g.game.id, side),
+                (pick) => "Logged " + (pick ?? card.lineText) + " for " + card.capperName + "."
+              )
+            }
+            onDismiss={() => answer(card, () => dismissReviewItemAction(card.id), () => "Dismissed: " + card.lineText)}
+          />
+        ))}
       </ul>
     </section>
+  );
+}
+
+function receivedLine(card: ReviewCard, local: boolean): string {
+  const source = card.source.type === "TELEGRAM" ? "Telegram" : card.source.type === "SCREENSHOT" ? "Screenshot" : (card.source.tokenName ?? "API token");
+  const time = local ? new Date(card.createdAt).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }) : "";
+  return [card.capperName, time || source].join(" · ");
+}
+
+function ReviewRow({
+  card,
+  local,
+  nowMs,
+  disabled,
+  error,
+  onChoice,
+  onOtherGame,
+  onDismiss,
+}: {
+  card: ReviewCard;
+  local: boolean;
+  nowMs: number;
+  disabled: boolean;
+  error?: string;
+  onChoice: (c: ReviewCardChoice, label: string) => void;
+  onOtherGame: (g: ReviewSearchGame, side: "HOME" | "AWAY" | null) => void;
+  onDismiss: () => void;
+}) {
+  const info = card.gameInfo ?? null;
+  const issue = info ? gameIssueText(info, local, nowMs) : issueText(card);
+  const notes = info?.notes ?? [];
+  const unmatched = card.choices.find((c) => !c.playable && c.unmatched)?.unmatched;
+
+  return (
+    <li
+      id={"review-item-" + card.id}
+      tabIndex={-1}
+      className="grid grid-cols-[minmax(0,1fr)_44px] gap-x-3 gap-y-2.5 px-5 py-3.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 md:grid-cols-[260px_minmax(0,1fr)_44px] md:gap-x-5"
+    >
+      {/* LEFT: the pick */}
+      <div className="min-w-0">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="break-words text-[14px] font-semibold text-foreground">{card.lineText}</span>
+          {card.league && (
+            <span className="shrink-0 rounded-md border border-[#E2E6EE] px-1.5 py-0.5 text-[10.5px] font-semibold uppercase leading-none tracking-[0.05em] text-muted-foreground dark:border-white/10">
+              {card.league}
+            </span>
+          )}
+        </div>
+        <div className="mt-0.5 truncate text-xs text-muted-foreground">{receivedLine(card, local)}</div>
+        <div className="mt-1 text-xs font-medium text-amber-700 dark:text-amber-300">{issue}</div>
+        {notes.map((n) => (
+          <div key={n} className="mt-0.5 text-xs font-medium text-amber-700 dark:text-amber-300">
+            {n}
+          </div>
+        ))}
+      </div>
+
+      {/* RIGHT (top-right on a phone): dismiss */}
+      <button
+        type="button"
+        aria-label="Dismiss pick"
+        disabled={disabled}
+        onClick={onDismiss}
+        className="col-start-2 row-start-1 flex h-11 w-11 items-center justify-center rounded-xl border border-[#E2E6EE] text-muted-foreground transition hover:bg-[#F7F9FC] hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50 md:col-start-3 dark:border-white/10 dark:hover:bg-white/[0.06]"
+      >
+        <svg aria-hidden viewBox="0 0 24 24" className="h-4 w-4 stroke-current stroke-[2.2]" fill="none" strokeLinecap="round">
+          <path d="M6 6l12 12M18 6L6 18" />
+        </svg>
+      </button>
+
+      {/* MIDDLE (own line on a phone): where to log it */}
+      <div className="col-span-2 row-start-2 min-w-0 md:col-span-1 md:col-start-2 md:row-start-1">
+        <div className="mb-1.5 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">Log to</div>
+        <div className="flex flex-wrap gap-2">
+          {info ? (
+            <GameChips card={card} info={info} local={local} nowMs={nowMs} disabled={disabled} onChoice={onChoice} onOtherGame={onOtherGame} />
+          ) : (
+            card.choices.map((c, k) => {
+              const label = card.questionType === "AMBIGUOUS_TEAM" ? candidateLabel(c.label, c.game, local) : c.label;
+              return (
+                <button key={c.id} type="button" disabled={disabled || !c.playable} onClick={() => onChoice(c, label)} className={k === 0 && card.questionType !== "CAPPER_FUZZY" ? BEST_CHIP : PLAIN_CHIP}>
+                  {label}
+                </button>
+              );
+            })
+          )}
+        </div>
+        {unmatched && <div className="mt-1.5 text-xs text-muted-foreground">Some answers are unavailable: {unmatched}</div>}
+        {error && (
+          <div role="alert" className="mt-1.5 text-xs font-medium text-red-700 dark:text-red-300">
+            {error}
+          </div>
+        )}
+      </div>
+    </li>
+  );
+}
+
+function GameChips({
+  card,
+  info,
+  local,
+  nowMs,
+  disabled,
+  onChoice,
+  onOtherGame,
+}: {
+  card: ReviewCard;
+  info: NonNullable<ReviewCard["gameInfo"]>;
+  local: boolean;
+  nowMs: number;
+  disabled: boolean;
+  onChoice: (c: ReviewCardChoice, label: string) => void;
+  onOtherGame: (g: ReviewSearchGame, side: "HOME" | "AWAY" | null) => void;
+}) {
+  const [searching, setSearching] = useState(false);
+  return (
+    <>
+      {info.candidates.map((g) => {
+        const choice = card.choices.find((c) => c.id === "game:" + g.id);
+        if (!choice) return null;
+        const day = gameChipDay(g.commenceTime, local, nowMs);
+        const text = (day ? day + " · " : "") + gameChipOpponent(g);
+        return (
+          <button
+            key={g.id}
+            type="button"
+            disabled={disabled || !choice.playable}
+            onClick={() => onChoice(choice, text)}
+            className={g.best ? BEST_CHIP : PLAIN_CHIP}
+            aria-label={(g.best ? "Best match: " : "") + "Log to " + text}
+          >
+            {g.best && <span className="text-[10.5px] font-semibold uppercase tracking-[0.05em] text-blue-700 dark:text-blue-300">Best match</span>}
+            <span>{text}</span>
+            <StatusPill status={g.status} text={gameChipStatus(g, local)} />
+          </button>
+        );
+      })}
+      {searching ? (
+        <OtherGameSearch
+          itemId={card.id}
+          sideBet={info.candidates.some((c) => c.teamSide !== null)}
+          local={local}
+          nowMs={nowMs}
+          disabled={disabled}
+          onPick={onOtherGame}
+          onClose={() => setSearching(false)}
+        />
+      ) : (
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => setSearching(true)}
+          className={CHIP + " border-dashed border-[#C9D0DD] bg-transparent text-muted-foreground hover:text-foreground dark:border-white/20"}
+        >
+          Other game…
+        </button>
+      )}
+    </>
+  );
+}
+
+// "Other game…": a team-name search across the received day +-1, every supported league (the row's own first). A
+// side bet (ML / spread / team total) asks which team; a total or prop logs on the game.
+function OtherGameSearch({
+  itemId,
+  sideBet,
+  local,
+  nowMs,
+  disabled,
+  onPick,
+  onClose,
+}: {
+  itemId: string;
+  sideBet: boolean;
+  local: boolean;
+  nowMs: number;
+  disabled: boolean;
+  onPick: (g: ReviewSearchGame, side: "HOME" | "AWAY" | null) => void;
+  onClose: () => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [results, setResults] = useState<ReviewSearchGame[] | null>(null);
+  const [loading, setLoading] = useState(false);
+  const seq = useRef(0);
+
+  async function run(e: React.FormEvent) {
+    e.preventDefault();
+    if (query.trim().length < 2) return;
+    const mine = ++seq.current;
+    setLoading(true);
+    try {
+      const found = await searchReviewGamesAction(itemId, query);
+      if (mine === seq.current) setResults(found);
+    } catch {
+      if (mine === seq.current) setResults([]);
+    } finally {
+      if (mine === seq.current) setLoading(false);
+    }
+  }
+
+  return (
+    <div className="basis-full rounded-xl border border-[#E2E6EE] p-2.5 dark:border-white/10">
+      <form onSubmit={run} className="flex flex-wrap items-center gap-2">
+        <label htmlFor={"other-game-" + itemId} className="sr-only">
+          Search for a team
+        </label>
+        <input
+          id={"other-game-" + itemId}
+          autoFocus
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Team name"
+          className="min-h-[44px] min-w-0 flex-1 rounded-xl border border-[#E2E6EE] bg-white px-3 text-[13px] text-foreground outline-none focus:border-blue-500 dark:border-white/10 dark:bg-white/[0.04]"
+        />
+        <button type="submit" disabled={loading || query.trim().length < 2} className={PLAIN_CHIP}>
+          {loading ? "Searching…" : "Search"}
+        </button>
+        <button type="button" onClick={onClose} className={PLAIN_CHIP + " text-muted-foreground"}>
+          Cancel
+        </button>
+      </form>
+      {results && (
+        <div className="mt-2 flex flex-col gap-1.5">
+          {results.length === 0 && <p className="text-xs text-muted-foreground">No games found for that name yesterday, today or tomorrow.</p>}
+          {results.map((r) => {
+            const day = gameChipDay(r.game.commenceTime, local, nowMs);
+            const status = gameChipStatus(r.game, local);
+            return (
+              <div key={r.sportName + r.game.id} className="flex flex-wrap items-center gap-2">
+                <span className="text-xs text-muted-foreground">
+                  {r.sportName} · {day ? day + " · " : ""}
+                  {r.game.awayShort} @ {r.game.homeShort}
+                </span>
+                <StatusPill status={r.game.status} text={status} />
+                {sideBet ? (
+                  <>
+                    <button type="button" disabled={disabled} onClick={() => onPick(r, "AWAY")} className={PLAIN_CHIP}>
+                      {r.game.awayShort}
+                    </button>
+                    <button type="button" disabled={disabled} onClick={() => onPick(r, "HOME")} className={PLAIN_CHIP}>
+                      {r.game.homeShort}
+                    </button>
+                  </>
+                ) : (
+                  <button type="button" disabled={disabled} onClick={() => onPick(r, null)} className={PLAIN_CHIP}>
+                    Log to this game
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
   );
 }

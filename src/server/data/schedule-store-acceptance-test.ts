@@ -256,7 +256,7 @@ function sourcePart() {
   const src = readFileSync(join(process.cwd(), "src/app/api/cron/refresh-scores/route.ts"), "utf8");
   expect("refresh-scores runs refreshScheduleStore on its own try/catch", /try \{\s*schedule = await refreshScheduleStore\(\);/.test(src), true);
   const odds = readFileSync(join(process.cwd(), "src/server/data/odds.ts"), "utf8");
-  expect("import matching reads the store only when the score feed has no upcoming match (ESPN first)", odds.includes("const scheduleGames = scoreHasUpcoming ? [] : await listings();"), true);
+  expect("import matching reads the store only when the score feed has no game that day (ESPN first)", odds.includes("const daySchedule = scoreHasDay ? [] : await listings();"), true);
   expect("the token day rule reads it only when the score feed has no game that day", odds.includes("const daySchedule = scoreHasDay ? [] : await listings();"), true);
 }
 

@@ -97,9 +97,9 @@ expect("Thunder is not Thursday", namedPickDay("Thunder ML", TUESDAY), null);
   const late = et("2026-11-24", "23:00");
   const finalToday = [monFinal, tueGame("final")];
   expect("same day, FINAL -> today's game is still accepted (never Thursday's)", id(resolveTokenDayGameFromFeeds(finalToday, [thuOdds], celtics, late, null, rule(late))), "tue");
-  // Telegram (realTimeIngest -> excludeFinal) is unchanged: the same post skips the finished game.
-  expect("Telegram, same feeds: the finished game is excluded, as before", id(resolveScheduleGameFromFeeds(finalToday, [thuOdds], celtics, late, null, [], { excludeFinal: true, sportKey: NBA })), "thu");
-  expect("manual paste, same feeds: today's finished game, as before", id(resolveScheduleGameFromFeeds(finalToday, [thuOdds], celtics, late)), "tue");
+  // Since 2026-12-02 every path matches by this rule (#447's excludeFinal is gone); Telegram then holds the line for
+  // review instead of logging it (bulk-import-core telegramFinalHold).
+  expect("manual paste fallback matcher, same feeds: today's finished game", id(resolveScheduleGameFromFeeds(finalToday, [thuOdds], celtics, late)), "tue");
 }
 
 // ---- 5. 11:30 PM ET vs 12:30 AM ET ----
@@ -109,8 +109,8 @@ expect("Thunder is not Thursday", namedPickDay("Thunder ML", TUESDAY), null);
   const afterMidnight = et("2026-11-24", "00:30");
   expect("11:30 PM ET Monday -> Monday's (final) game", id(resolveTokenDayGameFromFeeds(scores, [], celtics, beforeMidnight, null, rule(beforeMidnight))), "mon");
   expect("12:30 AM ET Tuesday -> Tuesday's game (midnight is the cutoff)", id(resolveTokenDayGameFromFeeds(scores, [], celtics, afterMidnight, null, rule(afterMidnight))), "tue");
-  // Unchanged for Telegram / paste: their slate day still rolls at 6 a.m. ET, so 12:30 AM is still Monday's slate.
-  expect("manual paste at 12:30 AM ET: Monday's game, as before (6 a.m. slate rollover)", id(resolveScheduleGameFromFeeds(scores, [], celtics, afterMidnight)), "mon");
+  // Since 2026-12-02 every path rolls at midnight ET: a finished Monday game is not the game at 12:30 AM.
+  expect("fallback matcher at 12:30 AM ET: Tuesday's game too (midnight rollover everywhere)", id(resolveScheduleGameFromFeeds(scores, [], celtics, afterMidnight)), "tue");
 }
 
 // ---- 6. no game today: the next game ----

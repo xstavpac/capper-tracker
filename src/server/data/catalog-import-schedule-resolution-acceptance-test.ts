@@ -323,10 +323,12 @@ console.log("\n########## slate-day boundary: late-night imports around midnight
     score("San Diego Padres", "Colorado Rockies", 1, "preview", "TUE_PREVIEW"),
   ];
   const resolved = resolveScheduleGameFromFeeds(scores, [], endsWith("padres"), lateImport);
+  // 2026-12-02: the slate day rolls over at midnight ET (the 6 a.m. rollover from #105 is gone). A previous-day game
+  // counts after midnight only while it is still LIVE (resolveTokenDayGameFromFeeds rule 0); a finished one does not.
   check(
-    "12:15am ET import still attaches to Monday's finished game, not Tuesday's",
+    "12:15am ET import: Monday's game is final, so Tuesday's game (midnight ET rollover)",
     resolved?.id,
-    "MON_FINAL"
+    "TUE_PREVIEW"
   );
 
   // A West Coast night game that starts before midnight ET but runs past it -

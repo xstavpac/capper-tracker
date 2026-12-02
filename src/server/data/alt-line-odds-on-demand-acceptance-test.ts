@@ -343,11 +343,12 @@ async function main() {
   const source = readFileSync(join(__dirname, "bulk-import-core.ts"), "utf8");
   // (, dayRule): the bot API's day rule, an extra trailing option (bot-tokens PR 3).
   expect("wiring: the import resolves with altLines on", /resolveGameAndOdds\(item, loader, \{ retryOnMiss: false, altLines: true, (buyPropOdds: true, )?pricing(, realTimeIngest)?(, dayRule)? \}\)/.test(source), true);
-  // The import, the preview, and the ingest review resolver (createPickRowResolver: the same resolution the import would have
-  // done, run ahead of time for a held pick). Nothing else may turn it on.
-  expect("wiring: only the import, the preview and the ingest review resolver turn it on", (source.match(/altLines: true/g) ?? []).length, 3);
+  // The import and the preview turn it on; the ingest review resolver (createPickRowResolver: the same resolution the
+  // import would have done, run ahead of time for a held pick) follows its paidLookups switch - on for the held pick
+  // itself, off for the extra "Log to" chips (2026-12-02). Nothing else may turn it on.
+  expect("wiring: only the import and the preview turn it on outright", (source.match(/altLines: true/g) ?? []).length, 2);
   const resolverBody = source.slice(source.indexOf("export function createPickRowResolver"));
-  expect("wiring: the third one is inside createPickRowResolver", /altLines: true/.test(resolverBody), true);
+  expect("wiring: createPickRowResolver follows paidLookups (default on)", /altLines: paidLookups/.test(resolverBody) && /paidLookups = true/.test(resolverBody), true);
 
   console.log(`\n${failures === 0 ? "ALL PASS" : `${failures} CHECK(S) FAILED`}`);
   process.exit(failures === 0 ? 0 : 1);

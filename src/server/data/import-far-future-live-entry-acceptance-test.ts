@@ -55,6 +55,9 @@ const PRE_GAME_SUNS_ML = -150;
 const realOdds = require("./odds") as Record<string, unknown>;
 stub("./odds", {
   ...realOdds,
+  // The review row's "Log to" chips / "Other game" search (review-game-choices.ts): offline, no candidates beyond the held game.
+  listTeamCandidateGames: async () => [],
+  searchLeagueGames: async () => [],
   resolveGameForNickname: async (sportKey: string, nick: string) => ({ game: gameFor(sportKey, nick), doubleheaderBothLegsFinal: false }),
   resolveGameForTeams: async (sportKey: string, a: string, b: string) => ({ game: gameFor(sportKey, a, b), doubleheaderBothLegsFinal: false }),
   findFavoredSide: async (_sk: string, game: { id?: string }) => (game.id === "suns-live" ? "HOME" : null),
@@ -200,12 +203,15 @@ async function main() {
     ]);
     const knicksItem = items2.find((i) => i.lineText === "Knicks -4")!;
     const choice = isReviewOptions(knicksItem.options) ? knicksItem.options.choices[0] : null;
+    // Since 2026-12-02 the answers are "Log to" game chips (review-game-choices.ts): the matched game first, as its own
+    // game:<id> choice carrying the priced pick; the warning is the row's issue line ("Game is 3 days away").
+    const gameInfo = isReviewOptions(knicksItem.options) ? knicksItem.options.game : undefined;
     expect(
-      "telegram: one 'yes' choice carrying the matched game and the warning",
-      choice && [choice.id, choice.label.startsWith("Yes, this game: Boston Celtics @ New York Knicks, Game is 3 days away: "), choice.pick?.gameTime],
-      ["confirm", true, BOARD[2].commenceTime]
+      "telegram: the matched game is the first (best) chip, carrying the pick, issue far_future",
+      choice && [choice.id, choice.label, choice.pick?.gameTime, gameInfo?.issue, gameInfo?.candidates[0]?.best],
+      ["game:knicks-3d", "Boston Celtics @ New York Knicks", BOARD[2].commenceTime, "far_future", true]
     );
-    const answered = await quiet(() => resolveReviewItem(users.tg, knicksItem.id, "confirm"));
+    const answered = await quiet(() => resolveReviewItem(users.tg, knicksItem.id, "game:knicks-3d"));
     expect("telegram: answering yes saves the pick", answered.ok, true);
     const tgPicks = await picksOf(users.tg);
     expect("telegram: saved picks", tgPicks.map((p) => p.betDetail), ["Chiefs -3", "Heat -2", "Knicks -4", "Suns ML"]);

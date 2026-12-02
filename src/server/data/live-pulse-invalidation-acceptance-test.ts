@@ -97,7 +97,7 @@ const SET_CHANGES: { file: string; fn: string; what: string }[] = [
   { file: "src/server/actions/picks.ts", fn: "deletePickAction", what: "delete one pick" },
   { file: "src/server/actions/cappers.ts", fn: "deleteCapperAction", what: "delete a capper (its picks cascade)" },
   { file: "src/server/data/bulk-import-core.ts", fn: "importPicksForUser", what: "bulk / catalog / Telegram / API import" },
-  { file: "src/server/data/ingest-review.ts", fn: "resolveReviewItem", what: "ingest-review approval" },
+  { file: "src/server/data/ingest-review.ts", fn: "insertReviewPick", what: "ingest-review approval (both answer paths)" },
   { file: "src/server/data/pick-recipients.ts", fn: "fanOutImportedPicks", what: "recipient copy creation" },
 ];
 for (const s of SET_CHANGES) {

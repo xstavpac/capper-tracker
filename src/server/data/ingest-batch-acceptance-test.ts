@@ -78,12 +78,15 @@ const match = (sportKey: string, matches: (g: { homeTeam: string; awayTeam: stri
   if (opts.day) dayRulesSeen.push(opts.day);
   return opts.day
     ? realOdds.resolveTokenDayGameFromFeeds(scoresFor(sportKey), oddsFor(sportKey), matches, new Date(), opts.gameNumber ?? null, opts.day, [], sportKey)
-    : realOdds.resolveScheduleGameFromFeeds(scoresFor(sportKey), oddsFor(sportKey), matches, new Date(), opts.gameNumber ?? null, [], { excludeFinal: opts.excludeFinal, sportKey });
+    : realOdds.resolveScheduleGameFromFeeds(scoresFor(sportKey), oddsFor(sportKey), matches, new Date(), opts.gameNumber ?? null, [], { sportKey });
 };
 const ends = (sportKey: string, nick: string) => (g: { homeTeam: string; awayTeam: string }) =>
   teamNameEndsWith(g.homeTeam, nick, sportKey) || teamNameEndsWith(g.awayTeam, nick, sportKey);
 stub("./odds", {
   ...realOdds,
+  // The review row's "Log to" chips / "Other game" search (review-game-choices.ts): offline, no candidates beyond the held game.
+  listTeamCandidateGames: async () => [],
+  searchLeagueGames: async () => [],
   resolveGameForNickname: async (sportKey: string, nick: string, opts?: Opts) => match(sportKey, ends(sportKey, nick), opts),
   resolveGameForTeams: async (sportKey: string, a: string, b: string, opts?: Opts) =>
     match(sportKey, (g) => ends(sportKey, a)(g) && ends(sportKey, b)(g), opts),

@@ -8,6 +8,7 @@ import { cachedByTag } from "@/server/data/cached";
 import type { IngestQuestionType, IngestSourceType } from "@prisma/client";
 import { sideForNickname } from "@/lib/team-name-match";
 import { teamShortName } from "@/lib/team-abbreviations";
+import type { ReviewGameInfo } from "@/server/data/review-game-choices";
 
 // A backstop only: create / resolve / dismiss all revalidate the tag.
 const COUNT_REVALIDATE_SECONDS = 120;
@@ -46,6 +47,10 @@ export type ReviewCardGame = { home: string; away: string; side: "HOME" | "AWAY"
 // deleted (the batch's tokenId is nulled on delete), so the line then reads "API token".
 export type ReviewCardSource = { type: "TELEGRAM" } | { type: "SCREENSHOT" } | { type: "API_TOKEN"; tokenName: string | null };
 
+// A game-choice row's chips (FAR_FUTURE_GAME, review-game-choices.ts), without the stored import item. null on every
+// other row, and on a game row held before 2026-12-02 until ensureGameChoices fills it in.
+export type ReviewCardGameInfo = Omit<ReviewGameInfo, "item">;
+
 export type ReviewCard = {
   id: string;
   capperName: string;
@@ -55,6 +60,9 @@ export type ReviewCard = {
   choices: ReviewCardChoice[];
   source: ReviewCardSource;
   createdAt: string; // ISO; shown in the viewer's own timezone, formatted after mount
+  // The pick's league (its stored pick's sportName) for the row's tag chip; null when no choice has a pick.
+  league?: string | null;
+  gameInfo?: ReviewCardGameInfo | null;
 };
 
 type RowChoice = Omit<ReviewCardChoice, "game"> & {
@@ -63,7 +71,9 @@ type RowChoice = Omit<ReviewCardChoice, "game"> & {
   away?: string | null;
   startsAt?: string | null;
 };
-type Row = Omit<ReviewCard, "choices" | "source" | "createdAt"> & {
+type Row = Omit<ReviewCard, "choices" | "source" | "createdAt" | "league" | "gameInfo"> & {
+  league?: string | null;
+  gameInfo?: ReviewCardGameInfo | null;
   choices: RowChoice[] | null;
   sourceType: IngestSourceType;
   tokenName: string | null;
@@ -83,6 +93,9 @@ export async function getPendingReviewCards(userId: string): Promise<ReviewCard[
   const rows = await prisma.$queryRaw<Row[]>`
     SELECT i."id", i."capperName", i."lineText", i."day", i."questionType", i."createdAt",
       b."sourceType", CASE WHEN t."revokedAt" IS NULL THEN t."name" END AS "tokenName",
+      (SELECT c.value->'pick'->>'sportName' FROM jsonb_array_elements(i."options"->'choices') AS c(value)
+        WHERE jsonb_typeof(c.value->'pick') = 'object' LIMIT 1) AS "league",
+      CASE WHEN i."questionType" = 'FAR_FUTURE_GAME' THEN (i."options"->'game') - 'item' END AS "gameInfo",
       (SELECT jsonb_agg(jsonb_build_object(
           'id', c.value->>'id',
           'label', c.value->>'label',
@@ -104,8 +117,10 @@ export async function getPendingReviewCards(userId: string): Promise<ReviewCard[
     WHERE i."userId" = ${userId} AND i."status" = 'PENDING'
     ORDER BY i."createdAt" ASC, i."id" ASC
     LIMIT ${REVIEW_LIST_LIMIT}`;
-  return rows.map(({ sourceType, tokenName, createdAt, choices, ...r }) => ({
+  return rows.map(({ sourceType, tokenName, createdAt, choices, league, gameInfo, ...r }) => ({
     ...r,
+    league: league ?? null,
+    gameInfo: gameInfo ?? null,
     source: sourceType === "API_TOKEN" ? { type: "API_TOKEN", tokenName: tokenName ?? null } : { type: sourceType },
     createdAt: createdAt.toISOString(),
     choices: (choices ?? []).map((c) => {
