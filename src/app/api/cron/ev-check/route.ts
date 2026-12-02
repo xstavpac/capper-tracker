@@ -15,7 +15,10 @@ export async function GET(req: Request) {
   const due = await readDueSlots(now);
   if (due.length === 0) return new Response(null, { status: 204 });
 
+  // One compact line per sport for a run that fired: picks due, events returned, picks priced, unpriced by reason.
   const summary = await runEvChecks(now);
-  console.log("[ev-check] run", JSON.stringify({ at: now.toISOString(), slots: due.length, ...summary }));
+  for (const s of summary.sports) {
+    console.log("[ev-check] sport", JSON.stringify({ at: now.toISOString(), sport: s.sportKey, due: s.picks, events: s.games ?? null, priced: s.priced ?? 0, unpriced: s.unpriced ?? {}, result: s.result }));
+  }
   return Response.json(summary);
 }

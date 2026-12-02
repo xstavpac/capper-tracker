@@ -6,8 +6,10 @@
 //   2. No Pinnacle market at all: consensus - devig every other book's two-sided market the same way, take the median,
 //      and require at least EV_MIN_CONSENSUS_BOOKS books.
 //   3. Otherwise unavailable.
-// Spreads and totals must match the pick's line EXACTLY (no interpolation). A Pinnacle market at another number is
-// unavailable, not a reason to fall back to consensus. A consensus book at another number is simply not counted.
+// Spreads and totals must match the pick's line EXACTLY (no interpolation). Pinnacle at the pick's number always wins.
+// Pinnacle at ANOTHER number falls back to consensus at the pick's exact number (>= EV_MIN_CONSENSUS_BOOKS books);
+// with too few books there it is unavailable (line_mismatch, reporting Pinnacle's number). A consensus book at another
+// number is simply not counted.
 //
 // EV% = 100 x (p_fair x profit_per_unit(pick's logged odds) - (1 - p_fair)).
 
@@ -120,11 +122,13 @@ export function fairProbability(event: EvEvent, spec: EvPickSpec): FairResult {
   }
 
   const sharp = event.bookmakers.find((b) => b.key === EV_SHARP_BOOK);
+  // Pinnacle's number when it is off the pick's: consensus may still price the pick at the pick's own number.
+  let pinnacleOffLine: number | null | undefined;
   if (sharp) {
     const r = readBook(sharp, event, spec);
     if (r.kind === "ok") return { ok: true, fairProb: r.prob, source: "pinnacle", sharpOdds: r.price, sharpLine: r.line };
-    if (r.kind === "line_mismatch") return { ok: false, reason: "line_mismatch", sharpLine: r.line };
-    // Pinnacle is listed but has no line for this market: fall through to consensus.
+    if (r.kind === "line_mismatch") pinnacleOffLine = r.line;
+    // Pinnacle off the number, or listed without this market: fall through to consensus.
   }
 
   const probs: number[] = [];
@@ -138,6 +142,8 @@ export function fairProbability(event: EvEvent, spec: EvPickSpec): FairResult {
   if (probs.length >= EV_MIN_CONSENSUS_BOOKS) {
     return { ok: true, fairProb: median(probs), source: "consensus", sharpOdds: null, sharpLine: spec.market === "h2h" ? null : spec.line };
   }
+  // Pinnacle off the number and too few books at the pick's: unavailable, at Pinnacle's number.
+  if (pinnacleOffLine !== undefined) return { ok: false, reason: "line_mismatch", sharpLine: pinnacleOffLine };
   let commonLine: number | null = null;
   let best = 0;
   for (const [line, n] of otherLines) if (n > best) [commonLine, best] = [line, n];
@@ -155,6 +161,32 @@ export function checkEv(event: EvEvent, spec: EvPickSpec, pickOdds: number): EvC
   const fair = fairProbability(event, spec);
   if (!fair.ok) return fair;
   return { ok: true, pct: evPct(fair.fairProb, pickOdds), fairProb: fair.fairProb, source: fair.source, sharpOdds: fair.sharpOdds, sharpLine: fair.sharpLine };
+}
+
+// Why the latest check (import, T-20 or T-2) could not price a pick: picks."evUnavailableReason" (CHECK constraint).
+// Null whenever the latest check produced a number.
+//   window_no_event    the odds request returned no events at all for the sport
+//   event_unmatched    events came back, none of them this pick's game (team pair, inside the start window)
+//   event_started      the matched event had already started: in-game odds are never used
+//   line_mismatch      the market is at another number and too few books are at the pick's
+//   insufficient_books no Pinnacle market and fewer than EV_MIN_CONSENSUS_BOOKS books
+//   market_missing     no book lists the market (two-sided)
+//   request_failed     the odds request was not made or failed (credit gate, daily cap, HTTP error)
+export const EV_UNAVAILABLE_REASONS = [
+  "window_no_event",
+  "event_unmatched",
+  "event_started",
+  "line_mismatch",
+  "insufficient_books",
+  "market_missing",
+  "request_failed",
+] as const;
+export type EvUnavailableReason = (typeof EV_UNAVAILABLE_REASONS)[number];
+
+export function evUnavailableReasonFor(reason: Extract<EvCheck, { ok: false }>["reason"]): EvUnavailableReason {
+  if (reason === "line_mismatch") return "line_mismatch";
+  if (reason === "too_few_books") return "insufficient_books";
+  return "market_missing";
 }
 
 // The status a pick gets at import.

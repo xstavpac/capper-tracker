@@ -123,10 +123,10 @@ export function describeStatement(query: string): StatementShape {
 // retired shapes were 29 columns, the schema was 30 before the four posted-odds
 // columns, 34 with them).
 export const PICK_COLUMN_COUNT = Object.keys(Prisma.PickScalarFieldEnum).length;
-// 3 + the 4 posted-odds columns (postedLine, oddsCapturedAt, oddsBook, oddsNullReason) + uniqueKey + enteredLive + the 12
-// +EV columns (evImportPct ... evAlertedAt): the threshold stays 29 columns, so the same statements stay full-row reads,
+// 3 + the 4 posted-odds columns (postedLine, oddsCapturedAt, oddsBook, oddsNullReason) + uniqueKey + enteredLive + the 13
+// +EV columns (evImportPct ... evUnavailableReason): the threshold stays 29 columns, so the same statements stay full-row reads,
 // and the 18-column projected board read and the 20-column /picks read still do not.
-const FULL_ROW_SLACK = 21;
+const FULL_ROW_SLACK = 22;
 
 export function isFullRowPicks(s: StatementShape): boolean {
   return s.picksColumnsSelected >= PICK_COLUMN_COUNT - FULL_ROW_SLACK;
@@ -786,7 +786,7 @@ export const COLUMN_BYTES: Record<string, Record<string, number>> = {
     propMarket: 1.1, gameNumber: 0, category: 9.1, categoryVersion: 1, oddsSource: 6.1, postedLine: 1.8, oddsCapturedAt: 14.7,
     oddsBook: 4, oddsNullReason: 1.2, isRecipientCopy: 4.5, sourcePickId: 12.9, uniqueKey: 84.5, enteredLive: 5, evImportPct: 0.1,
     evCurrentPct: 0.1, evClosePct: 0, evFairProb: 0.1, evSource: 0.1, evStatus: 0.1, evSharpLine: 0, evSharpOdds: 0,
-    evCheckedAt: 0.1, evT20DoneAt: 0.2, evT2DoneAt: 0.2, evAlertedAt: 0,
+    evCheckedAt: 0.1, evT20DoneAt: 0.2, evT2DoneAt: 0.2, evAlertedAt: 0, evUnavailableReason: 0,
   },
   cappers: {
     id: 30.3, userId: 25, name: 10.4, photoUrl: 0, source: 5, customSource: 13.9, notes: 0, isFavorite: 4.9, sportSpecialization: 0,

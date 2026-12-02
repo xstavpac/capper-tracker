@@ -80,7 +80,7 @@ const opts = { sportHasOdds: true, now };
     evOddsUrl({ baseUrl: "https://api.the-odds-api.com/v4", sportKey: "icehockey_nhl", apiKey: "k", markets: ["h2h"], gameTimes: [new Date("2026-12-02T00:10:00.000Z"), new Date("2026-12-02T00:40:00Z")] })
   );
   check("url path", url.pathname === "/v4/sports/icehockey_nhl/odds/");
-  check("url bounded to the due starts, second precision", url.searchParams.get("commenceTimeFrom") === "2026-12-02T00:09:00Z" && url.searchParams.get("commenceTimeTo") === "2026-12-02T00:41:00Z");
+  check("url bounded to the due starts -15 / +30 min, second precision", url.searchParams.get("commenceTimeFrom") === "2026-12-01T23:55:00Z" && url.searchParams.get("commenceTimeTo") === "2026-12-02T01:10:00Z");
   check("url markets + books", url.searchParams.get("markets") === "h2h" && url.searchParams.get("bookmakers")?.split(",").length === 10);
 }
 

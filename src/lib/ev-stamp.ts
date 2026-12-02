@@ -11,7 +11,7 @@
 //   - imported less than EV_T20_SKIP_IF_IMPORTED_WITHIN_MIN before the start: evT20DoneAt is stamped now, so the pick
 //     skips T-20 and gets only T-2.
 import { totalSideFromText } from "./bet-line";
-import { EV_T20_SKIP_IF_IMPORTED_WITHIN_MIN, evSpecForPick, importStatus, profitPerUnit, type EvSource, type EvStatus } from "./ev";
+import { EV_T20_SKIP_IF_IMPORTED_WITHIN_MIN, evSpecForPick, importStatus, profitPerUnit, type EvSource, type EvStatus, type EvUnavailableReason } from "./ev";
 
 // What the import carries on a row (all optional: most callers carry none).
 export type EvImportFields = {
@@ -20,6 +20,8 @@ export type EvImportFields = {
   evSource?: EvSource | null;
   evSharpLine?: number | null;
   evSharpOdds?: number | null;
+  // Why the import had no number (null / absent when it had one, or computed none at all - the manual form).
+  evUnavailableReason?: EvUnavailableReason | null;
 };
 
 export type EvInsertColumns = {
@@ -32,6 +34,7 @@ export type EvInsertColumns = {
   evSharpOdds: number | null;
   evCheckedAt: Date | null;
   evT20DoneAt: Date | null;
+  evUnavailableReason: EvUnavailableReason | null;
 };
 
 export const NO_EV_COLUMNS: EvInsertColumns = {
@@ -44,6 +47,7 @@ export const NO_EV_COLUMNS: EvInsertColumns = {
   evSharpOdds: null,
   evCheckedAt: null,
   evT20DoneAt: null,
+  evUnavailableReason: null,
 };
 
 export type EvStampRow = EvImportFields & {
@@ -75,7 +79,7 @@ export function evInsertColumns(row: EvStampRow, opts: { sportHasOdds: boolean; 
   const skipT20 = row.gameTime.getTime() - now.getTime() < EV_T20_SKIP_IF_IMPORTED_WITHIN_MIN * 60_000;
   const pct = typeof row.evImportPct === "number" && Number.isFinite(row.evImportPct) ? row.evImportPct : null;
   if (pct === null) {
-    return { ...NO_EV_COLUMNS, evStatus: "unavailable", evSharpLine: row.evSharpLine ?? null, evT20DoneAt: skipT20 ? now : null };
+    return { ...NO_EV_COLUMNS, evStatus: "unavailable", evSharpLine: row.evSharpLine ?? null, evT20DoneAt: skipT20 ? now : null, evUnavailableReason: row.evUnavailableReason ?? null };
   }
   return {
     evImportPct: pct,
@@ -87,5 +91,6 @@ export function evInsertColumns(row: EvStampRow, opts: { sportHasOdds: boolean; 
     evSharpOdds: row.evSharpOdds ?? null,
     evCheckedAt: now,
     evT20DoneAt: skipT20 ? now : null,
+    evUnavailableReason: null,
   };
 }

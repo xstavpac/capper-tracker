@@ -15,10 +15,10 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { easternDateKey, easternDayStart } from "@/lib/dates";
-import { checkEv, EV_T20_WINDOW_MIN, EV_T2_WINDOW_MIN, evSpecForPick, type EvEvent } from "@/lib/ev";
+import { checkEv, EV_T20_WINDOW_MIN, EV_T2_WINDOW_MIN, evSpecForPick, evUnavailableReasonFor, type EvUnavailableReason } from "@/lib/ev";
 import type { EvImportFields } from "@/lib/ev-stamp";
-import { EV_DAILY_CALL_CAP, evOddsUrl, marketsForPicks, planEvUpdate, type ClaimedPick, type EvCheckKind, type EvUpdate } from "@/lib/ev-recheck";
-import { LIVE_SPORTS, ODDS_API_BASE_URL, pickOddsGameEitherWay, readOddsApiCredits, resolveOddsGame, type OddsGame, type OddsLoader } from "@/server/data/odds";
+import { EV_DAILY_CALL_CAP, evOddsUrl, marketsForPicks, matchEvEvent, planEvUpdate, type ClaimedPick, type EvCheckKind, type EvUpdate } from "@/lib/ev-recheck";
+import { LIVE_SPORTS, ODDS_API_BASE_URL, readOddsApiCredits, resolveOddsGame, type OddsGame, type OddsLoader } from "@/server/data/odds";
 import { getLatestCreditUsageLevel, persistOddsApiUsage } from "@/server/data/odds-api-usage";
 
 // ---------------------------------------------------------------------------
@@ -50,9 +50,9 @@ export async function evImportFields(args: {
     });
     if (!spec) return {};
     const event = await resolveOddsGame(args.sportKey, args.game, args.loader);
-    if (!event) return {};
+    if (!event) return { evUnavailableReason: "event_unmatched" };
     const r = checkEv(event, spec, args.odds);
-    if (!r.ok) return r.sharpLine !== null ? { evSharpLine: r.sharpLine } : {};
+    if (!r.ok) return { evUnavailableReason: evUnavailableReasonFor(r.reason), ...(r.sharpLine !== null ? { evSharpLine: r.sharpLine } : {}) };
     return {
       evImportPct: r.pct,
       evFairProb: r.fairProb,
@@ -180,10 +180,21 @@ async function fetchSportOdds(sportKey: string, picks: ClaimedPick[], now: Date)
 }
 
 // The only columns a recheck ever writes: EV columns, never a uniqueKey / category input.
-const EV_UPDATE_COLUMNS = new Set<keyof EvUpdate>(["evStatus", "evCurrentPct", "evFairProb", "evSource", "evSharpOdds", "evSharpLine", "evCheckedAt", "evClosePct"]);
+const EV_UPDATE_COLUMNS = new Set<keyof EvUpdate>([
+  "evStatus",
+  "evCurrentPct",
+  "evFairProb",
+  "evSource",
+  "evSharpOdds",
+  "evSharpLine",
+  "evCheckedAt",
+  "evClosePct",
+  "evUnavailableReason",
+]);
 
-// One pick's write-back. "gameTime" > now() in the WHERE: nothing is ever written after the start.
-async function writeEvUpdate(id: string, update: EvUpdate): Promise<number> {
+// One pick's write-back. "gameTime" > now() in the WHERE: nothing is ever written after the start (forward-only:
+// a pick whose game has started is never recomputed).
+async function writeEvUpdate(id: string, update: Partial<EvUpdate>): Promise<number> {
   const sets = Object.entries(update)
     .filter(([k, v]) => EV_UPDATE_COLUMNS.has(k as keyof EvUpdate) && v !== undefined)
     .map(([k, v]) => Prisma.sql`${Prisma.raw(`"${k}"`)} = ${v}`);
@@ -191,10 +202,22 @@ async function writeEvUpdate(id: string, update: EvUpdate): Promise<number> {
   return prisma.$executeRaw`UPDATE "picks" SET ${Prisma.join(sets, ", ")} WHERE "id" = ${id} AND "gameTime" > now()`;
 }
 
+// One sport's outcome in a run: what the cron logs, one line per sport.
+export type EvSportSummary = {
+  sportKey: string;
+  // picks claimed (due) for this sport in this run
+  picks: number;
+  result: string;
+  // events the Odds API returned (absent when no request was made / it failed)
+  games?: number;
+  priced?: number;
+  unpriced?: Partial<Record<EvUnavailableReason, number>>;
+};
+
 export type EvRunSummary = {
   claimed: number;
   written: number;
-  sports: { sportKey: string; picks: number; result: string; games?: number }[];
+  sports: EvSportSummary[];
 };
 
 // Everything after a non-empty readDueSlots. Each sport is independent: one failing never stops another.
@@ -213,16 +236,26 @@ export async function runEvChecks(now: Date): Promise<EvRunSummary> {
       const fetched = await fetchSportOdds(sportKey, picks, now);
       if (!fetched.ok) {
         if (fetched.retry) await releaseClaims(picks, now);
-        summary.sports.push({ sportKey, picks: picks.length, result: fetched.reason + (fetched.retry ? " (released)" : "") });
+        else for (const p of picks) summary.written += await writeEvUpdate(p.id, { evUnavailableReason: "request_failed" });
+        summary.sports.push({
+          sportKey,
+          picks: picks.length,
+          result: fetched.reason + (fetched.retry ? " (released)" : ""),
+          ...(fetched.retry ? {} : { priced: 0, unpriced: { request_failed: picks.length } }),
+        });
         continue;
       }
       const writeAt = new Date();
+      let priced = 0;
+      const unpriced: Partial<Record<EvUnavailableReason, number>> = {};
       for (const p of picks) {
-        const event = pickOddsGameEitherWay(fetched.games, { homeTeam: p.homeTeam, awayTeam: p.awayTeam, commenceTime: p.gameTime.toISOString() }, sportKey);
-        const count = await writeEvUpdate(p.id, planEvUpdate(p, event as EvEvent | null, writeAt));
-        summary.written += count;
+        const match = matchEvEvent(fetched.games, p, sportKey, writeAt);
+        const update = match.ok ? planEvUpdate(p, match.event, writeAt) : planEvUpdate(p, null, writeAt, match.reason);
+        if (update.evUnavailableReason) unpriced[update.evUnavailableReason] = (unpriced[update.evUnavailableReason] ?? 0) + 1;
+        else priced++;
+        summary.written += await writeEvUpdate(p.id, update);
       }
-      summary.sports.push({ sportKey, picks: picks.length, result: "ok", games: fetched.games.length });
+      summary.sports.push({ sportKey, picks: picks.length, result: "ok", games: fetched.games.length, priced, unpriced });
     } catch (err) {
       summary.sports.push({ sportKey, picks: picks.length, result: "error: " + (err instanceof Error ? err.message : String(err)).slice(0, 200) });
     }
