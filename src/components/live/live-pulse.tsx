@@ -76,7 +76,7 @@ const RED = "#dc2626";
 // exactly when this is non-null, and LiveHeartbeat renders exactly when it is null.
 function usePulseShape() {
   const lp = useLivePortfolio();
-  const shape = lp ? buildPulse({ visible: lp.visible, points: lp.points, now: lp.now, current: lp.portfolio.netUnits }) : null;
+  const shape = lp ? buildPulse({ visible: lp.visible, points: lp.points, now: lp.now, current: lp.portfolio.netUnits, from: lp.chartFrom }) : null;
   return { lp, shape };
 }
 
@@ -136,7 +136,7 @@ const NARROW_DOT = { winning: "bg-[#16a34a]", losing: "bg-[#dc2626]", pending: "
 // in the same spot, no counts, not a link.
 function PicksPulseNarrow() {
   const lp = useLivePortfolio();
-  const shape = lp ? buildPulse({ visible: lp.visible, points: lp.points, now: lp.now, current: lp.portfolio.netUnits }, PULSE_NARROW) : null;
+  const shape = lp ? buildPulse({ visible: lp.visible, points: lp.points, now: lp.now, current: lp.portfolio.netUnits, from: lp.chartFrom }, PULSE_NARROW) : null;
   if (!lp || !shape) {
     return (
       <span className="bnr-pm-base" aria-hidden="true">
@@ -181,7 +181,7 @@ function PicksPulseNarrow() {
 function PicksPulseWide() {
   const { lp, shape } = usePulseShape();
   if (!lp || !shape) return null;
-  const wide = buildPulse({ visible: lp.visible, points: lp.points, now: lp.now, current: lp.portfolio.netUnits }, PULSE_CARD);
+  const wide = buildPulse({ visible: lp.visible, points: lp.points, now: lp.now, current: lp.portfolio.netUnits, from: lp.chartFrom }, PULSE_CARD);
   if (!wide) return null;
   const color = wide.tone === "green" ? GREEN : RED;
   const pills = pulseCountPills(lp.portfolio.counts);

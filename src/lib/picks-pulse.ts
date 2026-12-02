@@ -5,6 +5,7 @@
 // only text is the count row. Pure and client-safe.
 import { LIVE_TAIL_AFTER_MS } from "@/lib/momentum";
 import type { LivePoint } from "@/lib/live-points";
+import { windowLivePoints } from "@/lib/live-chart-window";
 
 // The art area in banner units (1 unit = .1cqw of the banner card, the unit components/banners/live.tsx draws in).
 export const PULSE_W = 264;
@@ -29,6 +30,9 @@ export type PulseInput = {
   now: number;
   // The live net right now (portfolio.netUnits).
   current: number;
+  // The chart's start window (liveWindowCutoff, LivePortfolioCtx.chartFrom): the line starts at the
+  // first point at or after it, keeping that point's real value. No label here. Null = the whole day.
+  from?: number | null;
 };
 
 export type PulseShape = {
@@ -50,7 +54,8 @@ const r1 = (n: number) => Math.round(n * 10) / 10;
 
 // null = the empty state: nothing started today, or no point yet, so the banner keeps its heartbeat.
 export function buildPulse(input: PulseInput, geom: PulseGeom = { w: PULSE_W, h: PULSE_H, padX: PAD_X, padY: PAD_Y }): PulseShape | null {
-  const { points, now, current } = input;
+  const { now, current } = input;
+  const { points } = windowLivePoints(input.points, input.from);
   const { w: W, h: H, padX, padY } = geom;
   if (!input.visible || points.length === 0) return null;
   const last = points[points.length - 1];

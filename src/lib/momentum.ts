@@ -7,6 +7,7 @@
 // median 3.75 h after gameTime, i.e. 3:15 PM ET for a 1 PM ET game, not 5 h off). Everything here
 // works in epoch ms and converts to the VIEWER's IANA zone explicitly (`tz`), never via the
 // machine's zone, so the server and the browser agree and the tests pin it.
+import { windowLivePoints } from "@/lib/live-chart-window";
 import { winUnits } from "@/lib/pick-display";
 import { uniquePickKey, type UniquePickInput } from "@/lib/unique-picks";
 
@@ -160,6 +161,9 @@ export type Momentum = {
   // Live mode only: a dotted segment from the last point to the current live value, drawn when that
   // point is older than LIVE_TAIL_AFTER_MS (stale scores, or a tab just shown again). Null otherwise.
   tail?: { t: number; v: number } | null;
+  // Live mode only: the net at the chart's start window (lib/live-chart-window.ts) when earlier
+  // points were folded, for the "Earlier: +0.80u" label. Null when the whole day is shown.
+  earlier?: number | null;
 };
 
 // The Live line's last point must be older than this before the dotted "now" segment appears.
@@ -305,8 +309,11 @@ export function momentumMatchesTile(momentumNet: number, tileNet: number): boole
 // the first live point already carries the day's settled net. The axis runs to `now` (min 2 h span).
 // `current` is the live net right now: when the last point is more than LIVE_TAIL_AFTER_MS old it becomes
 // the dotted tail's end (at `now`), and the y axis makes room for it.
-export function buildLiveMomentum(raw: { t: number; v: number }[], opts: { now: number; tz: string; current?: number }): Momentum | null {
-  if (raw.length === 0) return null;
+// `from` (liveWindowCutoff) starts the line at the first point at or after it; earlier points are
+// folded into `earlier` (windowLivePoints). Null / absent shows the whole day.
+export function buildLiveMomentum(all: { t: number; v: number }[], opts: { now: number; tz: string; current?: number; from?: number | null }): Momentum | null {
+  if (all.length === 0) return null;
+  const { points: raw, earlier } = windowLivePoints(all, opts.from);
   const points: MomentumPoint[] = raw.map((p, i) => ({
     t: p.t,
     v: round2(p.v),
@@ -325,6 +332,7 @@ export function buildLiveMomentum(raw: { t: number; v: number }[], opts: { now: 
     empty: false,
     points,
     tail,
+    earlier,
     net: last.v,
     xStart,
     xEnd,

@@ -129,7 +129,7 @@ export function MomentumCard({
   const shownDays = shown.range === "7D" ? "7" : "30";
 
   // Live mode has no unique dedup (the live portfolio counts every pick), so it is always all picks.
-  const liveM = useMemo(() => (liveMode && lp && tz ? buildLiveMomentum(lp.points, { now: lp.now, tz, current: lp.portfolio.netUnits }) : null), [liveMode, lp, tz]);
+  const liveM = useMemo(() => (liveMode && lp && tz ? buildLiveMomentum(lp.points, { now: lp.now, tz, current: lp.portfolio.netUnits, from: lp.chartFrom }) : null), [liveMode, lp, tz]);
   const net = liveMode && lp ? lp.portfolio.netUnits : shown.m ? shown.m.net : shownRanged || shown.unique ? 0 : tileNet;
   const down = net < 0;
   const pill = PILL[shown.m ? shown.m.trend : "flat"];
@@ -234,8 +234,14 @@ export function MomentumCard({
             !lp.visible ? (
               <p className="flex h-full items-center justify-center text-sm font-medium text-muted-foreground">No games in progress yet</p>
             ) : liveM ? (
-              <div className={"h-full transition-opacity " + (lp.stale ? "opacity-60 grayscale" : "")}>
+              <div className={"relative h-full transition-opacity " + (lp.stale ? "opacity-60 grayscale" : "")}>
                 <Chart m={liveM} tz={tz ?? "UTC"} uid={uid} isToday down={down} ranged={false} curve="linear" />
+                {liveM.earlier != null && (
+                  // The quiet early part of the day is folded (lib/live-chart-window.ts): the net when the line starts.
+                  <p className="pointer-events-none absolute left-[52px] top-3 text-[11px] font-medium tabular-nums text-muted-foreground">
+                    {"Earlier: " + (liveM.earlier > 0 ? "+" : "") + liveM.earlier.toFixed(2) + "u"}
+                  </p>
+                )}
               </div>
             ) : (
               <p className="flex h-full items-center justify-center text-sm font-medium text-muted-foreground">Waiting for the first score…</p>
