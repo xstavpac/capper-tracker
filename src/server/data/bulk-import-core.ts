@@ -18,7 +18,6 @@ import {
   createRequestOddsLoader,
   pastSnapshotDateFor,
   isInProgressAt,
-  findTeamFinalOnDay,
   type OddsLoader,
   type ScheduleCandidateResult,
   type ScoreGame,
@@ -26,6 +25,7 @@ import {
   LIVE_SPORTS,
   RESOLVABLE_SPORT_KEYS,
 } from "@/server/data/odds";
+import { easternDateKey } from "@/lib/dates";
 import { namedPickDay, tokenRequestDay, type LineRejectReason, type TokenDayRule } from "@/lib/ingest-line-outcome";
 import { resolvePropOdds, isNflOddsPropMarket } from "@/server/data/nfl-prop-odds";
 import { resolveAnytimeGoalOdds, resolveThreeWayOdds } from "@/server/data/nhl-goal-scorer-odds";
@@ -361,7 +361,7 @@ export async function resolveGameAndOdds(
     let game = lookup.game;
     doubleheaderBothLegsFinal = lookup.doubleheaderBothLegsFinal;
     if (realTimeIngest && !forceGame) {
-      const hold = await telegramFinalHold(liveSportKey, nicknames, game, requestDay, importedAt);
+      const hold = await telegramFinalHold(liveSportKey, nicknames, game, requestDay, importedAt, (sk, nick, day, at) => teamFinalOnDay(sk, nick, day, at, getOdds));
       if (hold) {
         finalHold = { nickname: hold.nickname };
         game = hold.game;
@@ -657,25 +657,36 @@ export async function resolveGameAndOdds(
 //   - a FINAL game whose two teams the line names ("Army ML vs UMBC"): not held - the capper said which game.
 //   - anything else (an upcoming game, or no game) while a team the line names already finished its game on the
 //     arrival day: held, re-targeted to that finished game (a named opponent that is not today's opponent).
-// null: no hold. Reads only the cached score feed.
+// null: no hold. A matched game on the arrival day is the team's game that day, so the per-team check runs only when
+// the match is on another day or there is none (no extra read on the common "game is today" path).
+export type FindTeamFinal = (sportKey: string, nickname: string, dayKey: string, at: Date) => Promise<ScoreGame | null>;
 export async function telegramFinalHold(
   sportKey: string,
   nicknames: string[],
   game: ScoreGame | null,
   requestDay: string,
   at: Date,
-  findFinal: typeof findTeamFinalOnDay = findTeamFinalOnDay
+  findFinal: FindTeamFinal
 ): Promise<{ nickname: string; game: ScoreGame } | null> {
   if (nicknames.length === 0) return null;
   if (game && game.status === "final") {
     if (nicknames.length >= 2) return null;
     return { nickname: nicknames[0], game };
   }
+  if (game && easternDateKey(new Date(game.commenceTime)) === requestDay) return null;
   for (const nickname of nicknames) {
     const final = await findFinal(sportKey, nickname, requestDay, at);
     if (final && (!game || final.id !== game.id)) return { nickname, game: final };
   }
   return null;
+}
+
+// The team's FINISHED game on Eastern day `dayKey`, through the same matcher as the pick (resolveGameForNickname,
+// the day rule with that day named: cached score feed first). null when that day's game is not final by `at`.
+async function teamFinalOnDay(sportKey: string, nickname: string, dayKey: string, at: Date, getOdds: OddsLoader): Promise<ScoreGame | null> {
+  const { game } = await resolveGameForNickname(sportKey, nickname, { getOdds, day: { requestDay: dayKey, namedDay: dayKey }, referenceTime: at });
+  if (!game || game.status !== "final" || easternDateKey(new Date(game.commenceTime)) !== dayKey || Date.parse(game.commenceTime) > at.getTime()) return null;
+  return game;
 }
 
 // Read-only preview enrichment: the client-side catalog parser has no access

@@ -38,6 +38,9 @@ const gameFor = (sportKey: string, ...nicks: string[]) => {
 const realOdds = require("./odds") as Record<string, unknown>;
 stub("./odds", {
   ...realOdds,
+  // The review row's "Log to" chips / "Other game" search (review-game-choices.ts): offline, no candidates beyond the held game.
+  listTeamCandidateGames: async () => [],
+  searchLeagueGames: async () => [],
   resolveGameForNickname: async (sportKey: string, nick: string) => ({ game: gameFor(sportKey, nick), doubleheaderBothLegsFinal: false }),
   resolveGameForTeams: async (sportKey: string, a: string, b: string) => ({ game: gameFor(sportKey, a, b), doubleheaderBothLegsFinal: false }),
   findFavoredSide: async () => null,

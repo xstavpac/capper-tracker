@@ -84,6 +84,9 @@ const ends = (sportKey: string, nick: string) => (g: { homeTeam: string; awayTea
   teamNameEndsWith(g.homeTeam, nick, sportKey) || teamNameEndsWith(g.awayTeam, nick, sportKey);
 stub("./odds", {
   ...realOdds,
+  // The review row's "Log to" chips / "Other game" search (review-game-choices.ts): offline, no candidates beyond the held game.
+  listTeamCandidateGames: async () => [],
+  searchLeagueGames: async () => [],
   resolveGameForNickname: async (sportKey: string, nick: string, opts?: Opts) => match(sportKey, ends(sportKey, nick), opts),
   resolveGameForTeams: async (sportKey: string, a: string, b: string, opts?: Opts) =>
     match(sportKey, (g) => ends(sportKey, a)(g) && ends(sportKey, b)(g), opts),

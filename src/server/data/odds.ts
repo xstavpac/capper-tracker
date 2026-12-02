@@ -2630,14 +2630,7 @@ async function resolveScheduleGame(
   return resolveTokenDayGameFromFeeds(scoreGames, dayOdds, teamMatches, referenceTime, gameNumber, day, daySchedule, sportKey);
 }
 
-// The team's game on Eastern day `dayKey` that the score feed has as FINAL by `at` (the latest one, for a
-// doubleheader), or null. One cached score-feed read. The Telegram ingest asks this for each team a held line names
-// (bulk-import-core.ts resolveGameAndOdds): a team that already finished today's game holds the pick for review.
-export async function findTeamFinalOnDay(sportKey: string, nickname: string, dayKey: string, at: Date): Promise<ScoreGame | null> {
-  const scores = await fetchFeedOrEmpty("score", () => getLiveScoresForSport(sportKey));
-  return teamFinalOnDayFromScores(scores, (g) => teamNameEndsWith(g.homeTeam, nickname, sportKey) || teamNameEndsWith(g.awayTeam, nickname, sportKey), dayKey, at);
-}
-
+// The team's game on Eastern day `dayKey` the score feed has as FINAL by `at` (the latest, for a doubleheader), or null.
 export function teamFinalOnDayFromScores(
   scores: ScoreGame[],
   teamMatches: (g: { homeTeam: string; awayTeam: string }) => boolean,

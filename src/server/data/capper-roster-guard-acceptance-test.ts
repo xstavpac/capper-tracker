@@ -93,7 +93,8 @@ function functionBodies(src: string): { name: string; body: string }[] {
 // Import paths: the bust must be guarded by the signal that a capper was added to the roster.
 const CONDITIONAL_CALLERS: { file: string; fn: string; guard: RegExp }[] = [
   { file: "src/server/data/bulk-import-core.ts", fn: "importPicksForUser", guard: /if \(result\.allowed && result\.cappersAdded > 0\) revalidateCapperRoster\(/ },
-  { file: "src/server/data/ingest-review.ts", fn: "resolveReviewItem", guard: /if \(result\.cappersAdded > 0\) revalidateCapperRoster\(/ },
+  // insertReviewPick: the one insert behind both review answers (a stored choice, or a game from "Other game…").
+  { file: "src/server/data/ingest-review.ts", fn: "insertReviewPick", guard: /if \(result\.cappersAdded > 0\) revalidateCapperRoster\(/ },
   { file: "src/server/data/pick-recipients.ts", fn: "fanOutImportedPicks", guard: /if \(out\.cappersAdded > 0\) revalidateCapperRoster\(/ },
   { file: "src/server/actions/bulk-picks.ts", fn: "bulkImportParlaysAction", guard: /if \(existingCappers\.length > rosterSizeBefore\) revalidateCapperRoster\(/ },
 ];
