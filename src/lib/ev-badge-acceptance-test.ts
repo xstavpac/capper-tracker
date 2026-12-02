@@ -97,7 +97,11 @@ check("evBadgeView(null) -> null", evBadgeView(null) === null);
   check("no polling / no fetch in the badge", !/setInterval|fetch\(|useSafePoll/.test(badge));
   // Capper page recent row: icon-only below 400px, the number moved into the popover. Nobody else opts in.
   check("badge has the icon-only-below-400 mode", badge.includes("iconOnlyBelow400") && badge.includes("max-[399px]:hidden") && /min-\[400px\]:hidden/.test(badge));
-  check("recent row uses icon-only", src("src/components/dashboard/recent-pick-row.tsx").includes("<EvBadge ev={pick.ev} iconOnlyBelow400 />"));
+  // Flipped below 500px: the current number only (struck import number hidden), and the popover says what it was.
+  check("flipped: struck import number hidden below 500px", /<s className=\{wide \+ "opacity-70 max-\[499px\]:hidden"\}>\{view\.struck\}<\/s>/.test(badge));
+  check("flipped: popover 'Was … at import' line below 500px only", /<span className="block min-\[500px\]:hidden">Was \{view\.struck\} at import<\/span>/.test(badge));
+  check("flipped: popover first line no longer repeats the struck number", !/<s className="mr-1/.test(badge));
+  check("recent row uses icon-only",src("src/components/dashboard/recent-pick-row.tsx").includes("<EvBadge ev={pick.ev} iconOnlyBelow400 />"));
   for (const f of ["src/components/live/pick-card.tsx", "src/components/picks/pick-ledger.tsx", "src/components/picks/ev-pick-line.tsx"]) {
     check(`${f} keeps the full badge`, !src(f).includes("iconOnlyBelow400"));
   }

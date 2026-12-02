@@ -4,7 +4,9 @@
 // page, /picks, the capper page). Inline, right after the pick text.
 //   - never wraps (whitespace-nowrap) and never adds height: 14px tall (12px line + border), shorter than any text line it sits in,
 //     and the details open as an absolutely positioned popover, outside the flow
-//   - below 500px the word "EV" is dropped ("+4.0%")
+//   - below 500px the word "EV" is dropped ("+4.0%"), and a flipped badge shows only its current number ("−1.2%"): the
+//     struck-through import number squeezed the pick text at phone widths, so it moves into the popover
+//     ("Was +4.0% at import"). 500px and up is unchanged.
 //   - positive: light green outline, trending-up icon. confirmed: solid green, check icon. flipped: gray, the import
 //     number struck through, then the current one
 //   - details on hover (desktop) or tap (mobile): fair probability, source, last checked, and for flipped where the
@@ -105,7 +107,8 @@ export function EvBadge({ ev, className = "", iconOnlyBelow400 = false }: { ev: 
             <TrendingDown />
           </span>
         )}
-        {view.struck && <s className={wide + "opacity-70"}>{view.struck}</s>}
+        {/* Phones (below 500px): the current number alone; the import number is in the popover. */}
+        {view.struck && <s className={wide + "opacity-70 max-[499px]:hidden"}>{view.struck}</s>}
         <span className={wide}>{view.text}</span>
         <span className="hidden min-[500px]:inline">EV</span>
       </button>
@@ -120,9 +123,12 @@ export function EvBadge({ ev, className = "", iconOnlyBelow400 = false }: { ev: 
         {iconOnlyBelow400 && (
           // The number the icon-only badge does not show.
           <span className="block font-semibold min-[400px]:hidden">
-            {view.struck && <s className="mr-1 font-normal opacity-70">{view.struck}</s>}
             {view.text} EV
           </span>
+        )}
+        {view.struck && (
+          // Below 500px the badge leaves the import number out: it is here instead.
+          <span className="block min-[500px]:hidden">Was {view.struck} at import</span>
         )}
         {lines.map((l) => (
           <span key={l} className="block">
