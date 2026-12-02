@@ -126,6 +126,9 @@ for (const s of SET_CHANGES) {
     // backfills run from scripts (no Next context): the 15 min TTL backstop
     "src/server/data/backfill-ml-side.ts",
     "src/server/data/backfill-pick-category.ts",
+    // not writers: the DB Monitor's statement fingerprints and their captured texts (SQL as data)
+    "src/lib/db-monitor.ts",
+    "src/lib/db-monitor-fixtures.ts",
   ]);
   const unknown: string[] = [];
   const walk = (dir: string) => {
