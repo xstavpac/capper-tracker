@@ -14,7 +14,7 @@ import { createContext, useContext, useEffect, useMemo, useState, useSyncExterna
 import Link from "next/link";
 import { LivePortfolioProvider, useLivePortfolio, type FeedScores } from "@/components/picks/live-portfolio";
 import { useSharedLiveScores } from "@/components/live/use-live-scores";
-import { buildPulse, pulseCountPills, PULSE_CARD, PULSE_NARROW } from "@/lib/picks-pulse";
+import { buildPulse, pulseCardState, pulseCountPills, pulseRecordPills, pulseWaitingLabel, PULSE_CARD, PULSE_NARROW, type PulseCardState } from "@/lib/picks-pulse";
 import type { LivePortfolioRow } from "@/lib/live-portfolio";
 import type { ScoreGame } from "@/server/data/odds";
 
@@ -71,22 +71,8 @@ const PILL_TONE = {
 } as const;
 const GREEN = "#16a34a";
 const RED = "#dc2626";
-
-// The Pulse's line, or null in the empty state. ONE rule for both sides of the switch below: PicksPulse draws
-// exactly when this is non-null, and LiveHeartbeat renders exactly when it is null.
-function usePulseShape() {
-  const lp = useLivePortfolio();
-  const shape = lp ? buildPulse({ visible: lp.visible, points: lp.points, now: lp.now, current: lp.portfolio.netUnits, from: lp.chartFrom }) : null;
-  return { lp, shape };
-}
-
-// The Live banner's decorative heartbeat (the waveform, components/banners/live.tsx): rendered only while Picks
-// Pulse has no line - a conditional render, not CSS hiding, so the two are never both in the DOM. Outside a
-// LivePulseProvider (no Pulse at all) it always renders.
-export function LiveHeartbeat({ children }: { children: ReactNode }) {
-  const { shape } = usePulseShape();
-  return shape ? null : <>{children}</>;
-}
+const GREY_LINE = "#94A3B8";
+const GREY_FILL = "#EFF2F6";
 
 // Which Pulse draws: the 900px breakpoint the banner itself switches at (banners/banner-shared.css). On the server
 // the width is unknown, so both are rendered under classes that hide the other (nothing paints where it should
@@ -109,7 +95,8 @@ function usePulseWidth(): PulseWidth {
 
 // The banner overlay (components/dashboard/page-banner.tsx `overlay`): the line and the count row, one link to
 // /picks on the Live view. One LivePulseProvider feeds whichever version shows; neither fetches or polls itself.
-// Wide: renders nothing in the empty state (LiveHeartbeat shows the heartbeat instead). Narrow: a faint flat baseline.
+// Wide: the card, in every state (loading / live / finished / before the first game / no picks). Narrow: a faint flat
+// baseline when there is no line.
 export function PicksPulse() {
   const width = usePulseWidth();
   return (
@@ -174,26 +161,44 @@ function PicksPulseNarrow() {
   );
 }
 
-// From 900px: a self-contained light card over the banner's right side (banner-shared.css .bnr-pcard). Header: a red dot
-// (pulsing while any pick is live) + "Picks Pulse", and the one link, "Full chart", to /picks on the Live view. Then the
-// sparkline (no axes or labels: a dashed zero line across the card, the tinted area between the line and zero, a
-// hollow end dot) and the count pills. No units or ROI.
+// From 900px: a self-contained light card over the banner's right side (banner-shared.css .bnr-pcard), rendered from
+// first paint in every state with the same frame: header (dot + "Picks Pulse" [+ "Inactive"] on the left, the one link,
+// "Full chart", to /picks on the Live view, on the right), the sparkline box, the chips row. No axes, units or ROI.
+//   loading  - grey static dot, dashed zero line, three shimmering placeholder pills (no provider yet: /live's skeleton)
+//   live     - pulsing red dot, the line in red / green with its tinted area and a hollow end dot, winning / losing / pending
+//   finished - greyer border, "Inactive", today's line in grey with a small solid end dot, won / lost / pending
+//   before   - "Inactive", dashed zero line with "First game starts <time>" (local time), "N picks waiting"
+//   empty    - no picks today: the dashed zero line only
+// Everything comes from the provider's existing data (today's rows, the score feed, the snapshot points): nothing fetches here.
 function PicksPulseWide() {
-  const { lp, shape } = usePulseShape();
-  if (!lp || !shape) return null;
-  const wide = buildPulse({ visible: lp.visible, points: lp.points, now: lp.now, current: lp.portfolio.netUnits, from: lp.chartFrom }, PULSE_CARD);
-  if (!wide) return null;
-  const color = wide.tone === "green" ? GREEN : RED;
-  const pills = pulseCountPills(lp.portfolio.counts);
-  const c = lp.portfolio.counts;
-  const live = c.winning + c.losing + c.tied > 0;
+  const lp = useLivePortfolio();
+  const state: PulseCardState = pulseCardState(lp ? { total: lp.slate.total, inPlay: lp.portfolio.inPlay, visible: lp.visible } : null);
+  const shape =
+    lp && (state === "live" || state === "finished")
+      ? buildPulse({ visible: lp.visible, points: lp.points, now: lp.now, current: lp.portfolio.netUnits, from: lp.chartFrom }, PULSE_CARD)
+      : null;
   const { w, h } = PULSE_CARD;
+  const idle = state === "finished" || state === "before";
+  const grey = state === "finished";
+  const color = grey ? GREY_LINE : shape?.tone === "green" ? GREEN : RED;
+  const pills =
+    !lp || state === "empty"
+      ? []
+      : state === "live"
+        ? pulseCountPills(lp.portfolio.counts)
+        : state === "finished"
+          ? pulseRecordPills(lp.portfolio.record, lp.portfolio.counts.pending)
+          : state === "before"
+            ? [{ key: "pending" as const, n: lp.slate.total, label: pulseWaitingLabel(lp.slate.total) }]
+            : [];
+  const baseY = shape ? shape.baseY : h / 2;
   return (
-    <div className={"bnr-pulse bnr-pcard pp-on " + (lp.stale ? "opacity-60" : "")}>
+    <div className={"bnr-pulse bnr-pcard" + (idle ? " is-idle" : "") + (state === "live" && lp?.stale ? " opacity-60" : "")} data-state={state}>
       <div className="bnr-pcard-head">
         <span className="bnr-pcard-title">
-          <span className={"bnr-pcard-dot" + (live ? " pp-live" : "")} aria-hidden="true" />
+          <span className={"bnr-pcard-dot" + (state === "live" ? " pp-live" : state === "loading" ? " is-loading" : " is-grey")} aria-hidden="true" />
           Picks Pulse
+          {idle && <span className="bnr-pcard-idle">Inactive</span>}
         </span>
         <Link
           href="/picks?momentum=live"
@@ -205,22 +210,39 @@ function PicksPulseWide() {
       </div>
       <div className="bnr-pcard-plot">
         <svg className="bnr-pcard-svg" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" aria-hidden="true">
-          <path d={wide.area} fill={color} fillOpacity=".1" stroke="none" />
-          <path d={`M0 ${wide.baseY} H${w}`} fill="none" stroke="#94a3b8" strokeOpacity=".7" strokeWidth="1" strokeDasharray="4 4" vectorEffect="non-scaling-stroke" />
-          <path d={wide.line} fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
-          {wide.tail && <path d={wide.tail} fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeDasharray="1 5" vectorEffect="non-scaling-stroke" />}
+          {shape && <path d={shape.area} fill={grey ? GREY_FILL : color} fillOpacity={grey ? 1 : 0.1} stroke="none" />}
+          <path d={`M0 ${baseY} H${w}`} fill="none" stroke="#94a3b8" strokeOpacity=".7" strokeWidth="1" strokeDasharray="4 4" vectorEffect="non-scaling-stroke" />
+          {shape && <path d={shape.line} fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />}
+          {shape?.tail && <path d={shape.tail} fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeDasharray="1 5" vectorEffect="non-scaling-stroke" />}
         </svg>
-        <span className="bnr-pcard-end" style={{ left: (wide.end.x / w) * 100 + "%", top: (wide.end.y / h) * 100 + "%", borderColor: color }} aria-hidden="true" />
+        {shape && (
+          <span
+            className={grey ? "bnr-pcard-end is-solid" : "bnr-pcard-end"}
+            style={{ left: (shape.end.x / w) * 100 + "%", top: (shape.end.y / h) * 100 + "%", ...(grey ? { background: color } : { borderColor: color }) }}
+            aria-hidden="true"
+          />
+        )}
+        {state === "before" && lp?.slate.firstStartMs != null && <FirstGameNote ms={lp.slate.firstStartMs} />}
       </div>
-      {pills.length > 0 && (
-        <div className="bnr-pcard-counts">
-          {pills.map((p) => (
-            <span key={p.key} className={PILL + PILL_TONE[p.key]}>
-              {p.label}
-            </span>
-          ))}
-        </div>
-      )}
+      <div className="bnr-pcard-counts">
+        {state === "loading"
+          ? [0, 1, 2].map((i) => <span key={i} className="bnr-pcard-ph" aria-hidden="true" />)
+          : pills.map((p) => (
+              <span key={p.key} className={PILL + (idle ? PILL_TONE.pending : PILL_TONE[p.key])}>
+                {p.label}
+              </span>
+            ))}
+      </div>
     </div>
   );
+}
+
+// "First game starts 6:30 PM" in the viewer's local time. The server does not know the viewer's time zone, so the time is
+// written only once hydrated (the note sits over the plot, absolutely placed: nothing moves when it appears).
+const noopSubscribe = () => () => {};
+function FirstGameNote({ ms }: { ms: number }) {
+  const client = useSyncExternalStore(noopSubscribe, () => true, () => false);
+  if (!client) return null;
+  const time = new Date(ms).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  return <span className="bnr-pcard-note">First game starts {time}</span>;
 }

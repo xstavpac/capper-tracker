@@ -138,9 +138,9 @@ async function main() {
   await React.act(async () => c.root.unmount());
   c.container.remove();
 
-  console.log("\n########## 900px and up, empty state ##########");
+  console.log("\n########## 900px and up, nothing started ##########");
   const d = await mount([later], true);
-  check("nothing extra renders on desktop", d.container.querySelector("a, .bnr-pm, .bnr-pm-base, .bnr-pulse") === null);
+  check("desktop: the permanent card (before the first game), and no phone strip", d.container.querySelector(".bnr-pcard")?.getAttribute("data-state") === "before" && d.container.querySelector(".bnr-pm, .bnr-pm-base") === null);
   await React.act(async () => d.root.unmount());
   d.container.remove();
 

@@ -11,6 +11,7 @@ import { TINTS } from "@/components/dashboard/panel-shell";
 import { CATEGORY_GRID } from "@/components/dashboard/category-card";
 import { SHELL_CONTAINER } from "@/components/layout/shell";
 import { LIVE_PILL_ROW } from "@/components/live/live-pill-styles";
+import { PicksPulse } from "@/components/live/live-pulse";
 
 const FILL = "animate-pulse bg-[#0F1420]/[0.07] motion-reduce:animate-none dark:bg-white/10";
 // The stat and category cards' white surface (stat-card.tsx).
@@ -227,7 +228,8 @@ export function LiveSkeleton() {
   const pill = (i: number) => <span key={i} className={"h-[46px] w-[104px] flex-none rounded-full " + FILL} />;
   return (
     <>
-      <PageBanner variant="live" title="Live" motto="EVERY GAME · EVERY SCORE" />
+      {/* The Picks Pulse card, in its loading state (no provider yet), in the same slot the page puts it: no pop-in. */}
+      <PageBanner variant="live" title="Live" motto="EVERY GAME · EVERY SCORE" overlay={<PicksPulse />} />
       {/* The league pills and the view toggle: live-banner.tsx's wrapper and live-banner-row.tsx's rows. */}
       <div className="live-row-bg -mx-4 flow-root md:-mx-8">
         <div className={SHELL_CONTAINER + " mb-4 mt-3.5 lg:mb-[18px] lg:mt-1.5"}>
