@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Area, AreaChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { buildLiveMomentum, buildMomentum, clockLabel, momentumMatchesTile, type MomentumEvent, type MomentumPoint } from "@/lib/momentum";
+import { buildLiveMomentum, buildMomentum, clockLabel, evenlySpaced, momentumMatchesTile, type MomentumEvent, type MomentumPoint } from "@/lib/momentum";
 import { TrendingUpIcon } from "@/components/dashboard/cappers-icons";
 import { TINTS } from "@/components/dashboard/panel-shell";
 import { buildDailyMomentum, MOMENTUM_RANGES, type DailyNet, type MomentumRange } from "@/lib/momentum-daily";
@@ -108,7 +108,8 @@ export function MomentumCard({
 
   const m = useMemo(() => {
     if (ranged) return dailyRows && todayKey ? buildDailyMomentum(dailyRows, activeRange as MomentumRange, todayKey) : null;
-    return tz ? buildMomentum(unique ? uniqueEvents : events, unique ? uniqueUnstamped : unstamped, { now, isToday, tz, dayEnd }) : null;
+    // Settled (one day): grading events evenly spaced on x (evenlySpaced), times labelled under a few of them.
+    return tz ? evenlySpaced(buildMomentum(unique ? uniqueEvents : events, unique ? uniqueUnstamped : unstamped, { now, isToday, tz, dayEnd }), tz) : null;
   }, [ranged, dailyRows, activeRange, todayKey, events, unstamped, uniqueEvents, uniqueUnstamped, unique, now, isToday, tz, dayEnd]);
 
   useEffect(() => {
@@ -348,7 +349,7 @@ function Chart({
           ))}
           <XAxis
             type="number"
-            dataKey="t"
+            dataKey={m.even ? "x" : "t"}
             domain={[m.xStart, m.xEnd]}
             ticks={m.xTicks.map((t) => t.t)}
             tickFormatter={(v: number) => tickLabel.get(v) ?? ""}
