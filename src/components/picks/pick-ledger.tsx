@@ -12,6 +12,8 @@ import { groupByDay, olderDayHeading, olderDayKey, type OlderPicksCursor, type O
 import { LiveEntryChip } from "@/components/picks/live-entry-chip";
 import { FloatingMenu } from "@/components/floating-menu";
 import { LivePickChip, useLivePickView } from "@/components/picks/live-portfolio";
+import { EvBadge } from "@/components/picks/ev-badge";
+import type { EvBadgeData } from "@/lib/ev-badge";
 
 // Serializable row model built on the server (page.tsx) - all display strings
 // are precomputed there via lib/pick-display so this file is layout only.
@@ -35,6 +37,7 @@ export type LedgerRow = {
   consensus: string | null;
   consensusHref: string | null; // the game's /live page, when today's slate has it
   enteredLive: boolean; // imported while the game was in progress (Pick.enteredLive) - the "Live entry" chip
+  ev?: EvBadgeData | null; // the +EV badge (lib/ev-badge.ts); null / absent = no badge
 };
 
 // A section's own record and net units, shown in its header (Settled only).
@@ -258,7 +261,10 @@ function Row({ row, showDate, onChanged, n }: { row: LedgerRow; showDate: boolea
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
           <span className="text-[15px] font-bold leading-snug tracking-[-0.01em] text-foreground [overflow-wrap:anywhere]">{row.label}</span>
-          <span className="rounded-full bg-[#EEF0F4] px-1.5 py-0.5 text-[10px] font-semibold uppercase leading-none tracking-[0.05em] text-[#5B6275] dark:bg-muted dark:text-muted-foreground">
+          <EvBadge ev={row.ev} />
+          {/* With a +EV badge (always a full-game ML / spread / total, which the pick text already names) the market tag
+              steps aside below 500px, so the badge never pushes it onto a second line. */}
+          <span className={(row.ev ? "max-[499px]:hidden " : "") + "rounded-full bg-[#EEF0F4] px-1.5 py-0.5 text-[10px] font-semibold uppercase leading-none tracking-[0.05em] text-[#5B6275] dark:bg-muted dark:text-muted-foreground"}>
             {row.tag}
           </span>
           {row.enteredLive && <LiveEntryChip />}

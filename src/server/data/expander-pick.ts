@@ -11,6 +11,7 @@ import type { BoardPickRow } from "@/server/data/picks";
 import { classifyPickTeamGroup, shortTeamName } from "@/lib/pick-team-group";
 import { getTeamColor } from "@/lib/team-colors";
 import { formatPickLabel } from "@/lib/bet-line";
+import { evBadgeData } from "@/lib/ev-badge";
 import { type ExpanderPick } from "@/components/live/game-picks-expander";
 import { matchScoreToGame } from "@/components/live/live-scoreboard-ordering";
 import type { GameFeedStatus } from "@/lib/parlay/game-over";
@@ -74,6 +75,7 @@ export function toExpanderPick(
           : null,
     datePosted: p.datePosted.toISOString(),
     oddsSource: p.oddsSource,
+    ev: evBadgeData(p),
     // Read only by Auto-Generate's same-game fill (auto-generate.ts, sureOfGame).
     gameNumber: p.gameNumber,
     gameStatus,

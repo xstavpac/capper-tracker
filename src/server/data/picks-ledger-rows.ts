@@ -4,6 +4,7 @@
 import type { LedgerRow } from "@/components/picks/pick-ledger";
 import { buildPickLabel, capperInitials, formatOdds, marketTag, pickPhase, winUnits, type GameFeedStatus, type LedgerPickInput, type PickPhase } from "@/lib/pick-display";
 import type { getFilteredPicksForUser } from "@/server/data/picks";
+import { evBadgeData } from "@/lib/ev-badge";
 
 export type LedgerSourcePick = Awaited<ReturnType<typeof getFilteredPicksForUser>>[number] & {
   capper: { name: string };
@@ -92,5 +93,6 @@ export function toLedgerRow(
     consensus: ctx.consensus,
     consensusHref: ctx.consensusHref,
     enteredLive: p.enteredLive,
+    ev: evBadgeData(p),
   };
 }

@@ -21,6 +21,8 @@
 // filters. capper-detail-legacy.ts is the frozen JS path this replaces;
 // capper-detail-acceptance-test.ts and scripts/t2-harness/capper-detail-parity.ts hold the two equal.
 import "server-only";
+import { evBadgeData, type EvBadgeData } from "@/lib/ev-badge";
+import type { EvBadgeJson } from "@/server/data/page-aggregate-fragments";
 import type { PickStatus } from "@prisma/client";
 import { Prisma } from "@prisma/client";
 import { windowTotalsSelect, zeroOddsWinUnitsWon, type WindowTotals } from "@/server/data/capper-list-aggregates";
@@ -91,7 +93,16 @@ export type CapperRecentPickView = {
   units: number;
   gameTime: Date;
   status: PickStatus;
+  // The +EV badge (lib/ev-badge.ts). Set only when the pick shows one, so a badge-less row is exactly what it was
+  // (capper-detail-legacy.ts, the parity reference, has no such field).
+  ev?: EvBadgeData;
 };
+
+// The recent-pick SQL's one "ev" json column -> the badge data.
+function recentEv(p: { ev?: EvBadgeJson | null; betType: string; line: number | null }): { ev?: EvBadgeData } {
+  const ev = p.ev ? evBadgeData({ ...p.ev, betType: p.betType, line: p.line }) : null;
+  return ev ? { ev } : {};
+}
 
 // Exactly what the page reads - nothing else is computed, so nothing else has to agree with legacy.
 export type CapperDetailView = {
@@ -244,6 +255,7 @@ export function capperDetailFromBundle(bundle: Record<string, unknown[]>, params
       units: p.units,
       gameTime: p.gameTime,
       status: p.status,
+      ...recentEv(p),
     })),
     recentPicksSport: recent.scopedSport,
     trackedSinceMs: meta.trackedSinceMs,
@@ -406,7 +418,7 @@ export function capperPageFromBundle(bundle: Record<string, unknown[]>, params: 
       tiles,
       tileRows.filter((t) => t.window === params.window && (selectedSport === null || t.sport === selectedSport))
     ),
-    recentPicks: recent.slice(0, params.recentLimit),
+    recentPicks: recent.slice(0, params.recentLimit).map(({ ev: _ev, ...p }) => ({ ...p, ...recentEv({ ...p, ev: _ev }) })),
     hasMoreRecent: recent.length > params.recentLimit,
   };
 }
