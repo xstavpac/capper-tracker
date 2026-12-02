@@ -7,6 +7,8 @@
 //   - ONE Odds API request per sport per run, only the markets needed
 //   - T-2 writes the closing number and locks; nothing is written to a game that has started
 //   - a failed request gives the claim back
+//   - a spread pick off Pinnacle's main number is priced from Pinnacle's alternate line (one per-event call), and the
+//     per-run budget caps those calls
 // The Odds API is mockFetch (never the network). Rows are created under a unique tag and deleted by id at the end.
 // Refuses to run unless DATABASE_URL and DIRECT_URL point at localhost.
 // Run: npx tsx src/server/data/ev-check-db-acceptance-test.ts
@@ -43,9 +45,21 @@ const AWAY2 = "Boston Bruins";
 
 let oddsStatus = 200;
 // Pinnacle -180 / +160 for every game: fair home ~62.6%.
+const ODDS_HEADERS = { "x-requests-remaining": "19000", "x-requests-used": "1000", "x-requests-last": "1" };
 const fetches = mockFetch((url) => {
   if (!url.hostname.endsWith("the-odds-api.com")) return undefined;
   if (oddsStatus !== 200) return new Response(JSON.stringify({ message: "boom" }), { status: oddsStatus });
+  // Per-event alternate lines: Pinnacle lists -3.5 (+110) / +3.5 (-130) for every game.
+  const alt = /\/events\/([^/]+)\/odds$/.exec(url.pathname);
+  if (alt) {
+    const g = schedule.find((x) => "ev-" + x.home === decodeURIComponent(alt[1]));
+    if (!g) return new Response(JSON.stringify({ message: "no event" }), { status: 404 });
+    const outcomes = [{ name: g.home, point: -3.5, price: 110 }, { name: g.away, point: 3.5, price: -130 }, { name: g.home, point: -2.5, price: -110 }, { name: g.away, point: 2.5, price: -110 }];
+    return new Response(
+      JSON.stringify({ id: "ev-" + g.home, commence_time: g.at.toISOString(), home_team: g.home, away_team: g.away, bookmakers: [{ key: "pinnacle", markets: [{ key: "alternate_spreads", outcomes }] }] }),
+      { status: 200, headers: ODDS_HEADERS }
+    );
+  }
   const from = Date.parse(url.searchParams.get("commenceTimeFrom")!);
   const to = Date.parse(url.searchParams.get("commenceTimeTo")!);
   const games = schedule
@@ -56,9 +70,18 @@ const fetches = mockFetch((url) => {
       home_team: g.home,
       away_team: g.away,
       commence_time: g.at.toISOString(),
-      bookmakers: [{ key: "pinnacle", markets: [{ key: "h2h", outcomes: [{ name: g.home, price: -180 }, { name: g.away, price: 160 }] }] }],
+      // Pinnacle's main spread is -2.5 for every game.
+      bookmakers: [
+        {
+          key: "pinnacle",
+          markets: [
+            { key: "h2h", outcomes: [{ name: g.home, price: -180 }, { name: g.away, price: 160 }] },
+            { key: "spreads", outcomes: [{ name: g.home, point: -2.5, price: -110 }, { name: g.away, point: 2.5, price: -110 }] },
+          ],
+        },
+      ],
     }));
-  return new Response(JSON.stringify(games), { status: 200, headers: { "x-requests-remaining": "19000", "x-requests-used": "1000", "x-requests-last": "1" } });
+  return new Response(JSON.stringify(games), { status: 200, headers: ODDS_HEADERS });
 });
 const schedule: { home: string; away: string; at: Date }[] = [];
 
@@ -73,7 +96,8 @@ async function main() {
   const createdSport = !sport;
   if (!sport) sport = await prisma.sport.create({ data: { name: "NHL" }, select: { id: true } });
   const pickIds: string[] = [];
-  const usageIdsBefore = new Set((await prisma.oddsApiUsageLog.findMany({ where: { caller: "ev-check" }, select: { id: true } })).map((r) => r.id));
+  const EV_CALLERS = ["ev-check", "ev-check-alt"];
+  const usageIdsBefore = new Set((await prisma.oddsApiUsageLog.findMany({ where: { caller: { in: EV_CALLERS } }, select: { id: true } })).map((r) => r.id));
 
   try {
     const base = { capperId: capper.id, sportId: sport.id, units: 1, period: "FULL_GAME" as const, oddsSource: "STATED" as const };
@@ -158,6 +182,40 @@ async function main() {
     expect("503 -> released", failed.sports.find((s) => s.sportKey === "icehockey_nhl")?.result, "fetch_failed (released)");
     expect("claim given back (T-20 still to do)", (await read(f.created[0].id))?.evT20DoneAt, null);
 
+    // ---- Pinnacle alternate lines: two spread picks at -3.5 while the main spread is -2.5 (only Pinnacle listed, so no
+    // consensus) -> line_mismatch -> one per-event alt call each, but a budget of 1 call this run ----
+    {
+      const altTimes = [at(61), at(61.5)];
+      const altGames = [
+        { home: "Florida Panthers", away: "Tampa Bay Lightning" },
+        { home: "Ottawa Senators", away: "Montreal Canadiens" },
+      ];
+      altGames.forEach((g, i) => schedule.push({ ...g, at: altTimes[i] }));
+      const ins = await createPicksWithEntitlementCheck(
+        user.id,
+        altGames.map((g, i) => ({ ...base, homeTeam: g.home, awayTeam: g.away, betType: "SPREAD" as const, betDetail: g.home + " -3.5", line: -3.5, odds: -105, pickedSide: "HOME" as const, gameTime: altTimes[i] }))
+      );
+      if (!ins.allowed) throw new Error("insert refused");
+      const altIds = ins.created.map((c) => c.id);
+      pickIds.push(...altIds);
+      const servedBefore = fetches.served.length;
+      // As of 40 min from t0: both games are inside the T-20 window (18-22 min out).
+      const altRun = await runEvChecks(at(40), 1);
+      const served = fetches.served.slice(servedBefore).filter((u) => u.hostname.endsWith("the-odds-api.com"));
+      const altCalls = served.filter((u) => u.pathname.includes("/events/"));
+      expect("alt run: one main request + one alt call (budget 1)", [served.length, altCalls.length], [2, 1]);
+      expect("alt call: Pinnacle only, alternate_spreads only", [altCalls[0]?.searchParams.get("bookmakers"), altCalls[0]?.searchParams.get("markets")], ["pinnacle", "alternate_spreads"]);
+      const nhlAlt = altRun.sports.find((x) => x.sportKey === "icehockey_nhl");
+      expect("summary: alt calls / priced / budget-skipped", nhlAlt?.alt, { calls: 1, priced: 1, budgetSkipped: 1 });
+      const rows = await Promise.all(altIds.map((id) => prisma.pick.findUnique({ where: { id }, select: { evSource: true, evUnavailableReason: true, evSharpOdds: true, evSharpLine: true, evCurrentPct: true } })));
+      const pricedRows = rows.filter((r) => r?.evSource === "pinnacle_alt");
+      const leftRows = rows.filter((r) => r?.evSource !== "pinnacle_alt");
+      expect("one pick priced from the alternate line (+110 / -130 at -3.5)", pricedRows.map((r) => [r?.evSharpOdds, r?.evSharpLine, r?.evUnavailableReason, typeof r?.evCurrentPct]), [[110, -3.5, null, "number"]]);
+      expect("the budget-skipped one stays line_mismatch at Pinnacle's -2.5", leftRows.map((r) => [r?.evSource, r?.evUnavailableReason, r?.evSharpLine]), [[null, "line_mismatch", -2.5]]);
+      const altUsage = await prisma.oddsApiUsageLog.count({ where: { caller: "ev-check-alt", id: { notIn: [...usageIdsBefore] } } });
+      expect("alt call logged under its own caller", altUsage, 1);
+    }
+
     // ---- nothing is written to a game that has started ----
     const startedTime = new Date(Date.now() - 10_000);
     schedule.push({ home: "Seattle Kraken", away: "Utah Mammoth", at: startedTime });
@@ -174,7 +232,7 @@ async function main() {
     expect("started game: claimed (stamped) but no EV written", [rg?.evT2DoneAt !== null, rg?.evStatus, rg?.evCurrentPct, rg?.evClosePct], [true, "unavailable", null, null]);
   } finally {
     for (const id of pickIds) await prisma.pick.deleteMany({ where: { id } });
-    const usage = await prisma.oddsApiUsageLog.findMany({ where: { caller: "ev-check" }, select: { id: true } });
+    const usage = await prisma.oddsApiUsageLog.findMany({ where: { caller: { in: EV_CALLERS } }, select: { id: true } });
     for (const r of usage) if (!usageIdsBefore.has(r.id)) await prisma.oddsApiUsageLog.deleteMany({ where: { id: r.id } });
     await prisma.capper.deleteMany({ where: { id: capper.id } });
     await prisma.user.deleteMany({ where: { id: user.id } });

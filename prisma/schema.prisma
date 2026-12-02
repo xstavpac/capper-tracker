@@ -467,7 +467,7 @@ model Pick {
   evCurrentPct Float? // EV% at the latest check
   evClosePct   Float? // EV% at the T-2 check: the closing-line snapshot
   evFairProb   Float? // devigged fair probability of the pick's side at the latest check
-  evSource     String? // 'pinnacle' | 'consensus' (CHECK constraint)
+  evSource     String? // 'pinnacle' | 'consensus' | 'pinnacle_alt' (CHECK constraint)
   evStatus     String? // 'positive' | 'confirmed' | 'flipped' | 'negative' | 'unavailable' (CHECK constraint)
   evSharpLine  Float? // the spread/total number the fair price is for, or the number the market moved to when unavailable
   evSharpOdds  Int? // Pinnacle's price for the pick's side at the latest check (null for consensus)

@@ -15,9 +15,24 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { easternDateKey, easternDayStart } from "@/lib/dates";
-import { checkEv, EV_T20_WINDOW_MIN, EV_T2_WINDOW_MIN, evSpecForPick, evUnavailableReasonFor, type EvUnavailableReason } from "@/lib/ev";
+import { checkEv, EV_T20_WINDOW_MIN, EV_T2_WINDOW_MIN, evSpecForPick, evUnavailableReasonFor, type EvEvent, type EvUnavailableReason } from "@/lib/ev";
 import type { EvImportFields } from "@/lib/ev-stamp";
-import { EV_DAILY_CALL_CAP, evOddsUrl, marketsForPicks, matchEvEvent, planEvUpdate, type ClaimedPick, type EvCheckKind, type EvUpdate } from "@/lib/ev-recheck";
+import {
+  EV_ALT_MAX_CALLS_PER_RUN,
+  EV_DAILY_CALL_CAP,
+  evAltOddsUrl,
+  evOddsUrl,
+  marketsForPicks,
+  matchEvEvent,
+  planAltRequests,
+  planAltUpdate,
+  planEvUpdate,
+  type AltCandidate,
+  type AltRequest,
+  type ClaimedPick,
+  type EvCheckKind,
+  type EvUpdate,
+} from "@/lib/ev-recheck";
 import { LIVE_SPORTS, ODDS_API_BASE_URL, readOddsApiCredits, resolveOddsGame, type OddsGame, type OddsLoader } from "@/server/data/odds";
 import { getLatestCreditUsageLevel, persistOddsApiUsage } from "@/server/data/odds-api-usage";
 
@@ -212,6 +227,8 @@ export type EvSportSummary = {
   games?: number;
   priced?: number;
   unpriced?: Partial<Record<EvUnavailableReason, number>>;
+  // Pinnacle alternate-line pass: requests made, picks it priced, events skipped by the per-run budget.
+  alt?: { calls: number; priced: number; budgetSkipped: number };
 };
 
 export type EvRunSummary = {
@@ -220,8 +237,41 @@ export type EvRunSummary = {
   sports: EvSportSummary[];
 };
 
+type AltFetch = { ok: true; event: EvEvent } | { ok: false };
+
+// One per-event request for Pinnacle's alternate lines (the caller checked the credit gate). Never made for an event
+// that has started: the endpoint would return in-play prices.
+async function fetchAltLines(sportKey: string, req: AltRequest<OddsGame>, apiKey: string): Promise<AltFetch> {
+  const url = evAltOddsUrl({ baseUrl: ODDS_API_BASE_URL, sportKey, eventId: req.eventId, apiKey, markets: req.markets });
+  let res: Response;
+  try {
+    res = await fetch(url, { cache: "no-store" });
+  } catch (err) {
+    console.error("[ev-check] alt fetch threw", JSON.stringify({ sportKey, eventId: req.eventId, error: err instanceof Error ? err.message : String(err) }));
+    return { ok: false };
+  }
+  const credits = readOddsApiCredits(res, { sportKey, requestSportKey: sportKey });
+  const logUsage = () =>
+    persistOddsApiUsage({ sportKey, marketsRequested: req.markets, eventsRequested: 1, credits, httpStatus: res.status, caller: "ev-check-alt" }).catch((err) =>
+      console.error("[ev-check] alt usage log failed", JSON.stringify({ sportKey, error: err instanceof Error ? err.message : String(err) }))
+    );
+  if (!res.ok) {
+    const body = await res.text().catch(() => "");
+    console.error("[ev-check] alt fetch failed", JSON.stringify({ sportKey, eventId: req.eventId, status: res.status, body: body.slice(0, 300) }));
+    await logUsage();
+    return { ok: false };
+  }
+  const raw = (await res.json()) as { commence_time?: string; bookmakers?: OddsGame["bookmakers"] };
+  await logUsage();
+  // Live-odds guard on the response too.
+  if (raw.commence_time && Date.parse(raw.commence_time) <= Date.now()) return { ok: false };
+  // The pick's orientation (req.event may be mirrored); outcomes are keyed by team name, so prices follow the team.
+  return { ok: true, event: { homeTeam: req.event.homeTeam, awayTeam: req.event.awayTeam, bookmakers: raw.bookmakers ?? [] } };
+}
+
 // Everything after a non-empty readDueSlots. Each sport is independent: one failing never stops another.
-export async function runEvChecks(now: Date): Promise<EvRunSummary> {
+// `altBudget`: the most alternate-line requests this run may make, all sports together.
+export async function runEvChecks(now: Date, altBudget: number = EV_ALT_MAX_CALLS_PER_RUN): Promise<EvRunSummary> {
   const claimed = await claimDuePicks(now);
   const bySport = new Map<string, ClaimedPick[]>();
   for (const p of claimed) {
@@ -231,6 +281,8 @@ export async function runEvChecks(now: Date): Promise<EvRunSummary> {
   }
 
   const summary: EvRunSummary = { claimed: claimed.length, written: 0, sports: [] };
+  let altLeft = altBudget;
+  let altGate: Promise<boolean> | null = null; // credit gate: read once per run, only when an alt call is wanted
   for (const [sportKey, picks] of bySport) {
     try {
       const fetched = await fetchSportOdds(sportKey, picks, now);
@@ -246,16 +298,57 @@ export async function runEvChecks(now: Date): Promise<EvRunSummary> {
         continue;
       }
       const writeAt = new Date();
-      let priced = 0;
-      const unpriced: Partial<Record<EvUnavailableReason, number>> = {};
+      const updates = new Map<string, EvUpdate>();
+      const altCandidates: AltCandidate<OddsGame>[] = [];
       for (const p of picks) {
         const match = matchEvEvent(fetched.games, p, sportKey, writeAt);
         const update = match.ok ? planEvUpdate(p, match.event, writeAt) : planEvUpdate(p, null, writeAt, match.reason);
+        updates.set(p.id, update);
+        if (match.ok && update.evUnavailableReason === "line_mismatch") altCandidates.push({ pick: p, event: match.event });
+      }
+
+      // Pinnacle alternate lines for the spread / total picks still off the number: one request per event (all its
+      // mismatched picks, only the markets they need), at most altBudget requests a run.
+      let alt: EvSportSummary["alt"];
+      const apiKey = process.env.ODDS_API_KEY;
+      if (altCandidates.length > 0 && apiKey) {
+        altGate ??= getLatestCreditUsageLevel().then((level) => level !== "stop_lower_priority");
+        if (await altGate) {
+          const { requests, skipped } = planAltRequests(altCandidates, altLeft);
+          alt = { calls: 0, priced: 0, budgetSkipped: skipped.length };
+          if (skipped.length > 0) {
+            console.log(
+              "[ev-check] alt budget exceeded",
+              JSON.stringify({ sport: sportKey, maxPerRun: altBudget, skippedEvents: skipped.length, skippedPicks: skipped.reduce((n, r) => n + r.picks.length, 0) })
+            );
+          }
+          for (const req of requests) {
+            if (Date.parse(req.event.commenceTime) <= Date.now()) continue;
+            altLeft--;
+            alt.calls++;
+            const got = await fetchAltLines(sportKey, req, apiKey);
+            if (!got.ok) continue;
+            const altAt = new Date();
+            for (const p of req.picks) {
+              const u = planAltUpdate(p, got.event, altAt);
+              if (u) {
+                updates.set(p.id, u);
+                alt.priced++;
+              }
+            }
+          }
+        }
+      }
+
+      let priced = 0;
+      const unpriced: Partial<Record<EvUnavailableReason, number>> = {};
+      for (const p of picks) {
+        const update = updates.get(p.id)!;
         if (update.evUnavailableReason) unpriced[update.evUnavailableReason] = (unpriced[update.evUnavailableReason] ?? 0) + 1;
         else priced++;
         summary.written += await writeEvUpdate(p.id, update);
       }
-      summary.sports.push({ sportKey, picks: picks.length, result: "ok", games: fetched.games.length, priced, unpriced });
+      summary.sports.push({ sportKey, picks: picks.length, result: "ok", games: fetched.games.length, priced, unpriced, ...(alt ? { alt } : {}) });
     } catch (err) {
       summary.sports.push({ sportKey, picks: picks.length, result: "error: " + (err instanceof Error ? err.message : String(err)).slice(0, 200) });
     }
