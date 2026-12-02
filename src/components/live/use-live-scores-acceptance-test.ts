@@ -35,7 +35,7 @@ async function main() {
   g.fetch = async (url: string, init?: { cache?: string }) => {
     calls.push({ url, cache: init?.cache });
     return respondOk
-      ? { ok: true, status: 200, json: async () => ({ scores: [{ id: "polled-" + calls.length }] }) }
+      ? { ok: true, status: 200, json: async () => ({ scores: [{ id: "polled-" + calls.length, status: "live" }] }) }
       : { ok: false, status: 500, json: async () => ({}) };
   };
 
@@ -46,7 +46,7 @@ async function main() {
   check("poll interval is still 25 s", LIVE_POLL_INTERVAL_MS === 25000);
 
   let latest: { id: string }[] = [];
-  const initial = [{ id: "initial" }];
+  const initial = [{ id: "initial", status: "live" }];
   function Probe() {
     latest = useLiveScores("baseball_mlb", initial as never) as never;
     return null;
