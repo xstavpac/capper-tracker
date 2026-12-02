@@ -475,6 +475,7 @@ model Pick {
   evT20DoneAt  DateTime? // T-20 check done (or skipped: imported less than 20 min before the start)
   evT2DoneAt   DateTime? // T-2 check done: EV is locked from here on
   evAlertedAt  DateTime? // Telegram +EV alert sent (PR 3)
+  evUnavailableReason String? // why the latest check had no number (lib/ev.ts EV_UNAVAILABLE_REASONS, CHECK constraint); null once priced
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

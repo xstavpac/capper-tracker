@@ -80,7 +80,9 @@ async function main() {
     // 21 min out: inside the T-20 window (18-22) and more than 20 min after the insert, so T-20 is not skipped.
     const t20Time = at(21);
     const t2Time = at(2);
-    schedule.push({ home: HOME, away: AWAY, at: t20Time }, { home: HOME2, away: AWAY2, at: t2Time });
+    // E: our start 20.5 min out, the Odds API lists it 10 min later (NBA/NHL style): must still match.
+    const offsetTime = at(20.5); // > 20 min after the insert, so T-20 is not skipped
+    schedule.push({ home: HOME, away: AWAY, at: t20Time }, { home: HOME2, away: AWAY2, at: t2Time }, { home: "Winnipeg Jets", away: "Dallas Stars", at: at(30.5) });
     const rows: PickInsertData[] = [
       // A: T-20 due, +EV at import.
       { ...base, homeTeam: HOME, awayTeam: AWAY, betType: "MONEYLINE", betDetail: "Edmonton Oilers ML", odds: -142, pickedSide: "HOME", gameTime: t20Time, evImportPct: 3.96, evFairProb: 0.61, evSource: "consensus" },
@@ -90,27 +92,31 @@ async function main() {
       { ...base, homeTeam: HOME, awayTeam: AWAY, betType: "PLAYER_PROP", betDetail: "Connor McDavid over 1.5 points", odds: -120, gameTime: t20Time, evImportPct: 9 },
       // D: between the windows - not due (and imported 10 min out, so its T-20 is skipped at insert).
       { ...base, homeTeam: HOME, awayTeam: AWAY, betType: "MONEYLINE", betDetail: "Columbus Blue Jackets ML", odds: 150, pickedSide: "AWAY", gameTime: at(10) },
+      // E: see offsetTime. Unavailable at import, with the reason the import recorded.
+      { ...base, homeTeam: "Winnipeg Jets", awayTeam: "Dallas Stars", betType: "MONEYLINE", betDetail: "Jets ML", odds: -142, pickedSide: "HOME", gameTime: offsetTime, evUnavailableReason: "insufficient_books" },
     ];
     const res = await createPicksWithEntitlementCheck(user.id, rows);
     if (!res.allowed) throw new Error("insert refused");
     pickIds.push(...res.created.map((c) => c.id));
-    const [a, b, c, d] = pickIds;
+    const [a, b, c, d, e] = pickIds;
     const read = (id: string) =>
       prisma.pick.findUnique({
         where: { id },
-        select: { evStatus: true, evImportPct: true, evCheckedAt: true, evCurrentPct: true, evClosePct: true, evSource: true, evT20DoneAt: true, evT2DoneAt: true, evSharpOdds: true },
+        select: { evStatus: true, evImportPct: true, evCheckedAt: true, evCurrentPct: true, evClosePct: true, evSource: true, evT20DoneAt: true, evT2DoneAt: true, evSharpOdds: true, evUnavailableReason: true },
       });
 
     const ra = await read(a);
     expect("A inserted positive, import = current", [ra?.evStatus, ra?.evImportPct, ra?.evCurrentPct, ra?.evT20DoneAt], ["positive", 3.96, 3.96, null]);
     const rb = await read(b);
     expect("B inserted unavailable, T-20 skipped", [rb?.evStatus, rb?.evT20DoneAt !== null], ["unavailable", true]);
+    const re = await read(e);
+    expect("E inserted unavailable with the import's reason", [re?.evStatus, re?.evUnavailableReason], ["unavailable", "insufficient_books"]);
     const rc = await read(c);
     expect("C (prop) has no EV even with an import number", [rc?.evStatus, rc?.evImportPct], [null, null]);
 
     // ---- the per-minute query ----
-    const slots = (await readDueSlots(now)).filter((s) => s.gameTime.getTime() === t20Time.getTime() || s.gameTime.getTime() === t2Time.getTime() || s.gameTime.getTime() === at(10).getTime());
-    expect("due slots: A's and B's start, not D's", slots.map((s) => [s.sportName, s.gameTime.toISOString()]).sort(), [["NHL", t2Time.toISOString()], ["NHL", t20Time.toISOString()]].sort());
+    const slots = (await readDueSlots(now)).filter((s) => [t20Time, t2Time, at(10), offsetTime].some((t) => t.getTime() === s.gameTime.getTime()));
+    expect("due slots: A's, B's and E's start, not D's", slots.map((s) => [s.sportName, s.gameTime.toISOString()]).sort(), [["NHL", t2Time.toISOString()], ["NHL", t20Time.toISOString()], ["NHL", offsetTime.toISOString()]].sort());
     const quiet = (await readDueSlots(at(-30))).filter((s) => [t20Time, t2Time, at(10)].some((t) => t.getTime() === s.gameTime.getTime()));
     expect("30 min earlier: nothing due", quiet.length, 0);
 
@@ -125,6 +131,10 @@ async function main() {
     expect("A at T-20: still + vs Pinnacle -> confirmed, pinnacle, no closing number", [ra2?.evStatus, ra2?.evSource, ra2?.evSharpOdds, ra2?.evClosePct, ra2?.evT20DoneAt !== null, ra2?.evT2DoneAt], ["confirmed", "pinnacle", -180, null, true, null]);
     const rb2 = await read(b);
     expect("B at T-2: positive, closing = current, locked", [rb2?.evStatus, rb2?.evClosePct === rb2?.evCurrentPct && typeof rb2?.evClosePct === "number", rb2?.evT2DoneAt !== null], ["positive", true, true]);
+    const re2 = await read(e);
+    expect("E (API start +10 min) priced at T-20, reason cleared", [re2?.evStatus, re2?.evSource, re2?.evUnavailableReason], ["positive", "pinnacle", null]);
+    const nhl = summary.sports.find((s) => s.sportKey === "icehockey_nhl");
+    expect("per-sport summary: due / events / priced", [nhl?.picks, nhl?.games, nhl?.priced], [3, 3, 3]);
     const rd = await read(d);
     expect("D untouched (T-20 skipped at insert, never claimed)", [rd?.evStatus, rd?.evT20DoneAt !== null, rd?.evCurrentPct], ["unavailable", true, null]);
 

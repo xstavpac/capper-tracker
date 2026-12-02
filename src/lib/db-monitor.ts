@@ -786,7 +786,7 @@ export const COLUMN_BYTES: Record<string, Record<string, number>> = {
     propMarket: 1.1, gameNumber: 0, category: 9.1, categoryVersion: 1, oddsSource: 6.1, postedLine: 1.8, oddsCapturedAt: 14.7,
     oddsBook: 4, oddsNullReason: 1.2, isRecipientCopy: 4.5, sourcePickId: 12.9, uniqueKey: 84.5, enteredLive: 5, evImportPct: 0.1,
     evCurrentPct: 0.1, evClosePct: 0, evFairProb: 0.1, evSource: 0.1, evStatus: 0.1, evSharpLine: 0, evSharpOdds: 0,
-    evCheckedAt: 0.1, evT20DoneAt: 0.2, evT2DoneAt: 0.2, evAlertedAt: 0,
+    evCheckedAt: 0.1, evT20DoneAt: 0.2, evT2DoneAt: 0.2, evAlertedAt: 0, evUnavailableReason: 0,
   },
   cappers: {
     id: 30.3, userId: 25, name: 10.4, photoUrl: 0, source: 5, customSource: 13.9, notes: 0, isFavorite: 4.9, sportSpecialization: 0,

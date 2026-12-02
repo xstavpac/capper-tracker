@@ -75,12 +75,12 @@ check("-142 profit per unit ~0.7042", near(profitPerUnit(-142), 0.7042, 0.0001))
 {
   const r = fairProbability(ev(spreads("pinnacle", -1.5, 150, -170)), { market: "spreads", side: "home", line: -2.5 });
   check("spread line mismatch at Pinnacle -> unavailable", !r.ok && r.reason === "line_mismatch" && r.sharpLine === -1.5, JSON.stringify(r));
-  // Pinnacle has the market at another number: no fallback to consensus, even with three books at the pick's number.
+  // Pinnacle at another number, too few books at the pick's number: unavailable, reporting Pinnacle's number.
   const r2 = fairProbability(
-    ev(totals("pinnacle", 6, -110, -110), totals("draftkings", 6.5, -110, -110), totals("fanduel", 6.5, -110, -110), totals("betmgm", 6.5, -110, -110)),
+    ev(totals("pinnacle", 6, -110, -110), totals("draftkings", 6.5, -110, -110), totals("fanduel", 6.5, -110, -110), totals("betmgm", 6, -110, -110)),
     { market: "totals", side: "over", line: 6.5 }
   );
-  check("total line mismatch at Pinnacle -> unavailable, not consensus", !r2.ok && r2.reason === "line_mismatch" && r2.sharpLine === 6, JSON.stringify(r2));
+  check("total line mismatch at Pinnacle, 2 books at the pick's number -> unavailable", !r2.ok && r2.reason === "line_mismatch" && r2.sharpLine === 6, JSON.stringify(r2));
   const exact = fairProbability(ev(spreads("pinnacle", -2.5, 105, -125)), { market: "spreads", side: "away", line: 2.5 });
   check("away +2.5 matches Pinnacle's +2.5 exactly", exact.ok && exact.sharpLine === 2.5 && exact.sharpOdds === -125, JSON.stringify(exact));
   const cons = fairProbability(ev(totals("draftkings", 6, -110, -110), totals("fanduel", 6, -110, -110), totals("betmgm", 6, -110, -110)), {
