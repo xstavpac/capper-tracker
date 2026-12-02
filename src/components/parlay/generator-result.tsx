@@ -35,6 +35,8 @@ import { StartedLine } from "@/components/parlay/started-line";
 import { SWAP_TAB_KEYS, type BelowGate, type EngineLeg, type GeneratedParlay, type LeagueSlice, type LegRecord, type LegSwapOptions, type SwapOption, type SwapTabKey } from "@/lib/parlay/generator";
 import type { PropMarketKey } from "@/lib/prop-market-key";
 import { SELECTION_MODES, type SelectionMode } from "@/lib/parlay/selection";
+import { boardBet } from "@/lib/parlay/exposure";
+import { ExposureTags, HeavyIfSentNotice } from "@/components/parlay/exposure-tags";
 import { noAlternativeText, pickSummary, regenerateState, unusedLine, unusedPicks, type NoAlternativeReason } from "@/lib/parlay/subset-ui";
 import {
   BELOW_GATE_GROUP,
@@ -210,6 +212,7 @@ function LegCard({ n, leg, arrive, action, overlay, combined = false }: { n: num
         </GameLine>
         <StartedLine game={pick} className="mt-0.5" />
         <p className="mt-0.5 text-[15px] font-bold leading-snug text-foreground [overflow-wrap:anywhere]">{pick.betDetail}</p>
+        <ExposureTags bet={boardBet(pick)} className="mt-1" />
         <p className="text-xs font-medium text-muted-foreground">
           <Link href={"/cappers/" + pick.capperId} className="text-foreground hover:underline">
             {pick.capperName}
@@ -366,6 +369,7 @@ export function SwapModal({
               {o.pick.capperName}
               {capperLine(o.pick)}
             </p>
+            <ExposureTags bet={boardBet(o.pick)} className="mt-1" />
             {o.note && <p className="text-[11.5px] font-semibold text-[#15803D] dark:text-[#4ADE80]">{o.note}</p>}
             <WinRate leg={o} className="mt-1" />
             {o.combinedWinPct !== undefined && (
@@ -1085,6 +1089,8 @@ export function GeneratorResult({
           ))}
         </div>
       )}
+
+      {done && <HeavyIfSentNotice className="mt-2.5" legs={legs.map((l) => ({ bet: boardBet(l.pick), label: l.pick.betDetail }))} />}
 
       <div className="mt-3.5 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
         <p className={LABEL}>{LEGS_HEADING}</p>

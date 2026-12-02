@@ -46,23 +46,29 @@ const LEG_SELECT = {
   propMarket: true,
 } as const;
 
-export async function readMyParlays(userId: string, now: Date = new Date()): Promise<Ticket[]> {
+// The tickets, and the user's highest ticket number ever (the next save is that + 1 - shown before sending).
+export type MyParlaysRows = { tickets: Ticket[]; maxNumber: number };
+
+export async function readMyParlays(userId: string, now: Date = new Date()): Promise<MyParlaysRows> {
   const rows = await prisma.sentParlay.findMany({
     where: { userId, sentAt: { gte: new Date(now.getTime() - TICKET_WINDOW_MS) } },
     orderBy: { number: "desc" },
     take: MAX_TICKETS_READ,
     select: { id: true, number: true, sentAt: true, mode: true, legs: { select: LEG_SELECT, orderBy: { legIndex: "asc" } } },
   });
-  return rows.map((r) => ({
+  const tickets = rows.map((r) => ({
     id: r.id,
     number: r.number,
     sentAt: r.sentAt.toISOString(),
     mode: r.mode as TicketMode,
     legs: r.legs.map((l) => ({ ...l, gameTime: l.gameTime.toISOString() })),
   }));
+  // Newest first, so the first row is the highest number - unless nothing was sent in the window: then one aggregate.
+  const maxNumber = tickets[0]?.number ?? (await prisma.sentParlay.aggregate({ where: { userId }, _max: { number: true } }))._max.number ?? 0;
+  return { tickets, maxNumber };
 }
 
-export function getMyParlays(userId: string): Promise<Ticket[]> {
+export function getMyParlays(userId: string): Promise<MyParlaysRows> {
   return cachedByTag(cacheKeys.myParlaysRows(userId), MY_PARLAYS_TTL_SECONDS, () => readMyParlays(userId), [cacheKeys.myParlaysTag(userId)]);
 }
 
@@ -73,11 +79,11 @@ export async function getLegPickStatuses(userId: string, tickets: readonly Ticke
   return Object.fromEntries(rows.map((r) => [r.id, r.status]));
 }
 
-export type MyParlaysData = { tickets: Ticket[]; pickStatuses: Record<string, string> };
+export type MyParlaysData = { tickets: Ticket[]; maxNumber: number; pickStatuses: Record<string, string> };
 
 export async function loadMyParlays(userId: string): Promise<MyParlaysData> {
-  const tickets = await getMyParlays(userId);
-  return { tickets, pickStatuses: await getLegPickStatuses(userId, tickets) };
+  const { tickets, maxNumber } = await getMyParlays(userId);
+  return { tickets, maxNumber, pickStatuses: await getLegPickStatuses(userId, tickets) };
 }
 
 export function revalidateMyParlays(userId: string): void {

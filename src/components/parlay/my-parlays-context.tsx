@@ -1,0 +1,44 @@
+"use client";
+
+// My Parlays' context: what the tags, notice, button and panel read (the provider is my-parlays-provider.tsx). Kept
+// free of the slip context and the server actions, so the generator's components that read it still load under
+// plain Node in their tests. The default value (no provider) is empty and inert: those components render the same
+// without it.
+import { createContext, useContext } from "react";
+import { computeExposure, type Exposure, type ExposureBet, type LegTags } from "@/lib/parlay/exposure";
+import type { Ticket } from "@/lib/parlay/my-parlays";
+
+export type MyParlaysData = { tickets: Ticket[]; maxNumber: number; pickStatuses: Record<string, string> };
+
+export type MyParlaysValue = {
+  enabled: boolean;
+  data: MyParlaysData;
+  now: Date;
+  open: Ticket[];
+  exposure: Exposure;
+  nextNumber: number;
+  tagsFor: (bet: ExposureBet, ownTicketId?: string) => LegTags;
+  refresh: () => Promise<void>;
+  remove: (ticketId: string) => Promise<boolean>;
+  panelOpen: boolean;
+  setPanelOpen: (open: boolean) => void;
+};
+
+export const EMPTY_MY_PARLAYS: MyParlaysData = { tickets: [], maxNumber: 0, pickStatuses: {} };
+const NO_TAGS: LegTags = { count: 0, ticketNumbers: [], hedges: [], stacked: false, isNew: false };
+
+export const MyParlaysContext = createContext<MyParlaysValue>({
+  enabled: false,
+  data: EMPTY_MY_PARLAYS,
+  now: new Date(0),
+  open: [],
+  exposure: computeExposure([]),
+  nextNumber: 1,
+  tagsFor: () => NO_TAGS,
+  refresh: async () => undefined,
+  remove: async () => false,
+  panelOpen: false,
+  setPanelOpen: () => undefined,
+});
+
+export const useMyParlays = () => useContext(MyParlaysContext);
