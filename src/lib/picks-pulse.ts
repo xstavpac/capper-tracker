@@ -14,6 +14,10 @@ const PAD_Y = 7;
 // The phone line's own box (the banner's bottom strip below 900px, live-pulse.tsx PicksPulseNarrow): wide and thin,
 // drawn stretched, with the end dot laid over it by percentage.
 export const PULSE_NARROW = { w: 300, h: 100, padX: 1, padY: 14 } as const;
+// The desktop card's sparkline (live-pulse.tsx PicksPulseWide): drawn stretched to the card's plot box, which runs the
+// card's full width (so the dashed zero line does too); the line keeps padX units in from each edge. The end dot is laid
+// over it by percentage so it stays round.
+export const PULSE_CARD = { w: 400, h: 64, padX: 16, padY: 8 } as const;
 export type PulseGeom = { w: number; h: number; padX: number; padY: number };
 // Shortest x span, so a first point does not stretch across the whole width.
 const MIN_SPAN_MS = 30 * 60 * 1000;
@@ -35,6 +39,10 @@ export type PulseShape = {
   end: { x: number; y: number };
   // The zero baseline's y, or null when 0 is outside the plotted range.
   zeroY: number | null;
+  // Always the y of 0 (the plotted range always contains it; at the box's edge when every value is on one side).
+  baseY: number;
+  // The line (and tail) closed down to baseY: the tinted area between the line and zero.
+  area: string;
   tone: "green" | "red";
 };
 
@@ -60,11 +68,15 @@ export function buildPulse(input: PulseInput, geom: PulseGeom = { w: PULSE_W, h:
   const y = (v: number) => r1(H - padY - ((v - lo) / (hi - lo)) * (H - 2 * padY));
   const line = points.map((p, i) => (i === 0 ? "M" : "L") + x(p.t) + " " + y(p.v)).join(" ");
   const endPoint = tail ?? last;
+  const baseY = y(0);
+  const area = all.map((p, i) => (i === 0 ? "M" : "L") + x(p.t) + " " + y(p.v)).join(" ") + " L" + x(endPoint.t) + " " + baseY + " L" + x(points[0].t) + " " + baseY + " Z";
   return {
     line,
     tail: tail ? "M" + x(last.t) + " " + y(last.v) + " L" + x(tail.t) + " " + y(tail.v) : null,
     end: { x: x(endPoint.t), y: y(endPoint.v) },
-    zeroY: lo < 0 && hi > 0 ? y(0) : null,
+    zeroY: lo < 0 && hi > 0 ? baseY : null,
+    baseY,
+    area,
     tone: current >= 0 ? "green" : "red",
   };
 }
