@@ -2,7 +2,7 @@ import { unstable_cache, revalidateTag } from "next/cache";
 import { matchScoreEitherWay, teamOrientation } from "@/lib/score-orientation";
 import { prisma } from "@/lib/prisma";
 import { Prisma } from "@prisma/client";
-import { sameEasternDay, easternDateKey, closestByTime, withinDateDriftDays, APP_TIME_ZONE } from "@/lib/dates";
+import { sameEasternDay, easternDateKey, addDaysToDateKey, closestByTime, withinDateDriftDays, APP_TIME_ZONE } from "@/lib/dates";
 import { isSportInSeason, oddsApiRequestKeys } from "@/lib/sport-seasons";
 import type { OddsFetchStatus, BackfillStatus } from "@/lib/odds-cron-status";
 import { findSameDayDuplicateEvents, warnSameDayDuplicateEvents } from "@/lib/odds-duplicate-events";
@@ -2140,24 +2140,11 @@ function withinResolveWindow(commenceTime: string, referenceTime: Date): boolean
   return withinDateDriftDays(new Date(commenceTime), referenceTime, MAX_RESOLVE_DATE_DRIFT_DAYS);
 }
 
-// Sports "gameday" boundary for game-RESOLUTION's same-slate-day comparisons
-// only (not dates.ts's general Eastern-calendar-day helpers, which
-// intentionally stay on the literal midnight boundary for display/report/
-// bucketing elsewhere in the app). The latest first pitch/tipoff among the
-// resolvable sports is ~10:30pm ET (West Coast MLB/NBA night games), and
-// those games routinely run past midnight ET - importing a pick for one
-// right after it ends, or importing ANY late-night pick from a Central-time
-// (or further west) capper session, can land at 12:01am-5:59am ET: past
-// Eastern midnight by the wall clock, but still unambiguously "tonight's
-// slate" to the person typing it in. Without this, sameSlateDay below would
-// stop matching a just-finished game the instant the clock ticks past
-// midnight ET, and the resolver would fall through to whatever's next for
-// that team - the exact wrong-game bug this file exists to prevent, just
-// triggered by the clock instead of by a multi-day score-feed window.
-// Rolling the slate-day boundary to 6am ET instead of midnight keeps
-// sameSlateDay agreeing with what a Central (or Pacific) -time user means by
-// "today" for any import that happens before they'd plausibly be asleep.
-const SLATE_DAY_ROLLOVER_HOUR_ET = 6;
+// Game resolution's "slate day" is the Eastern calendar day: it rolls over at midnight ET (decided 2026-12-02,
+// replacing #105's 6 a.m. rollover). The one exception lives in resolveTokenDayGameFromFeeds: between midnight and
+// LATE_NIGHT_LIVE_HOUR_ET, a team's previous-day game that is still LIVE is the game (a West Coast game running past
+// midnight); a previous-day game already final is not - the pick goes to the team's next game.
+export const LATE_NIGHT_LIVE_HOUR_ET = 6;
 
 // en-US + hour12:false can format midnight as "24" instead of "00"
 // depending on the ICU/Node build - `% 24` normalizes either back to 0.
@@ -2170,15 +2157,8 @@ function easternHour(date: Date): number {
   return Number(raw) % 24;
 }
 
-// A timestamp between midnight and SLATE_DAY_ROLLOVER_HOUR_ET ET still
-// belongs to the PREVIOUS slate day - step it back 24h so sameEasternDay's
-// calendar-day comparison lands there instead of rolling over early.
-function slateDayAnchor(date: Date): Date {
-  return easternHour(date) < SLATE_DAY_ROLLOVER_HOUR_ET ? new Date(date.getTime() - 24 * 3600000) : date;
-}
-
 function sameSlateDay(a: Date, b: Date): boolean {
-  return sameEasternDay(slateDayAnchor(a), slateDayAnchor(b));
+  return sameEasternDay(a, b);
 }
 
 // An OddsGame reshaped as the minimal schedule game the resolver and its
@@ -2259,9 +2239,6 @@ function isConfirmedMissingPartnerLeg(only: ScoreGame, gameNumber: 1 | 2 | null)
 // confirmed doubleheader (MLB flags it) whose every leg is already final, so
 // there is no "earliest not-final leg" default left to resolve to.
 //
-// `finishedOnly` is set only by a real-time ingest lookup (excludeFinal) that found nothing because every game the
-// team had in the window was already final: the caller logs "already final when posted" instead of "no game".
-//
 // `skippedCurrent` is diagnostics only (resolveGameAndOdds logs it; nothing decides on it): set when a game was
 // matched but it is NOT the team's current score-feed game - the one in progress at referenceTime, else the latest
 // one already final by then on the same slate day. That is the "the intended game was live or just finished and the
@@ -2269,7 +2246,6 @@ function isConfirmedMissingPartnerLeg(only: ScoreGame, gameNumber: 1 | 2 | null)
 export type ScheduleCandidateResult = {
   game: ScoreGame | null;
   doubleheaderBothLegsFinal: boolean;
-  finishedOnly?: boolean;
   skippedCurrent?: { homeTeam: string; awayTeam: string; commenceTime: string; status: ScoreGame["status"] };
 };
 
@@ -2412,52 +2388,28 @@ export function resolveScheduleGameFromFeeds(
   // only when the score feed has no same-day or upcoming match. A game the
   // odds feed also lists is taken from the odds feed, not doubled.
   scheduleGames: ScoreGame[] = [],
-  // excludeFinal: real-time ingest (see ResolveGameOpts.excludeFinal). sportKey: for matching an odds/schedule game
-  // to its finished score-feed twin with the league's alias rows.
-  rules: { excludeFinal?: boolean; sportKey?: string } = {}
+  // Kept for callers that still pass the league (unused since #447's excludeFinal was removed 2026-12-02).
+  _rules: { sportKey?: string } = {}
 ): ScheduleCandidateResult {
   const inWindow = (g: { commenceTime: string }) => withinResolveWindow(g.commenceTime, referenceTime);
 
   // A postponed or cancelled slot is never a game to attach a pick to: the
   // makeup (a new entry, same gamePk for MLB) is, once the feed lists it.
   const teamScores = scoreGames.filter((g) => !isUnplayed(g.status) && teamMatches(g) && inWindow(g));
-  // Real-time ingest: every finished game leaves the pool here, before any step runs - the same-day step, the
-  // upcoming step and the last resort below all read fromScores, and the odds/schedule fallback drops the same games
-  // (an odds listing is "preview" by construction, so a game that has since finished would otherwise come back
-  // through it). Without excludeFinal, fromScores is exactly what it always was.
-  const finishedScores = rules.excludeFinal ? teamScores.filter((g) => g.status === "final") : [];
-  const fromScores = rules.excludeFinal ? teamScores.filter((g) => g.status !== "final") : teamScores;
-  const isFinishedGame = (g: { homeTeam: string; awayTeam: string; commenceTime: string }) =>
-    finishedScores.some(
-      (f) =>
-        teamNamesMatch(f.homeTeam, g.homeTeam, rules.sportKey) &&
-        teamNamesMatch(f.awayTeam, g.awayTeam, rules.sportKey) &&
-        Math.abs(Date.parse(f.commenceTime) - Date.parse(g.commenceTime)) <= FINISHED_TWIN_DRIFT_MS
-    );
-  // Nothing left, and finished games were all the team had: say so (the caller logs "already final when posted").
-  const markFinishedOnly = (r: ScheduleCandidateResult): ScheduleCandidateResult =>
-    rules.excludeFinal && !r.game && !r.doubleheaderBothLegsFinal && finishedScores.length > 0 ? { ...r, finishedOnly: true } : r;
-
   const done = (r: ScheduleCandidateResult) => withSkippedCurrent(r, teamScores, referenceTime);
 
-  const sameDayScores = fromScores.filter((g) => sameSlateDay(new Date(g.commenceTime), referenceTime));
+  const sameDayScores = teamScores.filter((g) => sameSlateDay(new Date(g.commenceTime), referenceTime));
   if (sameDayScores.length > 0) return done(pickBestScheduleCandidate(sameDayScores, referenceTime, gameNumber));
 
-  const scoresUpcoming = fromScores.filter((g) => g.status !== "final");
+  const scoresUpcoming = teamScores.filter((g) => g.status !== "final");
   if (scoresUpcoming.length > 0) return done(pickBestScheduleCandidate(scoresUpcoming, referenceTime, gameNumber));
 
-  const fromOdds = oddsGames.filter((g) => teamMatches(g) && inWindow(g) && !isFinishedGame(g)).map(oddsGameToScheduleGame);
-  const fromSchedule = scheduleGames.filter(
-    (g) =>
-      teamMatches(g) &&
-      inWindow(g) &&
-      !isFinishedGame(g) &&
-      !fromOdds.some((o) => isListingTwin(o, g))
-  );
+  const fromOdds = oddsGames.filter((g) => teamMatches(g) && inWindow(g)).map(oddsGameToScheduleGame);
+  const fromSchedule = scheduleGames.filter((g) => teamMatches(g) && inWindow(g) && !fromOdds.some((o) => isListingTwin(o, g)));
   const ahead = [...fromOdds, ...fromSchedule];
   if (ahead.length > 0) return done(pickBestScheduleCandidate(ahead, referenceTime, gameNumber));
 
-  return done(markFinishedOnly(pickBestScheduleCandidate(fromScores, referenceTime, gameNumber)));
+  return done(pickBestScheduleCandidate(teamScores, referenceTime, gameNumber));
 }
 
 // A schedule listing the odds feed already has: same teams AND a start within
@@ -2477,12 +2429,23 @@ function isListingTwin(o: { homeTeam: string; awayTeam: string; commenceTime: st
 // two feeds' start times differ by minutes; a rematch is days away). Same bound grading uses (MAX_GAME_TIME_DRIFT_MS).
 const FINISHED_TWIN_DRIFT_MS = 6 * 3600000;
 
-// The bot API's day rule (ResolveGameOpts.day; API_TOKEN batches only - Telegram and manual paste never set it).
-//   requestDay: the Eastern calendar date the request arrived (midnight ET cutoff - no 6 a.m. slate rollover).
+// Rule 0 of resolveTokenDayGameFromFeeds: the team's previous-Eastern-day games still in progress at referenceTime,
+// when referenceTime is between midnight and LATE_NIGHT_LIVE_HOUR_ET ET and the pick names no day. Empty otherwise.
+function lateNightLiveGames(teamScores: ScoreGame[], referenceTime: Date, day: TokenDayMatch): ScoreGame[] {
+  if (day.namedDay || easternHour(referenceTime) >= LATE_NIGHT_LIVE_HOUR_ET) return [];
+  const prevDay = addDaysToDateKey(day.requestDay, -1);
+  return teamScores.filter((g) => easternDateKey(new Date(g.commenceTime)) === prevDay && isInProgressAt(g, referenceTime));
+}
+
+// The day rule every import path matches by (ResolveGameOpts.day; resolveScheduleGame fills it in when unset).
+//   requestDay: the Eastern calendar date the pick arrived (midnight ET cutoff - no 6 a.m. slate rollover).
 //   namedDay:   the day the pick's own text names ("Thu", "11/27"), or null.
 export type TokenDayMatch = { requestDay: string; namedDay: string | null };
 
-// Pure core of the bot API's game matching, over the same feeds resolveScheduleGameFromFeeds reads:
+// The one game-matching rule for every entry path (paste, screenshots, Telegram, bot API, review answers), over the
+// score feed (yesterday..tomorrow, finished games included, every league) and the odds / schedule listings:
+//   0. Late-night exception: between midnight and LATE_NIGHT_LIVE_HOUR_ET ET, with no named day, the team's game from
+//      the previous Eastern day that is still IN PROGRESS is the game. A previous-day game already final is not.
 //   1. The target day is namedDay when the pick names one, else requestDay (Eastern calendar dates).
 //   2. The team's game on the target day is THE game - upcoming, live or already final (a final game is accepted and
 //      graded normally; nothing here excludes it). The score feed is read first, then the odds / schedule listings.
@@ -2510,6 +2473,8 @@ export function resolveTokenDayGameFromFeeds(
   const dayReference = target === day.requestDay ? referenceTime : new Date(Date.parse(target + "T17:00:00Z"));
 
   const teamScores = scoreGames.filter((g) => !isUnplayed(g.status) && teamMatches(g) && inWindow(g));
+  const lateLive = lateNightLiveGames(teamScores, referenceTime, day);
+  if (lateLive.length > 0) return pickBestScheduleCandidate(lateLive, referenceTime, gameNumber);
   const scoreOnDay = teamScores.filter((g) => dayOf(g) === target);
   if (scoreOnDay.length > 0) return pickBestScheduleCandidate(scoreOnDay, dayReference, gameNumber);
 
@@ -2577,14 +2542,9 @@ export type ResolveGameOpts = {
   // disambiguation hierarchy's in-progress check (step 2) asks this: a team
   // with a game going on right now is the team a pick entered now is about.
   inProgressOnly?: boolean;
-  // Real-time ingest only (a Telegram message imported as it arrives - see telegram-ingest.ts): a game the score
-  // feed already has as FINAL is never a candidate, at any step of resolveScheduleGameFromFeeds - not the same-day
-  // step, not the last resort, and not as its odds-feed twin. The import runs when the message arrives, so "final
-  // now" is "final at the message's time": a pick posted after its game ended is left unmatched, not imported.
-  // Live games still match. Manual paste leaves this off and keeps matching a just-finished game.
-  excludeFinal?: boolean;
-  // The bot API's day rule (API_TOKEN batches only): matched by resolveTokenDayGameFromFeeds instead of
-  // resolveScheduleGameFromFeeds. Unset everywhere else, so every other caller matches exactly as before.
+  // The day rule (resolveTokenDayGameFromFeeds) - every game-matching lookup uses it. Unset: the Eastern day of
+  // referenceTime and no named day. (#447's excludeFinal - Telegram never matching a finished game - was removed
+  // 2026-12-02: a finished same-day game IS the game; the Telegram ingest holds it for review instead.)
   day?: TokenDayMatch;
   // Where the stored 7-day schedule comes from (schedule-store.ts getUpcomingScheduleGames: today+2..today+6,
   // past the score feed's window). Test seam; every production caller leaves it unset.
@@ -2635,8 +2595,7 @@ async function resolveScheduleGame(
     getOdds = getOddsForSport,
     upcomingOnly = false,
     inProgressOnly = false,
-    excludeFinal = false,
-    day,
+    day: dayOpt,
     getSchedule = getUpcomingScheduleGames,
   }: ResolveGameOpts
 ): Promise<ScheduleCandidateResult> {
@@ -2659,27 +2618,140 @@ async function resolveScheduleGame(
   // In progress means the score feed: the odds feed is pregame by construction.
   if (nearTermOnly || inProgressOnly) return resolveScheduleGameFromFeeds(scoreGames, [], teamMatches, referenceTime, gameNumber);
 
-  if (day) {
-    // The listings are read only when the score feed has no game for the team on the target day.
-    const target = day.namedDay ?? day.requestDay;
-    const scoreHasDay = scoreGames.some(
-      (g) =>
-        teamMatches(g) &&
-        !isUnplayed(g.status) &&
-        withinResolveWindow(g.commenceTime, referenceTime) &&
-        easternDateKey(new Date(g.commenceTime)) === target
-    );
-    const dayOdds = scoreHasDay ? [] : await fetchFeedOrEmpty("odds", () => getOdds(sportKey));
-    const daySchedule = scoreHasDay ? [] : await listings();
-    return resolveTokenDayGameFromFeeds(scoreGames, dayOdds, teamMatches, referenceTime, gameNumber, day, daySchedule, sportKey);
-  }
+  const day: TokenDayMatch = dayOpt ?? { requestDay: easternDateKey(referenceTime), namedDay: null };
+  // The listings are read only when the score feed has no game for the team on the target day (or a late-night live
+  // game from the day before) - the common "game is today" path stays one cached score-feed read.
+  const target = day.namedDay ?? day.requestDay;
+  const teamScores = scoreGames.filter((g) => teamMatches(g) && !isUnplayed(g.status) && withinResolveWindow(g.commenceTime, referenceTime));
+  const scoreHasDay =
+    teamScores.some((g) => easternDateKey(new Date(g.commenceTime)) === target) || lateNightLiveGames(teamScores, referenceTime, day).length > 0;
+  const dayOdds = scoreHasDay ? [] : await fetchFeedOrEmpty("odds", () => getOdds(sportKey));
+  const daySchedule = scoreHasDay ? [] : await listings();
+  return resolveTokenDayGameFromFeeds(scoreGames, dayOdds, teamMatches, referenceTime, gameNumber, day, daySchedule, sportKey);
+}
 
-  const scoreHasUpcoming = scoreGames.some(
-    (g) => teamMatches(g) && g.status !== "final" && !isUnplayed(g.status) && withinResolveWindow(g.commenceTime, referenceTime)
-  );
-  const oddsGames = scoreHasUpcoming ? [] : await fetchFeedOrEmpty("odds", () => getOdds(sportKey));
-  const scheduleGames = scoreHasUpcoming ? [] : await listings();
-  return resolveScheduleGameFromFeeds(scoreGames, oddsGames, teamMatches, referenceTime, gameNumber, scheduleGames, { excludeFinal, sportKey });
+// The team's game on Eastern day `dayKey` that the score feed has as FINAL by `at` (the latest one, for a
+// doubleheader), or null. One cached score-feed read. The Telegram ingest asks this for each team a held line names
+// (bulk-import-core.ts resolveGameAndOdds): a team that already finished today's game holds the pick for review.
+export async function findTeamFinalOnDay(sportKey: string, nickname: string, dayKey: string, at: Date): Promise<ScoreGame | null> {
+  const scores = await fetchFeedOrEmpty("score", () => getLiveScoresForSport(sportKey));
+  return teamFinalOnDayFromScores(scores, (g) => teamNameEndsWith(g.homeTeam, nickname, sportKey) || teamNameEndsWith(g.awayTeam, nickname, sportKey), dayKey, at);
+}
+
+export function teamFinalOnDayFromScores(
+  scores: ScoreGame[],
+  teamMatches: (g: { homeTeam: string; awayTeam: string }) => boolean,
+  dayKey: string,
+  at: Date
+): ScoreGame | null {
+  const finals = scores
+    .filter((g) => g.status === "final" && teamMatches(g) && easternDateKey(new Date(g.commenceTime)) === dayKey && Date.parse(g.commenceTime) <= at.getTime())
+    .sort((a, b) => Date.parse(b.commenceTime) - Date.parse(a.commenceTime));
+  return finals[0] ?? null;
+}
+
+// A review-row candidate as the ScoreGame resolveGameAndOdds' forceGame takes (no live detail).
+export function candidateToScoreGame(c: TeamCandidateGame): ScoreGame {
+  return {
+    id: c.id,
+    homeTeam: c.homeTeam,
+    awayTeam: c.awayTeam,
+    status: c.status,
+    scores: null,
+    commenceTime: c.commenceTime,
+    inningHalf: null,
+    inningOrdinal: null,
+    innings: null,
+  };
+}
+
+// A game the review row offers (Needs review, "Log to" chips): one of the team's games, by start time.
+export type TeamCandidateGame = {
+  id: string;
+  homeTeam: string;
+  awayTeam: string;
+  commenceTime: string;
+  status: "preview" | "live" | "final";
+};
+
+// Pure core of listTeamCandidateGames: every game for the team (teamMatches) from the start of `fromDay` (Eastern)
+// through `throughTime`, from the score feed (finished games included) and the odds / schedule listings, each game
+// once (a listing the score feed already has is that game), oldest first. Postponed / cancelled slots are left out.
+export function teamCandidateGamesFromFeeds(
+  scoreGames: ScoreGame[],
+  oddsGames: OddsGame[],
+  scheduleGames: ScoreGame[],
+  teamMatches: (g: { homeTeam: string; awayTeam: string }) => boolean,
+  fromDay: string,
+  throughTime: Date,
+  sportKey?: string
+): TeamCandidateGame[] {
+  const inRange = (g: { commenceTime: string }) =>
+    easternDateKey(new Date(g.commenceTime)) >= fromDay && Date.parse(g.commenceTime) <= throughTime.getTime();
+  const scores = scoreGames.filter((g) => !isUnplayed(g.status) && teamMatches(g) && inRange(g));
+  const twinOf = (list: { homeTeam: string; awayTeam: string; commenceTime: string }[], g: { homeTeam: string; awayTeam: string; commenceTime: string }) =>
+    list.some(
+      (s) =>
+        teamNamesMatch(s.homeTeam, g.homeTeam, sportKey) &&
+        teamNamesMatch(s.awayTeam, g.awayTeam, sportKey) &&
+        Math.abs(Date.parse(s.commenceTime) - Date.parse(g.commenceTime)) <= FINISHED_TWIN_DRIFT_MS
+    );
+  const out: TeamCandidateGame[] = scores.map((g) => ({
+    id: g.id,
+    homeTeam: g.homeTeam,
+    awayTeam: g.awayTeam,
+    commenceTime: g.commenceTime,
+    status: g.status === "final" ? "final" : g.status === "live" ? "live" : "preview",
+  }));
+  for (const g of [...oddsGames.map(oddsGameToScheduleGame), ...scheduleGames]) {
+    if (isUnplayed(g.status) || !teamMatches(g) || !inRange(g) || twinOf(out, g)) continue;
+    out.push({ id: g.id, homeTeam: g.homeTeam, awayTeam: g.awayTeam, commenceTime: g.commenceTime, status: "preview" });
+  }
+  return out.sort((a, b) => Date.parse(a.commenceTime) - Date.parse(b.commenceTime));
+}
+
+// The review row's candidate games for one team (a nickname as resolveGameForNickname takes it): its games from the
+// start of `fromDay` through `throughTime`. Reads only the cached feeds game matching reads (the score feed, the odds
+// snapshot, the stored 7-day schedule) - called once when a pick is held, never on render.
+export async function listTeamCandidateGames(
+  sportKey: string,
+  nickname: string,
+  fromDay: string,
+  throughTime: Date,
+  { getOdds = getOddsForSport, getSchedule = getUpcomingScheduleGames }: { getOdds?: OddsLoader; getSchedule?: (sportKey: string) => Promise<ScoreGame[]> } = {}
+): Promise<TeamCandidateGame[]> {
+  const matches = (g: { homeTeam: string; awayTeam: string }) =>
+    teamNameEndsWith(g.homeTeam, nickname, sportKey) || teamNameEndsWith(g.awayTeam, nickname, sportKey);
+  const [scores, odds, stored] = await Promise.all([
+    fetchFeedOrEmpty("score", () => getLiveScoresForSport(sportKey)),
+    fetchFeedOrEmpty("odds", () => getOdds(sportKey)),
+    fetchFeedOrEmpty("stored schedule", () => getSchedule(sportKey)),
+  ]);
+  return teamCandidateGamesFromFeeds(scores, odds, stored, matches, fromDay, throughTime, sportKey);
+}
+
+// Every game of a league from the start of `fromDay` to the end of `toDay` (Eastern), for the review row's "Other
+// game…" search: same cached feeds as listTeamCandidateGames, filtered by a free-text team query (matched against
+// either team's full name, case-insensitive). At most `limit` games.
+export async function searchLeagueGames(
+  sportKey: string,
+  query: string,
+  fromDay: string,
+  toDay: string,
+  limit = 12
+): Promise<TeamCandidateGame[]> {
+  const q = query.trim().toLowerCase();
+  const matches = (g: { homeTeam: string; awayTeam: string }) =>
+    q.length === 0 || g.homeTeam.toLowerCase().includes(q) || g.awayTeam.toLowerCase().includes(q);
+  const [scores, odds, stored] = await Promise.all([
+    fetchFeedOrEmpty("score", () => getLiveScoresForSport(sportKey)),
+    fetchFeedOrEmpty("odds", () => getOddsForSport(sportKey)),
+    fetchFeedOrEmpty("stored schedule", () => getUpcomingScheduleGames(sportKey)),
+  ]);
+  const end = new Date(Date.parse(addDaysToDateKey(toDay, 1) + "T12:00:00Z"));
+  return teamCandidateGamesFromFeeds(scores, odds, stored, matches, fromDay, end, sportKey)
+    .filter((g) => easternDateKey(new Date(g.commenceTime)) <= toDay)
+    .slice(0, limit);
 }
 
 // Whether this league's slate for an Eastern calendar day (YYYY-MM-DD) is stored. The bot API asks only for a line

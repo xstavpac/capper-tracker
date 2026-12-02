@@ -164,6 +164,11 @@ export function ncaabDisplayName(canonical: string): string | undefined {
   return TEAM_BY_CANONICAL.get(canonical)?.name;
 }
 
+// ESPN's short school name for a Division I basketball team's full name ("UMBC Retrievers" -> "UMBC"), or undefined.
+export function ncaabShortName(fullName: string): string | undefined {
+  return TEAM_BY_CANONICAL.get(fullName.toLowerCase())?.short;
+}
+
 // "FBS" / "FCS" for a school that also plays football, null for a basketball-only
 // school, undefined for a name that isn't a Division I basketball school at all.
 export function ncaabFootballLevel(canonical: string): GeneratedCollegeTeam["football"] | undefined {

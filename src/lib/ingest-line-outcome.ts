@@ -13,7 +13,7 @@ export type LineRejectReason =
   | "pick_limit" // the plan's pick limit refused the batch's inserts
   | "no_game_found" // no scheduled game matched
   | "doubleheader_final" // a doubleheader whose every leg was already final
-  | "game_already_final" // real-time ingest (Telegram) only: the team's only game was final when it was posted
+  | "game_already_final" // no longer emitted (Telegram holds a finished-game line for review since 2026-12-02); kept for API clients
   | "invalid_odds"
   | "total_without_line" // a TOTAL with no number
   | "unparseable" // no pick could be read from the line

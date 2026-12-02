@@ -47,7 +47,7 @@ import { getCachedNflRosterFullNames } from "@/server/data/nfl-roster-cache";
 import { getCapperRoster } from "@/server/data/capper-roster";
 import { recordImportSkippedLines, parseSkippedLineEntries, type SkippedLineEntry } from "@/server/data/import-skipped-lines";
 import type { DedupPickRow } from "@/server/data/pick-dedup";
-import type { ImportItemOutcome } from "@/server/data/bulk-import-core";
+import type { GameHold, ImportItemOutcome } from "@/server/data/bulk-import-core";
 import type { LineOutcome, LineOutcomeListener, LineRejectReason, TokenDayRule } from "@/lib/ingest-line-outcome";
 
 export type CatalogQuestion =
@@ -65,9 +65,10 @@ export type CatalogQuestion =
   // "<name> is not a saved capper - create it?" (guardCapperNames only). One answer: create the capper and log the
   // pick. Stored as a CAPPER_FUZZY review item with only the "new-capper" choice, so no schema change.
   | { type: "NEW_CAPPER"; rawName: string; pick: ParsedPick }
-  // "Game is 3 days away - is this the right game?" Fully matched and priced (row): a yes saves it as is. Raised only
-  // by the import itself (importPicksForUser's holdFarFuture).
-  | { type: "FAR_FUTURE_GAME"; pick: ParsedPick; row: DedupPickRow };
+  // "Which game?" - the game is days away (holdFarFuture), or (Telegram) it was already over when the line arrived.
+  // Fully matched and priced (row); the review row offers the team's other games beside it (review-game-choices.ts).
+  // Raised only by the import itself; hold says why (absent for a screenshot import's far-future question).
+  | { type: "FAR_FUTURE_GAME"; pick: ParsedPick; row: DedupPickRow; hold?: GameHold };
 
 export type CatalogImportHooks = {
   // Applied to the parsed picks BEFORE ambiguous teams are auto-resolved (ingest uses it to prefer an allowed league).
@@ -513,7 +514,7 @@ export async function runCatalogImportForUser(
           realTimeIngest: hooks.realTimeIngest === true,
           // Nobody is watching this import: a game days away is never saved without a person's yes.
           holdFarFuture: true,
-          onFarFutureHeld: (i, row) => ask({ type: "FAR_FUTURE_GAME", pick: toImportPicks[i], row }),
+          onFarFutureHeld: (i, row, hold) => ask({ type: "FAR_FUTURE_GAME", pick: toImportPicks[i], row, hold }),
           dayRule: hooks.dayRule,
           skipRecipientFanOut: hooks.skipRecipientFanOut === true,
           onItemOutcome: hooks.onLineOutcome ? (i, o) => emit(toImportPicks[i].raw, itemOutcome(toImportPicks[i], o)) : undefined,

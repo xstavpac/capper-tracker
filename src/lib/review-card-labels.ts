@@ -36,3 +36,57 @@ export function candidateLabel(label: string, game: ReviewCardGame | undefined, 
   const when = local ? " " + dayText(game.startsAt, timeZone) + " " + timeText(game.startsAt, timeZone) : "";
   return base + " · " + matchup + when + suffix;
 }
+
+// ---- the game-choice row ("Log to" chips) ----
+// Pure, like the rest of this file: `local` false (before mount) leaves out everything that depends on the viewer's
+// clock or zone, so the server render and the first client render print the same text. nowMs is the viewer's now.
+
+type ChipGame = { commenceTime: string; status: "preview" | "live" | "final"; teamSide: "HOME" | "AWAY" | null; homeShort: string; awayShort: string };
+
+function dayKeyIn(iso: string | number, timeZone?: string): string {
+  return new Date(iso).toLocaleDateString("en-CA", timeZone ? { timeZone } : {});
+}
+
+// "Today" / "Tomorrow" / "Yesterday", else "Sat Dec 5". Empty before mount.
+export function gameChipDay(iso: string, local: boolean, nowMs: number, timeZone?: string): string {
+  if (!local) return "";
+  const day = dayKeyIn(iso, timeZone);
+  const shift = (n: number) => dayKeyIn(nowMs + n * 86400000, timeZone);
+  if (day === shift(0)) return "Today";
+  if (day === shift(1)) return "Tomorrow";
+  if (day === shift(-1)) return "Yesterday";
+  return new Date(iso).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", ...(timeZone ? { timeZone } : {}) }).replace(",", "");
+}
+
+// "vs UMBC" (the pick's team is home), "@ UAlbany" (away), "UMBC @ Army" (a total / prop: no side).
+export function gameChipOpponent(g: Pick<ChipGame, "teamSide" | "homeShort" | "awayShort">): string {
+  if (g.teamSide === "HOME") return "vs " + g.awayShort;
+  if (g.teamSide === "AWAY") return "@ " + g.homeShort;
+  return g.awayShort + " @ " + g.homeShort;
+}
+
+// The chip's status pill: "Final", "Live", else the start time (after mount only; "" before).
+export function gameChipStatus(g: Pick<ChipGame, "status" | "commenceTime">, local: boolean, timeZone?: string): string {
+  if (g.status === "final") return "Final";
+  if (g.status === "live") return "Live";
+  return local ? timeText(g.commenceTime, timeZone) : "";
+}
+
+// The row's amber issue line for a game-choice row: "Game already finished today" / "Game already finished Mon Dec 1",
+// or "Game is 3 days away" (from when the pick was received to the best match).
+export function gameIssueText(
+  info: { issue: "finished" | "far_future"; receivedAt: string; candidates: (ChipGame & { best: boolean })[] },
+  local: boolean,
+  nowMs: number,
+  timeZone?: string
+): string {
+  const best = info.candidates.find((c) => c.best) ?? info.candidates[0];
+  if (info.issue === "finished") {
+    if (!best || !local) return "Game already finished";
+    const day = gameChipDay(best.commenceTime, true, nowMs, timeZone);
+    return "Game already finished " + (day === "Today" || day === "Yesterday" || day === "Tomorrow" ? day.toLowerCase() : day);
+  }
+  if (!best) return "Which game?";
+  const n = Math.max(1, Math.round((Date.parse(best.commenceTime) - Date.parse(info.receivedAt)) / 86400000));
+  return `Game is ${n} ${n === 1 ? "day" : "days"} away`;
+}

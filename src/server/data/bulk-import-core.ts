@@ -18,13 +18,15 @@ import {
   createRequestOddsLoader,
   pastSnapshotDateFor,
   isInProgressAt,
+  findTeamFinalOnDay,
   type OddsLoader,
   type ScheduleCandidateResult,
+  type ScoreGame,
   type TokenDayMatch,
   LIVE_SPORTS,
   RESOLVABLE_SPORT_KEYS,
 } from "@/server/data/odds";
-import { namedPickDay, type LineRejectReason, type TokenDayRule } from "@/lib/ingest-line-outcome";
+import { namedPickDay, tokenRequestDay, type LineRejectReason, type TokenDayRule } from "@/lib/ingest-line-outcome";
 import { resolvePropOdds, isNflOddsPropMarket } from "@/server/data/nfl-prop-odds";
 import { resolveAnytimeGoalOdds, resolveThreeWayOdds } from "@/server/data/nhl-goal-scorer-odds";
 import { findAltLinePrice } from "@/server/data/alt-line-odds";
@@ -168,20 +170,18 @@ export type ResolvableItem = {
 // How long a line with no matching game waits before its one second look.
 export const UNMATCHED_RETRY_DELAY_MS = 1000;
 
-// excludeFinal: real-time ingest only - a game already final when the message arrives is never matched (see
-// ResolveGameOpts.excludeFinal in odds.ts). Manual paste passes false and matches exactly as before.
-// day: the bot API's day rule (API_TOKEN batches only; see ResolveGameOpts.day). Undefined for every other caller.
+// day: the day rule (odds.ts resolveTokenDayGameFromFeeds) - the one game-matching rule for every entry path.
 function lookupGame(
   liveSportKey: string,
   nicknames: string[],
   gameNumber: 1 | 2 | null,
   getOdds: OddsLoader,
-  excludeFinal = false,
-  day?: TokenDayMatch
+  day: TokenDayMatch,
+  referenceTime: Date
 ): Promise<ScheduleCandidateResult> {
-  if (nicknames.length >= 2) return resolveGameForTeams(liveSportKey, nicknames[0], nicknames[1], { gameNumber, getOdds, day, excludeFinal });
-  if (nicknames.length === 1) return resolveGameForNickname(liveSportKey, nicknames[0], { gameNumber, getOdds, day, excludeFinal });
-  return Promise.resolve({ game: null, doubleheaderBothLegsFinal: false, finishedOnly: false });
+  if (nicknames.length >= 2) return resolveGameForTeams(liveSportKey, nicknames[0], nicknames[1], { gameNumber, getOdds, day, referenceTime });
+  if (nicknames.length === 1) return resolveGameForNickname(liveSportKey, nicknames[0], { gameNumber, getOdds, day, referenceTime });
+  return Promise.resolve({ game: null, doubleheaderBothLegsFinal: false });
 }
 
 // Shared by the real import (bulkImportPicksAction) and the read-only preview
@@ -217,13 +217,17 @@ function lookupGame(
 // (nba-prop-odds.ts - once per event and market per 2 h, bounded wait). On for exactly the callers that turn on
 // altLines; off for the callers that only want the matched game.
 //
-// realTimeIngest: the line comes from a Telegram message imported as it arrives (telegram-ingest.ts, and the review
-// rows it resolves at the same moment). A game already final then is never matched - the line stays unmatched with
-// finishedBeforePost set. Every other caller leaves it off: a manual paste still matches a just-finished game.
+// Every caller matches by the day rule (odds.ts resolveTokenDayGameFromFeeds): the team's game on the day the line
+// names, else on the Eastern day it arrived (upcoming, live or final), else its next game. dayRule (the bot API's
+// ingest) fixes that arrival day to the request's; every other caller uses the Eastern day of now.
 //
-// dayRule: the bot API's day rule (API_TOKEN batches only - lib/ingest-line-outcome.ts TokenDayRule). The game is the
-// team's game on the day the line names, else on the request's Eastern day (upcoming, live or final), else its next
-// game. Unset for Telegram and manual paste, which match exactly as before.
+// realTimeIngest: the line comes from a Telegram message imported as it arrives (telegram-ingest.ts, and the review
+// rows it resolves at the same moment). When its game is already FINAL then, finalHold is set (the import holds the
+// pick for review instead of logging it) - unless the line names both teams and they are that game's teams. A line
+// naming a team whose game today is already final while it matched some other game is held too, re-targeted to
+// today's final (the best match). Every other caller logs a finished game like any other.
+//
+// forceGame: skip matching and price the pick on this game (a review row's candidate chip). Not a lookup.
 export async function resolveGameAndOdds(
   item: ResolvableItem,
   getOdds: OddsLoader,
@@ -234,7 +238,16 @@ export async function resolveGameAndOdds(
     pricing,
     realTimeIngest = false,
     dayRule,
-  }: { retryOnMiss?: boolean; altLines?: boolean; buyPropOdds?: boolean; pricing?: PricingOddsLoader; realTimeIngest?: boolean; dayRule?: TokenDayRule } = {}
+    forceGame,
+  }: {
+    retryOnMiss?: boolean;
+    altLines?: boolean;
+    buyPropOdds?: boolean;
+    pricing?: PricingOddsLoader;
+    realTimeIngest?: boolean;
+    dayRule?: TokenDayRule;
+    forceGame?: ScoreGame;
+  } = {}
 ): Promise<{
   homeTeam: string;
   awayTeam: string;
@@ -280,9 +293,12 @@ export async function resolveGameAndOdds(
   // generic "couldn't match to today's schedule" one, since there's nothing
   // left to default to. False for every other unmatched reason.
   doubleheaderBothLegsFinal: boolean;
-  // Real-time ingest only: unmatched because every game the team had in the window was already final when the
-  // message arrived (the pick was posted after its game). False everywhere else.
-  finishedBeforePost: boolean;
+  // Real-time ingest only: the matched game was already FINAL when the line arrived and the line does not name both
+  // of its teams - the import holds the pick for review (see above). nickname is the team the review row lists games
+  // for. null everywhere else.
+  finalHold: { nickname: string } | null;
+  // The matched game's feed id and status at import, or null when unmatched (the review row's best-match chip).
+  matchedGame: { id: string; status: ScoreGame["status"] } | null;
   // The matched game was already in progress at import (Pick.enteredLive). False when unmatched.
   enteredLive: boolean;
   // The matched game starts more than FAR_FUTURE_HOURS after the import (lib/far-future-game.ts). False when unmatched.
@@ -310,7 +326,8 @@ export async function resolveGameAndOdds(
   let mlFavoredSide: "HOME" | "AWAY" | null = null;
   let resolvedGameNumber: 1 | 2 | null = null;
   let doubleheaderBothLegsFinal = false;
-  let finishedBeforePost = false;
+  let finalHold: { nickname: string } | null = null;
+  let matchedGame: { id: string; status: ScoreGame["status"] } | null = null;
   let enteredLive = false;
 
   const liveSportKey = LIVE_SPORTS.find((s) => s.label.toUpperCase() === item.sportName.toUpperCase())?.key;
@@ -329,22 +346,30 @@ export async function resolveGameAndOdds(
     // both the full name and an alias ("Diamondbacks (Dbacks) -1.5") would
     // otherwise hand lookupGame two nicknames that both resolve to the same
     // team, which it reads as a two-team matchup and fails.
-    const nicknames = [...new Set(item.teamNicknames.map((n) => TEAM_NICKNAME_CANONICAL[n] ?? n))];
-    const dayMatch: TokenDayMatch | undefined = dayRule
-      ? { requestDay: dayRule.requestDay, namedDay: namedPickDay(item.raw ?? item.description, dayRule.requestDay) }
-      : undefined;
-    let lookup = await lookupGame(liveSportKey, nicknames, item.gameNumber, getOdds, realTimeIngest, dayMatch);
+    const nicknames = canonicalNicknames(item);
+    const requestDay = dayRule?.requestDay ?? tokenRequestDay(importedAt);
+    const dayMatch: TokenDayMatch = { requestDay, namedDay: namedPickDay(item.raw ?? item.description, requestDay) };
+    let lookup: ScheduleCandidateResult = forceGame
+      ? { game: forceGame, doubleheaderBothLegsFinal: false }
+      : await lookupGame(liveSportKey, nicknames, item.gameNumber, getOdds, dayMatch, importedAt);
     // One retry before giving up - covers a transient miss/blip against the
     // live schedule source rather than treating it as a genuine non-match.
-    if (!lookup.game && retryOnMiss) {
+    if (!lookup.game && retryOnMiss && !forceGame) {
       await new Promise((resolve) => setTimeout(resolve, UNMATCHED_RETRY_DELAY_MS));
-      lookup = await lookupGame(liveSportKey, nicknames, item.gameNumber, getOdds, realTimeIngest, dayMatch);
+      lookup = await lookupGame(liveSportKey, nicknames, item.gameNumber, getOdds, dayMatch, importedAt);
     }
-    const game = lookup.game;
+    let game = lookup.game;
     doubleheaderBothLegsFinal = lookup.doubleheaderBothLegsFinal;
-    finishedBeforePost = !game && lookup.finishedOnly === true;
+    if (realTimeIngest && !forceGame) {
+      const hold = await telegramFinalHold(liveSportKey, nicknames, game, requestDay, importedAt);
+      if (hold) {
+        finalHold = { nickname: hold.nickname };
+        game = hold.game;
+      }
+    }
     if (game) {
       matched = true;
+      matchedGame = { id: game.id, status: game.status };
       homeTeam = game.homeTeam;
       awayTeam = game.awayTeam;
       gameTime = new Date(game.commenceTime);
@@ -620,10 +645,37 @@ export async function resolveGameAndOdds(
     mlFavoredSide,
     resolvedGameNumber,
     doubleheaderBothLegsFinal,
-    finishedBeforePost,
+    finalHold,
+    matchedGame,
     enteredLive,
     farFuture: matched && isFarFutureGame(item.sportName, gameTime, importedAt),
   };
+}
+
+// Telegram's finished-game hold (resolveGameAndOdds' finalHold). Given what the day rule matched:
+//   - a FINAL game, with the line naming fewer than two teams: held, on that game.
+//   - a FINAL game whose two teams the line names ("Army ML vs UMBC"): not held - the capper said which game.
+//   - anything else (an upcoming game, or no game) while a team the line names already finished its game on the
+//     arrival day: held, re-targeted to that finished game (a named opponent that is not today's opponent).
+// null: no hold. Reads only the cached score feed.
+export async function telegramFinalHold(
+  sportKey: string,
+  nicknames: string[],
+  game: ScoreGame | null,
+  requestDay: string,
+  at: Date,
+  findFinal: typeof findTeamFinalOnDay = findTeamFinalOnDay
+): Promise<{ nickname: string; game: ScoreGame } | null> {
+  if (nicknames.length === 0) return null;
+  if (game && game.status === "final") {
+    if (nicknames.length >= 2) return null;
+    return { nickname: nicknames[0], game };
+  }
+  for (const nickname of nicknames) {
+    const final = await findFinal(sportKey, nickname, requestDay, at);
+    if (final && (!game || final.id !== game.id)) return { nickname, game: final };
+  }
+  return null;
 }
 
 // Read-only preview enrichment: the client-side catalog parser has no access
@@ -917,6 +969,8 @@ export async function importPicksForUser(
   //   skipRecipientFanOut: the picks are NOT copied to the user's active pick recipients.
   //   onItemOutcome: what became of each item (by its index in `items`) - refused in the loop, or inserted / refused
   //     by the insert. Not called for a far-future hold (onFarFutureHeld reports that one).
+  // A Telegram line whose game was already FINAL when it arrived (resolveGameAndOdds' finalHold) is held the same way,
+  // through onFarFutureHeld, with hold.issue "finished" - whatever holdFarFuture says.
   {
     realTimeIngest = false,
     holdFarFuture = false,
@@ -928,7 +982,7 @@ export async function importPicksForUser(
   }: {
     realTimeIngest?: boolean;
     holdFarFuture?: boolean;
-    onFarFutureHeld?: (itemIndex: number, row: DedupPickRow) => void;
+    onFarFutureHeld?: (itemIndex: number, row: DedupPickRow, hold: GameHold) => void;
     dayRule?: TokenDayRule;
     skipRecipientFanOut?: boolean;
     onItemOutcome?: (itemIndex: number, outcome: ImportItemOutcome) => void;
@@ -1036,7 +1090,8 @@ export async function importPicksForUser(
         mlFavoredSide,
         resolvedGameNumber,
         doubleheaderBothLegsFinal,
-        finishedBeforePost,
+        finalHold,
+        matchedGame,
         enteredLive,
         farFuture,
       } = outcome.resolved;
@@ -1055,9 +1110,8 @@ export async function importPicksForUser(
           onItemOutcome?.(i, { status: "refused", reason: "doubleheader_final" });
         } else {
           unmatchedGames.push(item.capperName + " - " + item.description);
-          // Real-time ingest: the team's only games were already final when the message arrived - posted after the game.
-          logSkip(item, "GAME_UNMATCHED", finishedBeforePost ? FINISHED_BEFORE_POST_REASON : "No scheduled game matched");
-          onItemOutcome?.(i, { status: "refused", reason: finishedBeforePost ? "game_already_final" : "no_game_found" });
+          logSkip(item, "GAME_UNMATCHED", "No scheduled game matched");
+          onItemOutcome?.(i, { status: "refused", reason: "no_game_found" });
         }
         continue;
       }
@@ -1128,11 +1182,18 @@ export async function importPicksForUser(
         overrideDuplicate: item.overrideDuplicate === true,
         raw: item.raw,
       };
+      // Telegram: the game was already over when the line arrived - held for the user to pick the game.
+      if (finalHold && onFarFutureHeld) {
+        farFutureHeld.push(item.capperName + " - " + item.description + ": game already finished (" + awayTeam + " @ " + homeTeam + ")");
+        farFutureHeldIndexes.push(i);
+        onFarFutureHeld(i, row, { issue: "finished", nickname: finalHold.nickname, matchedGameId: matchedGame?.id ?? null });
+        continue;
+      }
       // A game days away is more often the wrong game than an advance post: not saved without the user's yes.
       if (holdFarFuture && farFuture && item.confirmFarFuture !== true) {
         farFutureHeld.push(item.capperName + " - " + item.description + ": " + farFutureWarning(gameTime, Date.now()) + " (" + awayTeam + " @ " + homeTeam + ")");
         farFutureHeldIndexes.push(i);
-        onFarFutureHeld?.(i, row);
+        onFarFutureHeld?.(i, row, { issue: "far_future", nickname: canonicalNicknames(item)[0] ?? null, matchedGameId: matchedGame?.id ?? null });
         continue;
       }
       toInsert.push(row);
@@ -1282,29 +1343,47 @@ export async function importPicksForUser(
 //
 // Matching happens HERE, at the message's arrival - answering the question later inserts the stored row without
 // matching again (ingest-review.ts resolveReviewItem). So a review item approved after its game ended still gets the
-// game it matched when the message came in, and realTimeIngest's "never a game already final" is judged at the
-// message's time, never at approval time.
+// game it matched when the message came in. forceGame (a review row's candidate chip) prices the pick on that game
+// instead of matching one.
 export type PickRowResolution = { ok: true; row: DedupPickRow } | { ok: false; reason: string };
 
-// The skipped-line / unmatched reason for a real-time ingest line whose team's only games were already final.
-export const FINISHED_BEFORE_POST_REASON = "Game already final when the message was posted";
+// Why a matched pick was held for the user to choose its game (the review row's "Log to" chips):
+//   finished:   Telegram, the game was already FINAL when the line arrived (resolveGameAndOdds' finalHold).
+//   far_future: the game is past its sport's far-future threshold (lib/far-future-game.ts).
+// nickname: the team whose games the row lists (canonical, as lookupGame takes it); matchedGameId: the feed id of the
+// game the held row was matched to (the row's best match).
+export type GameHold = { issue: "finished" | "far_future"; nickname: string | null; matchedGameId: string | null };
+
+// The item's team nicknames as matching uses them (curated aliases translated, duplicates dropped).
+export function canonicalNicknames(item: Pick<BulkImportItem, "teamNicknames">): string[] {
+  return [...new Set(item.teamNicknames.map((n) => TEAM_NICKNAME_CANONICAL[n] ?? n))];
+}
 
 // dayRule: the bot API's day rule (API_TOKEN batches' review choices), as in importPicksForUser. Unset elsewhere.
-export function createPickRowResolver({ realTimeIngest = false }: { realTimeIngest?: boolean } = {}, dayRule?: TokenDayRule): (item: BulkImportItem) => Promise<PickRowResolution> {
+// paidLookups: false turns off the alternate-line and NBA-prop purchases (altLines / buyPropOdds) - the review row's
+// extra game chips are priced from what is already cached, never with a paid Odds API call each.
+export function createPickRowResolver(
+  { realTimeIngest = false, paidLookups = true }: { realTimeIngest?: boolean; paidLookups?: boolean } = {},
+  dayRule?: TokenDayRule
+): (item: BulkImportItem, forceGame?: ScoreGame) => Promise<PickRowResolution> {
   const getOdds = createRequestOddsLoader();
   const pricing = createPricingOddsLoader(getOdds);
-  return async (item) => {
+  return async (item, forceGame) => {
     try {
       if (!item.capperName.trim()) return { ok: false, reason: "Capper name is required." };
-      const r = await resolveGameAndOdds(item, getOdds, { retryOnMiss: true, altLines: true, buyPropOdds: true, pricing, realTimeIngest, dayRule });
+      const r = await resolveGameAndOdds(item, getOdds, {
+        retryOnMiss: true,
+        altLines: paidLookups,
+        buyPropOdds: paidLookups,
+        pricing,
+        realTimeIngest,
+        dayRule,
+        forceGame,
+      });
       if (r.resolvable && !r.matched) {
         return {
           ok: false,
-          reason: r.doubleheaderBothLegsFinal
-            ? "Doubleheader with every leg already final"
-            : r.finishedBeforePost
-              ? FINISHED_BEFORE_POST_REASON
-              : "No scheduled game matched",
+          reason: r.doubleheaderBothLegsFinal ? "Doubleheader with every leg already final" : "No scheduled game matched",
         };
       }
       if (isInvalidOdds(r.odds)) return { ok: false, reason: "Odds must be a valid non-zero number (resolved " + r.odds + ")" };

@@ -24,6 +24,7 @@ const QUEUED = "2026-11-26T07:14:00.000Z"; // 2:14 AM in New York
 const KICKOFF = "2026-11-26T17:30:00.000Z"; // Thu 12:30 PM in New York
 const tg = { capperName: "Godfather", source: { type: "TELEGRAM" as const }, createdAt: "2026-11-26T06:52:00.000Z" };
 const namedTok = { capperName: "Five Star", source: { type: "API_TOKEN" as const, tokenName: "Telegram bot token" }, createdAt: QUEUED };
+const ARMY_RECEIVED = "2026-12-02T19:12:43.000Z"; // 1:12 PM CT
 const goneTok = { capperName: "Five Star", source: { type: "API_TOKEN" as const, tokenName: null }, createdAt: QUEUED };
 
 // ---- 1 · The words ------------------------------------------------------------------------------
@@ -84,6 +85,26 @@ const CARDS: ReviewCard[] = [
   },
   { id: "c2", ...tg, lineText: "Cubs under -110", day: "2026-11-26", questionType: "MISSING_TOTAL_LINE", choices: [choice({ id: "confirm", label: "Use the market line 8.5", inferredLine: 8.5, lineReason: "missing" })] },
   { id: "c3", ...goneTok, lineText: "Bills ML", day: "2026-11-26", questionType: "CAPPER_FUZZY", choices: [choice({ id: "use-suggestion", label: 'Use existing capper "Five Stars"', capperName: "Five Stars" })] },
+  {
+    id: "c4",
+    capperName: "This Girl BETZ",
+    source: { type: "TELEGRAM" },
+    createdAt: ARMY_RECEIVED,
+    lineText: "cbb Army ML",
+    day: "2026-12-02",
+    questionType: "FAR_FUTURE_GAME",
+    league: "NCAAB",
+    choices: [choice({ id: "game:401912233", label: "UMBC Retrievers @ Army Black Knights" }), choice({ id: "game:401912234", label: "Army Black Knights @ UAlbany Great Danes" })],
+    gameInfo: {
+      issue: "finished",
+      notes: ["Looks like a result post"],
+      receivedAt: ARMY_RECEIVED,
+      candidates: [
+        { id: "401912233", homeTeam: "Army Black Knights", awayTeam: "UMBC Retrievers", commenceTime: "2026-12-02T16:00:00Z", status: "final", teamSide: "HOME", best: true, homeShort: "Army", awayShort: "UMBC" },
+        { id: "401912234", homeTeam: "UAlbany Great Danes", awayTeam: "Army Black Knights", commenceTime: "2026-12-06T00:00:00Z", status: "preview", teamSide: "AWAY", best: false, homeShort: "UAlbany", awayShort: "Army" },
+      ],
+    },
+  },
 ];
 
 async function main() {
@@ -99,8 +120,8 @@ async function main() {
   // The server render: no times anywhere, so the client's first render matches it.
   const { renderToString } = await import("react-dom/server");
   const ssr = renderToString(tree(CARDS)).replace(/<!-- -->/g, "");
-  check("server render: source lines without a time", ssr.includes("Five Star · Telegram bot token<") && ssr.includes("Godfather · Telegram<") && ssr.includes("Five Star · API token<"));
-  check("server render: team buttons without day/time", ssr.includes(">Detroit Lions (NFL) · vs GB<") && !/\d:\d\d [AP]M/.test(ssr));
+  check("server render: no times (no hydration mismatch)", !/\d:\d\d [AP]M/.test(ssr));
+  check("server render: team chips without day/time", ssr.includes(">Detroit Lions (NFL) · vs GB<"));
 
   const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/picks/import" });
   const win = dom.window;
@@ -122,46 +143,62 @@ async function main() {
   await act(() => root.render(tree(CARDS)));
   await settle();
 
-  // Mounted: the viewer's own zone (this process's), the same formatter the page uses.
+  // ---- the compact inbox rows (2026-12-02) ----
   const items = () => Array.from(el.querySelectorAll("li"));
-  const metaOf = (li: Element) => li.children[1]?.textContent ?? "";
+  const leftOf = (li: Element) => li.children[0] as HTMLElement;
+  const timeOf = (iso: string) => new Date(iso).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
   eq(
-    "mounted: the line under each pick text is <capper> · <source> · <local time>",
-    items().map((li) => [li.children[0]?.textContent, metaOf(li)]),
+    "left column: the pick, then '<capper> · <received time>', then the amber issue line",
+    items().slice(0, 3).map((li) => Array.from(leftOf(li).children).map((c) => c.textContent)),
     [
-      ["Detroit ML -110", reviewSourceLine(namedTok, true)],
-      ["Cubs under -110", reviewSourceLine(tg, true)],
-      ["Bills ML", reviewSourceLine(goneTok, true)],
+      ["Detroit ML -110", "Five Star · " + timeOf(QUEUED), "Which team?"],
+      ["Cubs under -110", "Godfather · " + timeOf(tg.createdAt), "No total line in the pick"],
+      ["Bills ML", "Five Star · " + timeOf(QUEUED), 'New capper name - same as "Five Stars"?'],
     ]
   );
-  check("mounted: the source line ends in a time", items().every((li) => /· \d{1,2}:\d\d [AP]M$/.test(metaOf(li))));
-  const buttonsOf = (li: Element) => Array.from(li.querySelectorAll("button")).map((b) => b.textContent ?? "");
+  const chipsOf = (li: Element) => Array.from(li.querySelectorAll("button")).filter((b) => b.getAttribute("aria-label") !== "Dismiss pick");
   eq(
-    "team card: each candidate labelled from its stored game; no game keeps its label; Dismiss stays",
-    buttonsOf(items()[0]),
-    [candidateLabel("Detroit Lions (NFL)", home, true), candidateLabel("Detroit Pistons (NBA)", away, true), "Detroit Tigers (MLB)", "Dismiss"]
+    "team row: each candidate chip labelled from its stored game; no-game chip keeps its label",
+    chipsOf(items()[0]).map((b) => b.textContent),
+    [candidateLabel("Detroit Lions (NFL)", home, true), candidateLabel("Detroit Pistons (NBA)", away, true), "Detroit Tigers (MLB)"]
   );
-  check("team labels read '· vs GB <Day> <time>' / '· at BOS <Day> <time>'", /^Detroit Lions \(NFL\) · vs GB [A-Z][a-z]{2} \d{1,2}:\d\d [AP]M$/.test(buttonsOf(items()[0])[0]) && /· at BOS [A-Z][a-z]{2} /.test(buttonsOf(items()[0])[1]));
-  eq("other question types keep their labels", [buttonsOf(items()[1]), buttonsOf(items()[2])], [["Use the market line 8.5", "Dismiss"], ['Use existing capper "Five Stars"', "Dismiss"]]);
-  check("no-game candidate stays disabled with its reason", (el.querySelectorAll("li")[0].querySelectorAll("button")[2] as HTMLButtonElement).disabled && items()[0].textContent!.includes("Some answers are unavailable: no MLB game today"));
-  check("every button is a 44px touch target", Array.from(el.querySelectorAll("button")).every((b) => b.className.includes("min-h-[44px]")));
+  eq("other question types: their answers as chips", [chipsOf(items()[1]).map((b) => b.textContent), chipsOf(items()[2]).map((b) => b.textContent)], [["Use the market line 8.5"], ['Use existing capper "Five Stars"']]);
+  check("no-game candidate stays disabled with its reason", (chipsOf(items()[0])[2] as HTMLButtonElement).disabled && items()[0].textContent!.includes("Some answers are unavailable: no MLB game today"));
+  check("every row has a 44px icon-only dismiss labelled 'Dismiss pick'", items().every((li) => {
+    const x = li.querySelector('button[aria-label="Dismiss pick"]');
+    return !!x && x.className.includes("h-11") && x.className.includes("w-11") && (x.textContent ?? "").trim() === "";
+  }));
+  check("every button is a 44px touch target", Array.from(el.querySelectorAll("button")).every((b) => b.className.includes("min-h-[44px]") || b.className.includes("h-11")));
   const section = el.querySelector("section")!;
-  check("amber panel, light and dark", ["border-amber-400", "bg-amber-50/60", "text-amber-900", "dark:border-amber-500/60", "dark:bg-amber-500/5", "dark:text-amber-200"].every((c) => section.className.includes(c)));
-  check("buttons keep the amber light/dark styles", (el.querySelector("li button") as HTMLElement).className.includes("border-amber-500") && (el.querySelector("li button") as HTMLElement).className.includes("dark:text-amber-200"));
-  eq("heading count", el.querySelector("h2")?.textContent, "Needs review (3)");
+  check("white panel, 1px light border, 20px radius, no wash/glow; dark = card", ["rounded-[20px]", "border", "bg-white", "dark:bg-card", "dark:border-border"].every((c) => section.className.includes(c)) && !/amber|shadow/.test(section.className));
+  eq("header: 'Needs review' + count line + sources", [el.querySelector("h2")?.textContent, el.querySelector("header")?.textContent?.includes("4 picks waiting for an answer"), el.querySelector("header")?.textContent?.includes("Telegram · bots · screenshots")], ["Needs review", true, true]);
+  check("rows are separated by thin dividers", (el.querySelector("ul") as HTMLElement).className.includes("divide-y"));
 
-  // Answering still works: a candidate resolves with its stored choice id, Dismiss dismisses.
+  // (f) The Army row: today's FINAL game first, marked Best match; then the later game; then "Other game…".
+  const army = items()[3];
+  const armyChips = chipsOf(army).map((b) => b.textContent);
+  eq("Army row: league chip NCAAB beside the pick", army.querySelector("span + span")?.textContent, "NCAAB");
+  check("Army row: first chip is the UMBC game, Best match, Final", /^Best match.*vs UMBCFinal$/.test(armyChips[0] ?? ""), JSON.stringify(armyChips));
+  check("Army row: the best chip has the 2px blue border + light blue fill", chipsOf(army)[0].className.includes("border-2") && chipsOf(army)[0].className.includes("border-blue-500") && chipsOf(army)[0].className.includes("bg-blue-50"));
+  check("Army row: second chip is the UAlbany game, plain", /@ UAlbany/.test(armyChips[1] ?? "") && !chipsOf(army)[1].className.includes("border-blue-500"));
+  eq("Army row: last chip is the dashed 'Other game…'", [armyChips[armyChips.length - 1], chipsOf(army)[armyChips.length - 1].className.includes("border-dashed")], ["Other game…", true]);
+  check("Army row: issue line says the game already finished", /^Game already finished/.test(leftOf(army).children[2]?.textContent ?? ""));
+  eq("Army row: result-post note under the issue", leftOf(army).children[3]?.textContent, "Looks like a result post");
+
+  // Answering: one click on a chip logs it (no confirm step) and removes the row; X dismisses.
   const click = async (b: Element | undefined) => {
     if (!b) throw new Error("no such button");
     await act(() => void b.dispatchEvent(new win.MouseEvent("click", { bubbles: true })));
     await settle();
   };
-  await click(items()[0].querySelectorAll("button")[0]);
-  eq("fix-and-accept: resolves the stored choice", calls, ["resolve:c1:opt:0"]);
-  check("...card gone, confirmation shown, count down", el.querySelector("h2")?.textContent === "Needs review (2)" && el.textContent!.includes("Logged Detroit Lions ML for Five Star."));
-  await click(Array.from(items()[0].querySelectorAll("button")).find((b) => b.textContent === "Dismiss"));
-  eq("Dismiss still dismisses", calls[1], "dismiss:c2");
-  eq("count follows", el.querySelector("h2")?.textContent, "Needs review (1)");
+  await click(chipsOf(army)[0]);
+  eq("Army: one click on the best chip resolves its stored game choice", calls, ["resolve:c4:game:401912233"]);
+  check("...row gone, confirmation shown, count down", items().length === 3 && el.textContent!.includes("Logged Detroit Lions ML for This Girl BETZ.") && el.querySelector("header")!.textContent!.includes("3 picks waiting"));
+  await click(chipsOf(items()[0])[0]);
+  eq("team chip resolves its stored choice", calls[1], "resolve:c1:opt:0");
+  await click(items()[0].querySelector('button[aria-label="Dismiss pick"]')!);
+  eq("X dismisses", calls[2], "dismiss:c2");
+  check("count follows", el.querySelector("header")!.textContent!.includes("1 pick waiting for an answer"));
   await act(() => root.unmount());
 
   if (failures > 0) {

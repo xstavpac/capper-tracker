@@ -2,6 +2,7 @@
 // game and priced at ingest time, so answering a review item inserts it directly and never matches a game again.
 import type { DedupPickRow } from "@/server/data/pick-dedup";
 import { normalizeName } from "@/lib/fuzzy-match";
+import type { ReviewGameInfo } from "@/server/data/review-game-choices";
 
 // DedupPickRow with its two Date fields as ISO strings (JSON-safe). overrideDuplicate is never stored: a review
 // answer goes through the normal duplicate check.
@@ -34,7 +35,10 @@ export type ReviewChoice = {
   unmatched?: string;
 };
 
-export type ReviewOptions = { choices: ReviewChoice[] };
+// game: a game-choice row (FAR_FUTURE_GAME question type) built since 2026-12-02 - the "Log to" chips
+// (server/data/review-game-choices.ts). Absent on every other row, and on a game row held before then until the queue
+// first shows it.
+export type ReviewOptions = { choices: ReviewChoice[]; game?: ReviewGameInfo };
 
 export function pickRowToStored(row: DedupPickRow): StoredPick {
   const { gameTime, oddsCapturedAt, overrideDuplicate: _override, ...rest } = row;

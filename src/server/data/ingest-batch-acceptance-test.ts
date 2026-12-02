@@ -78,7 +78,7 @@ const match = (sportKey: string, matches: (g: { homeTeam: string; awayTeam: stri
   if (opts.day) dayRulesSeen.push(opts.day);
   return opts.day
     ? realOdds.resolveTokenDayGameFromFeeds(scoresFor(sportKey), oddsFor(sportKey), matches, new Date(), opts.gameNumber ?? null, opts.day, [], sportKey)
-    : realOdds.resolveScheduleGameFromFeeds(scoresFor(sportKey), oddsFor(sportKey), matches, new Date(), opts.gameNumber ?? null, [], { excludeFinal: opts.excludeFinal, sportKey });
+    : realOdds.resolveScheduleGameFromFeeds(scoresFor(sportKey), oddsFor(sportKey), matches, new Date(), opts.gameNumber ?? null, [], { sportKey });
 };
 const ends = (sportKey: string, nick: string) => (g: { homeTeam: string; awayTeam: string }) =>
   teamNameEndsWith(g.homeTeam, nick, sportKey) || teamNameEndsWith(g.awayTeam, nick, sportKey);

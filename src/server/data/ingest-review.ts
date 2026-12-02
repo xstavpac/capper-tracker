@@ -11,6 +11,7 @@ import {
   pickRowToStored,
   storedToPickRow,
   type ReviewChoice,
+  type StoredPick,
   type ReviewOptions,
 } from "@/lib/ingest-review-options";
 import { createPickRowResolver, type PickRowResolution } from "@/server/data/bulk-import-core";
@@ -20,7 +21,12 @@ import { fanOutImportedPicks } from "@/server/data/pick-recipients";
 import { revalidateCapperRoster } from "@/server/data/capper-roster";
 import { revalidateReviewQueue } from "@/server/data/ingest-review-queue";
 import { recordCapperNameDecision } from "@/server/data/capper-name-decisions";
-import { farFutureWarning } from "@/lib/far-future-game";
+import { buildGameChoiceOptions, chipTeamName, itemFromStoredPick, type StoredItem } from "@/server/data/review-game-choices";
+
+// An "Other game…" search result: the game with the chip's short team names.
+export type ReviewSearchGame = { sportName: string; game: TeamCandidateGame & { homeShort: string; awayShort: string } };
+import { candidateToScoreGame, LIVE_SPORTS, searchLeagueGames, RESOLVABLE_SPORT_KEYS, type TeamCandidateGame } from "@/server/data/odds";
+import { addDaysToDateKey, easternDateKey } from "@/lib/dates";
 import type { TokenDayRule } from "@/lib/ingest-line-outcome";
 import { acceptedPickFromRow, acceptedResult, type ApiAcceptedPick } from "@/lib/api-pick-result";
 import type { IngestQuestionType, Prisma } from "@prisma/client";
@@ -48,6 +54,8 @@ export async function buildReviewDrafts(
 ): Promise<ReviewItemDraft[]> {
   if (questions.length === 0) return [];
   const resolve = createPickRowResolver({ realTimeIngest }, dayRule);
+  // The game chips beside a held game: priced from what is cached, no paid alt-line / prop purchase per chip.
+  const resolveChip = createPickRowResolver({ paidLookups: false }, dayRule);
   const heldAt = Date.now();
   const drafts: ReviewItemDraft[] = [];
   for (const q of questions) {
@@ -101,23 +109,17 @@ export async function buildReviewDrafts(
         },
       });
     } else if (q.type === "FAR_FUTURE_GAME") {
-      // Already matched and priced by the import that held it: the stored row is the pick a yes saves, unchanged.
-      // The warning is written into the label (judged at the message's time), so the queue's read stays as it is.
-      drafts.push({
-        capperName,
-        lineText,
-        questionType: q.type,
-        options: {
-          choices: [
-            {
-              id: "confirm",
-              label: `Yes, this game: ${q.row.awayTeam} @ ${q.row.homeTeam}, ${farFutureWarning(q.row.gameTime, heldAt).replace(/ Is this the right game\?$/, "")}`,
-              capperName: q.row.capperName,
-              pick: pickRowToStored(q.row),
-            },
-          ],
-        },
+      // Which game: the held row (already matched and priced by the import) is the best match's chip; the team's other
+      // games from the received day on are chips beside it, each priced now (review-game-choices.ts).
+      const { overrideDuplicate: _o, confirmFarFuture: _c, ...item } = toItem(q.pick, q.row.capperName);
+      const options = await buildGameChoiceOptions({
+        item: item as StoredItem,
+        heldRow: q.row,
+        hold: q.hold ?? { issue: "far_future", nickname: null, matchedGameId: null },
+        receivedAt: new Date(heldAt),
+        resolve: resolveChip,
       });
+      drafts.push({ capperName, lineText, questionType: q.type, options });
     } else if (q.type === "NEW_CAPPER") {
       // An automated import met a capper name that is not saved and close to none: one click creates the capper (the
       // insert's findOrCreateCapper) and logs the pick. Stored as CAPPER_FUZZY with only the "new-capper" choice, so
@@ -167,6 +169,27 @@ export async function resolveReviewItem(userId: string, itemId: string, choiceId
   if (!choice) return { ok: false, error: "bad_choice", message: "That is not one of this item's choices." };
   if (!choice.pick) return { ok: false, error: "no_game_match", message: choice.unmatched ?? "No game was matched for this choice." };
 
+  return insertReviewPick(userId, { ...item, options: item.options }, choice.pick, choice.capperName, choice.id);
+}
+
+type ReviewItemForInsert = {
+  id: string;
+  questionType: IngestQuestionType;
+  options: ReviewOptions;
+  ingestBatchId: string;
+  ingestBatch: { sourceType: string };
+};
+
+// The insert behind every answer (a stored choice, or a game picked through "Other game…"): claims the item, inserts
+// the pick through the duplicate- and limit-checked insert, and releases the claim on any refusal.
+async function insertReviewPick(
+  userId: string,
+  item: ReviewItemForInsert,
+  pick: StoredPick,
+  capperName: string | undefined,
+  choiceId: string
+): Promise<ReviewResult> {
+  const itemId = item.id;
   const claimed = await prisma.ingestReviewItem.updateMany({
     where: { id: itemId, userId, status: "PENDING" },
     data: { status: "RESOLVED", resolvedAt: new Date() },
@@ -178,7 +201,7 @@ export async function resolveReviewItem(userId: string, itemId: string, choiceId
 
   let result: Awaited<ReturnType<typeof insertPicksDeduped>>;
   try {
-    result = await insertPicksDeduped(userId, [storedToPickRow(choice.pick, choice.capperName)]);
+    result = await insertPicksDeduped(userId, [storedToPickRow(pick, capperName)]);
   } catch (err) {
     await release();
     console.error("[ingest-review] insert failed", itemId, err instanceof Error ? err.message : err);
@@ -197,23 +220,121 @@ export async function resolveReviewItem(userId: string, itemId: string, choiceId
   if (item.questionType === "CAPPER_FUZZY") {
     const existing = item.options.choices.find((c) => c.id === "use-suggestion")?.capperName;
     const typed = item.options.choices.find((c) => c.id === "new-capper")?.capperName;
-    if (existing && typed) await recordCapperNameDecision(userId, typed, existing, choice.id === "use-suggestion" ? "SAME" : "DIFFERENT").catch(() => undefined);
+    if (existing && typed) await recordCapperNameDecision(userId, typed, existing, choiceId === "use-suggestion" ? "SAME" : "DIFFERENT").catch(() => undefined);
   }
   // An approved review item is an imported pick: it goes to the active recipients like the rest of the batch did -
   // except a bot API batch's (API_TOKEN), whose picks are never copied to recipients (skipRecipientFanOut).
   if (item.ingestBatch.sourceType !== "API_TOKEN") {
-    await fanOutImportedPicks(userId, [{ row: storedToPickRow(choice.pick, choice.capperName), sourcePickId: pickId }]);
+    await fanOutImportedPicks(userId, [{ row: storedToPickRow(pick, capperName), sourcePickId: pickId }]);
   }
   await prisma.ingestReviewItem.updateMany({ where: { id: itemId, userId }, data: { resolvedPickId: pickId } });
   // A bot API pick waiting on this item is now accepted: a resend of its client_id returns this pick.
   if (item.ingestBatch.sourceType === "API_TOKEN") {
-    await acceptApiSubmissionForItem(item.ingestBatchId, itemId, acceptedPickFromRow(storedToPickRow(choice.pick, choice.capperName), pickId));
+    await acceptApiSubmissionForItem(item.ingestBatchId, itemId, acceptedPickFromRow(storedToPickRow(pick, capperName), pickId));
   }
   revalidateTag(cacheKeys.dashboard(userId));
-  revalidateLivePulse(userId, [storedToPickRow(choice.pick, choice.capperName).gameTime]);
+  revalidateLivePulse(userId, [storedToPickRow(pick, capperName).gameTime]);
   if (result.cappersAdded > 0) revalidateCapperRoster(userId);
   revalidateReviewQueue(userId);
   return { ok: true, pickId };
+}
+
+// ---- game-choice rows ("Log to" chips, review-game-choices.ts) ----
+
+// "Other game…": games across the received day +-1 (Eastern) whose team names contain the query - the row's own
+// league first, then every other supported league (a misread league). Reads the cached feeds only.
+export async function searchGamesForReviewItem(userId: string, itemId: string, query: string): Promise<ReviewSearchGame[]> {
+  const item = await prisma.ingestReviewItem.findFirst({
+    where: { id: itemId, userId, status: "PENDING", questionType: "FAR_FUTURE_GAME" },
+    select: { options: true, createdAt: true },
+  });
+  if (!item || !isReviewOptions(item.options)) return [];
+  const q = query.trim().slice(0, 60);
+  if (q.length < 2) return [];
+  const receivedDay = easternDateKey(item.options.game ? new Date(item.options.game.receivedAt) : item.createdAt);
+  const ownSport = item.options.game?.item?.sportName ?? item.options.choices.find((c) => c.pick)?.pick?.sportName;
+  const leagues = LIVE_SPORTS.filter((s) => RESOLVABLE_SPORT_KEYS.includes(s.key)).sort(
+    (a, b) => Number(b.label === ownSport) - Number(a.label === ownSport)
+  );
+  const out: ReviewSearchGame[] = [];
+  for (const league of leagues) {
+    const games = await searchLeagueGames(league.key, q, addDaysToDateKey(receivedDay, -1), addDaysToDateKey(receivedDay, 1)).catch(() => []);
+    for (const game of games) {
+      out.push({ sportName: league.label, game: { ...game, homeShort: chipTeamName(game.homeTeam, league.label), awayShort: chipTeamName(game.awayTeam, league.label) } });
+    }
+    if (out.length >= 12) break;
+  }
+  return out.slice(0, 12);
+}
+
+// Logs a held game-choice row's pick on a game found through "Other game…". The game is looked up again here by id
+// (never taken from the client), then the pick is priced on it like a chip and inserted like any answer. side: which
+// team the pick is on, for a bet that has one (ML / spread / team total); a total or prop leaves it out.
+export async function resolveReviewItemOnGame(
+  userId: string,
+  itemId: string,
+  sportName: string,
+  gameId: string,
+  side: "HOME" | "AWAY" | null
+): Promise<ReviewResult & { gameFinal?: boolean }> {
+  const item = await prisma.ingestReviewItem.findFirst({
+    where: { id: itemId, userId },
+    select: { id: true, status: true, options: true, lineText: true, questionType: true, ingestBatchId: true, ingestBatch: { select: { sourceType: true } } },
+  });
+  if (!item) return { ok: false, error: "not_found", message: "No such review item." };
+  if (item.status !== "PENDING") return { ok: false, error: "not_pending", message: "This item was already answered." };
+  if (item.questionType !== "FAR_FUTURE_GAME" || !isReviewOptions(item.options)) return { ok: false, error: "bad_choice", message: "This item does not ask for a game." };
+  const league = LIVE_SPORTS.find((s) => s.label === sportName && RESOLVABLE_SPORT_KEYS.includes(s.key));
+  if (!league) return { ok: false, error: "bad_choice", message: "Unknown league." };
+  const stored = item.options.choices.find((c) => c.pick)?.pick ?? null;
+  const base: StoredItem | null = item.options.game?.item ?? (stored ? itemFromStoredPick(stored, item.lineText) : null);
+  if (!base) return { ok: false, error: "failed", message: "The stored pick is unreadable." };
+  const receivedDay = easternDateKey(item.options.game ? new Date(item.options.game.receivedAt) : new Date());
+  const games = await searchLeagueGames(league.key, "", addDaysToDateKey(receivedDay, -1), addDaysToDateKey(receivedDay, 1), 500);
+  const game = games.find((g) => g.id === gameId);
+  if (!game) return { ok: false, error: "bad_choice", message: "That game is no longer listed." };
+
+  const teamNicknames = side === "HOME" ? [game.homeTeam] : side === "AWAY" ? [game.awayTeam] : [game.homeTeam, game.awayTeam];
+  const resolve = createPickRowResolver();
+  const r = await resolve({ ...base, sportName: league.label, teamNicknames, overrideDuplicate: false }, candidateToScoreGame(game));
+  if (!r.ok) return { ok: false, error: "no_game_match", message: r.reason };
+  const capperName = item.options.choices.find((c) => c.pick)?.capperName ?? base.capperName;
+  const res = await insertReviewPick(userId, { ...item, options: item.options }, pickRowToStored(r.row), capperName, "other:" + gameId);
+  return res.ok ? { ...res, gameFinal: game.status === "final" } : res;
+}
+
+// Rows held before 2026-12-02 carry one stored choice ("Yes, this game") and no chips. The queue calls this for them
+// the first time it shows them: the chips are built once (legacy: best match = the team's game on the received day)
+// and saved, so later renders read them like any other row. Only PENDING FAR_FUTURE_GAME rows of this user, by id.
+// Returns the ids it filled in.
+export async function ensureGameChoices(userId: string, itemIds: string[]): Promise<string[]> {
+  const ids = itemIds.filter((id) => typeof id === "string").slice(0, 50);
+  if (ids.length === 0) return [];
+  const rows = await prisma.ingestReviewItem.findMany({
+    where: { id: { in: ids }, userId, status: "PENDING", questionType: "FAR_FUTURE_GAME" },
+    select: { id: true, options: true, lineText: true, createdAt: true },
+  });
+  const resolveChip = createPickRowResolver({ paidLookups: false });
+  const filled: string[] = [];
+  for (const row of rows) {
+    if (!isReviewOptions(row.options) || row.options.game) continue;
+    const stored = row.options.choices.find((c) => c.pick)?.pick;
+    if (!stored) continue;
+    const options = await buildGameChoiceOptions({
+      item: itemFromStoredPick(stored, row.lineText),
+      heldRow: storedToPickRow(stored),
+      hold: { issue: "far_future", nickname: null, matchedGameId: null },
+      receivedAt: row.createdAt,
+      resolve: resolveChip,
+      legacy: true,
+    });
+    const done = await prisma.ingestReviewItem.updateMany({
+      where: { id: row.id, userId, status: "PENDING" },
+      data: { options: options as unknown as Prisma.InputJsonValue },
+    });
+    if (done.count === 1) filled.push(row.id);
+  }
+  return filled;
 }
 
 export async function dismissReviewItem(userId: string, itemId: string): Promise<{ ok: true } | { ok: false; error: "not_found" | "not_pending" }> {

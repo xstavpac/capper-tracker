@@ -10,7 +10,8 @@
 //   - the game resolver itself already matched live games - pinned here, with doubleheaders (#121) and the
 //     late-import roll-forward (#105), so neither regresses.
 // Far future: lib/far-future-game.ts, one threshold per sport (daily leagues 36 h, NFL / NCAAF 8 days).
-import { resolveScheduleGameFromFeeds, isInProgressAt, type ScoreGame } from "@/server/data/odds";
+import { resolveScheduleGameFromFeeds, resolveTokenDayGameFromFeeds, isInProgressAt, type ScoreGame } from "@/server/data/odds";
+import { easternDateKey } from "@/lib/dates";
 import { teamNameEndsWith } from "@/lib/team-name-match";
 import { parseCatalog, TEAM_NICKNAME_CANONICAL, type ParsedPick } from "@/lib/parse-catalog";
 import { NCAAB_LISTED_TEAMS } from "@/lib/college-teams";
@@ -70,8 +71,8 @@ async function main() {
     const r = resolveScheduleGameFromFeeds(feed, [], team(NBA, "suns"), now);
     expect("live game match: the game in progress, not the next one", r.game?.id, "live");
     expect("live game match: nothing skipped", r.skippedCurrent, undefined);
-    const ingest = resolveScheduleGameFromFeeds(feed, [], team(NBA, "suns"), now, null, [], { excludeFinal: true, sportKey: NBA });
-    expect("live game match, real-time ingest: also the live game", ingest.game?.id, "live");
+    const ingest = resolveTokenDayGameFromFeeds(feed, [], team(NBA, "suns"), now, null, { requestDay: easternDateKey(now), namedDay: null }, [], NBA);
+    expect("live game match, day rule (every path incl. Telegram): also the live game", ingest.game?.id, "live");
   }
 
   // ---- 3. Live + doubleheader (#121) --------------------------------------------------------------------------------
@@ -111,13 +112,10 @@ async function main() {
       resolveScheduleGameFromFeeds([todayFinal, tomorrow], [], team(NBA, "heat"), now).game?.id,
       "f"
     );
-    const ingest = resolveScheduleGameFromFeeds([todayFinal, tomorrow], [], team(NBA, "heat"), now, null, [], { excludeFinal: true, sportKey: NBA });
-    expect("real-time ingest: today's final is out, so the next game", ingest.game?.id, "t");
-    expect(
-      "real-time ingest: skipping today's final is reported for the log",
-      ingest.skippedCurrent && { status: ingest.skippedCurrent.status, at: ingest.skippedCurrent.commenceTime },
-      { status: "final", at: todayFinal.commenceTime }
-    );
+    // #447's excludeFinal is gone (2026-12-02): the day rule keeps today's final for every path; Telegram then holds
+    // the pick for review (bulk-import-core telegramFinalHold) instead of rolling to tomorrow's game.
+    const ingest = resolveTokenDayGameFromFeeds([todayFinal, tomorrow], [], team(NBA, "heat"), now, null, { requestDay: easternDateKey(now), namedDay: null }, [], NBA);
+    expect("day rule (every path): today's final, never tomorrow's game", ingest.game?.id, "f");
   }
 
   // ---- 5. Oklahoma State: NCAAB live, NCAAF upcoming -> the live NCAAB game -----------------------------------------
