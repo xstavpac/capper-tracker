@@ -131,11 +131,14 @@ async function main() {
   check("the board polls the active sport once (?sport=)", urls.filter((u) => u.includes("?sport=")).length === 1, JSON.stringify(urls));
   expect("the provider requests only the other sport (?sports=MLB)", urls.filter((u) => u.includes("sports=")), ["/api/live/scores?sports=" + MLB]);
   const link = a.container.querySelector("a");
-  expect("the area is one link to /picks on the Live view", link?.getAttribute("href"), "/picks?momentum=live");
+  expect("one link, \"Full chart\", to /picks on the Live view", link?.getAttribute("href"), "/picks?momentum=live");
   expect("...with its aria-label", link?.getAttribute("aria-label"), "Picks Pulse: open live chart");
   check("Pulse up: the heartbeat is not rendered (replaced, not overlaid)", a.container.querySelector(".bnr-lv-heart") === null && a.container.querySelector(".bnr-pulse") !== null);
   check("...nor any of its parts (waveform highlight, travelling ball)", a.container.querySelector(".bnr-lv-wavehl, .bnr-lv-wball") === null);
-  check("...a line and a count row (2 winning)", !!link?.querySelector("svg path") && (link?.textContent ?? "").includes("2 winning"), link?.textContent ?? "");
+  const card = a.container.querySelector(".bnr-pcard");
+  check("...a card: one link, labelled Full chart", a.container.querySelectorAll("a").length === 1 && (link?.textContent ?? "").includes("Full chart"), link?.textContent ?? "");
+  check("...a line and a count row (2 winning)", !!card?.querySelector("svg path") && (card?.textContent ?? "").includes("2 winning"), card?.textContent ?? "");
+  check("...titled Picks Pulse, no units or ROI", (card?.textContent ?? "").includes("Picks Pulse") && !/u|units|ROI|%/.test(card?.textContent ?? ""), card?.textContent ?? "");
   expect("no page refresh on this tab", refreshes, 0);
   const posts = calls.filter((c) => c.method === "POST");
   check("at most one timed snapshot write from this tab (the server enforces the gap)", posts.length <= 1, String(posts.length));

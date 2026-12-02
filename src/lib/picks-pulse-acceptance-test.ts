@@ -2,7 +2,7 @@
 // series rules - straight segments, a dotted tail only when the last point is more than 2 minutes old -
 // plus green / red by the current net, the zero baseline and the count pills. Pure; no database.
 // Run: npx tsx src/lib/picks-pulse-acceptance-test.ts
-import { buildPulse, pulseCountPills, PULSE_H, PULSE_W } from "@/lib/picks-pulse";
+import { buildPulse, pulseCountPills, PULSE_CARD, PULSE_H, PULSE_W } from "@/lib/picks-pulse";
 
 let failures = 0;
 function check(label: string, pass: boolean, detail = "") {
@@ -48,6 +48,17 @@ const over = buildPulse({ visible: true, points: [{ t: NOW - 2 * min - 1, v: 1 }
 check("just over 2 minutes: tail", over.tail !== null);
 const flat = buildPulse({ visible: true, points: [{ t: NOW - 5 * min, v: 0 }], now: NOW - 4 * min, current: 0 })!;
 expect("a single flat point at 0 still plots (green)", flat.tone, "green");
+
+// The desktop card's geometry: a zero line and a tinted area are always drawable.
+const card = buildPulse({ visible: true, points: pts, now: NOW, current: 1.5 }, PULSE_CARD)!;
+check("card: end dot inside the plot box", card.end.x >= 0 && card.end.x <= PULSE_CARD.w && card.end.y >= 0 && card.end.y <= PULSE_CARD.h);
+check("card: line keeps padX in from the edges", /^M16 /.test(card.line), card.line);
+check("card: all >= 0, so zero sits at the bottom edge (baseY = h - padY)", card.baseY === PULSE_CARD.h - PULSE_CARD.padY, String(card.baseY));
+check("card: area closes down to the zero line", card.area.endsWith(" " + card.baseY + " Z") && card.area.startsWith(card.line.slice(0, 5)), card.area);
+const neg = buildPulse({ visible: true, points: old, now: NOW, current: -1 }, PULSE_CARD)!;
+expect("card: red while the total is below 0", neg.tone, "red");
+expect("card: zero inside the range: baseY = zeroY", neg.baseY, neg.zeroY);
+check("card: the area includes the dotted tail's end (closes at the end dot's x)", neg.area.includes("L" + neg.end.x + " " + neg.baseY), neg.area);
 
 expect(
   "count pills: zeros left out, order winning / losing / pending",

@@ -82,8 +82,18 @@
   .bnr-pm-count{gap:3px}
 }
 @media (min-width:900px){
-  .bnr-overlay{inset:auto;z-index:auto;pointer-events:auto;display:block;position:absolute;left:72.2cqw;top:1.2cqw;width:26.4cqw;height:9.5cqw}
-  .pp-wide-slot>a{display:flex;height:100%;flex-direction:column;align-items:stretch;gap:.4cqw}
-  .bnr-pulse-svg{display:block;width:100%;min-height:0;flex:1 1 0}
-  .bnr-pulse-counts{display:flex;flex:none;flex-wrap:nowrap;justify-content:center;gap:.5cqw;overflow:hidden}
+  /* The Picks Pulse card (live-pulse.tsx PicksPulseWide): on the right, inset .6cqw top and bottom so it always fits the
+     card's fixed height (11.5cqw). The sparkline takes what is left, up to 64px: 64px from a ~1180px-wide banner up,
+     shorter on narrower desktop windows. */
+  .bnr-overlay{inset:auto;z-index:auto;pointer-events:auto;display:block;position:absolute;right:1.2cqw;top:.6cqw;bottom:.6cqw;width:clamp(300px,33cqw,420px)}
+  .bnr-pcard{box-sizing:border-box;display:flex;height:100%;flex-direction:column;justify-content:center;gap:4px;padding:10px 14px;border:1px solid #E2E8F0;border-radius:14px;background:#F8FAFF;box-shadow:0 1px 2px rgba(15,23,42,.04)}
+  .bnr-pcard-head{display:flex;flex:none;align-items:center;justify-content:space-between;gap:8px;line-height:18px}
+  .bnr-pcard-title{display:inline-flex;align-items:center;gap:7px;font-size:15px;font-weight:500;color:#64748b;white-space:nowrap}
+  .bnr-pcard-dot{position:relative;flex:none;width:7px;height:7px;border-radius:9999px;background:#ef4444}
+  .bnr-pcard-dot.pp-live::after{content:"";position:absolute;inset:0;border-radius:inherit;background:inherit;animation:pp-dot 1.8s ease-in-out infinite}
+  .bnr-pcard-link{font-size:13px;font-weight:600;color:#2563eb;white-space:nowrap}
+  .bnr-pcard-plot{position:relative;flex:1 1 64px;min-height:0;max-height:64px;margin:0 -14px}
+  .bnr-pcard-svg{display:block;width:100%;height:100%;overflow:visible}
+  .bnr-pcard-end{position:absolute;width:6px;height:6px;margin:-5px 0 0 -5px;border:2px solid;border-radius:9999px;background:#fff;box-sizing:content-box}
+  .bnr-pcard-counts{display:flex;flex:none;flex-wrap:nowrap;gap:6px;overflow:hidden}
 }

@@ -14,7 +14,7 @@ import { createContext, useContext, useEffect, useMemo, useState, useSyncExterna
 import Link from "next/link";
 import { LivePortfolioProvider, useLivePortfolio, type FeedScores } from "@/components/picks/live-portfolio";
 import { useSharedLiveScores } from "@/components/live/use-live-scores";
-import { buildPulse, pulseCountPills, PULSE_H, PULSE_NARROW, PULSE_W } from "@/lib/picks-pulse";
+import { buildPulse, pulseCountPills, PULSE_CARD, PULSE_NARROW } from "@/lib/picks-pulse";
 import type { LivePortfolioRow } from "@/lib/live-portfolio";
 import type { ScoreGame } from "@/server/data/odds";
 
@@ -62,11 +62,12 @@ export function PulseScoresFeed({ sportKey }: { sportKey: string }) {
   return null;
 }
 
-const PILL = "inline-flex h-[1.7cqw] items-center whitespace-nowrap rounded-full px-[.9cqw] text-[max(8px,.9cqw)] font-semibold leading-none tabular-nums ";
+// The desktop card stays light in dark mode, like the banner it sits on, so the pills have no dark variants.
+const PILL = "inline-flex h-[18px] items-center whitespace-nowrap rounded-full px-2 text-[11px] font-semibold leading-none tabular-nums ";
 const PILL_TONE = {
-  winning: "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-400",
-  losing: "bg-red-50 text-red-700 dark:bg-red-500/15 dark:text-red-400",
-  pending: "bg-[#EEF0F4] text-[#5B6275] dark:bg-muted dark:text-muted-foreground",
+  winning: "bg-emerald-50 text-emerald-700",
+  losing: "bg-red-50 text-red-700",
+  pending: "bg-[#EEF0F4] text-[#5B6275]",
 } as const;
 const GREEN = "#16a34a";
 const RED = "#dc2626";
@@ -173,35 +174,53 @@ function PicksPulseNarrow() {
   );
 }
 
+// From 900px: a self-contained light card over the banner's right side (banner-shared.css .bnr-pcard). Header: a red dot
+// (pulsing while any pick is live) + "Picks Pulse", and the one link, "Full chart", to /picks on the Live view. Then the
+// sparkline (no axes or labels: a dashed zero line across the card, the tinted area between the line and zero, a
+// hollow end dot) and the count pills. No units or ROI.
 function PicksPulseWide() {
   const { lp, shape } = usePulseShape();
   if (!lp || !shape) return null;
-  const color = shape.tone === "green" ? GREEN : RED;
+  const wide = buildPulse({ visible: lp.visible, points: lp.points, now: lp.now, current: lp.portfolio.netUnits }, PULSE_CARD);
+  if (!wide) return null;
+  const color = wide.tone === "green" ? GREEN : RED;
   const pills = pulseCountPills(lp.portfolio.counts);
+  const c = lp.portfolio.counts;
+  const live = c.winning + c.losing + c.tied > 0;
+  const { w, h } = PULSE_CARD;
   return (
-    <Link
-      href="/picks?momentum=live"
-      aria-label="Picks Pulse: open live chart"
-      className={"bnr-pulse pp-on rounded-[1.2cqw] outline-none transition-opacity hover:opacity-80 focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-1 " + (lp.stale ? "opacity-60" : "")}
-    >
-      <svg className="bnr-pulse-svg" viewBox={`0 0 ${PULSE_W} ${PULSE_H}`} aria-hidden="true">
-        {shape.zeroY !== null && <path d={`M5 ${shape.zeroY} H${PULSE_W - 5}`} stroke="#93c5fd" strokeOpacity=".45" strokeWidth=".5" strokeDasharray="2 3" fill="none" />}
-        {/* soft glow under the line, like the banner's highlight */}
-        <path d={shape.line} fill="none" stroke={color} strokeOpacity=".16" strokeWidth="6" strokeLinecap="round" strokeLinejoin="round" />
-        <path d={shape.line} fill="none" stroke={color} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
-        {shape.tail && <path d={shape.tail} fill="none" stroke={color} strokeWidth="2.2" strokeLinecap="round" strokeDasharray="1 5" />}
-        <circle className="pp-dot-halo" cx={shape.end.x} cy={shape.end.y} r="5" fill={color} opacity=".3" />
-        <circle cx={shape.end.x} cy={shape.end.y} r="2.8" fill={color} stroke="#fff" strokeWidth="1.2" />
-      </svg>
+    <div className={"bnr-pulse bnr-pcard pp-on " + (lp.stale ? "opacity-60" : "")}>
+      <div className="bnr-pcard-head">
+        <span className="bnr-pcard-title">
+          <span className={"bnr-pcard-dot" + (live ? " pp-live" : "")} aria-hidden="true" />
+          Picks Pulse
+        </span>
+        <Link
+          href="/picks?momentum=live"
+          aria-label="Picks Pulse: open live chart"
+          className="bnr-pcard-link rounded outline-none hover:underline focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-1"
+        >
+          Full chart <span aria-hidden="true">›</span>
+        </Link>
+      </div>
+      <div className="bnr-pcard-plot">
+        <svg className="bnr-pcard-svg" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" aria-hidden="true">
+          <path d={wide.area} fill={color} fillOpacity=".1" stroke="none" />
+          <path d={`M0 ${wide.baseY} H${w}`} fill="none" stroke="#94a3b8" strokeOpacity=".7" strokeWidth="1" strokeDasharray="4 4" vectorEffect="non-scaling-stroke" />
+          <path d={wide.line} fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+          {wide.tail && <path d={wide.tail} fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeDasharray="1 5" vectorEffect="non-scaling-stroke" />}
+        </svg>
+        <span className="bnr-pcard-end" style={{ left: (wide.end.x / w) * 100 + "%", top: (wide.end.y / h) * 100 + "%", borderColor: color }} aria-hidden="true" />
+      </div>
       {pills.length > 0 && (
-        <span className="bnr-pulse-counts">
+        <div className="bnr-pcard-counts">
           {pills.map((p) => (
             <span key={p.key} className={PILL + PILL_TONE[p.key]}>
               {p.label}
             </span>
           ))}
-        </span>
+        </div>
       )}
-    </Link>
+    </div>
   );
 }
