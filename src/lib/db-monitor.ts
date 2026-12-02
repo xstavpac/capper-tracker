@@ -188,6 +188,10 @@ export type StatementLabel = {
   source: string;
   matches: (s: StatementShape) => boolean;
   expected?: ExpectedHeavy;
+  // Bytes per returned row, for a statement whose result columns aren't plain table columns
+  // (raw SQL over CTEs or JSON paths), so rowBytesFor can't add them up from COLUMN_BYTES.
+  // Each value is derived from the measured column widths of what the statement returns.
+  rowBytes?: number;
 };
 
 // First match wins. Each fingerprint was taken from the statement its code
@@ -281,6 +285,19 @@ export const STATEMENT_LABELS: StatementLabel[] = [
       /^WITH g AS \( SELECT p\."capperId" AS cid, p\.category AS cat\b/.test(s.text) &&
       /\bp\.category IS NOT NULL\b/.test(s.text) &&
       /\bPARTITION BY cat\b/.test(s.text),
+    // cid 28 + cat 9 + k ~40 + six small ints ~15.
+    rowBytes: 92,
+  },
+  {
+    // Today's panel read: only the sport's chip-set categories (`p.category = ANY($2::text[])`),
+    // where the entry above is the older all-categories shape (`p.category IS NOT NULL`).
+    label: "Category panel (chip-set ANY)",
+    source: "queryCategoryPanel (capper-list-aggregates.ts), via getSportCategoryPanelData (/live category panel)",
+    matches: (s) =>
+      /^WITH g AS \( SELECT p\."capperId" AS cid, p\.category AS cat\b/.test(s.text) &&
+      /\bp\.category = ANY\(\$\d+::text\[\]\)/.test(s.text) &&
+      /\bPARTITION BY cat\b/.test(s.text),
+    rowBytes: 92,
   },
 
   // ---- Page loads ----
@@ -639,6 +656,55 @@ export const STATEMENT_LABELS: StatementLabel[] = [
     source: "readStoredLines (recent-swings.ts, via getRecentSwings in the Hybrid generator)",
     // pg_stat_statements stores the literal key as a parameter (g.elem->>$6); the as-sent text has 'id'.
     matches: (s) => /^SELECT s\."fetchDate", g\.elem->>(?:'id'|\$\d+) AS "eventId"/.test(s.text) && /FROM odds_snapshots s\b/.test(s.text),
+    // fetchDate 10 + event id ~32 + two team names ~36 + commenceTime ~20 + two lines and their
+    // update times ~50.
+    rowBytes: 150,
+  },
+  // ---- Labelled from the 2026-12-01 admin audit (prod pg_stat_statements texts) ----
+  {
+    // A whole snapshot row, `data` (the day's odds board, ~281 KB as text) included: Prisma's
+    // findUnique with no select. One row per call, but the widest row the app reads.
+    label: "Odds snapshot full row",
+    source:
+      "prisma.oddsSnapshot.findUnique, no select: getOddsForSportUncached (odds.ts), the nfl-prop-odds / nhl-goal-scorer-odds seeds, grade-picks' ledger read",
+    matches: (s) =>
+      reads(s, "odds_snapshots") &&
+      has(s, /"odds_snapshots"\."data"/) &&
+      whereIs(s, /^"odds_snapshots"\."sportKey" = \$\d+ AND "odds_snapshots"\."fetchDate" = \$\d+$/),
+  },
+  {
+    // Prisma count() over the usage log: two per Odds API call (today, month to date).
+    label: "Odds API usage count",
+    source: "persistOddsApiUsage (odds-api-usage.ts): today's and the month's request counts, on every Odds API call",
+    matches: (s) =>
+      /^SELECT COUNT\(\*\) FROM \(SELECT "odds_api_usage_log"\."id" FROM "odds_api_usage_log" WHERE "odds_api_usage_log"\."pollTimestamp" >= \$\d+ OFFSET \$\d+\) AS "sub"$/.test(s.text),
+  },
+  {
+    // updateMany with a status = PENDING guard, so a pick another pass already graded matches 0 rows.
+    label: "Grading status write",
+    source: "gradePick's updateMany (grading.ts): a PENDING pick's result, gradedAt and fuzzy flag",
+    matches: (s) =>
+      /^UPDATE "picks" SET "status" = CAST\(\$\d+::text AS "PickStatus"\), "gradedAt" = \$\d+, "gradedViaFuzzyMatch" = \$\d+, "updatedAt" = \$\d+ WHERE \("picks"\."id" = \$\d+ AND "picks"\."status" = CAST\(\$\d+::text AS "PickStatus"\)\)$/.test(
+        s.text
+      ),
+  },
+  {
+    // $executeRaw, one row per pick, only when the key changed (IS DISTINCT FROM).
+    label: "Pick uniqueKey write",
+    source: "writeKey (pick-unique-key.ts): restampUniqueKeys after the category / ML-side backfills, scripts/backfill-unique-key.ts",
+    matches: (s) => /^UPDATE "?picks"? SET "uniqueKey" = \$\d+ WHERE id = \$\d+ AND "uniqueKey" IS DISTINCT FROM \$\d+$/.test(s.text),
+  },
+  {
+    // Keyset pages on id (id > cursor, LIMIT batch) of the columns the key is computed from.
+    label: "Pick uniqueKey backfill (cursor read)",
+    source: "backfillUniqueKeys (pick-unique-key.ts), scripts/backfill-unique-key.ts, run by hand",
+    matches: (s) =>
+      reads(s, "picks") && /"picks"\."uniqueKey" FROM "picks"/.test(s.text) && has(s, /ORDER BY "picks"\."id" ASC/) && s.hasLimit && has(s, /"picks"\."id" > \$\d+/),
+  },
+  {
+    label: "Fuzzy regrade legs",
+    source: "readFuzzyGradedLegs (parlay-grading.ts), via regradeAllFuzzyMatchedLegs (grade-picks cron)",
+    matches: (s) => reads(s, "legs") && has(s, /"legs"\."gradedViaFuzzyMatch" = \$\d+/) && has(s, /ORDER BY "legs"\."gameTime" DESC/),
   },
 ];
 
@@ -706,26 +772,165 @@ export function redFlagsFor(s: StatementShape, label: string | null, avgRows: nu
 // Byte estimate
 // ---------------------------------------------------------------------------
 
-// Approximate bytes per row: avg(pg_column_size(t.*)) on a restore of the
-// 2026-09-15 production dump (picks, cappers, users, leagues, sports,
-// subscriptions, dismissed_duplicate_pairs) and on the local dev DB for
-// game_results. A rough on-disk width, not the wire size - the header
-// labels the total an estimate.
-export const APPROX_ROW_BYTES: Record<string, number> = {
-  picks: 275,
-  users: 237,
-  dismissed_duplicate_pairs: 136,
-  cappers: 134,
-  subscriptions: 114,
-  leagues: 81,
-  sports: 55,
-  game_results: 681,
+// Measured production widths: avg(coalesce(octet_length(col::text), 0)) per column, one
+// aggregate statement per table on supabase-prod, 2026-12-01. Picks: gameTime in the last 60
+// days (31,783 rows); game_results: gameDate in the last 30 days (1,636); odds_snapshots and
+// parlay_generator_runs: created in the last 7 days (35 / 214); other tables: every row. A NULL
+// counts as 0. This is the text a column costs on the wire, without the protocol's ~4 bytes of
+// framing per field, so the totals stay an estimate.
+export const COLUMN_BYTES: Record<string, Record<string, number>> = {
+  picks: {
+    id: 25, userId: 25, capperId: 28.3, sportId: 25, leagueId: 0, homeTeam: 17.1, awayTeam: 17.3, betType: 7.3, betDetail: 21.5,
+    odds: 3.9, sportsbook: 0, units: 1, datePosted: 22.9, gameTime: 19, notes: 0, status: 3.6, createdAt: 22.9, updatedAt: 22.9,
+    line: 2.1, period: 9, gradedAt: 22.3, gradedViaFuzzyMatch: 4.9, pickedSide: 2.7, mlFavoredSide: 0.9, playerName: 1.9,
+    propMarket: 1.1, gameNumber: 0, category: 9.1, categoryVersion: 1, oddsSource: 6.1, postedLine: 1.8, oddsCapturedAt: 14.7,
+    oddsBook: 4, oddsNullReason: 1.2, isRecipientCopy: 4.5, sourcePickId: 12.9, uniqueKey: 84.5, enteredLive: 5, evImportPct: 0.1,
+    evCurrentPct: 0.1, evClosePct: 0, evFairProb: 0.1, evSource: 0.1, evStatus: 0.1, evSharpLine: 0, evSharpOdds: 0,
+    evCheckedAt: 0.1, evT20DoneAt: 0.2, evT2DoneAt: 0.2, evAlertedAt: 0,
+  },
+  cappers: {
+    id: 30.3, userId: 25, name: 10.4, photoUrl: 0, source: 5, customSource: 13.9, notes: 0, isFavorite: 4.9, sportSpecialization: 0,
+    colorTag: 0, createdAt: 22.9, updatedAt: 22.9, isTest: 5,
+  },
+  game_results: {
+    id: 25, sportKey: 17.2, externalId: 9, homeTeam: 18.3, awayTeam: 18.7, homeScore: 2, awayScore: 2, gameDate: 19, createdAt: 22.9,
+    firstFiveAwayScore: 1.5, firstFiveHomeScore: 1.5, firstInningAwayScore: 0, firstInningHomeScore: 0, favTeam: 10.6, lineSource: 7.9,
+    totalLine: 2.5, inningsJson: 0, quartersJson: 3.6, scoringPlaysJson: 8, homeTurnovers: 0, awayTurnovers: 0, linescoreJson: 73.8,
+    isPreseason: 5, gameNumber: 0,
+  },
+  users: { id: 25, email: 21.3, name: 12.2, profilePictureUrl: 81.9, themePreference: 4.5, createdAt: 22.9, updatedAt: 22.8, supabaseId: 34.8 },
+  sports: { id: 25.8, name: 3.9 },
+  leagues: { id: 25, name: 4.5, sportId: 25 },
+  odds_snapshots: { id: 25, sportKey: 17, fetchDate: 10, data: 281059.4, createdAt: 22.9 },
+  nfl_roster_players: { id: 25, espnPlayerId: 7, fullName: 13.1, firstName: 5.3, lastName: 6.7, team: 16.7, position: 2, createdAt: 22.9, updatedAt: 22.9, active: 4.1, removedAt: 1.4 },
+  nba_roster_players: { id: 25, espnPlayerId: 6.9, fullName: 13.2, firstName: 5.4, lastName: 6.8, team: 15.7, position: 1, createdAt: 22.9, updatedAt: 22.9, active: 4.2, removedAt: 4.1 },
+  nhl_roster_players: { id: 25, espnPlayerId: 6.8, fullName: 13.3, firstName: 5.3, lastName: 7.1, team: 16.4, position: 1.3, createdAt: 22.9, updatedAt: 22.9, active: 4.1, removedAt: 2.6 },
+  mlb_roster_players: { id: 25, mlbPlayerId: 6, fullName: 12.8, firstName: 5.3, lastName: 6.4, team: 16.1, position: 1.4, createdAt: 22.9, updatedAt: 22.9, active: 4.2, removedAt: 4.2 },
+  legs: {
+    id: 25, parlayBetId: 25, legIndex: 1, sportId: 25, leagueId: 0, homeTeam: 16.5, awayTeam: 16.2, betType: 8, betDetail: 13.2, odds: 4.3,
+    line: 1, period: 9, gameTime: 19, status: 3.5, gradedAt: 23, gradedViaFuzzyMatch: 5, createdAt: 23, updatedAt: 23,
+  },
+  heavy_consensus_markets: {
+    id: 25, userId: 25, worldKey: 65.5, sport: 3.7, gameDate: 10, gameTime: 19, market: 7, heavySide: 4, cappers: 1.3, heavyCappers: 1.3,
+    sharePct: 2.4, band: 4.1, outcome: 3.4, computedAt: 23,
+  },
+  parlay_generator_runs: {
+    id: 25, userId: 25, createdAt: 22.9, mode: 8.2, trigger: 6.7, origin: 6, scoringVersion: 65, settings: 211, stages: 474.5, reasons: 3510,
+    errors: 0, extras: 22506.6, detail: 18525.7, detailTruncated: 5, traceFailed: 5, durationMs: 2.9,
+  },
+  team_tendency_snapshots: {
+    id: 25, sportKey: 19.4, teamName: 18.1, snapshotDate: 10, favWins: 1.1, favLosses: 1.1, favPushes: 1, dogWins: 1.1, dogLosses: 1.1,
+    dogPushes: 1, overCount: 1.1, underCount: 1.1, totalPushCount: 1, sourceId: 19, scope: 6, createdAt: 22.9,
+  },
 };
-const DEFAULT_ROW_BYTES = 200;
 
-export function approxRowBytes(s: StatementShape): number {
-  const table = s.primaryTable ?? s.tables.find((t) => t in APPROX_ROW_BYTES) ?? null;
-  return (table && APPROX_ROW_BYTES[table]) || DEFAULT_ROW_BYTES;
+// A whole row of each measured table (what SELECT * or t.* returns).
+export const TABLE_ROW_BYTES: Record<string, number> = Object.fromEntries(
+  Object.entries(COLUMN_BYTES).map(([t, cols]) => [t, Math.round(Object.values(cols).reduce((a, b) => a + b, 0))])
+);
+// A column of a measured table that isn't in its map (added after 2026-12-01).
+const UNMEASURED_COLUMN_BYTES = 8;
+// Prisma count(): one bigint.
+const COUNT_ROW_BYTES = 8;
+export const DEFAULT_ROW_BYTES = 200;
+
+// Words that can follow a table name after FROM / JOIN and are not its alias.
+const NOT_AN_ALIAS = new Set(
+  "WHERE LEFT RIGHT INNER OUTER FULL CROSS JOIN ON USING GROUP ORDER LIMIT OFFSET HAVING WINDOW UNION EXCEPT INTERSECT LATERAL NATURAL AS SELECT WITH SET RETURNING VALUES FOR".split(" ")
+);
+
+// alias -> table for every FROM / JOIN in the statement (a table is also its own alias).
+function aliasMap(text: string): Map<string, string> {
+  const m = new Map<string, string>();
+  for (const x of text.matchAll(/\b(?:FROM|JOIN)\s+"?([A-Za-z_]\w*)"?(?:\s+(?:AS\s+)?"?([A-Za-z_]\w*)"?)?/gi)) {
+    const table = x[1];
+    if (NOT_AN_ALIAS.has(table.toUpperCase())) continue;
+    m.set(table, table);
+    if (x[2] && !NOT_AN_ALIAS.has(x[2].toUpperCase())) m.set(x[2], table);
+  }
+  return m;
+}
+
+// What the statement sends back per row: the outermost SELECT list, or a write's RETURNING
+// list; null for a write with no RETURNING (it returns nothing but a count).
+function resultList(s: StatementShape): string | null {
+  if (/^SELECT\b/i.test(s.text)) {
+    const from = s.text.length - s.tail.length;
+    return from > 0 ? s.text.slice(0, from) : s.text;
+  }
+  if (/^(?:INSERT|UPDATE|DELETE)\b/i.test(s.text)) {
+    const r = topLevelIndexOf(s.text, "RETURNING");
+    return r >= 0 ? s.text.slice(r) : null;
+  }
+  return "";
+}
+
+export type ColumnRef = { table: string; column: string };
+
+// The table columns the result list names, qualified ("picks"."id", p."capperId", c.name) or,
+// when the statement reads one table, bare. Expressions over CTEs or JSON aren't table columns.
+export function selectedColumns(s: StatementShape): ColumnRef[] {
+  const list = resultList(s);
+  if (!list) return [];
+  const aliases = aliasMap(s.text);
+  const out: ColumnRef[] = [];
+  for (const m of list.matchAll(/(?:"([A-Za-z_]\w*)"|\b([A-Za-z_]\w*))\.(?:"([A-Za-z_]\w*)"|([A-Za-z_]\w*))/g)) {
+    const table = aliases.get(m[1] ?? m[2]);
+    if (table && COLUMN_BYTES[table]) out.push({ table, column: m[3] ?? m[4] });
+  }
+  // Bare names: only for a statement with one known table and no qualified column.
+  if (out.length === 0 && s.primaryTable && COLUMN_BYTES[s.primaryTable] && s.tables.length === 1) {
+    const cols = COLUMN_BYTES[s.primaryTable];
+    for (const m of list.matchAll(/(?<![.\w"])"?([A-Za-z_]\w*)"?(?![\w"(.])/g)) if (m[1] in cols) out.push({ table: s.primaryTable, column: m[1] });
+  }
+  return out;
+}
+
+// Columns whose values run to kilobytes: the odds board, game_results' *Json details and the
+// generator trace. A statement that sends one back gets the "Wide column" marker.
+export function isWideColumn(c: ColumnRef): boolean {
+  return (
+    (c.table === "odds_snapshots" && c.column === "data") ||
+    (c.table === "game_results" && /Json$/.test(c.column)) ||
+    (c.table === "parlay_generator_runs" && c.column === "detail")
+  );
+}
+
+export function wideColumnsFor(s: StatementShape): string[] {
+  const resultHasStar = /(?:^|[\s,.])\*(?:\s|,|$)/.test(resultList(s) ?? "");
+  const cols = selectedColumns(s);
+  // SELECT * / t.* of a table that has a wide column sends it too.
+  if (resultHasStar && s.primaryTable && COLUMN_BYTES[s.primaryTable]) {
+    for (const column of Object.keys(COLUMN_BYTES[s.primaryTable])) cols.push({ table: s.primaryTable, column });
+  }
+  return Array.from(new Set(cols.filter(isWideColumn).map((c) => `${c.table}.${c.column}`)));
+}
+
+// Bytes per returned row:
+//  1. the label's own rowBytes (raw SQL whose result isn't table columns);
+//  2. a write without RETURNING sends nothing back: 0;
+//  3. Prisma count(): one number;
+//  4. the measured widths of the columns the result list names;
+//  5. SELECT * of a measured table: its whole row;
+//  6. otherwise DEFAULT_ROW_BYTES.
+export function rowBytesFor(s: StatementShape, label: string | null): number {
+  const own = label ? STATEMENT_LABELS.find((l) => l.label === label)?.rowBytes : undefined;
+  if (own !== undefined) return own;
+  const list = resultList(s);
+  if (list === null) return 0;
+  if (/^SELECT COUNT\(\*\) FROM \(/i.test(s.text)) return COUNT_ROW_BYTES;
+  const cols = selectedColumns(s);
+  if (cols.length) return Math.round(cols.reduce((n, c) => n + (COLUMN_BYTES[c.table][c.column] ?? UNMEASURED_COLUMN_BYTES), 0));
+  if (/(?:^|[\s,.])\*(?:\s|,|$)/.test(list) && s.primaryTable && TABLE_ROW_BYTES[s.primaryTable]) return TABLE_ROW_BYTES[s.primaryTable];
+  return DEFAULT_ROW_BYTES;
+}
+
+// The same column widths, keyed "table.column", for the SQL-side ranking in
+// server/data/db-monitor.ts (it picks the candidate statements before their text is read).
+export function columnBytesForSql(): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const [t, cols] of Object.entries(COLUMN_BYTES)) for (const [c, b] of Object.entries(cols)) out[`${t}.${c}`] = b;
+  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -752,8 +957,18 @@ export type RawSnapshot = {
   dealloc: number;
   totalRows: number;
   statementCount: number;
+  // The candidates: loadDbMonitorSnapshot reads more than TOP_STATEMENT_LIMIT (ranked in SQL),
+  // and buildMonitorView keeps the top TOP_STATEMENT_LIMIT by its own measure.
   top: RawStatement[];
 };
+
+// How the Live list is ranked: estimated bytes sent (the default) or rows returned.
+export type MonitorSort = "bytes" | "rows";
+export const DEFAULT_MONITOR_SORT: MonitorSort = "bytes";
+
+export function parseMonitorSort(param: string | string[] | undefined): MonitorSort {
+  return (Array.isArray(param) ? param[0] : param) === "rows" ? "rows" : DEFAULT_MONITOR_SORT;
+}
 
 export type MonitorRow = {
   queryid: string;
@@ -766,18 +981,26 @@ export type MonitorRow = {
   avgRows: number;
   totalExecMs: number;
   text: string;
+  // Estimated bytes per returned row (rowBytesFor) and in total (rows x rowBytes).
+  rowBytes: number;
   estBytes: number;
+  // "table.column" for each wide column the statement sends back. A marker, not a red flag:
+  // some of these reads are wide by design (a linescore by id), so it doesn't raise the dot.
+  wide: string[];
   flags: RedFlag[];
 };
 
 export type MonitorView = {
   statsReset: Date | null;
   sinceResetMs: number | null;
+  // When the counters were read: the end of the window the totals cover.
+  windowEnd: Date;
   dealloc: number;
   totalRows: number;
   statementCount: number;
   estBytesTop: number;
   threshold: number;
+  sort: MonitorSort;
   rows: MonitorRow[];
   flaggedCount: number;
 };
@@ -795,13 +1018,14 @@ export function isMonitorSelfStatement(s: StatementShape, label: string | null):
   );
 }
 
-export function buildMonitorView(raw: RawSnapshot, threshold: number, now: Date): MonitorView {
-  const rows = raw.top.flatMap((st): MonitorRow[] => {
+export function buildMonitorView(raw: RawSnapshot, threshold: number, now: Date, sort: MonitorSort = DEFAULT_MONITOR_SORT): MonitorView {
+  const all = raw.top.flatMap((st): MonitorRow[] => {
     const shape = describeStatement(st.query);
     const label = labelFor(shape);
     if (isMonitorSelfStatement(shape, label)) return [];
     const avgRows = st.calls > 0 ? st.rows / st.calls : 0;
     const expected = expectedFor(label);
+    const rowBytes = rowBytesFor(shape, label);
     return [{
       queryid: st.queryid,
       label,
@@ -811,13 +1035,21 @@ export function buildMonitorView(raw: RawSnapshot, threshold: number, now: Date)
       avgRows,
       totalExecMs: st.totalExecMs,
       text: redactLiterals(shape.tail),
-      estBytes: st.rows * approxRowBytes(shape),
+      rowBytes,
+      estBytes: st.rows * rowBytes,
+      wide: wideColumnsFor(shape),
       flags: redFlagsFor(shape, label, avgRows, threshold),
     }];
   });
+  // Ties keep the SQL order (stable sort), then the other measure breaks them.
+  const rows = [...all]
+    .sort((a, b) => (sort === "bytes" ? b.estBytes - a.estBytes || b.rows - a.rows : b.rows - a.rows || b.estBytes - a.estBytes))
+    .slice(0, TOP_STATEMENT_LIMIT);
   return {
     statsReset: raw.statsReset,
     sinceResetMs: raw.statsReset ? Math.max(0, now.getTime() - raw.statsReset.getTime()) : null,
+    windowEnd: now,
+    sort,
     dealloc: raw.dealloc,
     totalRows: raw.totalRows,
     statementCount: raw.statementCount,
@@ -867,27 +1099,97 @@ function formatUtc(d: Date): string {
 // "Copy for Claude": plain text to paste into a chat or a Claude Code prompt.
 // Statement text only - pg_stat_statements has no app user ids and no
 // parameter values, and redactLiterals masks anything that looks like one.
-export function formatClaudeReport(view: MonitorView): string {
+export const SORT_LABEL: Record<MonitorSort, string> = { bytes: "estimated bytes", rows: "rows" };
+export const TOP_BY_BYTES = 10;
+
+// The rows' share of the estimate, for the top-by-bytes summary.
+export function topByBytes(view: MonitorView, n = TOP_BY_BYTES): MonitorRow[] {
+  return [...view.rows].sort((a, b) => b.estBytes - a.estBytes).slice(0, n);
+}
+
+export function formatBytes(bytes: number): string {
+  if (bytes >= 1024 * 1024) return formatMb(bytes);
+  if (bytes >= 1024) return (bytes / 1024).toLocaleString("en-US", { maximumFractionDigits: 1 }) + " KB";
+  return `${formatNumber(bytes)} B`;
+}
+
+// "Copy for Claude": plain text to paste into a chat or a Claude Code prompt.
+// Statement text only - pg_stat_statements has no app user ids and no
+// parameter values, and redactLiterals masks anything that looks like one.
+// queryid is pg_stat_statements' own statement hash, not a user or row id.
+export function formatClaudeReport(view: MonitorView, opts: { deployedSha?: string | null } = {}): string {
   const lines: string[] = [];
-  lines.push(`DB Monitor report - pg_stat_statements, statements touching public tables, top ${view.rows.length} by rows`);
+  lines.push(`DB Monitor report - pg_stat_statements, statements touching public tables, top ${view.rows.length} by ${SORT_LABEL[view.sort]}`);
   lines.push(
     view.statsReset && view.sinceResetMs !== null
       ? `Since last stats reset: ${formatDuration(view.sinceResetMs)} (reset ${formatUtc(view.statsReset)})`
       : "Since last stats reset: unknown"
   );
+  lines.push(`Window end (counters read): ${view.windowEnd.toISOString().slice(0, 19).replace("T", " ")} UTC`);
+  lines.push(`Deployed commit: ${opts.deployedSha || "unknown (VERCEL_GIT_COMMIT_SHA not set)"}`);
   lines.push(`Total rows, all statements in this database: ${formatNumber(view.totalRows)} (${formatNumber(view.statementCount)} statements)`);
-  lines.push(`Estimated rows x approx row width, top ${view.rows.length}: ~${formatMb(view.estBytesTop)} (ESTIMATE)`);
+  lines.push(`Estimated rows x measured row width, top ${view.rows.length}: ~${formatMb(view.estBytesTop)} (ESTIMATE)`);
   if (view.dealloc > 0) lines.push(`Note: ${formatNumber(view.dealloc)} statement entries were evicted since the reset, so totals undercount.`);
   lines.push(`Row threshold: ${formatNumber(view.threshold)} avg rows/call. Flagged: ${view.flaggedCount} of ${view.rows.length}.`);
   lines.push('Schema prefix "public". omitted from statement text.');
 
+  const top = topByBytes(view);
+  if (top.length) {
+    lines.push("");
+    lines.push(`Top ${top.length} by estimated bytes:`);
+    top.forEach((r, i) => {
+      lines.push(
+        `${i + 1}. ${r.label ?? "Unlabeled"} - ~${formatBytes(r.estBytes)} (${formatNumber(r.rows)} rows x ${formatBytes(r.rowBytes)}/row)${r.wide.length ? " [WIDE]" : ""}, queryid ${r.queryid}`
+      );
+    });
+  }
+
   view.rows.forEach((r, i) => {
     lines.push("");
     lines.push(
-      `${i + 1}. ${r.flags.length ? "[FLAG] " : ""}${r.label ?? "Unlabeled"}${r.expected ? ` [${r.expected}]` : ""} - calls ${formatNumber(r.calls)}, rows ${formatNumber(r.rows)}, avg ${formatAvg(r.avgRows)} rows/call, exec ${formatNumber(r.totalExecMs)} ms`
+      `${i + 1}. ${r.flags.length ? "[FLAG] " : ""}${r.label ?? "Unlabeled"}${r.expected ? ` [${r.expected}]` : ""} - queryid ${r.queryid}, calls ${formatNumber(r.calls)}, rows ${formatNumber(r.rows)}, avg ${formatAvg(r.avgRows)} rows/call, ~${formatBytes(r.rowBytes)}/row, est ~${formatBytes(r.estBytes)}, exec ${formatNumber(r.totalExecMs)} ms`
     );
     for (const f of r.flags) lines.push(`   [FLAG] ${f.reason}`);
+    if (r.wide.length) lines.push(`   [WIDE] Wide column: ${r.wide.join(", ")}`);
     lines.push(`   ${r.text}`);
   });
   return lines.join("\n");
+}
+
+// ---------------------------------------------------------------------------
+// Red dot (admin-status.ts): the row threshold, from counters alone
+// ---------------------------------------------------------------------------
+
+// The label the daily snapshot stores on a baseline it classified and found no label for.
+// The version lets a later labeler re-check exactly those (query-stat-snapshots.ts); a NULL
+// label is a baseline from before monitor labels were stored, not yet classified.
+export const BASELINE_UNLABELED_MARK = "(unlabeled v1)";
+export const isUnlabeledMark = (label: string | null) => label !== null && label.startsWith("(unlabeled");
+
+export type CounterRow = { queryid: string; label: string | null; calls: number; rows: number };
+
+// The red dot's judgement, without statement text: each counter row carries the label the daily
+// snapshot stored for it, so expected-heavy reads keep their ceiling. Only the row-threshold flag
+// can be judged this way; the text-based flags (retired shapes, unlabeled full-row) show on the
+// page. A NULL label (not classified yet) is skipped rather than judged as unlabeled.
+export function rowThresholdAlerts(counters: CounterRow[], threshold: number): { queryid: string; label: string | null; reason: string }[] {
+  const out: { queryid: string; label: string | null; reason: string; avg: number }[] = [];
+  for (const c of counters) {
+    if (c.label === null || c.calls <= 0) continue;
+    const label = isUnlabeledMark(c.label) ? null : c.label;
+    if (label?.startsWith("DB Monitor: self-")) continue;
+    const avg = c.rows / c.calls;
+    const expected = expectedFor(label);
+    const ceiling = expected ? expected.maxAvgRows : threshold;
+    if (avg <= ceiling) continue;
+    out.push({
+      queryid: c.queryid,
+      label,
+      avg,
+      reason: expected
+        ? `Averages ${formatNumber(Math.round(avg))} rows/call, above its expected-read ceiling of ${formatNumber(expected.maxAvgRows)}`
+        : `Averages ${formatNumber(Math.round(avg))} rows/call (threshold ${formatNumber(threshold)})`,
+    });
+  }
+  return out.sort((a, b) => b.avg - a.avg).map((r) => ({ queryid: r.queryid, label: r.label, reason: r.reason }));
 }

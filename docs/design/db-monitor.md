@@ -20,21 +20,33 @@ admin accounts). `src/server/admin-gate.ts` is the only place that checks it:
 
 One monitor statement per page load (`loadDbMonitorSnapshot`), plus the gate's
 flag read. No cache (a cached copy is someone else's minute), no polling. It
-returns at most 30 statement texts, a few KB each.
+returns at most 45 candidate statement texts (`CANDIDATE_POOL`), a few KB each, and runs
+under `SET LOCAL work_mem = '32MB'` so the text tuplestore stays in memory (at prod's 2 MB
+work_mem the read wrote ~10 MB of temp per call, 2026-12-01).
 
 ## What it shows
 
 - Statements in this database whose text names a public table (bare or
-  `public.`-qualified, not `auth.users`), top 30 by `rows`.
+  `public.`-qualified, not `auth.users`), top 30 by estimated bytes (default) or by
+  `rows` (`?sort=rows`). SQL ranks a 45-statement pool with the same column widths;
+  `buildMonitorView` re-ranks it exactly (label widths included) and keeps 30.
+- Per row: bytes per row and estimated bytes. Row width (`rowBytesFor`) is the sum of
+  the measured prod widths (`COLUMN_BYTES`, avg text length per column, measured
+  2026-12-01) of the columns the result list names; a label's own `rowBytes` for raw SQL
+  over CTEs; 0 for a write without RETURNING; 8 for a Prisma count().
+- **Wide column** marker on a statement that sends back `odds_snapshots.data` (~281 KB a
+  row), a `game_results.*Json` column or `parlay_generator_runs.detail`. A marker, not a
+  red flag: some of these are wide by design.
 - Text from the outermost FROM onward; a `WITH` / DML statement whole. Comments
   and the `"public".` prefix dropped.
 - Header: time since `stats_reset`, total rows over every statement in the
   database, `dealloc` (evictions, which make totals undercount), and
-  rows x approx row width (`APPROX_ROW_BYTES`, measured on the 2026-09-15 prod
-  dump), labelled an estimate.
+  rows x measured row width over the top list, labelled an estimate.
 - **Reset stats**: `pg_stat_statements_reset()` with its defaults, so the whole
   server, every role. It also clears Supabase's Query Performance view.
-- **Copy for Claude**: the same data as plain text. pg_stat_statements has no
+- **Copy for Claude**: the same data as plain text, plus queryid and bytes per row on
+  each statement, the top 10 by estimated bytes, the window end (when the counters were
+  read) and the deployed commit (`VERCEL_GIT_COMMIT_SHA`). pg_stat_statements has no
   app user ids or parameter values, and `redactLiterals` masks anything that
   looks like one.
 
@@ -113,9 +125,10 @@ delta for a short list of queries.
 - Tracked: `TRACKED_QUERIES` in `src/lib/query-stat-snapshots.ts` - Board window
   (`boardPicksInWindow`), Capper names (pick-dedup), Capper roster, the three Heavy
   Consensus reads (rate, stored ids, history), and the two recent-swings reads. The
-  first six reuse the monitor labels above; the swings reads match their own
-  statement openings (checked against `recent-swings.ts` in the acceptance test, not
-  yet against a production capture). Add a query by adding an entry.
+  first six reuse the monitor labels above, and so does the stored-lines read since
+  2026-12-01 (its own fingerprint required `'id'`, but production stores `g.elem->>$6`,
+  so its daily row was always 0); the scores read matches its own statement opening.
+  Add a query by adding an entry.
 - Tables (migration `20261110120000_add_query_stat_snapshots`, additive, RLS on):
   `query_stat_baselines(queryid PK, label, calls, rows)` - last-seen cumulative
   counters; `query_stat_daily(date, label, calls, rows, avgRows, statsReset)` - one
@@ -126,13 +139,19 @@ delta for a short list of queries.
   post-reset counters count and the day is marked `statsReset`. A queryid with no
   baseline on a later run counts in full. Baselines whose statement vanished are
   deleted. A second run on the same UTC day adds to that day's row.
-- Statement text is read from pg_stat_statements only for a queryid with no baseline
-  (untracked statements get a label-null baseline, so their text is read once).
+- Scope: every statement naming a public table (the monitor's regex), not only the
+  tracked tables, so the ops console's red dot can judge any statement from its baseline.
+- Baseline label (`baselineLabelFor`): the tracked label, else the monitor label, else
+  `(unlabeled v1)`. Statement text is read only for a queryid with no baseline, a NULL
+  label (written before 2026-12-01: classified once, ~6 MB of text on the first run) or an
+  older `(unlabeled vN)` mark; a labelled baseline keeps its label.
+- Only baselines whose counters or label changed are written (every one was rewritten
+  each run, ~3.9k rows a day).
 - Page: "Daily trend, tracked queries" under the statement table (sparkline of rows/day,
   totals, peak day, day-by-day table), and the same data appended to **Copy for Claude**.
 - Resets: nothing here touches reset behavior; Reset stats on the page still works and
   the next snapshot shows it as a `(reset)` day.
 
-Egress: a run reads about 100-300 counter rows (~30 bytes each, ~10 KB) plus texts for
-new queryids only, and writes at most ~300 baseline rows and 8 daily rows. The page adds
+Egress: a run reads about 4-5k counter rows (~30 bytes each, ~150 KB) plus texts for
+queryids that need labelling only, and writes the changed baselines and 8 daily rows. The page adds
 one read of at most 8 x 30 small rows (~10 KB). Nothing else changes.

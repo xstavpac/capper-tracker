@@ -1,8 +1,9 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { BASELINE_UNLABELED_MARK } from "@/lib/db-monitor";
 import {
   DAILY_RETENTION_DAYS,
-  PREFILTER_PATTERN,
+  TRACKED_LABELS,
   TREND_DAYS,
   planSnapshot,
   type Baseline,
@@ -20,21 +21,28 @@ import {
 
 type CurrentRow = { queryid: string; calls: number; rows: number; query: string | null };
 
-// ONE statement: counters for every statement in this database that names a tracked
-// table, with the statement text only for queryids that have no baseline yet (a few KB
-// each, once per queryid ever). The snapshot's own statements are left out.
+// ONE statement: counters for every statement in this database that names a public table
+// (the DB Monitor's scope and table regex, so the red dot can judge any of them from its
+// baseline label), with the statement text only for queryids that need labelling - no
+// baseline yet, or a label that needsClassification (lib/query-stat-snapshots.ts): a few KB
+// each, once per queryid. The monitor's and the snapshot's own statements are left out.
 async function readCurrent(): Promise<CurrentStat[]> {
-  const pattern = `\\m${PREFILTER_PATTERN}\\M`;
   return prisma.$queryRaw<CurrentRow[]>(Prisma.sql`
+    WITH re AS (
+      SELECT '(^|[^.\\w"]|"?public"?\\.)"?(' || string_agg(tablename, '|') || ')"?($|[^\\w"])' AS pattern
+      FROM pg_tables WHERE schemaname = 'public'
+    )
     SELECT s.queryid::text AS queryid,
            s.calls::float8 AS calls,
            s.rows::float8 AS rows,
-           CASE WHEN b.queryid IS NULL THEN s.query END AS query
-    FROM extensions.pg_stat_statements s
+           CASE WHEN b.queryid IS NULL OR b.label IS NULL OR (b.label LIKE '(unlabeled%' AND b.label <> ${BASELINE_UNLABELED_MARK})
+                THEN s.query END AS query
+    FROM re, extensions.pg_stat_statements s
     LEFT JOIN query_stat_baselines b ON b.queryid = s.queryid::text
     WHERE s.dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
       AND s.queryid IS NOT NULL
-      AND s.query ~ ${pattern}
+      AND s.query ~ re.pattern
+      AND s.query NOT LIKE '%pg_stat_statements%'
       AND s.query NOT LIKE '%query_stat_baselines%'
       AND s.query NOT LIKE '%query_stat_daily%'
   `);
@@ -49,6 +57,10 @@ async function readBaselines(): Promise<Baseline[]> {
 export type SnapshotSummary = {
   firstRun: boolean;
   statements: number;
+  // Baselines written this run (new, or counters / label changed) and how many were relabelled.
+  written: number;
+  relabeled: number;
+  // Of the written ones, how many carry a tracked label.
   tracked: number;
   stale: number;
   dailyRows: number;
@@ -58,8 +70,10 @@ export type SnapshotSummary = {
 export function summarizePlan(plan: SnapshotPlan): SnapshotSummary {
   return {
     firstRun: plan.firstRun,
-    statements: plan.baselines.length,
-    tracked: plan.baselines.filter((b) => b.label !== null).length,
+    statements: plan.statements,
+    written: plan.baselines.length,
+    relabeled: plan.relabeled,
+    tracked: plan.baselines.filter((b) => b.label !== null && TRACKED_LABELS.includes(b.label)).length,
     stale: plan.staleQueryids.length,
     dailyRows: plan.daily.length,
     resets: plan.daily.filter((d) => d.statsReset).length,
