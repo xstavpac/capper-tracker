@@ -45,6 +45,7 @@ import {
 import {
   appendLivePoint,
   mergeLivePoints,
+  mergeServerAndLocal,
   newestT,
   pointsFromSnapshotRows,
   SNAPSHOT_SOURCE,
@@ -302,7 +303,8 @@ export function LivePortfolioProvider({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [writeReq]);
 
-  const points = useMemo(() => mergeLivePoints(serverPoints, localPoints), [serverPoints, localPoints]);
+  // Local points near a server row are dropped (device vs server clock): mergeServerAndLocal.
+  const points = useMemo(() => mergeServerAndLocal(serverPoints, localPoints), [serverPoints, localPoints]);
   const chartFrom = useMemo(() => liveWindowCutoff(rows.map((r) => Date.parse(r.gameTimeIso))), [rows]);
 
   const value = useMemo<LivePortfolioCtx>(

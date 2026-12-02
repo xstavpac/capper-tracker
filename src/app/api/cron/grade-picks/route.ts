@@ -15,7 +15,8 @@ export const dynamic = "force-dynamic";
 // call, not to keep raising this.
 export const maxDuration = 60;
 
-// Runs every 15 minutes (see vercel.json) - the automatic counterpart to the
+// Runs every 15 minutes, at :07 / :22 / :37 / :52 (see vercel.json: off :00 / :30, so the live
+// snapshot it writes never samples the moment games tip off) - the automatic counterpart to the
 // page-load grading /picks and /live/[gameId] already do. Those two remain
 // in place as a fast path (nobody waits 15 minutes to see a pick they just
 // watched finish); this route is what grades everyone else's picks even when
