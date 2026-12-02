@@ -8,7 +8,7 @@
 // and the import's output is identical either way: what was imported (teams, bet, line, odds, game time), the
 // questions raised, the unresolved lines.
 //
-// Here getOddsForSport has no Next cache (no request context), so each unshared call is its own database read -
+// Here getOddsForSport has no Next cache (next/cache is stubbed: no request context), so each unshared call is its own database read -
 // the production case this fixes: the shared cache stores a miss's value without waiting, so calls moments apart
 // could each read the row.
 //
@@ -34,6 +34,13 @@ logged.$on("query", (e) => {
   texts.push(e.query);
 });
 (globalThis as unknown as { prisma: PrismaClient }).prisma = logged;
+// No request context here: the import's revalidateTag would throw "static generation store missing", and
+// unstable_cache runs the function as is (no Next cache), as in the other import DB tests.
+function stub(specifier: string, exports: Record<string, unknown>) {
+  const path = require.resolve(specifier);
+  require.cache[path] = { id: path, filename: path, loaded: true, exports } as unknown as NodeJS.Module;
+}
+stub("next/cache", { revalidatePath: () => {}, revalidateTag: () => {}, unstable_cache: <T>(fn: T) => fn });
 const drain = async () => {
   await drainQueryLog(logged, texts);
   texts.length = 0;
