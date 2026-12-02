@@ -13,6 +13,7 @@ import {
   baselineLabelFor,
   needsClassification,
   planSnapshot,
+  mergeByQueryid,
   buildTrends,
   formatTrendReport,
   type Baseline,
@@ -145,7 +146,7 @@ const src = (p: string) => readFileSync(join(root, p), "utf8");
     "the snapshot read is one statement against pg_stat_statements, text only for queryids that need labelling (needsClassification's SQL twin)",
     [
       data.includes("extensions.pg_stat_statements"),
-      /CASE WHEN b\.queryid IS NULL OR b\.label IS NULL OR \(b\.label LIKE '\(unlabeled%' AND b\.label <> \$\{BASELINE_UNLABELED_MARK\}\)\s+THEN s\.query END/.test(data),
+      /CASE WHEN b\.queryid IS NULL OR b\.label IS NULL OR \(b\.label LIKE '\(unlabeled%' AND b\.label <> \$\{BASELINE_UNLABELED_MARK\}\)\s+THEN min\(s\.query\) END/.test(data),
     ],
     [true, true]
   );
@@ -156,6 +157,28 @@ const src = (p: string) => readFileSync(join(root, p), "utf8");
   const page = src("src/app/(app)/admin/db-monitor/page.tsx");
   expect("page shows the trend and adds it to Copy for Claude", [page.includes("<QueryTrendPanel"), page.includes("formatTrendReport(trends)")], [true, true]);
   expect("tracked queries' source files do not import the snapshot module (purely additive)", ["src/server/data/picks.ts", "src/server/data/recent-swings.ts"].some((f) => src(f).includes("query-stat-snapshots")), false);
+}
+
+// ---- duplicate queryids (pg_stat_statements has one row per role / toplevel) ----
+{
+  const BOARD = "Board window";
+  const classify = (q: string) => (q === "board" ? BOARD : null);
+  const cur = (queryid: string, calls: number, rows: number, query: string | null = null): CurrentStat => ({ queryid, calls, rows, query });
+  const base = (queryid: string, label: string | null, calls: number, rows: number): Baseline => ({ queryid, label, calls, rows });
+  expect(
+    "mergeByQueryid sums counters per queryid and keeps the first text",
+    mergeByQueryid([cur("1", 10, 100), cur("2", 1, 1), cur("1", 5, 50, "board")]),
+    [cur("1", 15, 150, "board"), cur("2", 1, 1)]
+  );
+  // The 2026-12-02 cron failure: queryid 1 run by two roles reached the baseline upsert twice.
+  const plan = planSnapshot([cur("1", 60, 600), cur("1", 40, 400), cur("2", 3, 3, "board"), cur("2", 2, 2)], [base("1", BOARD, 90, 900), base("2", null, 0, 0)], classify);
+  const ids = plan.baselines.map((b) => b.queryid);
+  expect("every baseline to upsert has a distinct queryid", ids.length, new Set(ids).size);
+  expect("summed counters become the baseline", plan.baselines.find((b) => b.queryid === "1"), { queryid: "1", label: BOARD, calls: 100, rows: 1000 });
+  expect("the day's delta uses the summed counters (no false reset)", (({ calls, rows, statsReset }) => ({ calls, rows, statsReset }))(plan.daily.find((d) => d.label === BOARD)!), { calls: 15, rows: 105, statsReset: false });
+  expect("statements counts queryids, not role rows", plan.statements, 2);
+  const data = src("src/server/data/query-stat-snapshots.ts");
+  expect("the snapshot read returns one row per queryid (GROUP BY, summed counters)", [/GROUP BY s.queryid, b.queryid, b.label/.test(data), data.includes("sum(s.calls)::float8 AS calls"), data.includes("sum(s.rows)::float8 AS rows")], [true, true, true]);
 }
 
 if (failures > 0) {
