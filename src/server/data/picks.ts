@@ -1,5 +1,6 @@
 ﻿import { prisma } from "@/lib/prisma";
 import type { BetType, PickStatus, Period, Prisma } from "@prisma/client";
+import { EV_BADGE_SELECT } from "@/lib/ev-badge";
 import { findTeamNickname, teamPhraseRegex, normalizeForGrouping } from "@/lib/parse-catalog";
 import { teamNamesMatch } from "@/lib/team-name-match";
 import { SPORT_LABEL_TO_KEY } from "@/lib/sport-seasons";
@@ -354,6 +355,8 @@ export const FILTERED_PICK_SELECT = {
   category: true,
   // The ledger row's "Live entry" chip (Pick.enteredLive): one boolean per row.
   enteredLive: true,
+  // The +EV badge (lib/ev-badge.ts): 8 small scalars, null on every pick with no EV.
+  ...EV_BADGE_SELECT,
 } as const satisfies Prisma.PickSelect;
 
 export async function getFilteredPicksForUser(userId: string, filters: PickFilters) {
@@ -544,6 +547,8 @@ export const BOARD_PICK_SELECT = {
   mlFavoredSide: true,
   propMarket: true,
   gameNumber: true,
+  // The +EV badge (lib/ev-badge.ts): 8 small scalars, null on every pick with no EV.
+  ...EV_BADGE_SELECT,
 } satisfies Prisma.PickSelect;
 
 // The capper is joined on from the cached roster (boardPicksInWindow), not read as a relation:

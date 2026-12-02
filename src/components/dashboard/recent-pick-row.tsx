@@ -1,5 +1,6 @@
 import { PickStatusButtons } from "@/components/dashboard/pick-status-buttons";
 import { RowMenu } from "@/components/picks/pick-ledger";
+import { EvBadge } from "@/components/picks/ev-badge";
 import { formatPickLabel, betTypeLabel } from "@/lib/bet-line";
 import { formatEastern } from "@/lib/dates";
 import { leagueColorVars } from "@/lib/league-colors";
@@ -44,14 +45,27 @@ export function RecentPickRow({ pick }: { pick: CapperPageView["recentPicks"][nu
         <div className="truncate text-sm font-medium text-foreground">
           {pick.awayTeam} @ {pick.homeTeam}
         </div>
-        <div className="mt-0.5 truncate text-xs tabular-nums text-[#5B6275] dark:text-muted-foreground">
-          {[
-            formatPickLabel(pick.betDetail, pick.betType, pick.line) ?? betTypeLabel(pick.betType),
-            (pick.odds > 0 ? "+" : "") + pick.odds,
-            pick.units + "u",
-            formatEastern(pick.gameTime, { month: "short", day: "numeric" }),
-          ].join(" · ")}
-        </div>
+        {pick.ev ? (
+          // One line: the +EV badge right after the pick, the rest truncating before anything wraps.
+          <div className="mt-0.5 flex min-w-0 items-center gap-1 text-xs tabular-nums text-[#5B6275] dark:text-muted-foreground">
+            <span className="min-w-0 shrink truncate">{formatPickLabel(pick.betDetail, pick.betType, pick.line) ?? betTypeLabel(pick.betType)}</span>
+            <EvBadge ev={pick.ev} iconOnlyBelow400 />
+            {/* Shrinks first: the pick text keeps its room. */}
+            <span className="min-w-0 shrink-[100] truncate">
+              {"· " +
+                [(pick.odds > 0 ? "+" : "") + pick.odds, pick.units + "u", formatEastern(pick.gameTime, { month: "short", day: "numeric" })].join(" · ")}
+            </span>
+          </div>
+        ) : (
+          <div className="mt-0.5 truncate text-xs tabular-nums text-[#5B6275] dark:text-muted-foreground">
+            {[
+              formatPickLabel(pick.betDetail, pick.betType, pick.line) ?? betTypeLabel(pick.betType),
+              (pick.odds > 0 ? "+" : "") + pick.odds,
+              pick.units + "u",
+              formatEastern(pick.gameTime, { month: "short", day: "numeric" }),
+            ].join(" · ")}
+          </div>
+        )}
       </div>
       {result ? (
         <div className="flex flex-none items-center gap-2.5">

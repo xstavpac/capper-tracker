@@ -28,6 +28,7 @@ import type { PickStatus } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { formatEastern } from "@/lib/dates";
 import { formatPickLabel } from "@/lib/bet-line";
+import type { EvBadgeColumns } from "@/lib/ev-badge";
 import {
   IN_WINDOW,
   ORDER,
@@ -413,7 +414,19 @@ export type CapperRecentRow = {
   gameTime: number | bigint; // epoch ms
   status: PickStatus;
   sport: string;
+  // The +EV badge's columns (lib/ev-badge.ts), as one small JSON object - only for a badge state, null otherwise.
+  ev: EvBadgeJson | null;
 };
+
+// The +EV badge columns for one recent pick, as ONE json column that is NULL unless the pick shows a badge (positive /
+// confirmed / flipped), so a list of mostly badge-less picks pays 4 bytes a row. evCheckedAt as epoch ms (a json
+// timestamp would carry no zone).
+export type EvBadgeJson = Omit<EvBadgeColumns, "evCheckedAt"> & { evCheckedAt: number | null };
+const EV_BADGE_SQL = Prisma.sql`CASE WHEN p."evStatus" IN ('positive', 'confirmed', 'flipped') THEN json_build_object(
+               'evStatus', p."evStatus", 'evImportPct', p."evImportPct", 'evCurrentPct', p."evCurrentPct",
+               'evFairProb', p."evFairProb", 'evSource', p."evSource",
+               'evCheckedAt', round(extract(epoch FROM p."evCheckedAt") * 1000),
+               'evSharpLine', p."evSharpLine", 'evSharpOdds', p."evSharpOdds") END AS "ev"`;
 
 // Which sport is selected is only known once the all-time tab list exists (design doc Q3),
 // so the statement returns the newest `perSport` picks of EVERY sport the capper has plus
@@ -434,7 +447,8 @@ export function capperRecentPicksSelect(scope: {
              p."betDetail" AS "betDetail", p."betType"::text AS "betType", p.line AS "line",
              p.odds AS "odds", p.units AS "units",
              round(extract(epoch FROM p."gameTime") * 1000)::bigint AS "gameTime",
-             p.status::text AS "status", s.name AS "sport"
+             p.status::text AS "status", s.name AS "sport",
+             ${EV_BADGE_SQL}
       FROM picks p
       JOIN sports s ON s.id = p."sportId"
       WHERE p."userId" = ${scope.userId} AND p."capperId" = ${scope.capperId}
@@ -484,7 +498,8 @@ export function capperRecentListSelect(scope: {
            p."betDetail" AS "betDetail", p."betType"::text AS "betType", p.line AS "line",
            p.odds AS "odds", p.units AS "units",
            round(extract(epoch FROM p."gameTime") * 1000)::bigint AS "gameTime",
-           p.status::text AS "status", s.name AS "sport"
+           p.status::text AS "status", s.name AS "sport",
+           ${EV_BADGE_SQL}
     FROM picks p
     JOIN sports s ON s.id = p."sportId"
     WHERE p."userId" = ${scope.userId} AND p."capperId" = ${scope.capperId} ${sport} ${range}

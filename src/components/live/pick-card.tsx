@@ -24,6 +24,7 @@ import { FavoriteStarIcon } from "@/components/dashboard/capper-panels";
 import type { ExpanderPick } from "@/components/live/game-picks-expander";
 import { useParlayPool } from "@/components/parlay/parlay-pool-context";
 import { selectCheckboxState } from "@/lib/parlay/select-checkbox-state";
+import { EvBadge } from "@/components/picks/ev-badge";
 
 const TOP_PERFORMER_THRESHOLD = 60;
 
@@ -192,7 +193,15 @@ export function PickCard({
         </div>
       </div>
       <div className="mt-0.5 pl-[14px] text-[11px] text-muted-foreground">
-        <div className="text-foreground/90">{pick.betDetail}</div>
+        {pick.ev ? (
+          // One line: the pick text truncates before the badge would ever wrap under it.
+          <div className="flex min-w-0 items-center gap-1 text-foreground/90">
+            <span className="min-w-0 truncate">{pick.betDetail}</span>
+            <EvBadge ev={pick.ev} />
+          </div>
+        ) : (
+          <div className="text-foreground/90">{pick.betDetail}</div>
+        )}
         {loading ? (
           <div className="mt-0.5 text-[10px] text-muted-foreground">Loading record&hellip;</div>
         ) : recordsFailed ? null : (

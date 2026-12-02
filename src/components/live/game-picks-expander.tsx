@@ -7,6 +7,7 @@ import { LoadError } from "@/components/load-error";
 import type { PickCategoryKey } from "@/server/data/stats";
 import type { CapperLeagueRecords } from "@/server/data/picks";
 import type { PickOddsSource } from "@/lib/odds-source";
+import type { EvBadgeData } from "@/lib/ev-badge";
 import type { GameFeedStatus } from "@/lib/parlay/game-over";
 import type { GameLiveState } from "@/lib/parlay/game-progress";
 import { OTHER_GROUP_LABEL, TOTALS_GROUP_LABEL, sortTotalsPicks } from "@/lib/pick-team-group";
@@ -75,6 +76,9 @@ export type ExpanderPick = {
   // Optional for the same reason as datePosted; null on a pick stored before
   // the column existed. Missing and null both mean "unknown".
   oddsSource?: PickOddsSource | null;
+  // The +EV badge (lib/ev-badge.ts evBadgeData): set only for a positive / confirmed / flipped full-game ML / spread /
+  // total, null or absent for every other pick. Optional for the same reason as datePosted.
+  ev?: EvBadgeData | null;
   // Pick.propMarket - set only on a player prop. classifyPickKind
   // (lib/parlay/pick-kind.ts) falls back on it for a bet type it doesn't know.
   // Optional for the same reason as datePosted.

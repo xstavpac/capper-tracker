@@ -17,6 +17,8 @@ import { getNflLiveGameState } from "@/server/data/nfl-live-game-state";
 import { LocalGameTime } from "@/components/local-game-time";
 import { betTypeLabel, pickCategory } from "@/server/data/stats";
 import { formatPickLabel } from "@/lib/bet-line";
+import { evBadgeData } from "@/lib/ev-badge";
+import { EvPickLine } from "@/components/picks/ev-pick-line";
 import { classifyPickTeamGroup, shortTeamName } from "@/lib/pick-team-group";
 import { getTeamColor } from "@/lib/team-colors";
 import { PickStatusButtons } from "@/components/dashboard/pick-status-buttons";
@@ -210,6 +212,7 @@ export default async function GameDetailPage({
             gameTime: game.commenceTime,
             // Heavy Consensus counts only picks posted before the start.
             datePosted: p.datePosted.toISOString(),
+            ev: evBadgeData(p),
             teamGroup,
             teamLabel:
               teamGroup === "AWAY"
@@ -391,13 +394,24 @@ export default async function GameDetailPage({
             <div className="divide-y divide-border-subtle">
               {matchedPicks.map((pick) => (
                 <div key={pick.id} className="flex items-center justify-between px-5 py-3">
-                  <div>
+                  {/* A badge row's text takes the free width (EvPickLine sizes to it); a badge-less row is unchanged. */}
+                  <div className={evBadgeData(pick) ? "min-w-0 flex-1" : undefined}>
                     <div className="text-sm font-medium">{pick.capper.name}</div>
-                    <div className="mt-0.5 text-xs text-muted-foreground">
-                      {formatPickLabel(pick.betDetail, pick.betType, pick.line) ?? betTypeLabel(pick.betType)} -{" "}
-                      {pick.odds > 0 ? "+" : ""}
-                      {pick.odds} - {pick.units}u
-                    </div>
+                    {evBadgeData(pick) ? (
+                      // With the +EV badge: exactly the badge-less row's height (see EvPickLine).
+                      <EvPickLine
+                        className="mt-0.5 text-xs text-muted-foreground"
+                        label={formatPickLabel(pick.betDetail, pick.betType, pick.line) ?? betTypeLabel(pick.betType)}
+                        tail={"- " + (pick.odds > 0 ? "+" : "") + pick.odds + " - " + pick.units + "u"}
+                        ev={evBadgeData(pick)!}
+                      />
+                    ) : (
+                      <div className="mt-0.5 text-xs text-muted-foreground">
+                        {formatPickLabel(pick.betDetail, pick.betType, pick.line) ?? betTypeLabel(pick.betType)} -{" "}
+                        {pick.odds > 0 ? "+" : ""}
+                        {pick.odds} - {pick.units}u
+                      </div>
+                    )}
                   </div>
                   <PickStatusButtons pickId={pick.id} status={pick.status} />
                 </div>
