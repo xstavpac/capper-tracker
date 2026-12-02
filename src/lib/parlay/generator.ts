@@ -625,6 +625,44 @@ function qualifyPick(pick: GeneratorPick, game: GeneratorGame, ctx: QualifyConte
   return { ok: true, candidate: candidateOf(pickScore) };
 }
 
+// My Parlays' "Eligible picks unused" (server/data/my-parlays-eligible.ts): every pick in the snapshot's games that
+// clears the gate a build applies - qualifyPick with a build's own context: every bet type, no favorites filter,
+// live games off, the record model and its price floor - best first (a build's rank order). Nothing that builds,
+// ranks, swaps or hedges reads this; it only lists picks.
+export type QualifiedPick = {
+  pick: GeneratorPick;
+  game: Pick<GeneratorGame, "gameId" | "gameLabel" | "gameTime" | "leagueName">;
+  record: LegRecord;
+  basis: Candidate["basis"];
+  leagueSlice: LeagueSlice;
+  propMarket?: PropMarketKey;
+  combinedWinPct: number;
+};
+
+export function qualifiedPicks(snapshot: GeneratorSnapshot, minWinPct: number, now: Date): QualifiedPick[] {
+  const gate = normalizeMinWinPct(minWinPct);
+  const scoreOf = scorerFor(snapshot, gate, "RECORD");
+  const ctx: QualifyContext = { include: toIncludeSelection(undefined), favoritesOnly: false, snapshot, gate, scoreOf, priceFloor: true, includeLive: false, now };
+  const found: Candidate[] = [];
+  for (const game of snapshot.games) {
+    if (isGameOver(game, now)) continue;
+    for (const pick of game.picks) {
+      const q = qualifyPick(pick, game, ctx);
+      if (q.ok) found.push(q.candidate);
+    }
+  }
+  found.sort(byRank);
+  return found.map((c) => ({
+    pick: c.pick,
+    game: { gameId: c.game.gameId, gameLabel: c.game.gameLabel, gameTime: c.game.gameTime, leagueName: c.game.leagueName },
+    record: c.record,
+    basis: c.basis,
+    leagueSlice: c.leagueSlice,
+    ...(c.propMarket ? { propMarket: c.propMarket } : {}),
+    combinedWinPct: c.score,
+  }));
+}
+
 // Picks in the snapshot carrying a live price (slip picks included), for the run trace.
 // Fill from = Best available is 100% auto: the slip doesn't exist for it - no slip pick is put in,
 // ranked, or offered in the Swap modal, and the slip's games carry no special standing. The slip

@@ -15,6 +15,14 @@ export function normalizeMinWinPct(x: unknown): number {
   return x;
 }
 
+// A value from the client clamped into GATE_MIN..GATE_MAX (whole steps); not a number at all is the default.
+// My Parlays' Eligible picks unused reads the gate this way (the card's localStorage value, sent by the panel).
+export function clampMinWinPct(x: unknown): number {
+  if (typeof x !== "number" || !Number.isFinite(x)) return GATE_DEFAULT;
+  const stepped = GATE_MIN + Math.round((x - GATE_MIN) / GATE_STEP) * GATE_STEP;
+  return Math.min(GATE_MAX, Math.max(GATE_MIN, stepped));
+}
+
 // The note under the control once the gate sits below the default. Empty at 55 and above.
 // The Parlay Generator's line under Minimum capper win rate, and the longer version
 // behind its info icon (scoring.ts: the in-league record shrunk toward the other

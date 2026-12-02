@@ -1,6 +1,6 @@
 // What My Parlays' tags, notice and header say (the words and colors), from exposure.ts's numbers. Pure, client-safe.
 // Information only: nothing here filters or reorders a leg.
-import { betKeyOfBet, exposureKeyOf, type Exposure, type ExposureBet, type LegTags } from "@/lib/parlay/exposure";
+import { betKeyOfBet, exposureKeyOf, labelList, type Exposure, type ExposureBet, type LegTags } from "@/lib/parlay/exposure";
 import { hybridTicketLeg, type HybridMarket, type LegStatus, type TicketState } from "@/lib/parlay/my-parlays";
 import { combineOdds, formatAmericanOdds } from "@/lib/parlay/combine-odds";
 
@@ -45,10 +45,12 @@ export function heavyIfSent(exposure: Exposure, legs: readonly { bet: ExposureBe
   return best ? `If you send this, ${best.label} would be on ${best.count} of ${after} tickets.` : null;
 }
 
-// The header's "Heavy on <leg>": a leg on more than half of the open tickets (and on 2+). The one on the most.
+// The header's "Heavy on <leg>": a leg on more than half of the open tickets (and on 2+). The one on the most; a tie
+// on the most is "3 legs", never one picked from it.
 export function heavyOn(exposure: Exposure): string | null {
   const r = exposure.biggestRisk;
-  return r && r.count >= 2 && r.count * 2 > exposure.openTickets ? r.label : null;
+  if (!r || r.count < 2 || r.count * 2 <= exposure.openTickets) return null;
+  return r.kind === "TIE" ? `${r.legs.length} legs` : r.label;
 }
 
 export const saveFooterText = (nextNumber: number) => `Sending saves this as ticket #${nextNumber} in My Parlays.`;
@@ -83,28 +85,38 @@ export function ticketStateText(s: TicketState): string {
 export const HEAVY_OVERLAP_RATIO = 0.6;
 export const heavyOverlap = (e: Pick<Exposure, "uniqueLegs" | "totalLegs">) => e.totalLegs > 0 && e.uniqueLegs / e.totalLegs < HEAVY_OVERLAP_RATIO;
 
-// "Bears ML — loses → 5 of 6 tickets die".
-export function biggestRiskText(e: Exposure): string | null {
+// The Most riding on tile. One leg: its name, "5 of 6 parlays would lose". A tie: "6 legs tied", "each on 2 of 3
+// parlays", and every tied leg (`tied`, for the tooltip and the summary line). `title`: the full text for a tooltip.
+export type MostRidingOn = { name: string; title: string; sub: string; tied: string[] };
+
+export function mostRidingOn(e: Exposure): MostRidingOn | null {
   const r = e.biggestRisk;
-  return r ? `${r.label} — loses → ${r.count} of ${r.of} ticket${r.of === 1 ? "" : "s"} die${r.count === 1 ? "s" : ""}` : null;
+  if (!r) return null;
+  const parlays = (n: number) => `${n} parlay${n === 1 ? "" : "s"}`;
+  if (r.kind === "TIE") {
+    const tied = r.legs.map((l) => l.label);
+    return { name: `${tied.length} legs tied`, title: labelList(tied), sub: `each on ${r.count} of ${parlays(r.of)}`, tied };
+  }
+  return { name: r.label, title: r.label, sub: `${r.count} of ${parlays(r.of)} would lose`, tied: [] };
 }
 
-// Where the leg slots go: each leg on 2+ tickets (the top MAX_BAR_LEGS, most tickets first) its own segment, sized by
-// its tickets; the rest one grey segment ("7 legs on 1 ticket each", or "9 other leg slots" when some of them are on
-// more than one).
+// Where the leg slots go: each leg on 2+ tickets its own segment - the top MAX_BAR_LEGS in `ranked` order, and always
+// every leg tied for the most (so Most riding on is always in the bar) - sized by its leg slots; the rest one grey
+// segment ("7 legs on 1 parlay each", or "9 other leg slots" when some of them are on more than one). The slots sum
+// to totalLegs.
 export const MAX_BAR_LEGS = 5;
 export type SlotSegment = { key: string | null; label: string; slots: number };
 
 export function slotSegments(e: Exposure): SlotSegment[] {
-  const keys = Object.values(e.perKeyCounts).sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
-  const top = keys.filter((k) => k.count >= 2).slice(0, MAX_BAR_LEGS);
+  const most = e.ranked[0]?.count ?? 0;
+  const top = e.ranked.filter((k, i) => k.count >= 2 && (i < MAX_BAR_LEGS || k.count === most));
   const topKeys = new Set(top.map((k) => k.key));
-  const rest = keys.filter((k) => !topKeys.has(k.key));
-  const out: SlotSegment[] = top.map((k) => ({ key: k.key, label: `${k.label} · ${k.count}`, slots: k.count }));
-  const restSlots = rest.reduce((s, k) => s + k.count, 0);
+  const rest = e.ranked.filter((k) => !topKeys.has(k.key));
+  const out: SlotSegment[] = top.map((k) => ({ key: k.key, label: `${k.label} · ${k.count}`, slots: k.legs }));
+  const restSlots = rest.reduce((s, k) => s + k.legs, 0);
   if (restSlots > 0) {
-    const allSingles = rest.every((k) => k.count === 1);
-    out.push({ key: null, label: allSingles ? `${rest.length} leg${rest.length === 1 ? "" : "s"} on 1 ticket each` : `${restSlots} other leg slots`, slots: restSlots });
+    const allSingles = rest.every((k) => k.legs === 1);
+    out.push({ key: null, label: allSingles ? `${rest.length} leg${rest.length === 1 ? "" : "s"} on 1 parlay each` : `${restSlots} other leg slots`, slots: restSlots });
   }
   return out;
 }

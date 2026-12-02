@@ -146,25 +146,38 @@ const betOf = (l: TicketLeg): ExposureBet => ({ ...l });
   check("a Hybrid Packers +6.5 vs Bears ML: middle", e2.hedgePairs.map((p) => p.middle), ["middle if Chicago Bears win by 1–6"]);
 }
 
-// --- summary lines, biggest risk, unused ---
+// --- summary lines, biggest risk ---
 {
   const tickets = [1, 2, 3, 4, 6].map((n) => ticket(n, [bearsML(), lionsML()])).concat([ticket(5, [lionsML()])]);
   const e = computeExposure(tickets.sort((a, b) => a.number - b.number));
-  check("heavy line, one survivor", e.summaryLines.find((s) => s.text.startsWith("Bears ML"))?.text, "Bears ML is on 5 of 6 tickets — if it loses, only ticket #5 survives.");
-  check("heavy line, no survivor", e.summaryLines.find((s) => s.text.startsWith("Lions ML"))?.text, "Lions ML is on 6 of 6 tickets — if it loses, all 6 tickets lose.");
-  check("biggest risk: the key on the most tickets", [e.biggestRisk?.label, e.biggestRisk?.count, e.biggestRisk?.of, e.biggestRisk?.survivors], ["Lions ML", 6, 6, []]);
+  check("heavy line: 5 of 6", e.summaryLines.find((s) => s.text.startsWith("Bears ML"))?.text, "Bears ML is on 5 of 6 parlays — if it misses, 5 of 6 parlays would lose.");
+  check("heavy line: on every parlay", e.summaryLines.find((s) => s.text.startsWith("Lions ML"))?.text, "Lions ML is on 6 of 6 parlays — if it misses, all 6 parlays would lose.");
+  const r = e.biggestRisk;
+  check("biggest risk: the key on the most tickets", r?.kind === "ONE" ? [r.label, r.count, r.of, r.survivors] : r, ["Lions ML", 6, 6, []]);
   check("heavy line highlights its tickets", e.summaryLines[0].ticketIds.length, 6);
+  check("never 'die' or 'ticket' in a summary line", e.summaryLines.some((s) => /die|ticket/.test(s.text)), false);
   const watch = computeExposure([1, 2, 3, 4, 5, 6, 7].map((n) => ticket(n, n <= 3 ? [bearsML()] : [lionsML()])));
-  check("3 of 7: a Watch line, not Heavy", watch.summaryLines.filter((s) => s.text.startsWith("Bears ML")).map((s) => [s.kind, s.text]), [["WATCH", "Bears ML is on 3 of 7 tickets."]]);
+  check("3 of 7: a Watch line, not Heavy", watch.summaryLines.filter((s) => s.text.startsWith("Bears ML")).map((s) => [s.kind, s.text]), [["WATCH", "Bears ML is on 3 of 7 parlays."]]);
   check("4 of 7: Heavy", watch.summaryLines.filter((s) => s.text.startsWith("Lions ML")).map((s) => s.kind), ["HEAVY"]);
-  const slip = [
-    { pickId: "s1", gameId: G.eventId, leagueName: "NFL", homeTeam: G.homeTeam, awayTeam: G.awayTeam, gameTime: G.gameTime, betType: "MONEYLINE", period: "FULL_GAME", rawBetDetail: "Bears ML", line: null },
-    { pickId: "s2", gameId: G.eventId, leagueName: "NFL", homeTeam: G.homeTeam, awayTeam: G.awayTeam, gameTime: G.gameTime, betType: "TOTAL", period: "FULL_GAME", rawBetDetail: "Over 44.5", line: 44.5 },
-  ];
-  const u = computeExposure([ticket(1, [bearsML()])], slip);
-  check("unused: the slip pick whose key is on no ticket", u.unused, ["s2"]);
-  check("unused: a Watch line", u.summaryLines.find((s) => s.text.includes("slip pick"))?.text, "1 slip pick isn't on any ticket.");
   check("ticketList", [ticketList([4]), ticketList([4, 2]), ticketList([3, 1, 2])], ["#4", "#2 and #4", "#1, #2 and #3"]);
+}
+
+// --- ties: 2+ legs share the most - a TIE, never one picked from it ---
+{
+  const e = computeExposure([ticket(1, [bearsML(), lionsML(), total("Over 44.5", 44.5)]), ticket(2, [bearsML(), lionsML()]), ticket(3, [total("Over 44.5", 44.5)])]);
+  const r = e.biggestRisk;
+  check("tie: kind, count, of", r ? [r.kind, r.count, r.of] : r, ["TIE", 2, 3]);
+  check("tie: every tied leg, in ranked order", r?.kind === "TIE" ? r.legs.map((l) => l.label) : r, ["Bears ML", "Over 44.5", "Lions ML"]);
+  check("tie: ranked is the same order", e.ranked.map((k) => k.label), ["Bears ML", "Over 44.5", "Lions ML"]);
+  check("tie: ONE summary line naming every tied leg (no per-leg Heavy lines)", e.summaryLines.map((s) => [s.kind, s.text]), [
+    ["HEAVY", "Bears ML, Over 44.5 and Lions ML are each on 2 of 3 parlays — if any one misses, 2 of 3 parlays would lose."],
+  ]);
+  check("tie: that line highlights every parlay any tied leg is on", e.summaryLines[0].ticketIds.sort(), ["t1", "t2", "t3"]);
+  const one = computeExposure([ticket(1, [bearsML(), lionsML()]), ticket(2, [bearsML()]), ticket(3, [bearsML(), lionsML()])]);
+  check("no tie: ONE", one.biggestRisk?.kind, "ONE");
+  const single = computeExposure([ticket(1, [bearsML(), lionsML()])]);
+  check("one parlay: every leg ties at 1, no tie summary line", [single.biggestRisk?.kind, single.summaryLines.length], ["TIE", 0]);
+  check("legs = leg slots per key; they sum to totalLegs", Object.values(e.perKeyCounts).reduce((s, k) => s + k.legs, 0), e.totalLegs);
 }
 
 // --- legTags (generator legs, Swap candidates, a ticket's own legs) ---

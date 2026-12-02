@@ -4,11 +4,14 @@
 // screens. Open | Settled; the big picture, what is going on (tap a line to highlight its tickets), the tickets, and
 // slip picks on no ticket. Information only.
 import { useEffect, useMemo, useRef, useState } from "react";
+import { readStoredGate } from "@/lib/parlay/gate";
+import type { EligibleUnused } from "@/lib/parlay/eligible-unused";
+import { getEligibleUnusedAction } from "@/server/actions/my-parlays";
 import { useMyParlays } from "@/components/parlay/my-parlays-context";
 import { ExposureTags } from "@/components/parlay/exposure-tags";
 import { useParlayPool } from "@/components/parlay/parlay-pool-context";
 import { betKeyOfBet, exposureKeyOf, SUMMARY_KIND_LABEL, ticketLegBet, type Exposure, type SummaryKind, type SummaryLine } from "@/lib/parlay/exposure";
-import { biggestRiskText, heavyOverlap, LEG_STATUS_TEXT, slotSegments, ticketPriceText, ticketStateText } from "@/lib/parlay/exposure-ui";
+import { heavyOverlap, mostRidingOn, LEG_STATUS_TEXT, slotSegments, ticketPriceText, ticketStateText } from "@/lib/parlay/exposure-ui";
 import { ticketState, type LegStatus, type Ticket } from "@/lib/parlay/my-parlays";
 
 const STATUS_TONE: Record<LegStatus, string> = {
@@ -91,7 +94,8 @@ export function TicketCard({ ticket, dim = false, litKeys }: { ticket: Ticket; d
 }
 
 // The slot bar's colours, biggest leg first; the rest is grey.
-const SEGMENT_TONES = ["bg-orange-500", "bg-amber-400", "bg-violet-500", "bg-sky-500", "bg-emerald-500"];
+const SEGMENT_TONES = ["bg-orange-500", "bg-amber-400", "bg-violet-500", "bg-sky-500", "bg-emerald-500", "bg-rose-400", "bg-teal-500", "bg-indigo-400"];
+const toneOf = (i: number) => SEGMENT_TONES[i % SEGMENT_TONES.length];
 const REST_TONE = "bg-white/25";
 
 const KIND_TONE: Record<SummaryKind, string> = {
@@ -112,8 +116,9 @@ function Tile({ label, value, sub, attr }: { label: string; value: string; sub?:
 }
 
 // (1) The big picture: a dark card in the /picks Momentum card's family (rounded 18px, tiles, a dot legend).
-export function BigPicture({ exposure, unusedCount }: { exposure: Exposure; unusedCount: number }) {
+export function BigPicture({ exposure, eligibleCount }: { exposure: Exposure; eligibleCount: number | null }) {
   const e = exposure;
+  const risk = mostRidingOn(e);
   const segments = slotSegments(e);
   const hedges = e.hedgePairs.length;
   return (
@@ -122,22 +127,22 @@ export function BigPicture({ exposure, unusedCount }: { exposure: Exposure; unus
       <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
         <Tile attr="open" label="Open tickets" value={String(e.openTickets)} />
         <Tile attr="unique" label="Unique legs" value={`${e.uniqueLegs} of ${e.totalLegs}`} sub={heavyOverlap(e) ? "Heavy overlap" : null} />
-        <Tile attr="risk" label="Biggest risk" value={biggestRiskText(e) ?? "None yet"} />
+        <Tile attr="risk" label="Most riding on" value={risk ? risk.name : "None yet"} sub={risk?.sub} />
         <Tile attr="hedges" label="Hedges" value={`${hedges} pair${hedges === 1 ? "" : "s"}`} />
-        <Tile attr="unused" label="Unused slip picks" value={String(unusedCount)} />
+        <Tile attr="unused" label="Eligible picks unused" value={eligibleCount === null ? "…" : String(eligibleCount)} />
       </div>
       {e.totalLegs > 0 && (
         <div className="mt-3.5">
           <p className="text-[11.5px] font-medium text-white/60">Where your {e.totalLegs} leg slots go</p>
           <div data-slot-bar className="mt-1.5 flex h-3 w-full overflow-hidden rounded-full bg-white/10" role="img" aria-label={segments.map((g) => g.label).join(", ")}>
             {segments.map((g, i) => (
-              <span key={g.key ?? "rest"} className={"h-full " + (g.key ? SEGMENT_TONES[i] : REST_TONE) + (i > 0 ? " border-l border-[#0F1420]" : "")} style={{ width: `${(g.slots / e.totalLegs) * 100}%` }} />
+              <span key={g.key ?? "rest"} className={"h-full " + (g.key ? toneOf(i) : REST_TONE) + (i > 0 ? " border-l border-[#0F1420]" : "")} style={{ width: `${(g.slots / e.totalLegs) * 100}%` }} />
             ))}
           </div>
           <ul className="mt-2 flex flex-wrap gap-x-3.5 gap-y-1 text-xs text-white/80">
             {segments.map((g, i) => (
               <li key={g.key ?? "rest"} className="flex min-w-0 items-center gap-1.5">
-                <span aria-hidden="true" className={"h-2 w-2 flex-none rounded-full " + (g.key ? SEGMENT_TONES[i] : REST_TONE)} />
+                <span aria-hidden="true" className={"h-2 w-2 flex-none rounded-full " + (g.key ? toneOf(i) : REST_TONE)} />
                 <span className="truncate">{g.label}</span>
               </li>
             ))}
@@ -150,9 +155,11 @@ export function BigPicture({ exposure, unusedCount }: { exposure: Exposure; unus
 
 const sectionTitle = "text-[13px] font-bold uppercase tracking-wide text-muted-foreground";
 
-export function MyParlaysPanel() {
+// leagues: every league the generator offers (the page's list); the card's league switches narrow it.
+export function MyParlaysPanel({ leagues = [] }: { leagues?: string[] }) {
   const my = useMyParlays();
-  const { pool } = useParlayPool();
+  const { userId, isLeagueInScope } = useParlayPool();
+  const [eligible, setEligible] = useState<EligibleUnused | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const open = my.panelOpen;
   const [view, setView] = useState<"OPEN" | "SETTLED">("OPEN");
@@ -170,6 +177,19 @@ export function MyParlaysPanel() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per open
   }, [open]);
+  // Eligible picks unused: read once per open (the server caches it per user for a few minutes), never polled.
+  useEffect(() => {
+    if (!open || !my.enabled) return;
+    let live = true;
+    setEligible(null);
+    void getEligibleUnusedAction(readStoredGate(userId), leagues.filter(isLeagueInScope))
+      .then((r) => live && setEligible(r))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per open
+  }, [open]);
 
   const openIds = useMemo(() => new Set(my.open.map((t) => t.id)), [my.open]);
   const lines = my.exposure.summaryLines;
@@ -179,7 +199,6 @@ export function MyParlaysPanel() {
 
   const openTickets = my.data.tickets.filter((t) => openIds.has(t.id));
   const settledTickets = my.data.tickets.filter((t) => !openIds.has(t.id));
-  const unused = my.exposure.unused.map((id) => pool.find((p) => p.pickId === id)).filter((p): p is NonNullable<typeof p> => !!p);
   const litTickets = line && line.ticketIds.length > 0 ? new Set(line.ticketIds) : null;
   const litKeys = line ? new Set(line.keys) : undefined;
 
@@ -235,7 +254,7 @@ export function MyParlaysPanel() {
             )
           ) : (
             <>
-              <BigPicture exposure={my.exposure} unusedCount={unused.length} />
+              <BigPicture exposure={my.exposure} eligibleCount={eligible ? eligible.count : null} />
 
               {lines.length > 0 && (
                 <section aria-label="What's going on" data-whats-going-on>
@@ -282,19 +301,6 @@ export function MyParlaysPanel() {
                 )}
               </section>
 
-              {unused.length > 0 && (
-                <section aria-label="Not on any ticket" data-unused>
-                  <h3 className={sectionTitle}>Not on any ticket ({unused.length})</h3>
-                  <ul className="mt-1.5 flex flex-wrap gap-1.5">
-                    {unused.map((p) => (
-                      <li key={p.pickId} data-unused-pick={p.pickId} className="max-w-full rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300">
-                        <span className="[overflow-wrap:anywhere]">{p.betDetail}</span>
-                        <span className="ml-1.5 font-medium opacity-75">{p.gameLabel}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              )}
             </>
           )}
         </div>
