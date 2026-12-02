@@ -153,7 +153,8 @@ const slate: Fixture[] = [
   // live
   pick({ ...at(G1, T - H), odds: -145, units: 1.25 }), // Lakers ML, up 10: winning
   pick({ ...at(G1, T - H), odds: 125, units: 1, pickedSide: "AWAY" }), // Celtics ML: losing
-  pick({ ...at(G1, T - H), betType: "TOTAL", betDetail: "Over 180.5", line: 180.5, pickedSide: null, odds: -110, units: 1 }), // 90 so far: losing
+  pick({ ...at(G1, T - H), betType: "TOTAL", betDetail: "Over 180.5", line: 180.5, pickedSide: null, odds: -110, units: 1 }), // 90 so far, not past the line: pending (an open over/under)
+  pick({ ...at(G1, T - H), betType: "TOTAL", betDetail: "Under 85.5", line: 85.5, pickedSide: null, odds: -110, units: 1 }), // 90 already past 85.5: losing, on both sides
   pick({ ...at(G3, T - 0.5 * H), odds: -105, units: 2 }), // tied
   // final, not graded yet: awaiting grade (Nuggets won 101-99)
   pick({ ...at(G2, T - 3 * H), odds: -160, units: 1.6 }),
@@ -171,7 +172,7 @@ const slate: Fixture[] = [
   check("mixed slate: cron value == client value (net, at risk, ROI, every count)", view(r.cron), view(r.client));
   check("...the rows held are complete", r.complete, true);
   check("...the user counts as live", r.live, true);
-  check("...sanity: the client's counts", r.client.counts, { winning: 1, losing: 2, tied: 1, pending: 2, awaitingGrade: 2, settled: 6 });
+  check("...sanity: the client's counts", r.client.counts, { winning: 1, losing: 2, tied: 1, pending: 3, awaitingGrade: 2, settled: 6 });
 }
 
 // ---- a pick graded during this very run: read as PENDING before grading, WIN by the aggregate

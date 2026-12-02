@@ -91,7 +91,34 @@ check("spread: Celtics +8 at -8 -> TIED (not PUSH)", stateOf([row({ id: "s", bet
 check("total: over 150.5 at 156 -> WINNING", stateOf([row({ id: "t", betType: "TOTAL", spec: spec({ betType: "TOTAL", side: null, totalSide: "OVER", line: 150.5 }) })], nbaLive, "t"), "WINNING");
 check("total: under 150.5 at 156 -> LOSING", stateOf([row({ id: "t", betType: "TOTAL", spec: spec({ betType: "TOTAL", side: null, totalSide: "UNDER", line: 150.5 }) })], nbaLive, "t"), "LOSING");
 check("team total: Lakers over 80.5 at 82 -> WINNING", stateOf([row({ id: "tt", betType: "TEAM_TOTAL", spec: spec({ betType: "TEAM_TOTAL", side: "HOME", totalSide: "OVER", line: 80.5 }) })], nbaLive, "tt"), "WINNING");
-check("team total reads one team, not the sum: Celtics over 80.5 at 74 -> LOSING", stateOf([row({ id: "tt", betType: "TEAM_TOTAL", spec: spec({ betType: "TEAM_TOTAL", side: "AWAY", totalSide: "OVER", line: 80.5 }) })], nbaLive, "tt"), "LOSING");
+// The sum (156) is past 80.5; Celtics' own 74 is not, so the Over is still open.
+check("team total reads one team, not the sum: Celtics over 80.5 at 74 -> PENDING", stateOf([row({ id: "tt", betType: "TEAM_TOTAL", spec: spec({ betType: "TEAM_TOTAL", side: "AWAY", totalSide: "OVER", line: 80.5 }) })], nbaLive, "tt"), "PENDING");
+
+// --- over/unders in play (liveOverUnderOutcome): PENDING until the number passes the line,
+// and a PENDING over/under adds nothing to the net or to units at risk. Browser and cron share this.
+{
+  const tip: ScoresBySport = { [NBA]: [game({ home: 0, away: 0, period: 1, clock: "12:00" })] };
+  const ouRows = [
+    row({ id: "o", betType: "TOTAL", spec: spec({ betType: "TOTAL", side: null, totalSide: "OVER", line: 235.5 }) }),
+    row({ id: "u", betType: "TOTAL", spec: spec({ betType: "TOTAL", side: null, totalSide: "UNDER", line: 235.5 }) }),
+  ];
+  const p = live(ouRows, tip);
+  check("tip-off 0-0: Over 235.5 -> PENDING (was LOSING)", p.perPick.get("o")?.state, "PENDING");
+  check("tip-off 0-0: Under 235.5 -> PENDING (was WINNING)", p.perPick.get("u")?.state, "PENDING");
+  check("tip-off 0-0: two open over/unders move the net by 0", p.netUnits, 0);
+  check("tip-off 0-0: nothing at risk yet", p.unitsAtRisk, 0);
+  check("tip-off 0-0: counts read 2 pending, 0 winning, 0 losing", [p.counts.pending, p.counts.winning, p.counts.losing], [2, 0, 0]);
+  const q1: ScoresBySport = { [NBA]: [game({ home: 18, away: 26, period: 1, clock: "3:10" })] };
+  check("Q1 18-26: Over 235.5 -> PENDING", stateOf(ouRows, q1, "o"), "PENDING");
+  // Past the line: 82 + 74 = 156 > 150.5.
+  const past = [
+    row({ id: "o", units: 2, betType: "TOTAL", spec: spec({ betType: "TOTAL", side: null, totalSide: "OVER", line: 150.5 }) }),
+    row({ id: "u", units: 1, betType: "TOTAL", spec: spec({ betType: "TOTAL", side: null, totalSide: "UNDER", line: 150.5 }) }),
+  ];
+  const pp = live(past, nbaLive);
+  check("past the line: Over WINNING, Under LOSING", [pp.perPick.get("o")?.state, pp.perPick.get("u")?.state], ["WINNING", "LOSING"]);
+  check("past the line: net = Over's win - Under's units", pp.netUnits, Math.round((2 * (100 / 110) - 1) * 100) / 100);
+}
 {
   const tiedGame: ScoresBySport = { [NBA]: [game({ home: 60, away: 60, period: 3, clock: "1:00" })] };
   const p = live([row({ id: "ml", units: 2 })], tiedGame);

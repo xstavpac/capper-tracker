@@ -4,6 +4,8 @@
 //   - A graded pick (WIN / LOSS / PUSH) counts at its official net units.
 //   - A live pick counts provisionally (provisionalOutcome, lib/settle.ts):
 //     WINNING = +winUnits(units, odds), LOSING = -units, TIED = 0.
+//     An over/under in play stays Pending (0, not at risk) until the number has
+//     passed the line (liveOverUnderOutcome): then Over WINNING, Under LOSING.
 //   - A game that is final but not graded yet counts provisionally on the final
 //     score (settleOutcome), shown as "Final · awaiting grade".
 //   - Everything else (game not started, no feed match, a slice that hasn't
