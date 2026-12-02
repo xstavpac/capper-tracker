@@ -200,7 +200,8 @@ export async function writeCronLiveSnapshots(sports: SportSnapshotInput[], now: 
 // ---------------------------------------------------------------------------
 // Cleanup
 
-// The cleanup runs during the 6 AM America/Chicago hour: its first run deletes,
+// The cleanup runs during the 6 AM America/Chicago hour (the 6:07 CT run - grade-picks fires at
+// :07 / :22 / :37 / :52, vercel.json): its first run deletes,
 // the rest of that hour's runs find nothing. By then the default /picks day has
 // rolled over (4 AM ET) and no page offers Live for an earlier slate; midnight is
 // never the cut, since late West Coast and overtime games run past it.

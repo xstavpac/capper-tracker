@@ -18,7 +18,7 @@ export type CronJob = {
 };
 
 export const CRON_JOBS: CronJob[] = [
-  { name: "grade-picks", path: "/api/cron/grade-picks", schedule: "*/15 * * * *", maxDurationSec: 60, what: "final scores + grade pending picks and legs" },
+  { name: "grade-picks", path: "/api/cron/grade-picks", schedule: "7,22,37,52 * * * *", maxDurationSec: 60, what: "final scores + grade pending picks and legs" },
   { name: "refresh-scores", path: "/api/cron/refresh-scores", schedule: "55 6 * * *", maxDurationSec: 300, what: "final scores, tendencies, stat/record/situational snapshots, decay-delta" },
   { name: "refresh-odds", path: "/api/cron/refresh-odds", schedule: "5 5 * * *", maxDurationSec: 300, what: "seed today's odds snapshots, NFL props, NHL goal scorer" },
   { name: "backfill-odds", path: "/api/cron/backfill-odds", schedule: "0 */4 * * *", maxDurationSec: 300, what: "add games missing from today's snapshots" },
@@ -29,16 +29,18 @@ export const CRON_JOBS: CronJob[] = [
 
 // ---------------------------------------------------------------------------
 // Schedules: the subset of cron syntax vercel.json uses - minute and hour as
-// a number, "*" or "*/n"; day, month and weekday must be "*".
+// a number, "*", "*/n" or a list of numbers ("7,22,37,52"); day, month and
+// weekday must be "*".
 // ---------------------------------------------------------------------------
 
-type Field = { kind: "any" } | { kind: "every"; n: number } | { kind: "at"; v: number };
+type Field = { kind: "any" } | { kind: "every"; n: number } | { kind: "at"; v: number } | { kind: "list"; vs: number[] };
 
 function parseField(f: string): Field {
   if (f === "*") return { kind: "any" };
   const every = /^\*\/(\d+)$/.exec(f);
   if (every) return { kind: "every", n: Number(every[1]) };
   if (/^\d+$/.test(f)) return { kind: "at", v: Number(f) };
+  if (/^\d+(,\d+)+$/.test(f)) return { kind: "list", vs: f.split(",").map(Number) };
   throw new Error(`unsupported cron field "${f}"`);
 }
 
@@ -48,7 +50,8 @@ function parseSchedule(schedule: string): { minute: Field; hour: Field } {
   return { minute: parseField(parts[0]), hour: parseField(parts[1]) };
 }
 
-const fieldMatches = (f: Field, v: number) => f.kind === "any" || (f.kind === "every" ? v % f.n === 0 : v === f.v);
+const fieldMatches = (f: Field, v: number) =>
+  f.kind === "any" || (f.kind === "every" ? v % f.n === 0 : f.kind === "list" ? f.vs.includes(v) : v === f.v);
 
 // The most recent scheduled fire time at or before `at` (UTC, whole minutes).
 export function previousFireTime(schedule: string, at: Date): Date {
@@ -62,11 +65,17 @@ export function previousFireTime(schedule: string, at: Date): Date {
   throw new Error(`no fire time for "${schedule}" in the last 2 days`);
 }
 
-// "every 15 min" / "every 4h at :00" / "daily 06:55 UTC"
+// "every 15 min" / "every 15 min at :07, :22, :37, :52" / "every 4h at :00" / "daily 06:55 UTC"
 export function describeSchedule(schedule: string): string {
   const { minute, hour } = parseSchedule(schedule);
   const mm = (v: number) => String(v).padStart(2, "0");
   if (minute.kind === "every" && hour.kind === "any") return `every ${minute.n} min`;
+  if (minute.kind === "list" && hour.kind === "any") {
+    const vs = [...minute.vs].sort((a, b) => a - b);
+    const gaps = vs.map((v, i) => (i === 0 ? vs[0] + 60 - vs[vs.length - 1] : v - vs[i - 1]));
+    const at = vs.map((v) => ":" + mm(v)).join(", ");
+    return gaps.every((g) => g === gaps[0]) ? `every ${gaps[0]} min at ${at}` : `hourly at ${at}`;
+  }
   if (minute.kind === "at" && hour.kind === "every") return `every ${hour.n}h at :${mm(minute.v)}`;
   if (minute.kind === "at" && hour.kind === "at") return `daily ${mm(hour.v)}:${mm(minute.v)} UTC`;
   return schedule;

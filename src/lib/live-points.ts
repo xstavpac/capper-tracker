@@ -43,6 +43,36 @@ export function mergeLivePoints(a: LivePoint[], b: LivePoint[]): LivePoint[] {
   return out.length > MAX_LIVE_POINTS ? out.slice(out.length - MAX_LIVE_POINTS) : out;
 }
 
+// Server rows (live_snapshots: the cron's, and every tab's) are stamped by the server's clock; this
+// tab's own points by the device's. A local point this close to a server row is dropped, so two values
+// from different instants (and clocks) never stack at nearly the same x.
+export const LOCAL_NEAR_SERVER_MS = 3 * 60 * 1000;
+
+// The Live line: the server's rows plus this tab's own points, minus every local point within
+// LOCAL_NEAR_SERVER_MS of a server row. One exception: the newest local point is kept when it is the
+// newest point overall - it carries the live net right now, so the line ends where the header number is.
+export function mergeServerAndLocal(server: LivePoint[], local: LivePoint[], nearMs = LOCAL_NEAR_SERVER_MS): LivePoint[] {
+  if (server.length === 0) return mergeLivePoints(server, local);
+  const st = server.map((p) => p.t).sort((a, b) => a - b);
+  const newestServer = st[st.length - 1];
+  const newestLocal = local.length > 0 ? local.reduce((a, p) => (p.t > a.t ? p : a), local[0]) : null;
+  // Distance to the nearest server row (binary search over the sorted times).
+  const nearest = (t: number) => {
+    let lo = 0;
+    let hi = st.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (st[mid] < t) lo = mid + 1;
+      else hi = mid;
+    }
+    const d1 = Math.abs(st[lo] - t);
+    const d0 = lo > 0 ? Math.abs(st[lo - 1] - t) : Infinity;
+    return Math.min(d0, d1);
+  };
+  const kept = local.filter((p) => (p === newestLocal && p.t > newestServer) || nearest(p.t) > nearMs);
+  return mergeLivePoints(server, kept);
+}
+
 // The newest server timestamp held, for the next refetch's `since`, or null.
 export function newestT(points: LivePoint[]): number | null {
   return points.length === 0 ? null : points[points.length - 1].t;

@@ -64,7 +64,11 @@ const T = (iso: string) => new Date(iso);
   expect("0 */4 at 03:59 -> 00:00", previousFireTime("0 */4 * * *", T("2026-10-19T03:59:00Z")).toISOString(), "2026-10-19T00:00:00.000Z");
   expect("55 6 at 06:54 -> yesterday 06:55", previousFireTime("55 6 * * *", T("2026-10-19T06:54:00Z")).toISOString(), "2026-10-18T06:55:00.000Z");
   expect("55 6 at 06:55 -> today", previousFireTime("55 6 * * *", T("2026-10-19T06:55:00Z")).toISOString(), "2026-10-19T06:55:00.000Z");
-  expect("describeSchedule", CRON_JOBS.map((j) => describeSchedule(j.schedule)), ["every 15 min", "daily 06:55 UTC", "daily 05:05 UTC", "every 4h at :00", "daily 16:30 UTC", "daily 10:45 UTC", "daily 08:15 UTC"]);
+  expect("grade-picks list at 10:06 -> 09:52", previousFireTime("7,22,37,52 * * * *", T("2026-10-19T10:06:59Z")).toISOString(), "2026-10-19T09:52:00.000Z");
+  expect("grade-picks list exactly at 10:07 -> 10:07", previousFireTime("7,22,37,52 * * * *", T("2026-10-19T10:07:00Z")).toISOString(), "2026-10-19T10:07:00.000Z");
+  expect("grade-picks list at 10:30 -> 10:22 (never on :00 / :30)", previousFireTime("7,22,37,52 * * * *", T("2026-10-19T10:30:00Z")).toISOString(), "2026-10-19T10:22:00.000Z");
+  expect("an uneven minute list reads hourly", describeSchedule("5,20,50 * * * *"), "hourly at :05, :20, :50");
+  expect("describeSchedule", CRON_JOBS.map((j) => describeSchedule(j.schedule)), ["every 15 min at :07, :22, :37, :52", "daily 06:55 UTC", "daily 05:05 UTC", "every 4h at :00", "daily 16:30 UTC", "daily 10:45 UTC", "daily 08:15 UTC"]);
   let threw = false;
   try {
     previousFireTime("0 0 1 * *", new Date());
@@ -149,24 +153,24 @@ const T = (iso: string) => new Date(iso);
     ...extra,
   });
   const gp = job("grade-picks");
-  const now = T("2026-10-19T10:50:00Z");
-  expect("grade-picks ran at 10:45: healthy", cronHealth(gp, row("grade-picks", "2026-10-19T10:45:00Z", "OK"), now).problem, null);
-  expect("grade-picks last ran 10:30 (due 10:30 is within grace): healthy", cronHealth(gp, row("grade-picks", "2026-10-19T10:30:00Z", "OK"), now).problem, null);
+  const now = T("2026-10-19T10:57:00Z");
+  expect("grade-picks ran at 10:52: healthy", cronHealth(gp, row("grade-picks", "2026-10-19T10:52:00Z", "OK"), now).problem, null);
+  expect("grade-picks last ran 10:37 (due 10:37 is within grace): healthy", cronHealth(gp, row("grade-picks", "2026-10-19T10:37:00Z", "OK"), now).problem, null);
   expect(
-    "grade-picks last ran 10:15 (10:30 is 20 min past): overdue",
-    cronHealth(gp, row("grade-picks", "2026-10-19T10:15:00Z", "OK"), now).problem,
-    "grade-picks: overdue - no run since 35m ago (due 10:30 UTC)"
+    "grade-picks last ran 10:22 (10:37 is 20 min past): overdue",
+    cronHealth(gp, row("grade-picks", "2026-10-19T10:22:00Z", "OK"), now).problem,
+    "grade-picks: overdue - no run since 35m ago (due 10:37 UTC)"
   );
-  expect("a 1-minute-early start counts as on time", cronHealth(gp, row("grade-picks", "2026-10-19T10:29:10Z", "OK"), now).problem, null);
+  expect("a 1-minute-early start counts as on time", cronHealth(gp, row("grade-picks", "2026-10-19T10:36:10Z", "OK"), now).problem, null);
   expect(
     "last run failed",
-    cronHealth(gp, row("grade-picks", "2026-10-19T10:45:00Z", "ERROR", { error: "Timed out fetching scores" }), now).problem,
+    cronHealth(gp, row("grade-picks", "2026-10-19T10:52:00Z", "ERROR", { error: "Timed out fetching scores" }), now).problem,
     "grade-picks: last run failed (HTTP 500): Timed out fetching scores"
   );
-  expect("a WARNING alone is not a dot", cronHealth(gp, row("grade-picks", "2026-10-19T10:45:00Z", "WARNING"), now).problem, null);
-  const fresh = row("grade-picks", "2026-10-19T10:49:30Z", "RUNNING");
+  expect("a WARNING alone is not a dot", cronHealth(gp, row("grade-picks", "2026-10-19T10:52:00Z", "WARNING"), now).problem, null);
+  const fresh = row("grade-picks", "2026-10-19T10:56:30Z", "RUNNING");
   expect("RUNNING 30s: still going", [isTimedOut(gp, fresh, now), cronHealth(gp, fresh, now).problem], [false, null]);
-  const stuck = row("grade-picks", "2026-10-19T10:47:30Z", "RUNNING");
+  const stuck = row("grade-picks", "2026-10-19T10:54:30Z", "RUNNING");
   expect(`RUNNING past maxDuration + ${CRON_TIMEOUT_GRACE_SECONDS}s: timed out`, cronHealth(gp, stuck, now).problem, "grade-picks: run started 3m ago never finished (timed out or crashed)");
   expect("nothing logged yet: no dot", cronHealth(gp, null, now).problem, null);
 
@@ -174,7 +178,7 @@ const T = (iso: string) => new Date(iso);
   expect("daily: yesterday's run at 07:30 the next day (grace 60m) is fine", cronHealth(rs, row("refresh-scores", "2026-10-18T06:55:02Z", "OK"), T("2026-10-19T07:30:00Z")).problem, null);
   expect("daily: ... at 08:00 it's overdue", cronHealth(rs, row("refresh-scores", "2026-10-18T06:55:02Z", "OK"), T("2026-10-19T08:00:00Z")).problem?.startsWith("refresh-scores: overdue"), true);
 
-  const h1 = cronHealth(gp, row("grade-picks", "2026-10-19T10:15:00Z", "OK"), now);
+  const h1 = cronHealth(gp, row("grade-picks", "2026-10-19T10:22:00Z", "OK"), now);
   const h2 = cronHealth(rs, row("refresh-scores", "2026-10-19T06:55:00Z", "ERROR"), now);
   const ok = cronHealth(job("backfill-odds"), row("backfill-odds", "2026-10-19T08:00:00Z", "OK"), now);
   expect("dot: none when all healthy", cronsAlert([ok]), null);
@@ -184,13 +188,13 @@ const T = (iso: string) => new Date(iso);
   const report = formatAdminReport(
     cronsReport(
       [h1, ok, cronHealth(job("refresh-rosters"), null, now)],
-      [row("grade-picks", "2026-10-19T10:15:00Z", "OK"), row("grade-picks", "2026-10-19T10:00:00Z", "WARNING")],
+      [row("grade-picks", "2026-10-19T10:22:00Z", "OK"), row("grade-picks", "2026-10-19T10:07:00Z", "WARNING")],
       now
     )
   ).split("\n");
-  expect("report: header", report.slice(0, 2), ["Crons report - cron_runs (one row per authorized run)", "As of 2026-10-19 10:50 UTC. 1 of 3 crons flagged (failed, timed out or overdue)."]);
-  expect("report: flagged cron", report.includes("1. [FLAG] grade-picks - every 15 min - final scores + grade pending picks and legs"), true);
-  expect("report: last run and recent statuses", [report.includes("   last run: 2026-10-19 10:15 UTC OK HTTP 200, 1.2s, 3 rows (35m ago)"), report.includes("   recent: OK WARNING")], [true, true]);
+  expect("report: header", report.slice(0, 2), ["Crons report - cron_runs (one row per authorized run)", "As of 2026-10-19 10:57 UTC. 1 of 3 crons flagged (failed, timed out or overdue)."]);
+  expect("report: flagged cron", report.includes("1. [FLAG] grade-picks - every 15 min at :07, :22, :37, :52 - final scores + grade pending picks and legs"), true);
+  expect("report: last run and recent statuses", [report.includes("   last run: 2026-10-19 10:22 UTC OK HTTP 200, 1.2s, 3 rows (35m ago)"), report.includes("   recent: OK WARNING")], [true, true]);
   expect("report: a cron with no runs", report.includes("   no runs logged yet"), true);
 }
 
