@@ -1,4 +1,13 @@
-import { describeStatement, labelFor, normalizeSql, formatNumber, formatAvg, RECENT_SWINGS_LINES_LABEL } from "@/lib/db-monitor";
+import {
+  describeStatement,
+  labelFor,
+  normalizeSql,
+  formatNumber,
+  formatAvg,
+  isUnlabeledMark,
+  BASELINE_UNLABELED_MARK,
+  RECENT_SWINGS_LINES_LABEL,
+} from "@/lib/db-monitor";
 
 export { RECENT_SWINGS_LINES_LABEL };
 
@@ -9,9 +18,9 @@ export { RECENT_SWINGS_LINES_LABEL };
 // stored last time (query_stat_baselines, per queryid) from the current ones and adds
 // the difference to one row per tracked query per day (query_stat_daily).
 //
-// Only the TRACKED_QUERIES below are written to the daily table. Every statement the
-// prefilter lets through gets a baseline row (label null when untracked) so its text
-// is read from pg_stat_statements once, not every day.
+// Only the TRACKED_QUERIES below are written to the daily table. Every statement touching a
+// public table gets a baseline row, labelled once from its text (baselineLabelFor), so the
+// text is read from pg_stat_statements once, not every day.
 
 // ---------------------------------------------------------------------------
 // What is tracked
@@ -50,11 +59,10 @@ export const TRACKED_QUERIES: TrackedQuery[] = [
     source: "readScores (recent-swings.ts)",
     matches: (t) => /^WITH recent AS \( SELECT r\."externalId", r\."gameDate", r\."homeTeam"/.test(t) && /\branked AS\b/.test(t) && /FROM game_results r\b/.test(t),
   },
-  {
-    label: RECENT_SWINGS_LINES_LABEL,
-    source: "readStoredLines (recent-swings.ts)",
-    matches: (t) => /^SELECT s\."fetchDate", g\.elem->>'id' AS "eventId"/.test(t) && /FROM odds_snapshots s\b/.test(t),
-  },
+  // The monitor's own fingerprint, so production's text (g.elem->>$6, the key stored as a
+  // parameter) matches as well as the as-sent 'id'. Until 2026-12-01 this entry required 'id'
+  // and never matched production, so its daily row was always 0.
+  monitorLabel(RECENT_SWINGS_LINES_LABEL, "readStoredLines (recent-swings.ts)"),
 ];
 
 export const TRACKED_LABELS: string[] = TRACKED_QUERIES.map((q) => q.label);
@@ -65,9 +73,20 @@ export function trackedLabelFor(queryText: string): string | null {
   return TRACKED_QUERIES.find((q) => q.matches(text))?.label ?? null;
 }
 
-// SQL prefilter on the statement text: only statements naming one of the tables a
-// tracked query reads. Keeps the counters read small; the labels above do the real match.
-export const PREFILTER_PATTERN = "(picks|cappers|heavy_consensus_markets|game_results|odds_snapshots)";
+// The label a baseline stores: the tracked label, else the DB Monitor's label, else
+// BASELINE_UNLABELED_MARK. Storing the monitor label lets the ops console's red dot judge a
+// statement from its counters alone (rowThresholdAlerts); only tracked labels get daily rows.
+export function baselineLabelFor(queryText: string): string {
+  return trackedLabelFor(queryText) ?? labelFor(describeStatement(queryText)) ?? BASELINE_UNLABELED_MARK;
+}
+
+// Whether a baseline's label should be worked out again from the statement text: never
+// classified (NULL - every baseline written before monitor labels were stored, including the
+// "Recent swings (stored lines)" ones the old fingerprint missed), or marked unlabeled by an
+// older labeler. A labelled baseline keeps its label, so a trend never changes name mid-series.
+export function needsClassification(label: string | null): boolean {
+  return label === null || (isUnlabeledMark(label) && label !== BASELINE_UNLABELED_MARK);
+}
 
 // How long daily rows are kept, and how many days the admin page shows.
 export const DAILY_RETENTION_DAYS = 90;
@@ -81,7 +100,8 @@ export type CurrentStat = {
   queryid: string;
   calls: number;
   rows: number;
-  // Statement text, present only for a queryid that has no baseline yet.
+  // Statement text, present only for a queryid with no baseline yet or whose baseline needs
+  // classification (needsClassification).
   query: string | null;
 };
 
@@ -90,8 +110,12 @@ export type Baseline = { queryid: string; label: string | null; calls: number; r
 export type DailyDelta = { label: string; calls: number; rows: number; avgRows: number; statsReset: boolean };
 
 export type SnapshotPlan = {
-  // Every current queryid's new baseline (insert or update).
+  // The baselines to write (insert or update): new queryids, and existing ones whose counters
+  // or label changed. An unchanged baseline is left alone (it used to be rewritten every run).
   baselines: { queryid: string; label: string | null; calls: number; rows: number }[];
+  // How many current statements the run saw, and how many of their baselines it relabelled.
+  statements: number;
+  relabeled: number;
   // Baselines whose queryid is gone (evicted or reset): delete.
   staleQueryids: string[];
   // One entry per tracked label; empty on the very first run (nothing to subtract).
@@ -112,18 +136,27 @@ export type SnapshotPlan = {
 //    IN-list length, a new deploy, or an entry recreated after a reset): its counters
 //    are all new activity.
 //  - Every tracked label gets a row each run, zeros included, so a trend has no gaps.
-export function planSnapshot(current: CurrentStat[], baselines: Baseline[], classify: (queryText: string) => string | null = trackedLabelFor): SnapshotPlan {
+//  - A baseline whose label needsClassification is labelled from the text sent with it; if
+//    that makes it a tracked label, this run's delta counts under it.
+export function planSnapshot(current: CurrentStat[], baselines: Baseline[], classify: (queryText: string) => string | null = baselineLabelFor): SnapshotPlan {
   const prev = new Map(baselines.map((b) => [b.queryid, b]));
   const firstRun = baselines.length === 0;
   const totals = new Map<string, DailyDelta>(TRACKED_LABELS.map((label) => [label, { label, calls: 0, rows: 0, avgRows: 0, statsReset: false }]));
   const nextBaselines: SnapshotPlan["baselines"] = [];
   const seen = new Set<string>();
+  let relabeled = 0;
 
   for (const c of current) {
     seen.add(c.queryid);
     const b = prev.get(c.queryid);
-    const label = b ? b.label : c.query !== null ? classify(c.query) : null;
-    nextBaselines.push({ queryid: c.queryid, label, calls: c.calls, rows: c.rows });
+    let label = b ? b.label : null;
+    if ((!b || needsClassification(b.label)) && c.query !== null) {
+      label = classify(c.query);
+      if (b && label !== b.label) relabeled++;
+    }
+    if (!b || b.calls !== c.calls || b.rows !== c.rows || b.label !== label) {
+      nextBaselines.push({ queryid: c.queryid, label, calls: c.calls, rows: c.rows });
+    }
     if (firstRun || label === null) continue;
     const t = totals.get(label);
     if (!t) continue;
@@ -143,7 +176,7 @@ export function planSnapshot(current: CurrentStat[], baselines: Baseline[], clas
   const daily = firstRun ? [] : [...totals.values()].map((t) => ({ ...t, avgRows: t.calls > 0 ? t.rows / t.calls : 0 }));
   // A baseline with no matching current statement was evicted, or wiped by a reset.
   const staleQueryids = baselines.filter((b) => !seen.has(b.queryid)).map((b) => b.queryid);
-  return { baselines: nextBaselines, staleQueryids, daily, firstRun };
+  return { baselines: nextBaselines, statements: current.length, relabeled, staleQueryids, daily, firstRun };
 }
 
 // ---------------------------------------------------------------------------

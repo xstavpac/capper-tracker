@@ -3,10 +3,10 @@ import { prisma } from "@/lib/prisma";
 import { cachedByTag } from "@/server/data/cached";
 import { cacheKeys } from "@/lib/cache-keys";
 import { ADMIN_STATUS_CACHE_SECONDS, DB_ROW_THRESHOLD_DEFAULT, IMPORT_WINDOW_HOURS } from "@/lib/admin-thresholds";
-import { checkFailedAlert, dbMonitorAlert } from "@/lib/admin-status";
-import { buildMonitorView } from "@/lib/db-monitor";
+import { checkFailedAlert, rowThresholdDotAlert } from "@/lib/admin-status";
+import { rowThresholdAlerts } from "@/lib/db-monitor";
 import { CRON_JOBS, cronHealth, cronsAlert, type CronRunRow } from "@/lib/cron-runs";
-import { loadDbMonitorSnapshot } from "@/server/data/db-monitor";
+import { loadRowThresholdCounters } from "@/server/data/db-monitor";
 import { LATEST_CRON_RUNS_SQL } from "@/server/data/cron-runs";
 import { oddsApiAlert, snapshotHealth, type LatestSnapshot, type LatestUsage } from "@/lib/odds-api-status";
 import { LATEST_SNAPSHOTS_SQL, LATEST_USAGE_SQL, ODDS_SPORT_KEYS, parseLatestSnapshots, parseLatestUsage } from "@/server/data/odds-api-status";
@@ -23,7 +23,8 @@ import { getFeedHealthSummary } from "@/server/data/feed-health";
 // health's own, cached separately - getFeedHealthSummary):
 //   1. the combined status statement below: one scalar subquery per tab
 //      (each tab's PR adds its own), a few small rows in all;
-//   2. the DB Monitor's own pg_stat_statements statement.
+//   2. the DB Monitor's counters-only read (loadRowThresholdCounters): no statement text,
+//      a few rows - not the page's full pg_stat_statements read.
 // The tab pages read their own data fresh, so a dot can trail its page by up
 // to the cache TTL. A check that throws gets a dot saying so, and doesn't
 // take the others down.
@@ -56,14 +57,11 @@ type StatusCheck = { tab: AdminTabKey; run: (status: () => Promise<StatusRow>) =
 
 const CHECKS: StatusCheck[] = [
   {
-    // The same one statement the DB Monitor page runs, judged at the default
-    // threshold.
+    // Statements over the default row threshold, from counters and their snapshot labels
+    // (a text-free aggregate; the page reads the texts). A database without
+    // pg_stat_statements or the snapshot table throws, and the dot says so.
     tab: "db-monitor",
-    run: async () => {
-      const result = await loadDbMonitorSnapshot();
-      if (!result.ok) return `pg_stat_statements couldn't be read: ${result.reason}`;
-      return dbMonitorAlert(buildMonitorView(result.snapshot, DB_ROW_THRESHOLD_DEFAULT, new Date()));
-    },
+    run: async () => rowThresholdDotAlert(rowThresholdAlerts(await loadRowThresholdCounters(DB_ROW_THRESHOLD_DEFAULT), DB_ROW_THRESHOLD_DEFAULT)),
   },
   {
     tab: "crons",

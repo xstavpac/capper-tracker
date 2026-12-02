@@ -7,10 +7,9 @@
 //   npx tsx src/lib/admin-status-acceptance-test.ts
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { checkFailedAlert, dbMonitorAlert } from "@/lib/admin-status";
+import { checkFailedAlert, rowThresholdDotAlert } from "@/lib/admin-status";
 import { formatAdminReport, maskIdentifiers, shortId } from "@/lib/admin-report";
-import { buildMonitorView, type RawSnapshot } from "@/lib/db-monitor";
-import { STATEMENT_FIXTURES } from "@/lib/db-monitor-fixtures";
+import { BASELINE_UNLABELED_MARK, rowThresholdAlerts, type CounterRow } from "@/lib/db-monitor";
 import { ADMIN_STATUS_CACHE_SECONDS, DB_ROW_THRESHOLD_DEFAULT } from "@/lib/admin-thresholds";
 
 let failures = 0;
@@ -19,38 +18,26 @@ function expect(label: string, actual: unknown, expected: unknown) {
   console.log(`${pass ? "PASS" : "FAIL"}: ${label}  (expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)})`);
   if (!pass) failures++;
 }
-const fixture = (name: string) => STATEMENT_FIXTURES.find((f) => f.name.startsWith(name))!.sql;
-
-// ---- 1. DB Monitor dot ----
+// ---- 1. DB Monitor dot (counters + snapshot labels, no statement text) ----
 {
-  const snap = (top: RawSnapshot["top"]): RawSnapshot => ({ statsReset: null, dealloc: 0, totalRows: 0, statementCount: top.length, top });
-  const view = (top: RawSnapshot["top"]) => buildMonitorView(snap(top), DB_ROW_THRESHOLD_DEFAULT, new Date());
+  const dot = (counters: CounterRow[]) => rowThresholdDotAlert(rowThresholdAlerts(counters, DB_ROW_THRESHOLD_DEFAULT));
+  const c = (queryid: string, label: string | null, calls: number, rows: number): CounterRow => ({ queryid, label, calls, rows });
 
   // The 2026-10-19 prod shape: three expected-heavy cron reads well over 500
-  // avg rows, everything else small - no dot.
-  const prodLike = view([
-    { queryid: "1", query: fixture("odds for tendencies"), calls: 6, rows: 9881, totalExecMs: 1950 },
-    { queryid: "2", query: fixture("game observations"), calls: 2, rows: 3028, totalExecMs: 8 },
-    { queryid: "3", query: fixture("decay-delta persisted ids"), calls: 1, rows: 1250, totalExecMs: 21 },
-    { queryid: "4", query: fixture("capper roster"), calls: 26, rows: 4810, totalExecMs: 37 },
-  ]);
-  expect("prod-like snapshot: expected-heavy reads under their ceiling -> no dot", dbMonitorAlert(prodLike), null);
-
-  const flagged = view([
-    { queryid: "1", query: fixture("tendency game results"), calls: 2, rows: 1400, totalExecMs: 9 },
-    { queryid: "2", query: fixture("retired C"), calls: 1, rows: 10, totalExecMs: 1 },
-  ]);
+  // avg rows (what the SQL cut returns), labelled by the daily snapshot - no dot.
   expect(
-    "flagged statements -> count plus the first one's label and reason",
-    dbMonitorAlert(flagged),
-    "2 flagged statements; first: Tendency game results - Averages 700 rows/call (threshold 500)"
+    "prod-like counters: expected-heavy reads under their ceiling -> no dot",
+    dot([c("1", "Odds for tendencies", 6, 9881), c("2", "Game observations (model)", 2, 3028), c("3", "Decay-delta persisted ids", 1, 1250)]),
+    null
   );
   expect(
-    "one flagged statement reads singular",
-    dbMonitorAlert(view([{ queryid: "1", query: fixture("retired A"), calls: 1, rows: 3, totalExecMs: 1 }]))?.startsWith("1 flagged statement; first: Unlabeled - Retired shape A"),
-    true
+    "over-threshold statements -> count plus the first (largest average) one's label and reason",
+    dot([c("1", "Tendency game results", 2, 1400), c("2", BASELINE_UNLABELED_MARK, 1, 600)]),
+    "2 statements over the row threshold; first: Tendency game results - Averages 700 rows/call (threshold 500)"
   );
-  expect("empty list -> no dot", dbMonitorAlert(view([])), null);
+  expect("one statement reads singular; the unlabeled mark reads Unlabeled", dot([c("1", BASELINE_UNLABELED_MARK, 1, 900)]), "1 statement over the row threshold; first: Unlabeled - Averages 900 rows/call (threshold 500)");
+  expect("a statement the snapshot hasn't classified yet (NULL label) raises nothing", dot([c("1", null, 1, 90000)]), null);
+  expect("no counters -> no dot", dot([]), null);
   expect("a thrown check -> a dot that says so", checkFailedAlert(new Error("first line\nconnection refused")), "Status check failed: connection refused");
 }
 
@@ -113,7 +100,14 @@ const fixture = (name: string) => STATEMENT_FIXTURES.find((f) => f.name.startsWi
   );
   expect("summary: cache TTL is a few minutes", ADMIN_STATUS_CACHE_SECONDS >= 60 && ADMIN_STATUS_CACHE_SECONDS <= 300, true);
   expect("summary: each check is caught on its own", /catch \(err\) \{\s*return \[c\.tab, checkFailedAlert\(err\)\]/.test(status), true);
-  expect("summary: the DB Monitor check judges at the default threshold", /buildMonitorView\(result\.snapshot, DB_ROW_THRESHOLD_DEFAULT,/.test(status), true);
+  expect(
+    "summary: the DB Monitor check is the counters-only read at the default threshold, not the page's text read",
+    [
+      /rowThresholdAlerts\(await loadRowThresholdCounters\(DB_ROW_THRESHOLD_DEFAULT\), DB_ROW_THRESHOLD_DEFAULT\)/.test(status),
+      /loadDbMonitorSnapshot/.test(status),
+    ],
+    [true, false]
+  );
 
   const tabs = src("src/components/admin/admin-tabs.tsx");
   expect("dot: hover shows the reason (title), screen readers get it too", [/title=\{alert\}/.test(tabs), /needs attention: \{alert\}/.test(tabs)], [true, true]);

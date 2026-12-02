@@ -10,6 +10,8 @@ import {
   RECENT_SWINGS_LINES_LABEL,
   RECENT_SWINGS_SCORES_LABEL,
   trackedLabelFor,
+  baselineLabelFor,
+  needsClassification,
   planSnapshot,
   buildTrends,
   formatTrendReport,
@@ -18,6 +20,7 @@ import {
   type DailyRow,
 } from "@/lib/query-stat-snapshots";
 import { STATEMENT_FIXTURES } from "@/lib/db-monitor-fixtures";
+import { BASELINE_UNLABELED_MARK as MARK } from "@/lib/db-monitor";
 
 let failures = 0;
 function expect(label: string, actual: unknown, expected: unknown) {
@@ -91,6 +94,33 @@ const src = (p: string) => readFileSync(join(root, p), "utf8");
 
   const merged = planSnapshot([cur("1", 110, 1100), cur("4", 5, 50)], [base("1", BOARD, 100, 1000), base("4", BOARD, 0, 0)], classify);
   expect("several queryids of one label (IN-list lengths) sum into one row", [dailyOf(merged, BOARD)?.calls, dailyOf(merged, BOARD)?.rows], [15, 150]);
+
+  // Only changed baselines are written (the cron used to rewrite ~3.9k rows a day).
+  const quiet = planSnapshot([cur("1", 100, 5000), cur("2", 7, 7), cur("3", 9, 90)], [base("1", BOARD, 100, 5000), base("2", MARK, 7, 7), base("3", MARK, 8, 80)], classify);
+  expect("unchanged counters and label -> no baseline write; changed ones are written", [quiet.baselines.map((b) => b.queryid), quiet.statements], [["3"], 3]);
+}
+
+// ---- 2b. Relabelling ----
+{
+  const cur = (queryid: string, calls: number, rows: number, query: string | null = null): CurrentStat => ({ queryid, calls, rows, query });
+  const base = (queryid: string, label: string | null, calls: number, rows: number): Baseline => ({ queryid, label, calls, rows });
+  const swingsProd = STATEMENT_FIXTURES.find((f) => f.name.startsWith("recent swings, stored lines"))!.sql.replace("g.elem->>'id'", "g.elem->>$6");
+  expect("baselineLabelFor: production's stored-lines text ($6, not 'id') is tracked now", [trackedLabelFor(swingsProd), baselineLabelFor(swingsProd)], [RECENT_SWINGS_LINES_LABEL, RECENT_SWINGS_LINES_LABEL]);
+  const oddsRow = STATEMENT_FIXTURES.find((f) => f.name.startsWith("odds snapshot full row"))!.sql;
+  expect("baselineLabelFor: an untracked statement stores its monitor label", baselineLabelFor(oddsRow), "Odds snapshot full row");
+  expect("baselineLabelFor: no label at all -> the unlabeled mark", baselineLabelFor('SELECT "x"."a" FROM "public"."odds_alt_line_fetches" WHERE 1 = 1'), MARK);
+  expect("needsClassification: NULL and older marks yes; labels and the current mark no", [null, "(unlabeled v0)", MARK, "Board window"].map(needsClassification), [true, true, false, false]);
+
+  // The live case: a stored-lines baseline written with label NULL by the old fingerprint.
+  // The cron sends its text (label IS NULL); the delta since the baseline counts under the label.
+  const fixed = planSnapshot([cur("s", 40, 4000, swingsProd), cur("o", 9, 9, oddsRow), cur("b", 5, 5)], [base("s", null, 29, 3000), base("o", null, 9, 9), base("b", "Board window", 5, 5)]);
+  expect("a NULL-label baseline whose statement now matches is relabelled", fixed.baselines.map((b) => [b.queryid, b.label]), [["s", RECENT_SWINGS_LINES_LABEL], ["o", "Odds snapshot full row"]]);
+  expect("... its delta counts under the tracked label that run", [fixed.daily.find((d) => d.label === RECENT_SWINGS_LINES_LABEL)?.calls, fixed.daily.find((d) => d.label === RECENT_SWINGS_LINES_LABEL)?.rows], [11, 1000]);
+  expect("... and the run reports how many it relabelled", fixed.relabeled, 2);
+  const kept = planSnapshot([cur("b", 6, 6, oddsRow)], [base("b", "Board window", 5, 5)]);
+  expect("a labelled baseline keeps its label even if text arrives", kept.baselines.map((b) => b.label), ["Board window"]);
+  const noText = planSnapshot([cur("n", 2, 2)], [base("n", null, 1, 1)]);
+  expect("no text sent -> label stays NULL (not guessed)", noText.baselines.map((b) => b.label), [null]);
 }
 
 // ---- 3. Trend view and report ----
@@ -111,7 +141,15 @@ const src = (p: string) => readFileSync(join(root, p), "utf8");
   const route = src("src/app/api/cron/db-stats-snapshot/route.ts");
   expect("cron checks CRON_SECRET before logging/running", route.indexOf("isAuthorizedCronRequest(") > -1 && route.indexOf("isAuthorizedCronRequest(") < route.indexOf("runCronLogged("), true);
   const data = src("src/server/data/query-stat-snapshots.ts");
-  expect("the snapshot read is one statement against pg_stat_statements, text only for queryids without a baseline", [data.includes("extensions.pg_stat_statements"), data.includes("CASE WHEN b.queryid IS NULL THEN s.query END")], [true, true]);
+  expect(
+    "the snapshot read is one statement against pg_stat_statements, text only for queryids that need labelling (needsClassification's SQL twin)",
+    [
+      data.includes("extensions.pg_stat_statements"),
+      /CASE WHEN b\.queryid IS NULL OR b\.label IS NULL OR \(b\.label LIKE '\(unlabeled%' AND b\.label <> \$\{BASELINE_UNLABELED_MARK\}\)\s+THEN s\.query END/.test(data),
+    ],
+    [true, true]
+  );
+  expect("scope: every public-table statement (the monitor's pg_tables regex), the monitor's own read left out", [/FROM pg_tables WHERE schemaname = 'public'/.test(data), data.includes("NOT LIKE '%pg_stat_statements%'")], [true, true]);
   expect("deletes touch only the snapshot tables", (data.match(/DELETE FROM (\w+)/g) ?? []).sort(), ["DELETE FROM query_stat_baselines", "DELETE FROM query_stat_daily"]);
   const mig = src("prisma/migrations/20261110120000_add_query_stat_snapshots/migration.sql");
   expect("migration is additive and enables RLS on both tables", [!/\bDROP\b/i.test(mig), (mig.match(/ENABLE ROW LEVEL SECURITY/g) ?? []).length], [true, 2]);

@@ -13,17 +13,28 @@ import { join } from "node:path";
 import {
   STATEMENT_LABELS,
   PICK_COLUMN_COUNT,
-  APPROX_ROW_BYTES,
+  COLUMN_BYTES,
+  TABLE_ROW_BYTES,
+  DEFAULT_ROW_BYTES,
   DEFAULT_ROW_THRESHOLD,
+  DEFAULT_MONITOR_SORT,
+  TOP_STATEMENT_LIMIT,
+  BASELINE_UNLABELED_MARK,
   describeStatement,
   labelFor,
   redFlagsFor,
   isFullRowPicks,
-  approxRowBytes,
+  rowBytesFor,
+  selectedColumns,
+  wideColumnsFor,
+  columnBytesForSql,
   redactLiterals,
   buildMonitorView,
   formatClaudeReport,
+  formatBytes,
+  parseMonitorSort,
   parseRowThreshold,
+  rowThresholdAlerts,
   formatDuration,
   type RawSnapshot,
 } from "@/lib/db-monitor";
@@ -80,7 +91,7 @@ expect(
   []
 );
 expect(
-  "the labels: the eight from #279, one per statement in the 2026-10-19 prod top 30, the egress-plan reads (2026-10-20) and Load older picks",
+  "the labels: the eight from #279, one per statement in the 2026-10-19 prod top 30, the egress-plan reads (2026-10-20), Load older picks and the seven from the 2026-12-01 audit",
   STATEMENT_LABELS.map((l) => l.label).sort(),
   [
     "/picks",
@@ -96,6 +107,7 @@ expect(
     "Capper roster",
     "Cappers with pick counts",
     "Category panel",
+    "Category panel (chip-set ANY)",
     "DB Monitor: self-read (baselines)",
     "DB Monitor: self-read (pg_stat_statements)",
     "DB Monitor: self-write (baseline update)",
@@ -106,6 +118,7 @@ expect(
     "Fuzzy gate: last OK run",
     "Fuzzy gate: new finals",
     "Fuzzy grading",
+    "Fuzzy regrade legs",
     "Game observations (model)",
     "Game results by externalId",
     "Game results linescore by id",
@@ -116,6 +129,7 @@ expect(
     "Grading pending",
     "Grading pending legs",
     "Grading sport lookup",
+    "Grading status write",
     "Heavy Consensus history (manual all-history backfill)",
     "Heavy Consensus history (nightly / backfill)",
     "Heavy Consensus rate (per user)",
@@ -125,7 +139,11 @@ expect(
     "NFL roster names (bulk import)",
     "NFL situational rates read",
     "NFL team stat upsert",
+    "Odds API usage count",
     "Odds for tendencies",
+    "Odds snapshot full row",
+    "Pick uniqueKey backfill (cursor read)",
+    "Pick uniqueKey write",
     "Platform rates read",
     "Platform rates recompute",
     "Recent swings (stored lines)",
@@ -280,7 +298,11 @@ const fixture = (name: string) => {
   ]);
   expect("view: only the over-ceiling row counts as flagged", view.flaggedCount, 1);
   const lines = formatClaudeReport(view).split("\n");
-  expect("report: the expected note follows the label", lines.includes("1. Odds for tendencies [expected (daily cron, full history)] - calls 6, rows 9,881, avg 1,647 rows/call, exec 1,950 ms"), true);
+  expect(
+    "report: the expected note follows the label",
+    lines.some((l) => l.startsWith("1. Odds for tendencies [expected (daily cron, full history)] - queryid 1, calls 6, rows 9,881, avg 1,647 rows/call, ")),
+    true
+  );
   expect("report: over-ceiling reason", lines.includes("   [FLAG] Averages 6,000 rows/call, above its expected-read ceiling of 5,000"), true);
 
   // The monitor's own reads and writes never show, and never flag, even far over the threshold.
@@ -306,12 +328,111 @@ const fixture = (name: string) => {
   expect("report: none of them in the text", /pg_stat_statements s LEFT JOIN|query_stat_(?:baselines|daily)/.test(formatClaudeReport(self)), false);
 }
 
-// ---- 5. Byte estimate ----
+// ---- 5. Byte estimate (measured prod widths, 2026-12-01) ----
 {
-  expect("picks rows use the picks width", approxRowBytes(describeStatement(fixture("retired C"))), APPROX_ROW_BYTES.picks);
-  expect("a WITH statement uses the first known table it reads", approxRowBytes(describeStatement(fixture("record bundle"))), APPROX_ROW_BYTES.picks);
-  expect("an unknown table falls back to 200 bytes", approxRowBytes(describeStatement('SELECT "x"."a" FROM "public"."odds_alt_line_fetches" WHERE 1 = 1')), 200);
+  const bytes = (sql: string) => {
+    const s = describeStatement(asPgStatStatements(sql));
+    return rowBytesFor(s, labelFor(s));
+  };
+  // The audit's figures: game results window ~202 B, capper id + name ~45 B, odds snapshot row ~287 KB.
+  // Production's window read (queryid 245129514934154289) also selects linescoreJson (~74 B):
+  // ~194 B a row, the audit's ~202 B. The shared-pool capture without it is ~120 B.
+  const prodWindowCols = ["id", "createdAt", "gameDate", "homeTeam", "awayTeam", "externalId", "homeScore", "awayScore", "firstFiveHomeScore", "firstFiveAwayScore", "firstInningHomeScore", "firstInningAwayScore", "linescoreJson", "gameNumber"];
+  const prodWindow = `SELECT ${prodWindowCols.map((c) => `"public"."game_results"."${c}"`).join(", ")} FROM "public"."game_results" WHERE ("public"."game_results"."sportKey" = $1 AND "public"."game_results"."gameDate" >= $2 AND "public"."game_results"."gameDate" <= $3) OFFSET $4`;
+  expect("game results window (prod shape): ~194 B, labelled, wide via linescoreJson", [bytes(prodWindow), labelFor(describeStatement(prodWindow)), wideColumnsFor(describeStatement(prodWindow))], [194, "Game results window", ["game_results.linescoreJson"]]);
+  expect("game results window (shared-pool capture, no linescore): ~120 B", bytes(fixture("game results pool, one")), 120);
+  expect("capper names (id + name): ~41 B", bytes(fixture("capper names scan")), 41);
+  expect("odds snapshot full row: ~281 KB (data is 281,059 B on average)", bytes(fixture("odds snapshot full row")), 281134);
+  expect("... the same as the table's whole row", TABLE_ROW_BYTES.odds_snapshots, 281134);
+  expect("a full-row picks read is the sum of its columns", bytes(fixture("retired C")) === 318 && bytes(fixture("retired C")) < TABLE_ROW_BYTES.picks, true);
+  expect("the 18-column board read is narrower than the full row", bytes(fixture("board window, #277")) < bytes(fixture("board window, main")), true);
+  expect("raw SQL resolves aliases (c.id, c.name)", selectedColumns(describeStatement("SELECT c.id, c.name, COALESCE(p.n, 0)::int AS \"pickCount\" FROM cappers c LEFT JOIN x p ON p.cid = c.id")), [
+    { table: "cappers", column: "id" },
+    { table: "cappers", column: "name" },
+  ]);
+  expect("a label's own rowBytes wins (category panel, CTE output)", bytes(fixture("category panel, chip-set ANY")), 92);
+  expect("writes without RETURNING send nothing back", [bytes(fixture("uniqueKey UPDATE")), bytes(fixture("grading status UPDATE"))], [0, 0]);
+  expect("Prisma count(): one number", bytes(fixture("odds_api_usage_log count")), 8);
+  expect("SELECT * of a measured table: its whole row", rowBytesFor(describeStatement('SELECT * FROM "public"."users" WHERE "id" = $1'), null), TABLE_ROW_BYTES.users);
+  expect("an unmeasured table falls back to DEFAULT_ROW_BYTES", rowBytesFor(describeStatement('SELECT "x"."a" FROM "public"."odds_alt_line_fetches" WHERE 1 = 1'), null), DEFAULT_ROW_BYTES);
+  expect("a WITH statement with no label width falls back too", bytes(fixture("record bundle")), DEFAULT_ROW_BYTES);
   expect("formatDuration", [formatDuration(42 * 60000), formatDuration((5 * 60 + 7) * 60000), formatDuration((3 * 24 + 4) * 3600000)], ["42m", "5h 7m", "3d 4h"]);
+  expect("formatBytes", [formatBytes(41), formatBytes(2048), formatBytes(281134 * 3262)], ["41 B", "2 KB", "874.6 MB"]);
+  // The SQL-side ranking uses the same widths, keyed table.column.
+  const sqlWidths = columnBytesForSql();
+  expect("columnBytesForSql: every measured column, keyed table.column", [sqlWidths["odds_snapshots.data"], sqlWidths["cappers.name"], Object.keys(sqlWidths).length], [281059.4, 10.4, Object.values(COLUMN_BYTES).reduce((n, c) => n + Object.keys(c).length, 0)]);
+}
+
+// ---- 5b. Wide columns ----
+{
+  const wide = (sql: string) => wideColumnsFor(describeStatement(asPgStatStatements(sql)));
+  expect("odds snapshot full row selects odds_snapshots.data", wide(fixture("odds snapshot full row")), ["odds_snapshots.data"]);
+  expect("the linescore read selects game_results.linescoreJson", wide(fixture("game results linescore by id")), ["game_results.linescoreJson"]);
+  expect("NFL situational rates read selects the quarter / scoring-play JSON", wide(fixture("NFL situational rates read")).sort(), ["game_results.quartersJson", "game_results.scoringPlaysJson"]);
+  expect("the generator trace's detail column", wideColumnsFor(describeStatement('SELECT "public"."parlay_generator_runs"."id", "public"."parlay_generator_runs"."detail" FROM "public"."parlay_generator_runs" WHERE "public"."parlay_generator_runs"."id" = $1')), ["parlay_generator_runs.detail"]);
+  expect("SELECT * of odds_snapshots", wideColumnsFor(describeStatement("SELECT * FROM odds_snapshots WHERE id = $1")), ["odds_snapshots.data"]);
+  expect("reading data inside SQL (jsonb laterals) is not sending it", [wide(fixture("odds for tendencies")), wide(fixture("recent swings, stored lines"))], [[], []]);
+  expect("a narrow game_results read is not wide", wide(fixture("game results pool, one")), []);
+  const view = buildMonitorView(
+    { statsReset: null, dealloc: 0, totalRows: 0, statementCount: 1, top: [{ queryid: "w", query: fixture("odds snapshot full row"), calls: 3464, rows: 3262, totalExecMs: 1 }] },
+    500,
+    new Date()
+  );
+  expect("view: wide is a marker, not a red flag (no dot for a by-design wide read)", [view.rows[0].wide, view.rows[0].flags, view.flaggedCount], [["odds_snapshots.data"], [], 0]);
+  expect("report: [WIDE] line", formatClaudeReport(view).includes("   [WIDE] Wide column: odds_snapshots.data"), true);
+}
+
+// ---- 5c. Ranking: estimated bytes by default, rows on request ----
+{
+  // The audit's case: the odds snapshot read returns few rows (3,262) but ~0.9 GB; ranked by
+  // rows it sat below thousands of cheap capper-name rows and never showed.
+  const raw: RawSnapshot = {
+    statsReset: null,
+    dealloc: 0,
+    totalRows: 0,
+    statementCount: 3,
+    top: [
+      { queryid: "cap", query: fixture("capper names scan"), calls: 6886, rows: 1394034, totalExecMs: 1 },
+      { queryid: "win", query: fixture("game results pool, one"), calls: 9444, rows: 760446, totalExecMs: 1 },
+      { queryid: "odds", query: fixture("odds snapshot full row"), calls: 3464, rows: 3262, totalExecMs: 1 },
+    ],
+  };
+  const byBytes = buildMonitorView(raw, 500, new Date());
+  expect("default sort is bytes", [DEFAULT_MONITOR_SORT, byBytes.sort], ["bytes", "bytes"]);
+  expect("by bytes: the odds snapshot read ranks first", byBytes.rows.map((r) => r.queryid), ["odds", "win", "cap"]);
+  expect("by rows: the old order", buildMonitorView(raw, 500, new Date(), "rows").rows.map((r) => r.queryid), ["cap", "win", "odds"]);
+  expect("parseMonitorSort", [parseMonitorSort(undefined), parseMonitorSort("rows"), parseMonitorSort(["rows"]), parseMonitorSort("bytes"), parseMonitorSort("x")], ["bytes", "rows", "rows", "bytes", "bytes"]);
+  const pool: RawSnapshot = { ...raw, top: Array.from({ length: 45 }, (_, i) => ({ queryid: String(i), query: fixture("capper names scan"), calls: 1, rows: 1000 - i, totalExecMs: 1 })) };
+  expect("the SQL candidate pool is cut to the top list", buildMonitorView(pool, 500, new Date()).rows.length, TOP_STATEMENT_LIMIT);
+  expect("est bytes = rows x row width", byBytes.rows.find((r) => r.queryid === "odds")?.estBytes, 3262 * 281134);
+}
+
+// ---- 5d. Red dot from counters alone (rowThresholdAlerts) ----
+{
+  const c = (queryid: string, label: string | null, calls: number, rows: number) => ({ queryid, label, calls, rows });
+  const alerts = rowThresholdAlerts(
+    [
+      c("a", "Odds for tendencies", 6, 9881), // expected-heavy, under its 5,000 ceiling
+      c("b", "Roster cache (grading / import recovery)", 237, 184141), // 777 avg, ordinary label
+      c("c", BASELINE_UNLABELED_MARK, 2, 1400), // classified, no label: judged as unlabeled
+      c("d", null, 1, 99999), // not classified yet: skipped, not a false alarm
+      c("e", "Heavy Consensus history (manual all-history backfill)", 1, 1e9), // no ceiling
+      c("f", "DB Monitor: self-read (baselines)", 1, 9000), // bookkeeping
+      c("g", "Game observations (model)", 1, 6000), // over its ceiling
+    ],
+    500
+  );
+  expect("only over-threshold / over-ceiling statements, largest average first", alerts.map((a) => [a.queryid, a.label]), [
+    ["g", "Game observations (model)"],
+    ["b", "Roster cache (grading / import recovery)"],
+    ["c", null],
+  ]);
+  expect("reasons match the page's", alerts.map((a) => a.reason), [
+    "Averages 6,000 rows/call, above its expected-read ceiling of 5,000",
+    "Averages 777 rows/call (threshold 500)",
+    "Averages 700 rows/call (threshold 500)",
+  ]);
+  expect("no counters -> nothing", rowThresholdAlerts([], 500), []);
 }
 
 // ---- 6. View + "Copy for Claude" report ----
@@ -327,24 +448,36 @@ const fixture = (name: string) => {
       { queryid: "3", query: fixture("capper comparison"), calls: 3, rows: 2400, totalExecMs: 90 },
     ],
   };
-  const view = buildMonitorView(raw, 500, new Date("2026-10-19T05:30:00Z"));
+  const view = buildMonitorView(raw, 500, new Date("2026-10-19T05:30:00Z"), "rows");
   expect("view: avg rows, labels, flagged count", [view.rows.map((r) => r.avgRows), view.rows.map((r) => r.label), view.flaggedCount], [[3000, 30, 800], [null, "Board window", "Capper comparison"], 2]);
-  expect("view: estimate = sum(rows x width)", view.estBytesTop, (120000 + 27000 + 2400) * APPROX_ROW_BYTES.picks);
-  expect("view: time since reset", formatDuration(view.sinceResetMs ?? -1), "3h 30m");
+  expect("view: per-row widths from the selected columns", view.rows.map((r) => r.rowBytes), [318, 189, 167]);
+  expect("view: estimate = sum(rows x width)", view.estBytesTop, 120000 * 318 + 27000 * 189 + 2400 * 167);
+  expect("view: time since reset, window end", [formatDuration(view.sinceResetMs ?? -1), view.windowEnd.toISOString()], ["3h 30m", "2026-10-19T05:30:00.000Z"]);
 
-  const report = formatClaudeReport(view);
+  const report = formatClaudeReport(view, { deployedSha: "566703b3d4c" });
   const lines = report.split("\n");
-  expect("report: header lines", lines.slice(0, 3), [
+  expect("report: header lines", lines.slice(0, 5), [
     "DB Monitor report - pg_stat_statements, statements touching public tables, top 3 by rows",
     "Since last stats reset: 3h 30m (reset 2026-10-19 02:00 UTC)",
+    "Window end (counters read): 2026-10-19 05:30:00 UTC",
+    "Deployed commit: 566703b3d4c",
     "Total rows, all statements in this database: 1,234,567 (812 statements)",
   ]);
-  expect("report: MB estimate is labelled an estimate", /^Estimated rows x approx row width, top 3: ~39\.2 MB \(ESTIMATE\)$/.test(lines[3]), true);
-  expect("report: flagged statement line", lines.includes("1. [FLAG] Unlabeled - calls 40, rows 120,000, avg 3,000 rows/call, exec 5,321 ms"), true);
+  expect("report: MB estimate is labelled an estimate", /^Estimated rows x measured row width, top 3: ~41.6 MB \(ESTIMATE\)$/.test(lines[5]), true);
+  expect("report: no SHA -> says so", formatClaudeReport(view).includes("Deployed commit: unknown (VERCEL_GIT_COMMIT_SHA not set)"), true);
+  const top = lines.indexOf("Top 3 by estimated bytes:");
+  expect("report: top by bytes, largest first, with queryid and per-row width", lines.slice(top + 1, top + 4), [
+    "1. Unlabeled - ~36.4 MB (120,000 rows x 318 B/row), queryid 1",
+    "2. Board window - ~4.87 MB (27,000 rows x 189 B/row), queryid 2",
+    "3. Capper comparison - ~391.4 KB (2,400 rows x 167 B/row), queryid 3",
+  ]);
+  expect("report: flagged statement line carries queryid and bytes", lines.includes("1. [FLAG] Unlabeled - queryid 1, calls 40, rows 120,000, avg 3,000 rows/call, ~318 B/row, est ~36.4 MB, exec 5,321 ms"), true);
   expect("report: each flag reason on its own [FLAG] line", lines.filter((l) => l.startsWith("   [FLAG] ")).length, 3 + 1);
-  expect("report: unflagged statement has no [FLAG]", lines.includes("2. Board window - calls 900, rows 27,000, avg 30 rows/call, exec 812 ms"), true);
+  expect("report: unflagged statement has no [FLAG]", lines.includes("2. Board window - queryid 2, calls 900, rows 27,000, avg 30 rows/call, ~189 B/row, est ~4.87 MB, exec 812 ms"), true);
   expect("report: full FROM/WHERE/ORDER text, not the SELECT list", [report.includes('   FROM "picks" WHERE ("picks"."userId" = $1 AND "picks"."sportId" = $2 AND "picks"."gameTime" >= $3 AND "picks"."gameTime" <= $4) ORDER BY "picks"."gameTime" ASC, "picks"."createdAt" ASC, "picks"."id" ASC OFFSET $5'), /SELECT "picks"\."id"/.test(report)], [true, false]);
-  expect("report: no queryids", /\bqueryid\b/i.test(report), false);
+  const many: RawSnapshot = { ...raw, top: Array.from({ length: 12 }, (_, i) => ({ queryid: "q" + i, query: fixture("capper comparison"), calls: 1, rows: 100 + i, totalExecMs: 1 })) };
+  const manyLines = formatClaudeReport(buildMonitorView(many, 500, new Date())).split("\n");
+  expect("report: the top-by-bytes list stops at 10", [manyLines.includes("Top 10 by estimated bytes:"), manyLines.filter((l) => /^\d+\. Capper comparison - ~/.test(l)).length], [true, 10]);
 
   const evicted = formatClaudeReport(buildMonitorView({ ...raw, dealloc: 17 }, 500, new Date()));
   expect("report: evictions are called out", evicted.includes("Note: 17 statement entries were evicted since the reset, so totals undercount."), true);
@@ -388,6 +521,14 @@ const fixture = (name: string) => {
   const data = src("src/server/data/db-monitor.ts");
   const load = data.slice(data.indexOf("export async function loadDbMonitorSnapshot"), data.indexOf("export async function resetPgStatStatements"));
   expect("monitor read: one statement, uncached", [(load.match(/\$queryRaw/g) ?? []).length, /cachedByTag|unstable_cache/.test(data)], [1, false]);
+  expect("monitor read: work_mem raised for that transaction only (no temp spill)", /\$transaction\(\[\s*prisma\.\$executeRaw`SET LOCAL work_mem = '32MB'`/.test(load), true);
+  expect("monitor read: SQL ranks a candidate pool by the selected order, larger than the list", [/ORDER BY CASE WHEN \$\{sort\}::text = 'rows'/.test(load), /LIMIT \$\{CANDIDATE_POOL\}/.test(load)], [true, true]);
+  const counters = data.slice(data.indexOf("export async function loadRowThresholdCounters"));
+  expect(
+    "red-dot read: counters only (pg_stat_statements(false)), no query text, cut at the threshold in SQL",
+    [/extensions\.pg_stat_statements\(false\)/.test(counters), /\bs\.query\b/.test(counters), /s\.rows > \$\{threshold\}::float8 \* s\.calls/.test(counters)],
+    [true, false, true]
+  );
   const page = src("src/app/(app)/admin/db-monitor/page.tsx");
   expect("monitor page: no cache, no polling", /cachedByTag|unstable_cache|setInterval|revalidate =/.test(page), false);
 

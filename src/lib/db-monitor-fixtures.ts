@@ -753,5 +753,54 @@ export const STATEMENT_FIXTURES: StatementFixture[] = [
     "sql": "SELECT \"public\".\"game_results\".\"id\", \"public\".\"game_results\".\"gameDate\" FROM \"public\".\"game_results\" WHERE (\"public\".\"game_results\".\"sportKey\" = $1 AND \"public\".\"game_results\".\"externalId\" IN ($2,$3)) OFFSET $4",
     "expectLabel": "Game results by externalId",
     "expectFlags": []
+  },
+  {
+    "name": "odds snapshot full row (findUnique, no select)",
+    "run": "prod pg_stat_statements 2026-12-01 (queryid -2241903066622091536)",
+    "sql": "SELECT \"public\".\"odds_snapshots\".\"id\", \"public\".\"odds_snapshots\".\"sportKey\", \"public\".\"odds_snapshots\".\"fetchDate\", \"public\".\"odds_snapshots\".\"data\", \"public\".\"odds_snapshots\".\"createdAt\" FROM \"public\".\"odds_snapshots\" WHERE ((\"public\".\"odds_snapshots\".\"sportKey\" = $1 AND \"public\".\"odds_snapshots\".\"fetchDate\" = $2) AND $5=$6) LIMIT $3 OFFSET $4",
+    "expectLabel": "Odds snapshot full row",
+    "expectFlags": []
+  },
+  {
+    "name": "category panel, chip-set ANY variant",
+    "run": "prod pg_stat_statements 2026-12-01 (queryid -7192412446929424864)",
+    "sql": "WITH g AS (\n      SELECT\n        p.\"capperId\" AS cid,\n        p.category AS cat,\n        (count(*) FILTER (WHERE p.status = $6))::int AS w,\n        (count(*) FILTER (WHERE p.status = $7))::int AS l,\n        (count(*) FILTER (WHERE p.status = $8))::int AS pu,\n        min((lpad(round(extract($9 FROM p.\"createdAt\") * $10)::bigint::text, $11, $12) || p.id) COLLATE \"C\") AS k\n      FROM picks p\n      WHERE p.\"userId\" = $1 AND p.category = ANY($2::text[])\n        AND p.\"sportId\" IN (SELECT id FROM sports WHERE name = $3)\n      GROUP BY p.\"capperId\", p.category\n    ),\n    r AS (\n      SELECT g.*,\n        (sum(w) OVER (PARTITION BY cat))::int AS cw,\n        (sum(l) OVER (PARTITION BY cat))::int AS cl,\n        (sum(pu) OVER (PARTITION BY cat))::int AS cpu,\n        row_number() OVER (\n          PARTITION BY cat\n          ORDER BY (w + l + pu >= $4) DESC,\n                   CASE WHEN w + l > $13 THEN (w::float8 / (w + l)::float8) * $14 ELSE $15 END DESC,\n                   k\n        ) AS rk\n      FROM g\n    )\n    SELECT cid AS \"capperId\", cat AS \"category\", w AS \"wins\", l AS \"losses\", pu AS \"pushes\", k AS \"firstAnyKey\",\n           cw AS \"categoryWins\", cl AS \"categoryLosses\", cpu AS \"categoryPushes\"\n    FROM r WHERE rk <= $5",
+    "expectLabel": "Category panel (chip-set ANY)",
+    "expectFlags": []
+  },
+  {
+    "name": "odds_api_usage_log count (persistOddsApiUsage)",
+    "run": "prod pg_stat_statements 2026-12-01 (queryid 7652959396970188893)",
+    "sql": "SELECT COUNT(*) FROM (SELECT \"public\".\"odds_api_usage_log\".\"id\" FROM \"public\".\"odds_api_usage_log\" WHERE \"public\".\"odds_api_usage_log\".\"pollTimestamp\" >= $1 OFFSET $2) AS \"sub\"",
+    "expectLabel": "Odds API usage count",
+    "expectFlags": []
+  },
+  {
+    "name": "grading status UPDATE (PENDING guard)",
+    "run": "prod pg_stat_statements 2026-12-01 (queryid 2716807141669262452)",
+    "sql": "UPDATE \"public\".\"picks\" SET \"status\" = CAST($1::text AS \"public\".\"PickStatus\"), \"gradedAt\" = $2, \"gradedViaFuzzyMatch\" = $3, \"updatedAt\" = $4 WHERE (\"public\".\"picks\".\"id\" = $5 AND \"public\".\"picks\".\"status\" = CAST($6::text AS \"public\".\"PickStatus\"))",
+    "expectLabel": "Grading status write",
+    "expectFlags": []
+  },
+  {
+    "name": "uniqueKey UPDATE (writeKey)",
+    "run": "prod pg_stat_statements 2026-12-01 (queryid 6301956776830969837)",
+    "sql": "UPDATE picks SET \"uniqueKey\" = $1 WHERE id = $2 AND \"uniqueKey\" IS DISTINCT FROM $3",
+    "expectLabel": "Pick uniqueKey write",
+    "expectFlags": []
+  },
+  {
+    "name": "uniqueKey backfill cursor read",
+    "run": "prod pg_stat_statements 2026-12-01 (queryid 6314704904842130817)",
+    "sql": "SELECT \"public\".\"picks\".\"id\", \"public\".\"picks\".\"homeTeam\", \"public\".\"picks\".\"awayTeam\", \"public\".\"picks\".\"gameTime\", \"public\".\"picks\".\"gameNumber\", \"public\".\"picks\".\"period\"::text, \"public\".\"picks\".\"betType\"::text, \"public\".\"picks\".\"betDetail\", \"public\".\"picks\".\"pickedSide\"::text, \"public\".\"picks\".\"category\", \"public\".\"picks\".\"line\", \"public\".\"picks\".\"propMarket\"::text, \"public\".\"picks\".\"playerName\", \"public\".\"picks\".\"uniqueKey\" FROM \"public\".\"picks\" WHERE \"public\".\"picks\".\"id\" > $1 ORDER BY \"public\".\"picks\".\"id\" ASC LIMIT $2 OFFSET $3",
+    "expectLabel": "Pick uniqueKey backfill (cursor read)",
+    "expectFlags": []
+  },
+  {
+    "name": "legs fuzzy-regrade read",
+    "run": "prod pg_stat_statements 2026-12-01 (queryid -1727222206798834264)",
+    "sql": "SELECT \"public\".\"legs\".\"id\", \"public\".\"legs\".\"parlayBetId\", \"public\".\"legs\".\"legIndex\", \"public\".\"legs\".\"sportId\", \"public\".\"legs\".\"leagueId\", \"public\".\"legs\".\"homeTeam\", \"public\".\"legs\".\"awayTeam\", \"public\".\"legs\".\"betType\"::text, \"public\".\"legs\".\"betDetail\", \"public\".\"legs\".\"odds\", \"public\".\"legs\".\"line\", \"public\".\"legs\".\"period\"::text, \"public\".\"legs\".\"gameTime\", \"public\".\"legs\".\"status\"::text, \"public\".\"legs\".\"gradedAt\", \"public\".\"legs\".\"gradedViaFuzzyMatch\", \"public\".\"legs\".\"createdAt\", \"public\".\"legs\".\"updatedAt\" FROM \"public\".\"legs\" LEFT JOIN \"public\".\"sports\" AS \"j1\" ON (\"j1\".\"id\") = (\"public\".\"legs\".\"sportId\") WHERE ((\"j1\".\"id\" = $1 AND (\"j1\".\"id\" IS NOT NULL)) AND \"public\".\"legs\".\"status\" IN (CAST($2::text AS \"public\".\"PickStatus\"),CAST($3::text AS \"public\".\"PickStatus\"),CAST($4::text AS \"public\".\"PickStatus\")) AND \"public\".\"legs\".\"gradedViaFuzzyMatch\" = $5 AND \"public\".\"legs\".\"gameTime\" >= $6) ORDER BY \"public\".\"legs\".\"gameTime\" DESC LIMIT $7 OFFSET $8",
+    "expectLabel": "Fuzzy regrade legs",
+    "expectFlags": []
   }
 ];
