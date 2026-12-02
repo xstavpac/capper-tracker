@@ -8,7 +8,8 @@ import { createContext, useContext } from "react";
 import { computeExposure, type Exposure, type ExposureBet, type LegTags } from "@/lib/parlay/exposure";
 import type { Ticket } from "@/lib/parlay/my-parlays";
 
-export type MyParlaysData = { tickets: Ticket[]; maxNumber: number; pickStatuses: Record<string, string> };
+// Also the StatusSource ticketState reads (pick statuses by pick id, own-graded legs' statuses by leg id).
+export type MyParlaysData = { tickets: Ticket[]; maxNumber: number; pickStatuses: Record<string, string>; ownStatuses: Record<string, string> };
 
 export type MyParlaysValue = {
   enabled: boolean;
@@ -24,7 +25,7 @@ export type MyParlaysValue = {
   setPanelOpen: (open: boolean) => void;
 };
 
-export const EMPTY_MY_PARLAYS: MyParlaysData = { tickets: [], maxNumber: 0, pickStatuses: {} };
+export const EMPTY_MY_PARLAYS: MyParlaysData = { tickets: [], maxNumber: 0, pickStatuses: {}, ownStatuses: {} };
 const NO_TAGS: LegTags = { count: 0, ticketNumbers: [], hedges: [], stacked: false, isNew: false };
 
 export const MyParlaysContext = createContext<MyParlaysValue>({

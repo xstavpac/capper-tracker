@@ -47,7 +47,7 @@ export function MyParlaysProvider({ initial, children }: { initial: MyParlaysDat
     [data, refresh]
   );
 
-  const open = useMemo(() => openTicketsOf(data.tickets, { pickStatuses: data.pickStatuses }, now), [data, now]);
+  const open = useMemo(() => openTicketsOf(data.tickets, data, now), [data, now]);
   const exposure = useMemo(() => computeExposure(open, pool), [open, pool]);
   const tagsFor = useCallback((bet: ExposureBet, ownTicketId?: string) => legTags(exposure, bet, ownTicketId), [exposure]);
 

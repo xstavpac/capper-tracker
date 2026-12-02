@@ -155,6 +155,7 @@ async function main() {
     patch("pick.findMany", async ({ where, take }: { where: { status?: unknown; gradedViaFuzzyMatch?: boolean }; take: number }) =>
       (where.gradedViaFuzzyMatch ? [fuzzyPick] : [pendingPick]).slice(0, take)
     );
+    patch("sentParlayLeg.findMany", async () => []);
     patch("leg.findMany", async ({ where, take }: { where: { status?: unknown; gradedViaFuzzyMatch?: boolean; parlayBetId?: string }; take?: number }) => {
       if (where.parlayBetId) return [{ status: "WIN" }];
       return (where.gradedViaFuzzyMatch ? [fuzzyLeg] : [pendingLeg]).slice(0, take ?? 99);
@@ -188,6 +189,7 @@ async function main() {
     // Nothing to grade in a sport: no game_results read at all.
     reads.length = 0;
     patch("pick.findMany", async () => []);
+    patch("sentParlayLeg.findMany", async () => []);
     patch("leg.findMany", async () => []);
     const idle = await gradeSportRun(NBA, "NBA");
     expect("a sport with nothing to grade reads no game_results", [reads.length, idle.grading.graded, idle.regrading.checked], [0, 0, 0]);

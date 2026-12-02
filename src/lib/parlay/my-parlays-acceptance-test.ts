@@ -8,6 +8,7 @@ import {
   hybridTicketInput,
   hybridTicketLeg,
   legStatusOf,
+  ownLegIdsToRead,
   parseSaveTicketInput,
   pickIdsToRead,
   pickTicketLeg,
@@ -136,6 +137,8 @@ check("hybrid leg: not graded yet", legStatusOf(tl({ pickId: null }), { pickStat
 check("hybrid leg with its own grade", legStatusOf(tl({ id: "l9", pickId: null }), { pickStatuses: {}, ownStatuses: { l9: "LOSS" } }), "LOSS");
 check("own PENDING is still not graded", legStatusOf(tl({ id: "l9", pickId: null }), { pickStatuses: {}, ownStatuses: { l9: "PENDING" } }), "NOT_GRADED");
 check("deleted pick (SetNull) -> not graded yet", legStatusOf(tl({ pickId: null }), { pickStatuses: { p1: "WIN" } }), "NOT_GRADED");
+check("adjusted leg with its own grade", legStatusOf(tl({ id: "l8", pickId: "p1", lineAdjusted: true }), { pickStatuses: { p1: "LOSS" }, ownStatuses: { l8: "WIN" } }), "WIN");
+check("own-graded legs read by leg id: adjusted + hybrid, never a plain pick leg", ownLegIdsToRead([{ id: "t", number: 1, sentAt: "", mode: "STANDARD", legs: [tl({ id: "a", pickId: "p1" }), tl({ id: "b", pickId: "p2", lineAdjusted: true }), tl({ id: "c", pickId: null })] }]), ["b", "c"]);
 
 const ticket = (legs: Partial<TicketLeg>[]): Ticket => ({ id: "t", number: 1, sentAt: GAME.gameTime, mode: "STANDARD", legs: legs.map((l, i) => tl({ id: "l" + i, legIndex: i, ...l })) });
 const s1 = ticketState(ticket([{ pickId: "a" }, { pickId: "b" }]), { pickStatuses: { a: "WIN", b: "WIN" } }, NOW);

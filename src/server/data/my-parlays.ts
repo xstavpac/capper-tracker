@@ -15,6 +15,7 @@ import {
   MAX_TICKETS_READ,
   TICKET_WINDOW_MS,
   buildTicketLegs,
+  ownLegIdsToRead,
   pickIdsToRead,
   type PickBetRow,
   type SaveTicketInput,
@@ -79,11 +80,21 @@ export async function getLegPickStatuses(userId: string, tickets: readonly Ticke
   return Object.fromEntries(rows.map((r) => [r.id, r.status]));
 }
 
-export type MyParlaysData = { tickets: Ticket[]; maxNumber: number; pickStatuses: Record<string, string> };
+// The own-graded legs' statuses (lineAdjusted and Hybrid legs, graded by the grade-picks cron): read by leg id, the
+// user's own tickets only, like the pick statuses - never cached, so a grade shows without touching the ticket cache.
+export async function getLegOwnStatuses(userId: string, tickets: readonly Ticket[]): Promise<Record<string, string>> {
+  const ids = ownLegIdsToRead(tickets);
+  if (ids.length === 0) return {};
+  const rows = await prisma.sentParlayLeg.findMany({ where: { id: { in: ids }, sentParlay: { userId } }, select: { id: true, status: true } });
+  return Object.fromEntries(rows.map((r) => [r.id, r.status]));
+}
+
+export type MyParlaysData = { tickets: Ticket[]; maxNumber: number; pickStatuses: Record<string, string>; ownStatuses: Record<string, string> };
 
 export async function loadMyParlays(userId: string): Promise<MyParlaysData> {
   const { tickets, maxNumber } = await getMyParlays(userId);
-  return { tickets, maxNumber, pickStatuses: await getLegPickStatuses(userId, tickets) };
+  const [pickStatuses, ownStatuses] = await Promise.all([getLegPickStatuses(userId, tickets), getLegOwnStatuses(userId, tickets)]);
+  return { tickets, maxNumber, pickStatuses, ownStatuses };
 }
 
 export function revalidateMyParlays(userId: string): void {

@@ -1,4 +1,5 @@
-// One sport's grading for one grade-picks cron run: the four passes the route
+// One sport's grading for one grade-picks cron run (plus a fifth, My Parlays' own-graded legs: sent-parlay-grading.ts):
+// the four passes the route
 // used to call one by one (gradeAllPendingPicks, regradeAllFuzzyMatchedPicks,
 // gradeAllPendingLegs, regradeAllFuzzyMatchedLegs), now sharing ONE candidate
 // pool read. Each pass used to read its own pool, every run, each spanning
@@ -30,6 +31,7 @@ import {
   type GameResultChange,
 } from "@/server/data/grading";
 import { gradeLegPool, readDuePendingLegs, readFuzzyGradedLegs, regradeFuzzyLegPool } from "@/server/data/parlay-grading";
+import { gradeSentLegPool, readDueSentLegs } from "@/server/data/sent-parlay-grading";
 
 // The batch caps gradeAllPendingPicks / gradeAllPendingLegs default to.
 export const MAX_PICKS_PER_RUN = 500;
@@ -40,9 +42,11 @@ export type SportGradingRun = {
   regrading: { checked: number; upgraded: number; changedUserIds: Set<string> };
   legGrading: { graded: number; notMatched: number; remaining: number };
   legRegrading: { checked: number; upgraded: number };
+  // My Parlays legs graded on their own (sent-parlay-grading.ts): lineAdjusted and Hybrid legs.
+  sentLegGrading: { graded: number; notMatched: number; remaining: number };
   // Per-phase wall-clock for the route's grade-picks-run log line. gradeMs
   // includes the four set reads and the shared pool read.
-  timing: { gradeMs: number; regradeMs: number; legGradeMs: number; legRegradeMs: number };
+  timing: { gradeMs: number; regradeMs: number; legGradeMs: number; legRegradeMs: number; sentLegGradeMs: number };
   // What this run already holds, for the live snapshot (live-snapshot-cron.ts) - no extra read:
   // the sport's id, the due pending picks read above (before grading) and the ones this run graded.
   snapshot: { sportId: string | null; duePending: DuePendingPick[]; gradedIds: string[] };
@@ -128,7 +132,8 @@ export async function gradeSportRun(
       regrading: { checked: 0, upgraded: 0, changedUserIds: new Set() },
       legGrading: { graded: 0, notMatched: 0, remaining: 0 },
       legRegrading: { checked: 0, upgraded: 0 },
-      timing: { gradeMs: lap(), regradeMs: 0, legGradeMs: 0, legRegradeMs: 0 },
+      sentLegGrading: { graded: 0, notMatched: 0, remaining: 0 },
+      timing: { gradeMs: lap(), regradeMs: 0, legGradeMs: 0, legRegradeMs: 0, sentLegGradeMs: 0 },
       snapshot: { sportId: null, duePending: [], gradedIds: [] },
     };
   }
@@ -137,7 +142,8 @@ export async function gradeSportRun(
   const fuzzy = await readFuzzyGradedPicks(sportId, await fuzzyRecheckTimes(sportKey, opts.fuzzyGate, opts.changes ?? []));
   const pendingLegs = await readDuePendingLegs(sportId, MAX_LEGS_PER_RUN);
   const fuzzyLegs = await readFuzzyGradedLegs(sportId);
-  const times = [...pending.toProcess, ...fuzzy, ...pendingLegs.toProcess, ...fuzzyLegs].map((r) => r.gameTime.getTime());
+  const sentLegs = await readDueSentLegs(sportName);
+  const times = [...pending.toProcess, ...fuzzy, ...pendingLegs.toProcess, ...fuzzyLegs, ...sentLegs.toProcess].map((r) => r.gameTime.getTime());
   // One read for every pass; none when the sport has nothing to grade.
   const pool = await loadCandidatePool(sportKey, times);
 
@@ -149,13 +155,16 @@ export async function gradeSportRun(
   const legGradeMs = lap();
   const legRegrading = await regradeFuzzyLegPool(fuzzyLegs, sportKey, sportName, pool);
   const legRegradeMs = lap();
+  const sentLegGraded = await gradeSentLegPool(sentLegs.toProcess, sportKey, sportName, pool);
+  const sentLegGradeMs = lap();
 
   return {
     grading: { ...graded, remaining: pending.remaining },
     regrading,
     legGrading: { ...legGraded, remaining: pendingLegs.remaining },
     legRegrading,
-    timing: { gradeMs, regradeMs, legGradeMs, legRegradeMs },
+    sentLegGrading: { ...sentLegGraded, remaining: sentLegs.remaining },
+    timing: { gradeMs, regradeMs, legGradeMs, legRegradeMs, sentLegGradeMs },
     snapshot: { sportId, duePending: pending.toProcess, gradedIds: graded.gradedIds },
   };
 }

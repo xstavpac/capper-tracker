@@ -31,7 +31,7 @@ const TICKETS: Ticket[] = [
   ticket(2, [leg(NFL, "MONEYLINE", "Bears ML"), leg(NBA, "TOTAL", "Over 220.5", 220.5)]),
   ticket(1, [leg(NFL, "MONEYLINE", "Bears ML"), leg(NBA, "MONEYLINE", "Lakers ML")]),
 ];
-const INITIAL: MyParlaysData = { tickets: TICKETS, maxNumber: 4, pickStatuses: { "won-pick": "WIN" } };
+const INITIAL: MyParlaysData = { tickets: TICKETS, maxNumber: 4, pickStatuses: { "won-pick": "WIN" }, ownStatuses: {} };
 
 const deleted: string[] = [];
 function stub(relativePath: string, exports: Record<string, unknown>) {
