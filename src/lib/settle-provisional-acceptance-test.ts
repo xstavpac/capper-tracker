@@ -8,6 +8,8 @@
 //   6. a linescore-derived slice score -> settled on it, whatever the period
 //   7. a would-be PUSH mid-game reads TIED (level moneyline, exact landing)
 //   8. no live meaning for the slice / bet -> PENDING
+//   9. an over/under whose slice is in play -> PENDING until the number passes
+//      the line, then Over WINNING / Under LOSING (liveOverUnderOutcome)
 // Pure: imports lib/settle.ts only. Run with:
 //   npx tsx src/lib/settle-provisional-acceptance-test.ts
 import {
@@ -117,8 +119,8 @@ expect("final game, F5 from innings -> WINNING", provisionalOutcome(spec({ perio
 expect("full-game ML level mid-game -> TIED (never PUSH)", provisionalOutcome(spec({}), null, game({ score: s(80, 80) })), "TIED");
 expect("full-game ML with no side, level -> TIED", provisionalOutcome(spec({ side: null }), null, game({ score: s(80, 80) })), "TIED");
 expect("spread landing exactly on the line mid-game -> TIED", provisionalOutcome(spec({ betType: "SPREAD", line: -5 }), null, game({ score: s(80, 75) })), "TIED");
-expect("total landing exactly on the line mid-game -> TIED", provisionalOutcome(spec({ betType: "TOTAL", line: 155, side: null, totalSide: "UNDER" }), null, game({ score: s(80, 75) })), "TIED");
-expect("team total landing exactly on the line mid-game -> TIED", provisionalOutcome(spec({ betType: "TEAM_TOTAL", line: 75, side: "AWAY", totalSide: "OVER" }), null, game({ score: s(80, 75) })), "TIED");
+expect("total landing exactly on the line mid-game -> PENDING (not past it yet)", provisionalOutcome(spec({ betType: "TOTAL", line: 155, side: null, totalSide: "UNDER" }), null, game({ score: s(80, 75) })), "PENDING");
+expect("team total landing exactly on the line mid-game -> PENDING (not past it yet)", provisionalOutcome(spec({ betType: "TEAM_TOTAL", line: 75, side: "AWAY", totalSide: "OVER" }), null, game({ score: s(80, 75) })), "PENDING");
 expect("spread covering -> WINNING", provisionalOutcome(spec({ betType: "SPREAD", line: -4.5 }), null, game({ score: s(80, 75) })), "WINNING");
 expect("spread not covering -> LOSING", provisionalOutcome(spec({ betType: "SPREAD", line: -5.5 }), null, game({ score: s(80, 75) })), "LOSING");
 expect("under, total already past the line -> LOSING", provisionalOutcome(spec({ betType: "TOTAL", line: 150.5, side: null, totalSide: "UNDER" }), null, game({ score: s(80, 75) })), "LOSING");
@@ -141,6 +143,39 @@ expect("range NHL regulation", segmentPeriodRange({ betType: "MONEYLINE", period
 expect("range NFL Q4", segmentPeriodRange({ betType: "SPREAD", period: "FOURTH_QUARTER" }, "americanfootball_nfl"), { first: 4, last: 4 });
 expect("range MLB NRFI", segmentPeriodRange({ betType: "NRFI", period: "FULL_GAME" }, "baseball_mlb"), { first: 1, last: 1 });
 expect("range NHL 1H none", segmentPeriodRange({ betType: "MONEYLINE", period: "FIRST_HALF" }, "icehockey_nhl"), null);
+
+// 9. Over/unders while their slice is in play (liveOverUnderOutcome): PENDING until the
+//    number passes the line, then the Over is WINNING and the Under LOSING.
+const ou = (o: Partial<SettleSpec>) => spec({ betType: "TOTAL", side: null, ...o });
+expect("Over 235.5, Q1 at 18-26 -> PENDING (was LOSING)", provisionalOutcome(ou({ line: 235.5, totalSide: "OVER" }), null, game({ currentPeriod: 1, score: s(18, 26) })), "PENDING");
+expect("Under 235.5, Q1 at 18-26 -> PENDING (was WINNING)", provisionalOutcome(ou({ line: 235.5, totalSide: "UNDER" }), null, game({ currentPeriod: 1, score: s(18, 26) })), "PENDING");
+expect("Over at tip-off 0-0 -> PENDING", provisionalOutcome(ou({ line: 220.5, totalSide: "OVER" }), null, game({ currentPeriod: 1, score: s(0, 0) })), "PENDING");
+expect("Under at tip-off 0-0 -> PENDING", provisionalOutcome(ou({ line: 220.5, totalSide: "UNDER" }), null, game({ currentPeriod: 1, score: s(0, 0) })), "PENDING");
+expect("Over past the line mid-game -> WINNING", provisionalOutcome(ou({ line: 150.5, totalSide: "OVER" }), null, game({ currentPeriod: 4, score: s(80, 75) })), "WINNING");
+expect("Under past the line mid-game -> LOSING", provisionalOutcome(ou({ line: 150.5, totalSide: "UNDER" }), null, game({ currentPeriod: 4, score: s(80, 75) })), "LOSING");
+expect("Over one below the line in OT -> PENDING", provisionalOutcome(ou({ line: 156, totalSide: "OVER" }), null, game({ currentPeriod: 5, score: s(80, 75) })), "PENDING");
+expect("Over with no period from the feed, not past -> PENDING", provisionalOutcome(ou({ line: 220.5, totalSide: "OVER" }), null, game({ currentPeriod: null, score: s(70, 60) })), "PENDING");
+expect("team total Over, team not past -> PENDING", provisionalOutcome(ou({ betType: "TEAM_TOTAL", side: "HOME", line: 110.5, totalSide: "OVER" }), null, game({ score: s(80, 75) })), "PENDING");
+expect("team total Over, team past -> WINNING", provisionalOutcome(ou({ betType: "TEAM_TOTAL", side: "HOME", line: 79.5, totalSide: "OVER" }), null, game({ score: s(80, 75) })), "WINNING");
+expect("team total Under, team past -> LOSING", provisionalOutcome(ou({ betType: "TEAM_TOTAL", side: "AWAY", line: 74.5, totalSide: "UNDER" }), null, game({ score: s(80, 75) })), "LOSING");
+expect("team total Under, other team past but own team not -> PENDING", provisionalOutcome(ou({ betType: "TEAM_TOTAL", side: "AWAY", line: 77.5, totalSide: "UNDER" }), null, game({ score: s(80, 75) })), "PENDING");
+expect("team total with no side -> PENDING", provisionalOutcome(ou({ betType: "TEAM_TOTAL", side: null, line: 70.5, totalSide: "OVER" }), null, game({ score: s(80, 75) })), "PENDING");
+expect("NBA 1H Over in Q2, not past -> PENDING", provisionalOutcome(ou({ period: "FIRST_HALF", line: 112.5, totalSide: "OVER" }), null, game({ currentPeriod: 2, score: s(50, 45) })), "PENDING");
+expect("NBA Q1 Under in Q1, past -> LOSING", provisionalOutcome(ou({ period: "FIRST_QUARTER", line: 55.5, totalSide: "UNDER" }), null, game({ currentPeriod: 1, score: s(30, 28) })), "LOSING");
+expect("NHL P1 Over 1.5 in P1 at 1-0 -> PENDING", provisionalOutcome(ou({ period: "FIRST_PERIOD", line: 1.5, totalSide: "OVER" }), null, game({ sportKey: "icehockey_nhl", currentPeriod: 1, score: s(1, 0) })), "PENDING");
+expect("MLB F5 Under 4.5 in the 3rd at 2-1 -> PENDING", provisionalOutcome(ou({ period: "FIRST_HALF", line: 4.5, totalSide: "UNDER" }), null, game({ sportKey: "baseball_mlb", currentPeriod: 3, score: s(2, 1) })), "PENDING");
+expect("MLB F5 Over 4.5 in the 4th at 3-2 -> WINNING", provisionalOutcome(ou({ period: "FIRST_HALF", line: 4.5, totalSide: "OVER" }), null, game({ sportKey: "baseball_mlb", currentPeriod: 4, score: s(3, 2) })), "WINNING");
+// A slice already over settles as usual (its score can't move any more).
+const f5Done = segmentFromLinescore("FIRST_HALF", "baseball_mlb", [s(1, 0), s(0, 0), s(1, 0), s(0, 1), s(0, 0), s(2, 2)], s(4, 3));
+expect("MLB F5 Under 4.5 in the 6th, F5 ended 2-1 -> WINNING (slice over)", provisionalOutcome(ou({ period: "FIRST_HALF", line: 4.5, totalSide: "UNDER" }), f5Done, game({ sportKey: "baseball_mlb", currentPeriod: 6, score: s(4, 3) })), "WINNING");
+expect("final game, Under below the line -> WINNING (normal settle)", provisionalOutcome(ou({ line: 220.5, totalSide: "UNDER" }), null, game({ status: "final", currentPeriod: null, score: s(100, 98) })), "WINNING");
+expect("final game, Over below the line -> LOSING (normal settle)", provisionalOutcome(ou({ line: 220.5, totalSide: "OVER" }), null, game({ status: "final", currentPeriod: null, score: s(100, 98) })), "LOSING");
+expect("final game, total exactly on the line -> TIED (normal settle)", provisionalOutcome(ou({ line: 198, totalSide: "OVER" }), null, game({ status: "final", currentPeriod: null, score: s(100, 98) })), "TIED");
+// Moneylines and spreads are unchanged by the over/under rule.
+expect("ML unchanged: home up mid-game -> WINNING", provisionalOutcome(spec({}), null, game({ score: s(18, 12) })), "WINNING");
+expect("ML unchanged: home down mid-game -> LOSING", provisionalOutcome(spec({}), null, game({ score: s(18, 26) })), "LOSING");
+expect("spread unchanged: -5.5 favourite at 0-0 -> LOSING", provisionalOutcome(spec({ betType: "SPREAD", line: -5.5 }), null, game({ currentPeriod: 1, score: s(0, 0) })), "LOSING");
+expect("spread unchanged: +5.5 dog at 0-0 -> WINNING", provisionalOutcome(spec({ betType: "SPREAD", line: 5.5 }), null, game({ currentPeriod: 1, score: s(0, 0) })), "WINNING");
 
 if (failures > 0) {
   console.log(`\n${failures} assertion(s) failed`);

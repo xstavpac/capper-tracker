@@ -292,6 +292,21 @@ export function segmentPeriodRange(spec: Pick<SettleSpec, "betType" | "period">,
 
 const PROVISIONAL: Record<"WIN" | "LOSS" | "PUSH", ProvisionalOutcome> = { WIN: "WINNING", LOSS: "LOSING", PUSH: "TIED" };
 
+// An over/under while its slice is still being played. A running total only goes
+// up, so the current number is not a result: the pick stays PENDING until the
+// number has passed the line, and from then on it can't reverse - the Over is
+// WINNING, the Under LOSING. Landing exactly on the line is not past it.
+// The one rule for every live over/under the score feed can value (TOTAL, and
+// TEAM_TOTAL with its team's own score), in the browser and in the grade-picks
+// cron's live snapshot alike (both through provisionalOutcome). Live display only:
+// official grading is settleOutcome's and never reads this.
+export function liveOverUnderOutcome(value: number, line: number, direction: "OVER" | "UNDER"): ProvisionalOutcome {
+  if (value <= line) return "PENDING";
+  return direction === "OVER" ? "WINNING" : "LOSING";
+}
+
+const isOverUnder = (betType: string) => betType === "TOTAL" || betType === "TEAM_TOTAL";
+
 // What the pick is doing right now. `segment` is the slice's score from
 // segmentFromLinescore when the feed carried a linescore for it, else null.
 //   - game not started (or postponed / cancelled): PENDING.
@@ -307,6 +322,8 @@ const PROVISIONAL: Record<"WIN" | "LOSS" | "PUSH", ProvisionalOutcome> = { WIN: 
 // A hockey 3-way pick level in regulation reads WINNING for the draw and
 // LOSING for either team - that is how it settles if regulation ended now.
 // A final game reads the same way; the official result is settleOutcome's.
+// Over/unders whose slice is still in play are the exception: see
+// liveOverUnderOutcome (PENDING until the number passes the line).
 export function provisionalOutcome(
   spec: SettleSpec,
   segment: SegmentScore | null,
@@ -325,6 +342,17 @@ export function provisionalOutcome(
     scores = game.score;
   }
   if (!scores) return "PENDING";
+
+  // An over/under whose slice is still in play (live, and the feed's period inside
+  // or unknown for the slice) follows liveOverUnderOutcome. A slice already over
+  // (a 1H total in Q3 from the linescore) and a final game settle as usual.
+  const sliceInPlay = game.status === "live" && (p === null || p <= range.last);
+  if (sliceInPlay && isOverUnder(spec.betType) && spec.period !== "REGULATION") {
+    if (spec.line === null || spec.totalSide === null) return "PENDING";
+    if (spec.betType === "TOTAL") return liveOverUnderOutcome(scores.home + scores.away, spec.line, spec.totalSide);
+    if (spec.side !== "HOME" && spec.side !== "AWAY") return "PENDING";
+    return liveOverUnderOutcome(spec.side === "HOME" ? scores.home : scores.away, spec.line, spec.totalSide);
+  }
 
   const outcome = settleOutcome(spec, scores.home, scores.away);
   return outcome ? PROVISIONAL[outcome] : "PENDING";
