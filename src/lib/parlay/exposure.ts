@@ -66,8 +66,9 @@ export const boardBet = (p: BoardBet): ExposureBet => ({
 const fmt = (n: number | null) => (n === null ? "" : String(n));
 
 // A prop reads its line from its text. An adjusted prop's text carries the pick's line, so its text is rewritten to
-// the sent one (the text's own number, first occurrence) - everything else reads `line` first already.
-function textAtLine(b: ExposureBet): string | null {
+// the sent one (the text's own number, first occurrence) - everything else reads `line` first already. The
+// grading of a sent leg (server/data/sent-parlay-grading.ts) reads it the same way.
+export function textAtLine(b: Pick<ExposureBet, "betType" | "period" | "betDetail" | "line" | "lineAdjusted" | "leagueName">): string | null {
   if (!b.lineAdjusted || b.betType !== "PLAYER_PROP" || b.line === null || !b.betDetail) return b.betDetail;
   const d = describeProp({ betType: b.betType, period: b.period, betDetail: b.betDetail, line: null }, b.leagueName);
   if (d.status !== "OK" || d.line === null || d.line === b.line) return b.betDetail;

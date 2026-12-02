@@ -60,6 +60,13 @@ export function pickIdsToRead(tickets: readonly Ticket[]): string[] {
   return Array.from(ids);
 }
 
+// The legs graded on their own (server/data/sent-parlay-grading.ts): their statuses are read by leg id.
+export function ownLegIdsToRead(tickets: readonly Ticket[]): string[] {
+  const ids: string[] = [];
+  for (const t of tickets) for (const l of t.legs) if (!inheritsPickGrade(l)) ids.push(l.id);
+  return ids;
+}
+
 // pickStatuses: pick id -> Pick.status. ownStatuses: leg id -> SentParlayLeg.status, for the legs graded on their own.
 export type StatusSource = { pickStatuses: Readonly<Record<string, string>>; ownStatuses?: Readonly<Record<string, string>> };
 

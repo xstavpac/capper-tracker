@@ -9,7 +9,7 @@
 // Writes fixtures under throwaway users and deletes them by id. Run with:
 //   npx tsx src/server/data/my-parlays-acceptance-test.ts   (DATABASE_URL must be localhost)
 import { prisma } from "@/lib/prisma";
-import { deleteSentParlay, getLegPickStatuses, readMyParlays, saveSentParlay } from "./my-parlays";
+import { deleteSentParlay, getLegOwnStatuses, getLegPickStatuses, readMyParlays, saveSentParlay } from "./my-parlays";
 import type { SaveTicketInput } from "@/lib/parlay/my-parlays";
 
 let failures = 0;
@@ -80,6 +80,13 @@ async function main() {
     await prisma.pick.update({ where: { id: a1.id }, data: { status: "WIN" } });
     expect("pick statuses: only a1 (a2's leg is adjusted, the Hybrid has no pick)", await getLegPickStatuses(A.id, read), { [a1.id]: "WIN" });
     expect("pick statuses are the reader's own only", await getLegPickStatuses(B.id, read), {});
+    // The own-graded legs (a2's adjusted leg, the Hybrid leg): read by leg id, the reader's own tickets only.
+    const adjLeg = read.find((t) => t.number === 1)!.legs[1];
+    await prisma.sentParlayLeg.update({ where: { id: hyb.legs[0].id }, data: { status: "LOSS" } });
+    // Key order follows DB row order, which is not fixed: compare sorted entries.
+    const byKey = (o: Record<string, string>) => Object.entries(o).sort(([a], [b]) => a.localeCompare(b));
+    expect("own statuses: the adjusted and Hybrid legs only", byKey(await getLegOwnStatuses(A.id, read)), byKey({ [hyb.legs[0].id]: "LOSS", [adjLeg.id]: "PENDING" }));
+    expect("own statuses are the reader's own only", await getLegOwnStatuses(B.id, read), {});
 
     expect("B cannot delete A's ticket", await deleteSentParlay(B.id, t1!.id), false);
     expect("...it is still there", await prisma.sentParlay.count({ where: { id: t1!.id } }), 1);

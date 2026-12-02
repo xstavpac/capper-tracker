@@ -26,7 +26,7 @@ const sentText = (iso: string) => new Date(iso).toLocaleString([], { month: "sho
 // selected line - those legs are marked.
 export function TicketCard({ ticket, dim = false, litKeys }: { ticket: Ticket; dim?: boolean; litKeys?: ReadonlySet<string> }) {
   const my = useMyParlays();
-  const state = ticketState(ticket, { pickStatuses: my.data.pickStatuses }, my.now);
+  const state = ticketState(ticket, my.data, my.now);
   const price = ticketPriceText(ticket.legs);
   const isOpen = !state.settled;
   return (

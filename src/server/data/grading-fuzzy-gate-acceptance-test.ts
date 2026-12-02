@@ -126,6 +126,7 @@ function fakePicks(rows: () => FuzzyRow[], log: PickRead[]) {
 
 function stubTheRest(writes: { id: string; status: unknown }[], rows: () => FuzzyRow[]) {
   patch("sport.findUnique", async () => ({ id: "s1" }));
+  patch("sentParlayLeg.findMany", async () => []);
   patch("leg.findMany", async () => []);
   patch("pick.updateMany", async ({ where, data }: { where: { id: string; gradedViaFuzzyMatch?: boolean }; data: { status: string; gradedViaFuzzyMatch: boolean } }) => {
     const row = rows().find((r) => r.id === where.id);

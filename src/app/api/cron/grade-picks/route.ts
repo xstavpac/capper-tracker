@@ -87,7 +87,8 @@ async function run(): Promise<Response> {
         regrading,
         legGrading,
         legRegrading,
-        timing: { gradeMs, regradeMs, legGradeMs, legRegradeMs },
+        sentLegGrading,
+        timing: { gradeMs, regradeMs, legGradeMs, legRegradeMs, sentLegGradeMs },
         snapshot,
       } = await gradeSportRun(sportKey, sportName, { fuzzyGate, changes: gameResultChanges });
       snapshotInputs.push({ sportKey, sportName, games, capped: grading.remaining > 0, ...snapshot });
@@ -100,6 +101,7 @@ async function run(): Promise<Response> {
         regrading,
         legGrading,
         legRegrading,
+        sentLegGrading,
         changedUserIds: new Set([...grading.changedUserIds, ...regrading.changedUserIds]),
         timing: {
           persistMs,
@@ -111,6 +113,8 @@ async function run(): Promise<Response> {
           notMatched: grading.notMatched,
           remaining: grading.remaining,
           legRemaining: legGrading.remaining,
+          sentLegGradeMs,
+          sentLegsGraded: sentLegGrading.graded,
         },
       };
     })
