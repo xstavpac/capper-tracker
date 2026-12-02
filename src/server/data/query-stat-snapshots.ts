@@ -38,10 +38,10 @@ export const READ_CURRENT_SQL = Prisma.sql`
       FROM pg_tables WHERE schemaname = 'public'
     )
     SELECT s.queryid::text AS queryid,
-           s.calls::float8 AS calls,
-           s.rows::float8 AS rows,
+           sum(s.calls)::float8 AS calls,
+           sum(s.rows)::float8 AS rows,
            CASE WHEN b.queryid IS NULL OR b.label IS NULL OR (b.label LIKE '(unlabeled%' AND b.label <> ${BASELINE_UNLABELED_MARK})
-                THEN s.query END AS query
+                THEN min(s.query) END AS query
     FROM re, extensions.pg_stat_statements s
     LEFT JOIN query_stat_baselines b ON b.queryid = s.queryid::text
     WHERE s.dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
@@ -50,6 +50,10 @@ export const READ_CURRENT_SQL = Prisma.sql`
       AND s.query NOT LIKE '%pg_stat_statements%'
       AND s.query NOT LIKE '%query_stat_baselines%'
       AND s.query NOT LIKE '%query_stat_daily%'
+    -- pg_stat_statements keeps one row per (role, database, queryid, toplevel): the same queryid run by two roles
+    -- is two rows. One row per queryid here, counters summed - two rows with one queryid in the baseline upsert
+    -- below made Postgres refuse the whole snapshot ("ON CONFLICT DO UPDATE command cannot affect row a second time").
+    GROUP BY s.queryid, b.queryid, b.label
   `;
 
 async function readBaselines(): Promise<Baseline[]> {

@@ -138,7 +138,26 @@ export type SnapshotPlan = {
 //  - Every tracked label gets a row each run, zeros included, so a trend has no gaps.
 //  - A baseline whose label needsClassification is labelled from the text sent with it; if
 //    that makes it a tracked label, this run's delta counts under it.
-export function planSnapshot(current: CurrentStat[], baselines: Baseline[], classify: (queryText: string) => string | null = baselineLabelFor): SnapshotPlan {
+// One stat per queryid, counters summed (the first non-null text kept). pg_stat_statements has a row per
+// role / toplevel, so one queryid can arrive more than once; READ_CURRENT_SQL already groups, and this keeps
+// a duplicate from ever reaching the baseline upsert (Postgres refuses an ON CONFLICT DO UPDATE that would
+// touch one row twice - the cron's "cannot affect row a second time" failure).
+export function mergeByQueryid(current: CurrentStat[]): CurrentStat[] {
+  const by = new Map<string, CurrentStat>();
+  for (const c of current) {
+    const m = by.get(c.queryid);
+    if (!m) by.set(c.queryid, { ...c });
+    else {
+      m.calls += c.calls;
+      m.rows += c.rows;
+      if (m.query === null) m.query = c.query;
+    }
+  }
+  return Array.from(by.values());
+}
+
+export function planSnapshot(rawCurrent: CurrentStat[], baselines: Baseline[], classify: (queryText: string) => string | null = baselineLabelFor): SnapshotPlan {
+  const current = mergeByQueryid(rawCurrent);
   const prev = new Map(baselines.map((b) => [b.queryid, b]));
   const firstRun = baselines.length === 0;
   const totals = new Map<string, DailyDelta>(TRACKED_LABELS.map((label) => [label, { label, calls: 0, rows: 0, avgRows: 0, statsReset: false }]));
