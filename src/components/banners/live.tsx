@@ -1,8 +1,8 @@
 import { Flows, Nodes, STANDARD, SharedDefs, glowId, vars, type BannerDef } from "./banner-parts";
-import { LiveHeartbeat } from "@/components/live/live-pulse";
 
 // The Live banner (banners/bettingview-live-banner.html): the transmitter icon with its shockwave rings and
-// pulsing red core (only this banner has them), five trails, the waveform. (The HOME / AWAY chip is gone; Picks Pulse sits over the waveform's area.)
+// pulsing red core (only this banner has them), five trails. No art on the right: the Picks Pulse card (components/live/live-pulse.tsx)
+// always sits there (the old heartbeat waveform, its grid and its traveling ball are gone).
 // The text is HTML (page-banner.tsx). No red broadcast icon on the right: the old one is gone.
 
 const T1 = "M62 57 C220 40 380 50 520 52 S800 40 1000 36";
@@ -10,7 +10,6 @@ const T2 = "M62 57 C250 64 420 62 560 52 S820 66 1000 68";
 const T3 = "M62 57 C200 28 420 24 640 40 S860 56 1000 56";
 const T4 = "M62 57 C260 90 520 98 700 66 S880 30 1000 22";
 const T5 = "M62 57 C230 70 480 52 700 36 S880 90 1000 78";
-const WAVE = "M718 64H786L799 36L814 91L831 52L840 64H873L887 55L896 64H1000";
 
 export const LIVE_BANNER: BannerDef = {
   spec: {
@@ -52,10 +51,6 @@ export const LIVE_BANNER: BannerDef = {
       <rect width="1000" height="115" fill={`url(#bnr-bg-${k})`} />
       <rect width="1000" height="115" fill={`url(#bnr-glass-${k})`} />
       <rect width="1000" height="115" fill={`url(#bnr-rglow-${k})`} />
-      {/* faint grid near waveform */}
-      <g stroke="#93c5fd" strokeOpacity=".25" strokeWidth=".5">
-        <path d="M718 0V115M780 0V115M850 0V115M920 0V115M718 38H1000M718 76H1000" />
-      </g>
       {/* equalizer bars, static */}
       <g fill="#60a5fa" fillOpacity=".35">
         <rect x="22" y="100" width="7" height="15" />
@@ -102,28 +97,7 @@ export const LIVE_BANNER: BannerDef = {
       />
     </>
   ),
-  art: (k) => (
-    <>
-      <defs>
-        <linearGradient id={"bnr-wave-" + k} x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0" stopColor="#3b82f6" />
-          <stop offset="1" stopColor="#1d4ed8" />
-        </linearGradient>
-      </defs>
-      {/* waveform (static) + subtle traveling highlight: NOT rendered while Picks Pulse has a line (LiveHeartbeat,
-          live-pulse.tsx) - the Pulse replaces it, never overlays it */}
-      <LiveHeartbeat>
-      <g className="bnr-lv-heart">
-      <path d={WAVE} fill="none" stroke={`url(#bnr-wave-${k})`} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
-      <path className="bnr-lv-wavehl" pathLength={100} d={WAVE} />
-      <g className="bnr-lv-wball">
-        <circle r="5" fill="#fff" opacity=".7" filter={`url(#${glowId(k)})`} />
-        <circle r="2.3" fill="#fff" />
-      </g>
-      </g>
-      </LiveHeartbeat>
-    </>
-  ),
+  art: () => null,
   icon: (k) => (
     <>
       {/* transmitter */}

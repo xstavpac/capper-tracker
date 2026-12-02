@@ -58,6 +58,11 @@ export type LivePortfolio = {
   roiPct: number | null;
   unitsAtRisk: number;
   counts: { winning: number; losing: number; tied: number; pending: number; awaitingGrade: number; settled: number };
+  // Picks whose game is in progress: started, inside the live window, ungraded, and not over by the feed (a pick with
+  // no feed game yet counts by its start time, so a load does not read "finished" before the first poll lands).
+  inPlay: number;
+  // Played picks by result: graded WIN / LOSS, plus final-but-ungraded picks by their provisional outcome.
+  record: { won: number; lost: number };
   perPick: Map<string, LivePickView>;
 };
 
@@ -179,18 +184,21 @@ export type LivePortfolioBase = {
   pending: number;
 };
 
-// `now` is part of the signature for callers' clarity; the feed's own status, not
-// the clock, decides what is live (a delayed start reads Pending, not Winning).
+// The feed's own status, not the clock, decides winning / losing (a delayed start reads Pending, not
+// Winning); `now` only decides inPlay for a started pick the feed has not matched yet.
 // `base` starts the totals from picks given as totals (see LivePortfolioBase);
 // the browser never passes one.
 export function computeLivePortfolio(rows: LivePortfolioRow[], scoresBySport: ScoresBySport, now: Date, base?: LivePortfolioBase): LivePortfolio {
-  void now;
   let net = base?.net ?? 0;
   let risk = base?.risk ?? 0;
   const counts = { winning: 0, losing: 0, tied: 0, pending: base?.pending ?? 0, awaitingGrade: 0, settled: base?.settled ?? 0 };
   const perPick = new Map<string, LivePickView>();
+  let inPlay = 0;
+  const record = { won: 0, lost: 0 };
 
   for (const row of rows) {
+    if (row.status === "WIN") record.won++;
+    else if (row.status === "LOSS") record.lost++;
     if (row.status === "WIN" || row.status === "LOSS" || row.status === "PUSH") {
       net += row.netUnits ?? (row.status === "WIN" ? winUnits(row.units, row.odds) : row.status === "LOSS" ? -row.units : 0);
       risk += row.units;
@@ -201,6 +209,7 @@ export function computeLivePortfolio(rows: LivePortfolioRow[], scoresBySport: Sc
     if (row.status !== "PENDING") continue;
 
     const g = feedGameForPick(row, scoresBySport);
+    if (isActiveRow(row, now) && !(g && isOverStatus(g.status))) inPlay++;
     const full = g ? fullScore(g) : null;
     const label = g && row.sportKey ? scoreLabel(g, row.sportKey, full) : null;
     const pending = () => {
@@ -218,8 +227,13 @@ export function computeLivePortfolio(rows: LivePortfolioRow[], scoresBySport: Sc
       perPick.set(row.id, { state: "AWAITING_GRADE", scoreLabel: label });
       const slice = row.spec && full ? sliceScore(row.spec, row.sportKey, g, full) : null;
       const outcome = row.spec && slice ? settleOutcome(row.spec, slice.home, slice.away) : null;
-      if (outcome === "WIN") net += winUnits(row.units, row.odds);
-      else if (outcome === "LOSS") net -= row.units;
+      if (outcome === "WIN") {
+        net += winUnits(row.units, row.odds);
+        record.won++;
+      } else if (outcome === "LOSS") {
+        net -= row.units;
+        record.lost++;
+      }
       if (outcome) risk += row.units;
       continue;
     }
@@ -262,6 +276,8 @@ export function computeLivePortfolio(rows: LivePortfolioRow[], scoresBySport: Sc
     unitsAtRisk,
     roiPct: unitsAtRisk > 0 ? Math.round((net / risk) * 1000) / 10 : null,
     counts,
+    inPlay,
+    record,
     perPick,
   };
 }

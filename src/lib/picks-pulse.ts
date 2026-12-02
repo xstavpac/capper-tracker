@@ -52,7 +52,7 @@ export type PulseShape = {
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
 
-// null = the empty state: nothing started today, or no point yet, so the banner keeps its heartbeat.
+// null = no line yet: nothing started today, or no point yet (the card then draws only its dashed zero line).
 export function buildPulse(input: PulseInput, geom: PulseGeom = { w: PULSE_W, h: PULSE_H, padX: PAD_X, padY: PAD_Y }): PulseShape | null {
   const { now, current } = input;
   const { points } = windowLivePoints(input.points, input.from);
@@ -97,4 +97,36 @@ export function pulseCountPills(c: PulseCountsIn): { key: "winning" | "losing" |
       { key: "pending", n: c.pending, label: c.pending + " pending" },
     ] as const
   ).filter((p) => p.n > 0).map((p) => ({ ...p }));
+}
+
+// The desktop card's state (live-pulse.tsx PicksPulseWide). The card is always rendered; only its contents change.
+//   loading  - no data yet (no LivePortfolioProvider: the /live loading skeleton, before the page arrives)
+//   empty    - no picks today
+//   live     - at least one pick's game is in progress (LivePortfolio.inPlay)
+//   finished - none in progress, at least one already played (started or graded: LivePortfolioCtx.visible)
+//   before   - picks today, none started yet
+export type PulseCardState = "loading" | "live" | "finished" | "before" | "empty";
+export type PulseCardStateIn = { total: number; inPlay: number; visible: boolean };
+
+export function pulseCardState(s: PulseCardStateIn | null): PulseCardState {
+  if (!s) return "loading";
+  if (s.total === 0) return "empty";
+  if (s.inPlay > 0) return "live";
+  return s.visible ? "finished" : "before";
+}
+
+// The finished state's pills: won, lost, pending (zeros left out, like pulseCountPills).
+export function pulseRecordPills(r: { won: number; lost: number }, pending: number): { key: "winning" | "losing" | "pending"; n: number; label: string }[] {
+  return (
+    [
+      { key: "winning", n: r.won, label: r.won + " won" },
+      { key: "losing", n: r.lost, label: r.lost + " lost" },
+      { key: "pending", n: pending, label: pending + " pending" },
+    ] as const
+  ).filter((p) => p.n > 0).map((p) => ({ ...p }));
+}
+
+// The before-first-game pill.
+export function pulseWaitingLabel(total: number): string {
+  return total + (total === 1 ? " pick waiting" : " picks waiting");
 }

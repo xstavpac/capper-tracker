@@ -73,6 +73,8 @@ export type LivePortfolioCtx = {
   // Where the Live line starts (lib/live-chart-window.ts): the game time by which a quarter of these
   // rows' picks have started, or null with no rows.
   chartFrom: number | null;
+  // Today's picks as rows (the Live banner's Picks Pulse card states): how many, and the earliest game time (epoch ms, null with no rows).
+  slate: { total: number; firstStartMs: number | null };
 };
 
 const LivePortfolioContext = createContext<LivePortfolioCtx | null>(null);
@@ -306,10 +308,14 @@ export function LivePortfolioProvider({
   // Local points near a server row are dropped (device vs server clock): mergeServerAndLocal.
   const points = useMemo(() => mergeServerAndLocal(serverPoints, localPoints), [serverPoints, localPoints]);
   const chartFrom = useMemo(() => liveWindowCutoff(rows.map((r) => Date.parse(r.gameTimeIso))), [rows]);
+  const slate = useMemo(() => {
+    const times = rows.map((r) => Date.parse(r.gameTimeIso)).filter((t) => Number.isFinite(t));
+    return { total: rows.length, firstStartMs: times.length > 0 ? Math.min(...times) : null };
+  }, [rows]);
 
   const value = useMemo<LivePortfolioCtx>(
-    () => ({ available, live, setLive: setLiveOn, portfolio, visible, stale, points, now, chartFrom }),
-    [available, live, portfolio, visible, stale, points, now, chartFrom]
+    () => ({ available, live, setLive: setLiveOn, portfolio, visible, stale, points, now, chartFrom, slate }),
+    [available, live, portfolio, visible, stale, points, now, chartFrom, slate]
   );
 
   return (

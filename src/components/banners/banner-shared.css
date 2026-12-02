@@ -95,5 +95,18 @@
   .bnr-pcard-plot{position:relative;flex:1 1 64px;min-height:0;max-height:64px;margin:0 -14px}
   .bnr-pcard-svg{display:block;width:100%;height:100%;overflow:visible}
   .bnr-pcard-end{position:absolute;width:6px;height:6px;margin:-5px 0 0 -5px;border:2px solid;border-radius:9999px;background:#fff;box-sizing:content-box}
-  .bnr-pcard-counts{display:flex;flex:none;flex-wrap:nowrap;gap:6px;overflow:hidden}
+  .bnr-pcard-end.is-solid{width:6px;height:6px;margin:-3px 0 0 -3px;border:0}
+  /* The chips row keeps its height in every state (the empty state has no chips), so the frame never moves. */
+  .bnr-pcard-counts{display:flex;flex:none;flex-wrap:nowrap;gap:6px;overflow:hidden;min-height:18px}
+  /* Inactive (finished / before the first game): a greyer border, a grey dot and an "Inactive" pill after the title. */
+  .bnr-pcard.is-idle{border-color:#D5DCE5}
+  .bnr-pcard-dot.is-grey{background:#94A3B8}
+  .bnr-pcard-dot.is-loading{background:#CBD5E1}
+  .bnr-pcard-idle{display:inline-flex;height:16px;align-items:center;border-radius:9999px;padding:0 6px;background:#EEF0F4;color:#64748B;font-size:10.5px;font-weight:600;line-height:1}
+  /* Before the first game: centred over the dashed zero line, on the card's own background so the dashes stop at the text. */
+  .bnr-pcard-note{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);padding:0 8px;background:#F8FAFF;color:#94A3B8;font-size:12px;font-weight:500;line-height:16px;white-space:nowrap}
+  /* Loading: three grey placeholder pills with a soft shimmer. */
+  .bnr-pcard-ph{display:inline-block;width:72px;height:18px;border-radius:9999px;background:linear-gradient(90deg,#E8ECF2 0%,#F1F4F8 50%,#E8ECF2 100%);background-size:200% 100%;animation:pp-shimmer 1.6s ease-in-out infinite}
+  .bnr-pcard-ph:nth-child(2){width:64px}
+  .bnr-pcard-ph:nth-child(3){width:68px}
 }
