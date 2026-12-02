@@ -70,8 +70,10 @@ async function main() {
     expect("B's first ticket is B's #1", (await saveSentParlay(B.id, { mode: "STANDARD", legs: [pickLeg(b1.id, 120)] }))?.number, 1);
     expect("only someone else's picks -> nothing saved", await saveSentParlay(A.id, { mode: "STANDARD", legs: [pickLeg(b1.id, 120)] }), null);
 
-    const read = await readMyParlays(A.id);
+    const { tickets: read, maxNumber } = await readMyParlays(A.id);
     expect("read: A's three tickets, newest first", read.map((t) => t.number), [3, 2, 1]);
+    expect("read: the highest number", maxNumber, 3);
+    expect("read: a user with no tickets has max 0", (await readMyParlays(TAG + "-nobody")).maxNumber, 0);
     const hyb = read.find((t) => t.mode === "HYBRID")!;
     expect("read: Hybrid leg has no pick, SPREAD +6.5", [hyb.legs[0].pickId, hyb.legs[0].betType, hyb.legs[0].betDetail], [null, "SPREAD", "Green Bay Packers +6.5"]);
     expect("read: gameTime is an ISO string", hyb.legs[0].gameTime, GAME.gameTime);

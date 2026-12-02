@@ -29,6 +29,8 @@ import {
 import { incompleteSameGameGroups } from "@/lib/parlay/same-game-display";
 import { standardTicketInput, type TicketGame } from "@/lib/parlay/my-parlays";
 import { saveSentParlayAction } from "@/server/actions/my-parlays";
+import { useMyParlays } from "@/components/parlay/my-parlays-context";
+import { SaveFooter } from "@/components/parlay/exposure-tags";
 
 // gameId / gameLabel are what group legs by game for the same-game notice; a
 // leg without them is simply in no group.
@@ -175,6 +177,7 @@ export function SendToFanDuel({
   const [removed, setRemoved] = useState<string[]>([]);
   // The links already saved as a ticket (a second tap on the same link saves nothing).
   const savedLinks = useRef(new Set<string>());
+  const my = useMyParlays();
 
   // An answer for different legs no longer describes this parlay.
   const legsKey = legs.map((l) => l.pickId).join(",");
@@ -229,8 +232,10 @@ export function SendToFanDuel({
       if (input) {
         savedLinks.current.add(url);
         void saveSentParlayAction(input).then((r) => {
-          if (r.ok) onSaved?.();
-          else savedLinks.current.delete(url);
+          if (r.ok) {
+            onSaved?.();
+            void my.refresh();
+          } else savedLinks.current.delete(url);
         }, () => savedLinks.current.delete(url));
       }
     }
@@ -242,6 +247,7 @@ export function SendToFanDuel({
       <button type="button" onClick={send} disabled={loading || legs.length === 0} className={PILL_OUTLINE}>
         {loading ? "Checking FanDuel…" : result ? "Check FanDuel again" : "Send to FanDuel"}
       </button>
+      {ticketMode && <SaveFooter />}
       {error && <p className="mt-2 text-xs font-medium text-red-600 dark:text-red-400">{error}</p>}
 
       {result && (
