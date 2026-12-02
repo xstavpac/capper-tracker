@@ -83,7 +83,9 @@ async function main() {
     // The own-graded legs (a2's adjusted leg, the Hybrid leg): read by leg id, the reader's own tickets only.
     const adjLeg = read.find((t) => t.number === 1)!.legs[1];
     await prisma.sentParlayLeg.update({ where: { id: hyb.legs[0].id }, data: { status: "LOSS" } });
-    expect("own statuses: the adjusted and Hybrid legs only", await getLegOwnStatuses(A.id, read), { [hyb.legs[0].id]: "LOSS", [adjLeg.id]: "PENDING" });
+    // Key order follows DB row order, which is not fixed: compare sorted entries.
+    const byKey = (o: Record<string, string>) => Object.entries(o).sort(([a], [b]) => a.localeCompare(b));
+    expect("own statuses: the adjusted and Hybrid legs only", byKey(await getLegOwnStatuses(A.id, read)), byKey({ [hyb.legs[0].id]: "LOSS", [adjLeg.id]: "PENDING" }));
     expect("own statuses are the reader's own only", await getLegOwnStatuses(B.id, read), {});
 
     expect("B cannot delete A's ticket", await deleteSentParlay(B.id, t1!.id), false);
