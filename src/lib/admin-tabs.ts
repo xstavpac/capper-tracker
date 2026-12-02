@@ -2,6 +2,7 @@
 // here plus its page under src/app/(app)/admin/ (calling requireAdminOpsPage).
 export const ADMIN_TABS = [
   { key: "db-monitor", href: "/admin/db-monitor", label: "DB Monitor" },
+  { key: "db-health", href: "/admin/db-health", label: "DB Health" },
   { key: "crons", href: "/admin/crons", label: "Crons" },
   { key: "odds-api", href: "/admin/odds-api", label: "Odds API" },
   { key: "feed-health", href: "/admin/feed-health", label: "Feed health" },
