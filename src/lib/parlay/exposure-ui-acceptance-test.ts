@@ -5,7 +5,7 @@
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { computeExposure, boardBet, betKeyOfBet, legTags, type ExposureBet } from "@/lib/parlay/exposure";
-import { countTone, heavyIfSent, heavyOn, hybridBet, saveFooterText, tagViews, ticketPriceText, ticketStateText } from "@/lib/parlay/exposure-ui";
+import { biggestRiskText, countTone, heavyIfSent, heavyOn, heavyOverlap, slotSegments, hybridBet, saveFooterText, tagViews, ticketPriceText, ticketStateText } from "@/lib/parlay/exposure-ui";
 import { hybridTicketLeg, type Ticket, type TicketLeg } from "@/lib/parlay/my-parlays";
 import { ExposureTags, HeavyIfSentNotice, SaveFooter } from "@/components/parlay/exposure-tags";
 import { MyParlaysContext, EMPTY_MY_PARLAYS } from "@/components/parlay/my-parlays-context";
@@ -77,6 +77,16 @@ check("state words", [
   const h = { eventId: G.eventId, sport: "NFL", homeTeam: G.homeTeam, awayTeam: G.awayTeam, commenceTime: G.gameTime, marketKey: "alternate_spreads" as const, outcomeName: "Chicago Bears", point: -1.5, price: -140 };
   const saved = hybridTicketLeg({ kind: "HYBRID", eventId: h.eventId, leagueName: "NFL", homeTeam: h.homeTeam, awayTeam: h.awayTeam, gameTime: h.commenceTime, marketKey: h.marketKey, outcomeName: h.outcomeName, point: h.point, odds: -150 });
   check("a Hybrid leg's bet has the betKey its saved leg gets", betKeyOfBet(hybridBet(h)), saved.betKey);
+}
+
+// --- the hero ---
+{
+  const e = computeExposure([1, 2, 3].map((n) => ticket(n, [leg("MONEYLINE", "Bears ML"), leg("TOTAL", n === 3 ? "Under 50.5" : "Over 44.5", n === 3 ? 50.5 : 44.5)])));
+  check("hero: 3 unique of 6 -> Heavy overlap (0.5 < 0.6)", [e.uniqueLegs, e.totalLegs, heavyOverlap(e)], [3, 6, true]);
+  check("hero: biggest risk text", biggestRiskText(e), "Bears ML — loses → 3 of 3 tickets die");
+  check("hero: slot segments", slotSegments(e).map((g) => [g.label, g.slots]), [["Bears ML · 3", 3], ["Over 44.5 · 2", 2], ["1 leg on 1 ticket each", 1]]);
+  check("hero: 4 of 5 is not heavy overlap", heavyOverlap({ uniqueLegs: 4, totalLegs: 5 }), false);
+  check("hero: nothing open", [biggestRiskText(computeExposure([])), slotSegments(computeExposure([])), heavyOverlap(computeExposure([]))], [null, [], false]);
 }
 
 // --- without a provider the components render nothing (the generator's tests mount them bare) ---
