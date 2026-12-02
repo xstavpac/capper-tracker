@@ -28,7 +28,7 @@ export async function saveSentParlayAction(raw: unknown): Promise<SaveSentParlay
     return { ok: true, ...saved };
   } catch (err) {
     console.error("[my-parlays] save failed", err instanceof Error ? err.message : String(err));
-    return { ok: false, error: "Couldn't save this ticket." };
+    return { ok: false, error: "Couldn't save this parlay." };
   }
 }
 

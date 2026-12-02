@@ -35,6 +35,17 @@ const INITIAL: MyParlaysData = { tickets: TICKETS, maxNumber: 4, pickStatuses: {
 
 const deleted: string[] = [];
 const eligibleCalls: unknown[][] = [];
+const eligiblePick = (n: number) => ({
+  pickId: "e" + n, capperId: "c" + n, capperName: "Capper " + n, capperColorTag: null, capperIsFavorite: false, category: "SPREAD", leagueName: "NBA", gameId: "nba9", gameLabel: "Heat @ Magic",
+  betDetail: "Heat +" + n + ".5", odds: -110, units: 1, status: "PENDING", betType: "SPREAD", period: "FULL_GAME", rawBetDetail: "Heat +" + n + ".5", propMarket: null, line: n + 0.5,
+  homeTeam: "Orlando Magic", awayTeam: "Miami Heat", gameTime: "2099-01-01T23:00:00.000Z", teamGroup: "AWAY", teamLabel: "", teamColor: null, datePosted: "2098-12-31T00:00:00.000Z",
+});
+// 8 eligible picks: the list shows 6, then Show all 8.
+const ELIGIBLE = {
+  minWinPct: 55,
+  count: 8,
+  items: [1, 2, 3, 4, 5, 6, 7, 8].map((n) => ({ pickId: "e" + n, label: "Heat +" + n + ".5", gameLabel: "Heat @ Magic", gameTime: "2099-01-01T23:00:00.000Z", leagueName: "NBA", capperName: "Capper " + n, recordLine: "63% (19–11) · Spread · NBA 8–4", combinedWinPct: 60, pick: eligiblePick(n) })),
+};
 function stub(relativePath: string, exports: Record<string, unknown>) {
   const path = require.resolve(relativePath);
   require.cache[path] = { id: path, filename: path, loaded: true, exports } as unknown as NodeJS.Module;
@@ -49,7 +60,7 @@ stub("../../server/actions/my-parlays", {
   saveSentParlayAction: async () => ({ ok: false, error: "not used" }),
   getEligibleUnusedAction: async (...args: unknown[]) => {
     eligibleCalls.push(args);
-    return { minWinPct: 55, count: 2, items: [] };
+    return ELIGIBLE;
   },
 });
 
@@ -117,13 +128,35 @@ async function main() {
 
   // --- (1) the big picture ---
   const tile = (k: string) => $(`[data-hero-tile="${k}"]`)?.textContent;
-  check("tile: open tickets", tile("open"), "Open tickets3");
-  check("tile: unique legs 4 of 5, no Heavy overlap (0.8)", tile("unique"), "Unique legs4 of 5");
+  check("big picture: title case header and subline", [text("[data-big-picture] h3"), $("[data-big-picture]")?.textContent?.includes("How your open parlays overlap")], ["The Big Picture", true]);
+  check("big picture: the generator's soft blue panel (parlay-glass, light blue border), no dark background", [$("[data-big-picture]")?.className.includes("parlay-glass"), /bg-\[#0|bg-black|text-white\b/.test($("[data-big-picture]")?.outerHTML ?? "")], [true, false]);
+  check("tiles: five, in one auto-fit row on wide screens (190px min), 2 per row on phones", [$$("[data-hero-tile]").length, $("[data-hero-tiles]")?.className.includes("minmax(190px,1fr)"), $("[data-hero-tiles]")?.className.includes("grid-cols-2")], [5, true, true]);
+  check("tile: open parlays", tile("open"), "Open parlays3sent to FanDuel");
+  check("tile: unique legs 4 of 5, no Heavy overlap (0.8)", tile("unique"), "Unique legs4 of 5distinct bets");
   check("tile: most riding on", tile("risk"), "Most riding onBears ML2 of 3 parlays would lose");
-  check("tile: hedges 1 pair", tile("hedges"), "Hedges1 pair");
-  check("tile: eligible picks unused (from the server)", tile("unused"), "Eligible picks unused2");
+  check("tile: hedges 1 pair", tile("hedges"), "Hedges1 pairopposite sides covered");
+  check("tile: most riding on wraps to 2 lines at most, full name in the tooltip", [$("[data-hero-tile='risk'] [data-tile-value]")?.className.includes("line-clamp-2"), $("[data-hero-tile='risk'] [data-tile-value]")?.getAttribute("title")], [true, "Bears ML"]);
+  check("tile: eligible picks unused (from the server)", tile("unused"), "Eligible picks unused8tap to view");
   check("eligible: read once on open, with the stored gate (55 default) and the leagues in scope", eligibleCalls, [[55, ["NFL", "NBA"]]]);
   check("slot bar: Bears ML 2, the rest grey (3 legs on 1 parlay each)", $("[data-slot-bar]")?.getAttribute("aria-label"), "Bears ML · 2, 3 legs on 1 parlay each");
+
+  // --- Eligible picks unused: tap to view, Add to slip ---
+  check("eligible list closed at first", $("[data-eligible-list]"), null);
+  await click($("[data-hero-tile='unused']"));
+  check("eligible list: header", $("[data-eligible-list]")?.textContent?.includes("Pending today · pass your 55% win rate · on none of your parlays"), true);
+  check("eligible list: 6 rows, then Show all 8", [$$("[data-eligible-pick]").length, text("[data-eligible-show-all]")], [6, "Show all 8"]);
+  check("eligible row: pick, game, capper · record line", $("[data-eligible-pick='e1']")?.textContent, "Heat +1.5Heat @ MagicCapper 1 · 63% (19–11) · Spread · NBA 8–4Add to slip");
+  const slipBefore = pool.pool.length;
+  await click($("[data-add-to-slip='e1']"));
+  check("Add to slip: the pick is in the Parlay slip", [pool.isInPool("e1"), pool.pool.length - slipBefore], [true, 1]);
+  check("Add to slip: the button now says In slip (disabled)", [text("[data-add-to-slip='e1']"), $("[data-add-to-slip='e1']")?.hasAttribute("disabled")], ["In slip", true]);
+  await click($("[data-eligible-show-all]"));
+  check("Show all: every row", $$("[data-eligible-pick]").length, 8);
+  await click($("[data-hero-tile='unused']"));
+  check("tap the tile again: the list closes", $("[data-eligible-list]"), null);
+  check("slot card: label and caption", [$("[data-slot-card]")?.textContent?.includes("Where your 5 leg slots go"), $("[data-slot-card]")?.textContent?.includes("wider = on more parlays")], [true, true]);
+  check("section headers in title case", $$("[data-my-parlays-panel] h3").map((h) => h.textContent), ["The Big Picture", "What's Going On", "Your Parlays"]);
+  check("Open | Settled: the active side is the generator's primary blue pill", $("[data-view='OPEN']")?.className.includes("pill-active"), true);
 
   // --- (2) what's going on: tap to highlight ---
   const lines = $$("[data-summary-line]");
@@ -134,7 +167,7 @@ async function main() {
   await click(lines[0]);
   check("Heavy line: ticket #3 dims", dimmed(), ["3"]);
   check("Heavy line: the Bears ML legs light up", litLegs(), ["2:Bears ML", "1:Bears ML"]);
-  check("Show all tickets appears", !!$("[data-show-all]"), true);
+  check("Show all parlays appears", text("[data-show-all]"), "Show all parlays");
   await click($$("[data-summary-line]")[1]);
   check("Hedged line: all three tickets are in it", dimmed(), []);
   check("Hedged line: both sides light up", litLegs(), ["3:Packers +3.5", "2:Bears ML", "1:Bears ML"]);
@@ -152,7 +185,8 @@ async function main() {
 
   // --- Settled ---
   await click($("[data-view='SETTLED']"));
-  check("Settled: ticket #4, Won", [$$("[data-ticket]").map((t) => t.getAttribute("data-ticket")), $("[data-ticket='4']")?.textContent?.includes("Ticket #4Won")], [["4"], true]);
+  check("Settled: ticket #4, Won", [$$("[data-ticket]").map((t) => t.getAttribute("data-ticket")), $("[data-ticket='4']")?.textContent?.includes("Parlay #4Won")], [["4"], true]);
+  check("Settled: the active side is now Settled", [$("[data-view='SETTLED']")?.className.includes("pill-active"), $("[data-view='OPEN']")?.className.includes("pill-active")], [true, false]);
   check("Settled: its leg Won", $$("[data-ticket='4'] [data-leg-status]").map((s) => s.textContent), ["Won"]);
   await click($("[data-view='OPEN']"));
 
@@ -166,6 +200,23 @@ async function main() {
   // --- 44px targets ---
   const small = $$("[data-my-parlays-panel] button").filter((b) => !/(min-h-\[4[04]px\]|h-11)/.test(b.className)).map((b) => b.textContent);
   check("every panel button has a 40-44px target", small, []);
+  check("no 'ticket' or 'die' in the panel's words", /\btickets?\b|\bdie/i.test($("[data-my-parlays-panel]")?.textContent ?? ""), false);
+
+  // --- a tie: Most riding on names how many, never one of them ---
+  {
+    const { BigPicture } = await import("./my-parlays-panel");
+    const { computeExposure } = await import("@/lib/parlay/exposure");
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const six = ["Minnesota +8.5", "Atlanta -2.5", "Boston -4.5", "Celtics +3.5", "Denver -1.5", "Lakers +6.5"];
+    const legsOf = () => six.map((d, i) => leg({ ...NBA, eventId: "g" + i, gameTime: `2099-01-01T1${i}:00:00.000Z` }, "SPREAD", d, Number(d.split(" ")[1])));
+    const e = computeExposure([ticket(1, legsOf()), ticket(2, legsOf()), ticket(3, [leg(NFL, "MONEYLINE", "Bears ML")])]);
+    const html = renderToStaticMarkup(h(BigPicture, { exposure: e, eligible: null }));
+    const tieDom = new JSDOM(html).window.document;
+    check("tie tile: '6 legs tied' / 'each on 2 of 3 parlays'", tieDom.querySelector("[data-hero-tile='risk']")?.textContent, "Most riding on6 legs tiedeach on 2 of 3 parlays");
+    check("tie tile: the tooltip lists every tied leg", tieDom.querySelector("[data-hero-tile='risk'] [data-tile-value]")?.getAttribute("title"), "Minnesota +8.5, Atlanta -2.5, Boston -4.5, Celtics +3.5, Denver -1.5 and Lakers +6.5");
+    check("tie: every tied leg is in the legend", six.every((d) => (tieDom.querySelector("[data-slot-legend]")?.textContent ?? "").includes(d + " · 2")), true);
+    check("tie: the summary line lists the tied legs", e.summaryLines[0].text, "Minnesota +8.5, Atlanta -2.5, Boston -4.5, Celtics +3.5, Denver -1.5 and Lakers +6.5 are each on 2 of 3 parlays — if any one misses, 2 of 3 parlays would lose.");
+  }
 
   await act(() => root.unmount());
   console.log(failures === 0 ? "\nAll checks passed." : `\n${failures} check(s) FAILED.`);

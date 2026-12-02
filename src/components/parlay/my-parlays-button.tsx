@@ -18,7 +18,7 @@ export function MyParlaysButton() {
       onClick={() => my.setPanelOpen(true)}
       aria-haspopup="dialog"
       className={BANNER_PILL + " min-h-[44px] cursor-pointer hover:opacity-90 sm:min-h-[30px]"}
-      title={heavy ? `Heavy on ${heavy}: it is on more than half of your open tickets` : undefined}
+      title={heavy ? `Heavy on ${heavy}: on more than half of your open parlays` : undefined}
     >
       My Parlays ({n})
       {heavy && (
