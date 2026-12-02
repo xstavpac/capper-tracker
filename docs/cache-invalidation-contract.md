@@ -175,3 +175,18 @@ The import and find-or-create **write paths do not read the cached roster**: the
 transaction, once per action (the pick import's one scan is `insertPicksDeduped`'s, handed on to
 `resolveImportRefs` and `findOrCreateCapper`; the parlay import reads once itself). A stale roster there
 would create a duplicate capper.
+
+## My Parlays tickets (their own tag)
+
+`getMyParlays` (server/data/my-parlays.ts) caches the user's saved tickets and their legs under
+`cacheKeys.myParlaysRows(userId)`, tagged `cacheKeys.myParlaysTag(userId)` = `my-parlays:${userId}`, TTL 1 hour as a
+backstop. A ticket's contents never change after it is saved, so the tag is busted by exactly two writes:
+
+- `saveSentParlayAction` (the "Open FanDuel" tap) - `revalidateMyParlays(userId)` after the insert.
+- `deleteSentParlayAction` (× "Didn't place it") - only when a row was deleted.
+
+Grading never busts it. Leg statuses are not in the cached entry: a leg that takes its pick's grade is read by
+`getLegPickStatuses` (`SELECT id, status FROM picks WHERE id IN (...)`, uncached, owner-scoped) on each load. A pick
+deleted later leaves the leg with `pickId` null through `ON DELETE SET NULL` without busting the tag; the cached entry
+can show the old pick id until the next save / delete / TTL, and its status read then finds no row, which reads as
+"not graded yet" - the same answer a fresh read gives.

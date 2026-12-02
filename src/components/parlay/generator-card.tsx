@@ -51,6 +51,7 @@ import { removedHeading, removedPickText } from "@/lib/parlay/slip-state";
 import { FAVORITES_EMPTY, FAVORITES_STAR_LABEL, FAVORITES_SUBTITLE, NO_FAVORITES_SUBTITLE, readStoredFavoritesOnly, writeStoredFavoritesOnly } from "@/lib/parlay/favorites-only";
 import { INCLUDE_LIVE_LABEL, readStoredIncludeLive, writeStoredIncludeLive } from "@/lib/parlay/include-live";
 import { StarIcon } from "@/components/dashboard/star-icon";
+import { traceModeOf } from "@/lib/parlay/generator-trace";
 import type { FillFrom, GeneratedParlay, GeneratorSettings } from "@/lib/parlay/generator";
 
 const FILL_FROM_OPTIONS: { key: FillFrom; label: string }[] = FILL_FROM_ORDER.map((key) => ({ key, label: FILL_FROM_LABELS[key] }));
@@ -729,6 +730,7 @@ export function GeneratorCard({ leagues, hasFavorites = true, onSummary }: { lea
             // Your picks stay; only Live's slip mode ends.
             slip.exitSlipMode();
           }}
+          ticketMode={traceModeOf(inputs, settings)}
           // Swap one leg by hand: on the session's snapshot, never a request.
           legSwap={{
             options: (i) => (parlay ? session.current.swapOptions(parlay, i, settings) : { PRIMARY: [], HEDGE: [], CONTRARIAN: [], OTHER_GAMES: [] }),

@@ -212,6 +212,7 @@ model User {
   apiTokens                 ApiToken[]
   screenshotReadUsage       ScreenshotReadUsage[]
   liveSnapshots             LiveSnapshot[]
+  sentParlays               SentParlay[]
 
   @@map("users")
 }
@@ -481,6 +482,7 @@ model Pick {
   updatedAt DateTime @updatedAt
 
   gradeFailure PickGradeFailure? // why the grading pass last couldn't grade this pick (admin Grading tab) - its own table, no column here
+  sentParlayLegs SentParlayLeg[] // My Parlays legs built from this pick (SetNull when the pick is deleted)
 
   @@index([userId, capperId])
   @@index([userId, status])
@@ -2116,4 +2118,58 @@ model LiveSnapshot {
 
   @@index([userId, slateDate, ts])
   @@map("live_snapshots")
+}
+
+// My Parlays: a parlay the user sent to FanDuel from the Parlay Generator, saved on the "Open FanDuel" tap with only
+// the legs actually sent (matched / adjusted) minus the ones the user removed. Information only - nothing in the
+// generator reads it to choose legs. `number` is the user's own ticket number (#1, #2, ...). status / gradedAt are
+// reserved: a ticket's status is derived at read time (lib/parlay/my-parlays.ts) from its legs' statuses.
+model SentParlay {
+  id       String          @id @default(cuid())
+  userId   String
+  user     User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  number   Int
+  sentAt   DateTime        @default(now())
+  mode     ParlayRunMode
+  status   PickStatus      @default(PENDING)
+  gradedAt DateTime?
+  legs     SentParlayLeg[]
+
+  @@unique([userId, number])
+  @@index([userId, status, sentAt])
+  @@map("sent_parlays")
+}
+
+// One leg of a SentParlay, with its own copy of the bet (the pick can be deleted or edited later). pickId is null
+// for a Hybrid leg (built from an alt ladder, not a pick). eventId is the Odds API event id (the board game id).
+// line is the line actually SENT; lineAdjusted says FanDuel took a different line than the pick's. betKey is
+// betKeyOf (lib/parlay/selection.ts) at the sent line. status is set only for a leg that can't take its pick's
+// grade (lineAdjusted, or no pickId); every other leg's status is its pick's, read separately.
+model SentParlayLeg {
+  id           String      @id @default(cuid())
+  sentParlayId String
+  sentParlay   SentParlay  @relation(fields: [sentParlayId], references: [id], onDelete: Cascade)
+  legIndex     Int
+  pickId       String?
+  pick         Pick?       @relation(fields: [pickId], references: [id], onDelete: SetNull)
+  eventId      String
+  betKey       String
+  leagueName   String
+  homeTeam     String
+  awayTeam     String
+  gameTime     DateTime
+  betType      BetType
+  period       Period
+  betDetail    String?
+  line         Float?
+  odds         Int
+  lineAdjusted Boolean     @default(false)
+  pickedSide   PickedSide?
+  playerName   String?
+  propMarket   PropMarket?
+  status       PickStatus  @default(PENDING)
+
+  @@unique([sentParlayId, legIndex])
+  @@index([pickId])
+  @@map("sent_parlay_legs")
 }

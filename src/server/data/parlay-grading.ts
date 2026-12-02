@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import type { Leg, PickStatus } from "@prisma/client";
 import { getSportIdByName } from "@/server/data/sport-ids";
+import { resolveParlayStatus } from "@/lib/parlay/parlay-status";
 import {
   resolveOutcome,
   gradeTouchdownProp,
@@ -56,33 +57,7 @@ const BULK_GRADE_CONCURRENCY = 50;
 // exercised directly by parlay-grading-acceptance-test.ts without needing a
 // database, the same way grading.ts keeps gradePick/matchGameResult as pure
 // functions independent of their I/O wrappers.
-export function resolveParlayStatus(legStatuses: PickStatus[]): PickStatus | null {
-  if (legStatuses.length === 0) return null;
-
-  const hasLoss = legStatuses.some((s) => s === "LOSS");
-  const hasPending = legStatuses.some((s) => s === "PENDING");
-
-  if (hasLoss) {
-    // Short-circuit: one LOSS decides the whole parlay immediately, even
-    // while other legs are still PENDING (their games haven't finished, or
-    // haven't started). Those legs keep grading normally in the background
-    // via gradeAllPendingLegs - harmless, and never able to touch this
-    // parlay again once it resolves (see recomputeParlayBetStatus's
-    // updateMany guard).
-    return "LOSS";
-  }
-  if (hasPending) {
-    return null; // no loss yet, but still waiting on at least one leg - not resolvable yet
-  }
-
-  // Every leg is now WIN, PUSH, or CANCELLED (no PENDING, no LOSS). A push
-  // or cancellation removes that leg from the parlay - "recalculates at N-1
-  // legs" - so only WIN legs count as the parlay's effective legs.
-  const effectiveLegCount = legStatuses.filter((s) => s === "WIN").length;
-  // If every leg pushed/cancelled, there's no bet left to have won or lost -
-  // the whole parlay pushes.
-  return effectiveLegCount === 0 ? "PUSH" : "WIN";
-}
+export { resolveParlayStatus };
 
 export async function recomputeParlayBetStatus(parlayBetId: string): Promise<void> {
   const parlay = await prisma.parlayBet.findUnique({ where: { id: parlayBetId }, select: { status: true } });

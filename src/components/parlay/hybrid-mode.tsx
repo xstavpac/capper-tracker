@@ -4,9 +4,11 @@
 // Thin on purpose - what to show and how to word it is lib/parlay/hybrid-view.ts,
 // the work is the server actions (parlay-hybrid.ts). Nothing here generates by
 // itself: the Generate button and the result's own buttons are the only callers.
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { hybridFanDuelLinkAction } from "@/server/actions/parlay-hybrid";
+import { saveSentParlayAction } from "@/server/actions/my-parlays";
+import { hybridLegKey, hybridTicketInput } from "@/lib/parlay/my-parlays";
 import { PanelShell, TINTS } from "@/components/dashboard/panel-shell";
 import { BoltIcon, GamepadIcon, LayersIcon, SlidersIcon, TrophyIcon, WidthIcon } from "@/components/dashboard/cappers-icons";
 import { GREEN } from "@/components/dashboard/stat-card";
@@ -498,10 +500,27 @@ function HybridCard({
   );
 }
 
-function HybridSend({ hybrid, settings, eventSportKeys, linkable, onRegenerate }: { hybrid: Hybrid; settings: HybridGenerateSettings; eventSportKeys: Record<string, string>; linkable: boolean | undefined; onRegenerate: () => void }) {
+function HybridSend({
+  hybrid,
+  settings,
+  eventSportKeys,
+  linkable,
+  onRegenerate,
+  onSaved,
+}: {
+  hybrid: Hybrid;
+  settings: HybridGenerateSettings;
+  eventSportKeys: Record<string, string>;
+  linkable: boolean | undefined;
+  onRegenerate: () => void;
+  // After the Open FanDuel tap's ticket is saved in My Parlays.
+  onSaved?: () => void;
+}) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [link, setLink] = useState<HybridLinkResponse | null>(null);
+  // The links already saved as a My Parlays ticket (a second tap on the same link saves nothing).
+  const savedLinks = useRef(new Set<string>());
   const legs = linkLegs(hybrid, eventSportKeys);
   const hybridKey = hybrid.legs.map((l) => l.positionKey + l.point + l.price).join("|");
 
@@ -530,6 +549,18 @@ function HybridSend({ hybrid, settings, eventSportKeys, linkable, onRegenerate }
   }
 
   const view = link ? linkView(hybrid, link, settings, formatGameTime) : null;
+  // The Open FanDuel tap saves every leg (a ready link holds them all) at FanDuel's prices. Never blocks the tab.
+  const saveTicket = (url: string) => {
+    if (!link || savedLinks.current.has(url)) return;
+    const prices = new Map(link.legs.flatMap((r) => (r.status === "matched" ? [[hybridLegKey(r.leg), r.price] as const] : [])));
+    const input = hybridTicketInput(hybrid.legs, prices);
+    if (!input) return;
+    savedLinks.current.add(url);
+    void saveSentParlayAction(input).then((r) => {
+      if (r.ok) onSaved?.();
+      else savedLinks.current.delete(url);
+    }, () => savedLinks.current.delete(url));
+  };
   const tooMany = !canSendToFanDuel(hybrid, linkable);
   const blocked = hybrid.anyStale;
   if (tooMany) {
@@ -576,7 +607,7 @@ function HybridSend({ hybrid, settings, eventSportKeys, linkable, onRegenerate }
           ) : (
             <p className="text-[13px] font-medium text-muted-foreground">FanDuel's prices match what's shown.</p>
           )}
-          <a href={view.url} target="_blank" rel="noopener noreferrer" className={PILL_PRIMARY + " mt-2.5"}>
+          <a href={view.url} target="_blank" rel="noopener noreferrer" onClick={() => saveTicket(view.url)} className={PILL_PRIMARY + " mt-2.5"}>
             Open FanDuel
           </a>
           <p className="mt-2 text-xs font-medium text-muted-foreground">Review your betslip on FanDuel before placing.</p>

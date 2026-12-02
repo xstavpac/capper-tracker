@@ -753,7 +753,15 @@ function ModePicker({ value, onChange, disabled }: { value: SelectionMode; onCha
   );
 }
 
-const sendLegs = (picks: ExpanderPick[]) => picks.map((p) => ({ pickId: p.pickId, betDetail: p.betDetail, gameId: p.gameId, gameLabel: p.gameLabel }));
+const sendLegs = (picks: ExpanderPick[]) =>
+  picks.map((p) => ({
+    pickId: p.pickId,
+    betDetail: p.betDetail,
+    gameId: p.gameId,
+    gameLabel: p.gameLabel,
+    // The game the leg is shown under, for the My Parlays ticket saved on the Open FanDuel tap.
+    ticket: { eventId: p.gameId, leagueName: p.leagueName, homeTeam: p.homeTeam, awayTeam: p.awayTeam, gameTime: p.gameTime },
+  }));
 
 // The build's progress, on navy: the scan line (while building), the bar (revealed / total).
 function BuildProgress({ revealed, total, active }: { revealed: number; total: number; active: boolean }) {
@@ -826,6 +834,7 @@ export function GeneratorResult({
   selectionMode,
   onSelectionMode,
   onSent,
+  ticketMode,
   legSwap,
   onResetAll,
 }: {
@@ -853,6 +862,8 @@ export function GeneratorResult({
   onSelectionMode: (m: SelectionMode) => void;
   // The user opened FanDuel's betslip with this parlay.
   onSent: () => void;
+  // The mode the Open FanDuel tap saves the ticket under in My Parlays.
+  ticketMode: "STANDARD" | "YOUR_PICKS";
   // Swapping one leg by hand (the card's session, on its snapshot): a leg's swap
   // options, and replacing it with one - false when it no longer can.
   // Absent: no Swap buttons.
@@ -1120,7 +1131,7 @@ export function GeneratorResult({
                 Reset all
               </button>
             )}
-            <SendToFanDuel legs={sendLegs(legs.map((l) => l.pick))} onOpened={onSent} />
+            <SendToFanDuel legs={sendLegs(legs.map((l) => l.pick))} onOpened={onSent} ticketMode={ticketMode} />
           </div>
         )}
       </div>
