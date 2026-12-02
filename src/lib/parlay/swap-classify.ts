@@ -170,7 +170,7 @@ function propVsProp(leg: ParlayCandidate, cand: ParlayCandidate, fav: FavDogInfo
 // wins by 1 up to the last margin the dog still covers (+5.5 -> 1-5, +5 -> 1-4, a
 // push at 5). Nothing when the spread side is laying points, the line is unknown, or
 // the window is empty.
-function bothWinNote(leg: ParlayCandidate, cand: ParlayCandidate): string | undefined {
+export function bothWinWindow(leg: ParlayCandidate, cand: ParlayCandidate): { team: string; from: number; to: number } | undefined {
   if (leg.pick.period !== "FULL_GAME" || cand.pick.period !== "FULL_GAME") return undefined;
   const types = new Set([leg.pick.betType, cand.pick.betType]);
   if (!(types.has("SPREAD") && types.has("MONEYLINE"))) return undefined;
@@ -182,5 +182,12 @@ function bothWinNote(leg: ParlayCandidate, cand: ParlayCandidate): string | unde
   if (!(ds.line > 0)) return undefined;
   const top = Math.ceil(ds.line) - 1;
   if (top < 1) return undefined;
-  return `Can win with your pick: both hit if ${dm.direction} wins by ${top === 1 ? "1" : `1–${top}`}`;
+  return { team: dm.direction, from: 1, to: top };
+}
+
+// The Swap modal's text for that window. My Parlays' exposure reads the window itself (lib/parlay/exposure.ts).
+function bothWinNote(leg: ParlayCandidate, cand: ParlayCandidate): string | undefined {
+  const w = bothWinWindow(leg, cand);
+  if (!w) return undefined;
+  return `Can win with your pick: both hit if ${w.team} wins by ${w.to === 1 ? "1" : `1–${w.to}`}`;
 }
