@@ -12,7 +12,7 @@ import { getEligibleUnusedAction } from "@/server/actions/my-parlays";
 import { useMyParlays } from "@/components/parlay/my-parlays-context";
 import { ExposureTags } from "@/components/parlay/exposure-tags";
 import { useParlayPool } from "@/components/parlay/parlay-pool-context";
-import { betKeyOfBet, exposureKeyOf, SUMMARY_KIND_LABEL, ticketLegBet, type Exposure, type SummaryKind, type SummaryLine } from "@/lib/parlay/exposure";
+import { betKeyOfBet, exposureKeyOf, labelAtLine, SUMMARY_KIND_LABEL, ticketLegBet, type Exposure, type SummaryKind, type SummaryLine } from "@/lib/parlay/exposure";
 import { heavyOverlap, mostRidingOn, LEG_STATUS_TEXT, slotSegments, ticketPriceText, ticketStateText } from "@/lib/parlay/exposure-ui";
 import { ticketState, type LegStatus, type Ticket } from "@/lib/parlay/my-parlays";
 
@@ -74,7 +74,7 @@ export function TicketCard({ ticket, dim = false, litKeys }: { ticket: Ticket; d
             <li key={l.id} data-ticket-leg data-lit={lit || undefined} className={"py-2 " + (lit ? "-mx-2 rounded-lg bg-sky-50 px-2 ring-1 ring-sky-300 dark:bg-sky-500/10 dark:ring-sky-500/40" : "")}>
               <div className="flex items-baseline justify-between gap-3">
                 <p className="min-w-0 text-sm font-semibold leading-snug text-foreground [overflow-wrap:anywhere]">
-                  {l.betDetail ?? l.betType}
+                  {labelAtLine(bet) ?? l.betType}
                   <span className="ml-2 text-[11.5px] font-medium text-muted-foreground">
                     {l.awayTeam} @ {l.homeTeam}
                   </span>
@@ -105,6 +105,7 @@ const KIND_TONE: Record<SummaryKind, string> = {
   HEDGED: "bg-sky-100 text-sky-800 dark:bg-sky-500/15 dark:text-sky-300",
   STACKED: "bg-violet-100 text-violet-800 dark:bg-violet-500/15 dark:text-violet-300",
   WATCH: "bg-slate-100 text-slate-700 dark:bg-white/10 dark:text-slate-300",
+  TEAM: "bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300",
 };
 
 // The tiles' pastel icon circles (the generator's YOUR PICKS / TARGETING / LEGS tiles: panel-shell.tsx TINTS).

@@ -116,7 +116,7 @@ async function main() {
   const click = (e: HTMLElement | null) => act(() => void e!.dispatchEvent(new win.MouseEvent("click", { bubbles: true })));
 
   // --- the button ---
-  check("button: 3 open tickets (#4 is settled: its game is long over)", text("[data-my-parlays-button]")?.startsWith("My Parlays (3)"), true);
+  check("button: 3 open parlays (#4 is settled: its game is long over)", text("[data-my-parlays-button]")?.startsWith("My Parlays (3)"), true);
   check("button: Heavy on Bears ML (2 of 3)", text("[data-heavy-on]"), "Heavy on Bears ML");
   check("panel closed at first", $("[data-my-parlays-panel]"), null);
 
@@ -174,27 +174,27 @@ async function main() {
   const litLegs = () => $$("[data-ticket-leg][data-lit]").map((l) => l.closest("[data-ticket]")!.getAttribute("data-ticket") + ":" + (l.querySelector("p")?.firstChild?.textContent ?? ""));
   check("nothing dimmed at first", dimmed(), []);
   await click(lines[0]);
-  check("Heavy line: ticket #3 dims", dimmed(), ["3"]);
+  check("Heavy line: parlay #3 dims", dimmed(), ["3"]);
   check("Heavy line: the Bears ML legs light up", litLegs(), ["2:Bears ML", "1:Bears ML"]);
   check("Show all parlays appears", text("[data-show-all]"), "Show all parlays");
   await click($$("[data-summary-line]")[1]);
-  check("Hedged line: all three tickets are in it", dimmed(), []);
+  check("Hedged line: all three parlays are in it", dimmed(), []);
   check("Hedged line: both sides light up", litLegs(), ["3:Packers +3.5", "2:Bears ML", "1:Bears ML"]);
   await click($$("[data-summary-line]")[1]);
   check("tap again clears", [dimmed(), litLegs(), !!$("[data-show-all]")], [[], [], false]);
   await click($$("[data-summary-line]")[0]);
   await click($("[data-show-all]"));
-  check("Show all tickets clears", [dimmed(), litLegs()], [[], []]);
+  check("Show all parlays clears", [dimmed(), litLegs()], [[], []]);
 
   // --- (3) tickets: status per leg, tags on open tickets ---
-  check("open ticket order (newest first)", $$("[data-ticket]").map((t) => t.getAttribute("data-ticket")), ["3", "2", "1"]);
+  check("open parlay order (newest first)", $$("[data-ticket]").map((t) => t.getAttribute("data-ticket")), ["3", "2", "1"]);
   check("open legs say Pending / Not graded yet (no pick)", $$("[data-ticket='1'] [data-leg-status]").map((s) => s.textContent), ["Not graded yet", "Not graded yet"]);
-  check("ticket #1's Bears ML is tagged ×2 and ↔ #3", ["×2", "↔ #3 Packers +3.5"].map((t) => ($("[data-ticket='1']")?.textContent ?? "").includes(t)), [true, true]);
+  check("parlay #1's Bears ML is tagged ×2 and ↔ #3", ["×2", "↔ #3 Packers +3.5"].map((t) => ($("[data-ticket='1']")?.textContent ?? "").includes(t)), [true, true]);
 
 
   // --- Settled ---
   await click($("[data-view='SETTLED']"));
-  check("Settled: ticket #4, Won", [$$("[data-ticket]").map((t) => t.getAttribute("data-ticket")), $("[data-ticket='4']")?.textContent?.includes("Parlay #4Won")], [["4"], true]);
+  check("Settled: parlay #4, Won", [$$("[data-ticket]").map((t) => t.getAttribute("data-ticket")), $("[data-ticket='4']")?.textContent?.includes("Parlay #4Won")], [["4"], true]);
   check("Settled: the active side is now Settled", [$("[data-view='SETTLED']")?.className.includes("pill-active"), $("[data-view='OPEN']")?.className.includes("pill-active")], [true, false]);
   check("Settled: its leg Won", $$("[data-ticket='4'] [data-leg-status]").map((s) => s.textContent), ["Won"]);
   await click($("[data-view='OPEN']"));
@@ -202,8 +202,8 @@ async function main() {
   // --- delete ---
   await click($("[data-delete-ticket='3']"));
   await settle();
-  check("delete: the action is called with the ticket id", deleted, ["t3"]);
-  check("delete: ticket #3 is gone, the hedge with it", [$$("[data-ticket]").map((t) => t.getAttribute("data-ticket")), $$("[data-summary-line]").map((l) => l.getAttribute("data-summary-line"))], [["2", "1"], ["HEAVY"]]);
+  check("delete: the action is called with the parlay id", deleted, ["t3"]);
+  check("delete: parlay #3 is gone, the hedge with it", [$$("[data-ticket]").map((t) => t.getAttribute("data-ticket")), $$("[data-summary-line]").map((l) => l.getAttribute("data-summary-line"))], [["2", "1"], ["HEAVY"]]);
   check("delete: the button now says 2", text("[data-my-parlays-button]")?.startsWith("My Parlays (2)"), true);
 
   // --- 44px targets ---

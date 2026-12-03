@@ -61,8 +61,8 @@ check("a bad mode -> refused", parseSaveTicketInput({ ...good, mode: "X" }), nul
 check("odds under 100 in size -> refused", parseSaveTicketInput({ mode: "STANDARD", legs: [pickLeg({ odds: 50 })] }), null);
 check("a bad game time -> refused", parseSaveTicketInput({ mode: "STANDARD", legs: [pickLeg({ gameTime: "nope" })] }), null);
 check("the same pick twice -> refused", parseSaveTicketInput({ mode: "STANDARD", legs: [pickLeg(), pickLeg()] }), null);
-check("a Hybrid leg in a Standard ticket -> refused", parseSaveTicketInput({ mode: "STANDARD", legs: [{ kind: "HYBRID", ...GAME, marketKey: "h2h", outcomeName: "Chicago Bears", point: null, odds: 120 }] }), null);
-check("a pick leg in a Hybrid ticket -> refused", parseSaveTicketInput({ mode: "HYBRID", legs: [pickLeg()] }), null);
+check("a Hybrid leg in a Standard parlay -> refused", parseSaveTicketInput({ mode: "STANDARD", legs: [{ kind: "HYBRID", ...GAME, marketKey: "h2h", outcomeName: "Chicago Bears", point: null, odds: 120 }] }), null);
+check("a pick leg in a Hybrid parlay -> refused", parseSaveTicketInput({ mode: "HYBRID", legs: [pickLeg()] }), null);
 check("h2h with a point -> refused", parseSaveTicketInput({ mode: "HYBRID", legs: [{ kind: "HYBRID", ...GAME, marketKey: "h2h", outcomeName: "Chicago Bears", point: 3, odds: 120 }] }), null);
 check("a userId in the request is not carried", JSON.stringify(parseSaveTicketInput({ ...good, userId: "someone" })).includes("someone"), false);
 check("26 legs -> refused (cap 25)", parseSaveTicketInput({ mode: "STANDARD", legs: Array.from({ length: 26 }, (_, i) => pickLeg({ pickId: "p" + i })) }), null);
