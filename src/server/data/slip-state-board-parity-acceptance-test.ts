@@ -124,9 +124,10 @@ const SLIP: (Row & { expect: string | null })[] = [
   { id: "p-pair-early", home: "Milwaukee Bucks", away: "Indiana Pacers", detail: "Indiana Pacers +3", at: T + 0.5 * H, expect: "pair-early" },
   { id: "p-missing", home: "San Antonio Spurs", away: "Houston Rockets", detail: "San Antonio Spurs ML", at: T, expect: null },
   { id: "p-past-drift", home: "Boston Celtics", away: "New York Knicks", detail: "Under 230", at: T + 6 * H + 60000, expect: null },
-  // Stored teams are raw text; the bet detail names both nicknames.
+  // Stored teams are raw text (match no card exactly); the bet detail names both teams,
+  // so the card's nickname phrase - whichever findTeamNickname picks - is in it.
   { id: "p-nick-blocked", home: "ATL", away: "BKN", detail: "Hawks vs Nets Over 228", at: T + 2 * H, expect: null },
-  { id: "p-nick-open", home: "SAC", away: "UTA", detail: "Kings vs Jazz Kings ML", at: T + 2 * H, expect: "nick-open" },
+  { id: "p-nick-open", home: "SAC", away: "UTA", detail: "Sacramento Kings vs Utah Jazz: Kings ML", at: T + 2 * H, expect: "nick-open" },
 ];
 const GRADED_ON_SLIP: Row = { id: "p-graded", home: "Boston Celtics", away: "New York Knicks", detail: "Boston Celtics -5", at: T, status: "WIN" };
 const NOT_ON_SLIP: Row[] = [
