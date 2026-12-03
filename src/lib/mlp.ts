@@ -75,24 +75,39 @@ export function withBorrowedTeam(leg: string, previousLeg: string | null): strin
 const MAX_STORABLE_ODDS = 2_000_000_000;
 
 // The MLP's price: the price written for it, else the legs' combined price, rounded to a whole American price.
-// null when it can't be priced (a leg with no usable price, or past what the column holds).
-export function mlpPrice(statedOdds: number | null, legOdds: number[]): number | null {
+// null when it can't be priced (a leg with no recorded price, or past what the column holds).
+export function mlpPrice(statedOdds: number | null, legOdds: readonly (number | null)[]): number | null {
   if (statedOdds !== null) return Math.abs(statedOdds) >= 100 ? statedOdds : null;
   return combinedLegPrice(legOdds);
 }
 
-export function combinedLegPrice(legOdds: number[]): number | null {
-  const c = combineOdds(legOdds.map((odds) => ({ odds })));
+// The legs' combined price. null when any leg has no price recorded at its exact line and side (Leg.odds null): a
+// combined price is never made up from part of the legs.
+export function combinedLegPrice(legOdds: readonly (number | null)[]): number | null {
+  if (legOdds.length === 0 || legOdds.some((o) => o === null)) return null;
+  const c = combineOdds(legOdds.map((odds) => ({ odds: odds as number })));
   if (c.status !== "AVAILABLE") return null;
   const rounded = Math.round(c.american);
   return Math.abs(rounded) >= 100 && Math.abs(rounded) <= MAX_STORABLE_ODDS ? rounded : null;
 }
 
-export type MlpLegState = { status: LegGradeStatus; odds: number };
+// A leg's stored price from how the import priced it (bulk-import-core.ts resolveGameAndOdds): the price the capper
+// wrote on the leg (STATED), or the market's price at the leg's exact line and side (MARKET - that resolver never
+// prices an alt line off the main line). DEFAULTED is the -110 placeholder for "no price found": the leg stores NULL.
+export function mlpLegOdds(odds: number, oddsSource: "STATED" | "MARKET" | "DEFAULTED"): number | null {
+  return oddsSource === "DEFAULTED" ? null : odds;
+}
+
+// An MLP with no price written for it whose legs can't all be priced: the same -110 placeholder an unpriced single
+// pick gets, marked DEFAULTED (not a real price - lib/odds-source.ts).
+export const MLP_DEFAULTED_ODDS = -110;
+
+// odds null: no price recorded for that leg at its exact line and side.
+export type MlpLegState = { status: LegGradeStatus; odds: number | null };
 
 // What the legs say about the MLP: its status (null = still waiting on a leg), and - when it won with a pushed or
 // cancelled leg among them - the price it is repriced to, the combined price of the legs that won. repricedOdds is null
-// when the price stands.
+// when the price stands - also when a winning leg has no recorded price, so the MLP keeps its stated price.
 export function settleMlp(legs: readonly MlpLegState[]): { status: LegGradeStatus | null; repricedOdds: number | null } {
   const status = resolveParlayStatus(legs.map((l) => l.status));
   if (status !== "WIN") return { status, repricedOdds: null };

@@ -21,6 +21,7 @@ import { gradeCandidateWhere } from "@/server/data/grading";
 import { getOwnedSlipPickRows } from "@/server/data/parlay-slip-picks";
 import { windowTotalsSelect } from "@/server/data/capper-list-aggregates";
 import { ALL_CATEGORY_KEYS, chipSetForLeague, pickCategory } from "@/server/data/stats";
+import { loadMlpLegs } from "@/server/data/picks-ledger-rows";
 
 let failures = 0;
 function expect(label: string, actual: unknown, expected: unknown) {
@@ -46,7 +47,7 @@ type PickRow = {
   isRecipientCopy: boolean;
   sourcePickId: string | null;
 };
-type LegRow = { id: string; pickId: string | null; parlayBetId: string | null; legIndex: number; status: string; odds: number; gradedViaFuzzyMatch: boolean | null; gradedAt: Date | null };
+type LegRow = { id: string; pickId: string | null; parlayBetId: string | null; legIndex: number; status: string; odds: number | null; gradedViaFuzzyMatch: boolean | null; gradedAt: Date | null };
 
 let picks: PickRow[] = [];
 let legs: LegRow[] = [];
@@ -66,7 +67,7 @@ const pick = (id: string, over: Partial<PickRow> = {}): PickRow => ({
   sourcePickId: null,
   ...over,
 });
-const leg = (id: string, pickId: string, legIndex: number, status: string, odds: number): LegRow => ({
+const leg = (id: string, pickId: string, legIndex: number, status: string, odds: number | null): LegRow => ({
   id,
   pickId,
   parlayBetId: null,
@@ -113,7 +114,7 @@ for (const m of ["findUnique", "findMany", "updateMany", "create"]) patch("parla
 
 const T1 = new Date("2026-10-30T23:00:00Z");
 const T2 = new Date("2026-10-30T23:30:00Z");
-const legInsert = (sportName: string, gameTime: Date, odds: number, over: Partial<MlpLegInsert> = {}): MlpLegInsert => ({
+const legInsert = (sportName: string, gameTime: Date, odds: number | null, over: Partial<MlpLegInsert> = {}): MlpLegInsert => ({
   sportName,
   homeTeam: "Home",
   awayTeam: "Away",
@@ -192,7 +193,28 @@ async function main() {
     expect("combined price, first leg's league, earliest leg's time, placeholders, units", [row.odds, row.oddsSource, row.sportName, row.gameTime.toISOString(), row.homeTeam, row.awayTeam, row.units, row.betDetail], [264, "MARKET", "NFL", T1.toISOString(), "2-leg MLP", "-", 2, "49ers +10.5 + Over 42.5 MLP"]);
     const stated = mlpPickRow({ capperName: "Cap", units: 1, lineText: "A + B MLP +250", statedOdds: 250, legs: [] }, legRows)!;
     expect("stated price kept", [stated.odds, stated.oddsSource], [250, "STATED"]);
-    expect("an unpriced leg: no row", mlpPickRow({ capperName: "Cap", units: 1, lineText: "x", statedOdds: null, legs: [] }, [legInsert("NFL", T1, 0)]), null);
+    expect("an unusable written price: no row", mlpPickRow({ capperName: "Cap", units: 1, lineText: "x", statedOdds: 50, legs: [] }, legRows), null);
+    // A leg with no price recorded at its exact line and side (Leg.odds NULL).
+    const unpriced = [legInsert("NFL", T1, null), legInsert("NFL", T1, -105)];
+    const statedWithNull = mlpPickRow({ capperName: "Cap", units: 1, lineText: "Lions +12.5 + Over 47.5 MLP -118", statedOdds: -118, legs: [] }, unpriced)!;
+    expect("unpriced leg + written price: the written price, STATED, the leg stays NULL", [statedWithNull.odds, statedWithNull.oddsSource, statedWithNull.mlpLegs?.map((l) => l.odds)], [-118, "STATED", [null, -105]]);
+    const noPrice = mlpPickRow({ capperName: "Cap", units: 1, lineText: "Lions +12.5 + Over 47.5 MLP", statedOdds: null, legs: [] }, unpriced)!;
+    expect("unpriced leg, no written price: imported at the -110 placeholder marked DEFAULTED (as an unpriced single)", [noPrice.odds, noPrice.oddsSource], [-110, "DEFAULTED"]);
+  }
+
+  console.log("---- 2b. storage keeps a NULL leg price ----");
+  {
+    let written: Record<string, unknown>[] = [];
+    const tx = {
+      $queryRaw: async () => [],
+      sport: { findMany: async () => [{ id: "s-nfl", name: "NFL" }], findFirst: async () => ({ id: "s-nfl", name: "NFL" }) },
+      pick: { createManyAndReturn: async ({ data }: { data: unknown[] }) => data.map((_, i) => ({ id: "n" + i })) },
+      leg: { createMany: async ({ data }: { data: Record<string, unknown>[] }) => ((written = data), { count: data.length }) },
+    };
+    const row = mlpPickRow({ capperName: "Cap", units: 1, lineText: "A + B MLP -118", statedOdds: -118, legs: [] }, [legInsert("NFL", T1, null), legInsert("NFL", T1, -105)])!;
+    const { capperName: _c, sportName: _s, overrideDuplicate: _o, raw: _r, ...rest } = row;
+    await insertPicksInTransaction(tx as never, "u1", 1, async () => [{ ...rest, capperId: "c1", sportId: "s-nfl" }], { bypassPickLimit: true });
+    expect("the leg rows are written with odds NULL / the recorded price", written.map((l) => l.odds), [null, -105]);
   }
 
   console.log("---- 3. grading settles ----");
@@ -214,6 +236,16 @@ async function main() {
   legs = [leg("a", "m3", 0, "PUSH", -110), leg("b", "m3", 1, "PUSH", -110)];
   await recomputeMlpPick("m3", "grade");
   expect("every leg pushed = PUSH, price stands", [picks[0].status, picks[0].odds], ["PUSH", 250]);
+
+  console.log("---- 3b. a push with an unpriced leg keeps the stated price ----");
+  picks = [pick("m6", { odds: -118, oddsSource: "STATED" })];
+  legs = [leg("a", "m6", 0, "WIN", null), leg("b", "m6", 1, "PUSH", -110), leg("c", "m6", 2, "WIN", 150)];
+  await recomputeMlpPick("m6", "grade");
+  expect("WIN, not repriced: the stated -118 stands", [picks[0].status, picks[0].odds], ["WIN", -118]);
+  picks = [pick("m7", { odds: -110, oddsSource: "DEFAULTED" })];
+  legs = [leg("a", "m7", 0, "LOSS", null), leg("b", "m7", 1, "WIN", -105)];
+  await recomputeMlpPick("m7", "grade");
+  expect("an unpriced (DEFAULTED) MLP settles; its price is not made up from part of the legs", [picks[0].status, picks[0].odds], ["LOSS", -110]);
 
   console.log("---- 4. fuzzy correction re-settles ----");
   picks = [pick("m4", { status: "WIN", odds: 400, gradedAt: T1 })];
@@ -256,6 +288,16 @@ async function main() {
   const hornets = { pickId: "m", betType: "MONEYLINE" as const, betDetail: "Hornets ML", homeTeam: "Wizards", awayTeam: "Hornets", period: "FULL_GAME" as const, line: null, pickedSide: "AWAY" as const, playerName: null, propMarket: null };
   expect("Hornets ML (away) lost 79-95", await legOutcome(hornets, game, "NBA"), "LOSS");
   expect("the stored side decides it", await legOutcome({ ...hornets, pickedSide: "HOME", betDetail: "Wizards ML" }, game, "NBA"), "WIN");
+
+  console.log("---- 6b. /picks shows an unpriced leg as a dash ----");
+  {
+    patch("leg.findMany", async () => [
+      { id: "l0", pickId: "p", homeTeam: "Buffalo Bills", awayTeam: "Detroit Lions", betType: "SPREAD", betDetail: "Lions +12.5", line: 12.5, period: "FULL_GAME", pickedSide: "AWAY", odds: null, status: "WIN", gameTime: T1, sport: { name: "NFL" } },
+      { id: "l1", pickId: "p", homeTeam: "Buffalo Bills", awayTeam: "Detroit Lions", betType: "TOTAL", betDetail: "Over 47.5", line: 47.5, period: "FULL_GAME", pickedSide: null, odds: -118, status: "WIN", gameTime: T1, sport: { name: "NFL" } },
+    ]);
+    const byPick = await loadMlpLegs([{ id: "p", betType: "MLP" }]);
+    expect("leg prices on the row: a dash for no recorded price", byPick.get("p")?.map((l) => l.oddsText), ["—", "-118"]);
+  }
 
   console.log("---- 7. exclusions ----");
   expect("singles pass skips MLP", gradeCandidateWhere(T1).betType, { not: "MLP" });

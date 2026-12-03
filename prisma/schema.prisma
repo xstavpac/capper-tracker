@@ -615,7 +615,9 @@ model Leg {
   awayTeam  String
   betType   BetType
   betDetail String?
-  odds      Int
+  // null only on an MLP leg with no price recorded at its exact line and side (lib/mlp.ts): never a main-line or
+  // placeholder price. A ParlayBet leg always carries its written price.
+  odds      Int?
   line      Float?
   period    Period     @default(FULL_GAME)
   gameTime  DateTime

@@ -16,7 +16,7 @@ import { importRowCapError } from "@/lib/import-limits";
 import { extractLine, parseAnyPlayerProp } from "@/lib/bet-line";
 import { parseNbaProp } from "@/lib/nba-prop";
 import { isInvalidOdds } from "@/lib/pick-validation";
-import { MLP_AWAY_TEAM, MLP_BET_TYPE, mlpHomeTeam, mlpPrice } from "@/lib/mlp";
+import { MLP_AWAY_TEAM, MLP_BET_TYPE, MLP_DEFAULTED_ODDS, mlpHomeTeam, mlpLegOdds, mlpPrice } from "@/lib/mlp";
 import { createRequestOddsLoader } from "@/server/data/odds";
 import { createPricingOddsLoader } from "@/server/data/fresh-odds";
 import { resolveGameAndOdds, type ResolvableItem } from "@/server/data/bulk-import-core";
@@ -62,7 +62,8 @@ function legRow(leg: MlpImportLeg, r: Awaited<ReturnType<typeof resolveGameAndOd
     awayTeam: r.awayTeam,
     betType: leg.betType,
     betDetail: leg.description,
-    odds: r.odds,
+    // NULL when no price was found at the leg's exact line and side - never the -110 placeholder.
+    odds: mlpLegOdds(r.odds, r.oddsSource),
     line: extractLine(leg.betType, leg.description) ?? leg.inferredLine ?? null,
     period: leg.period,
     gameTime: r.gameTime,
@@ -73,10 +74,15 @@ function legRow(leg: MlpImportLeg, r: Awaited<ReturnType<typeof resolveGameAndOd
   };
 }
 
-// Pure: the MLP's pick row from its legs. null when it can't be priced.
+// Pure: the MLP's pick row from its legs. The price written for the MLP (STATED); else the legs' combined price
+// (MARKET); else - a leg with no recorded price - the -110 placeholder marked DEFAULTED, as an unpriced single gets.
+// null only when a written price is not a usable price.
 export function mlpPickRow(item: MlpImportItem, legs: MlpLegInsert[]): DedupPickRow | null {
-  const odds = mlpPrice(item.statedOdds, legs.map((l) => l.odds));
-  if (odds === null || isInvalidOdds(odds)) return null;
+  const priced = mlpPrice(item.statedOdds, legs.map((l) => l.odds));
+  if (item.statedOdds !== null && (priced === null || isInvalidOdds(priced))) return null;
+  const marketOdds = priced !== null && !isInvalidOdds(priced) ? priced : null;
+  const odds = marketOdds ?? MLP_DEFAULTED_ODDS;
+  const oddsSource = item.statedOdds !== null ? "STATED" : marketOdds !== null ? "MARKET" : "DEFAULTED";
   const gameTime = new Date(Math.min(...legs.map((l) => l.gameTime.getTime())));
   return {
     capperName: item.capperName,
@@ -86,7 +92,7 @@ export function mlpPickRow(item: MlpImportItem, legs: MlpLegInsert[]): DedupPick
     betType: MLP_BET_TYPE,
     betDetail: item.lineText,
     odds,
-    oddsSource: item.statedOdds !== null ? "STATED" : "MARKET",
+    oddsSource,
     line: null,
     period: "FULL_GAME",
     units: item.units,
@@ -127,7 +133,7 @@ export async function importMlpsForUser(userId: string, items: MlpImportItem[]):
         continue;
       }
       const legs = item.legs.map((leg, k) => legRow(leg, resolved[k]));
-      const badLeg = legs.findIndex((l) => isInvalidOdds(l.odds));
+      const badLeg = legs.findIndex((l) => l.odds !== null && isInvalidOdds(l.odds));
       if (badLeg >= 0) {
         errors.push(label + ": leg " + (badLeg + 1) + " has no valid odds.");
         continue;
