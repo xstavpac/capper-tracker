@@ -34,6 +34,7 @@
 import { classifyPair, describePick, describeProp, samePropPlayer, type ParlayCandidate } from "@/lib/parlay/relationship-classifier";
 import { contrarianMatch } from "@/lib/parlay/contrarian-match";
 import { propTeam } from "@/lib/parlay/same-game-rules";
+import { runs, sidesResults } from "@/lib/parlay/opposition";
 import { derivePickSide } from "@/lib/pick-side";
 
 export type SameGameTab = "PRIMARY" | "HEDGE" | "CONTRARIAN";
@@ -180,9 +181,10 @@ export function bothWinWindow(leg: ParlayCandidate, cand: ParlayCandidate): { te
   const dm = describePick(ml.pick, ml.game);
   if (ds.status !== "OK" || dm.status !== "OK" || ds.line === null || !dm.direction || dm.direction === ds.direction) return undefined;
   if (!(ds.line > 0)) return undefined;
-  const top = Math.ceil(ds.line) - 1;
-  if (top < 1) return undefined;
-  return { team: dm.direction, from: 1, to: top };
+  // The margins (the ML team's) where both win - opposition.ts, the one implementation: one run from 1.
+  const both = runs(sidesResults(0, ds.line).both.filter((m) => m > 0));
+  if (both.length !== 1) return undefined;
+  return { team: dm.direction, from: both[0][0], to: both[0][1] };
 }
 
 // The Swap modal's text for that window. My Parlays' exposure reads the window itself (lib/parlay/exposure.ts).

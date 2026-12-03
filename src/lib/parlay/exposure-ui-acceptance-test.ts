@@ -33,12 +33,22 @@ check("×N tones: grey 1-2, amber 3, orange 4+", [1, 2, 3, 4, 9].map(countTone),
 {
   const e = computeExposure([1, 2, 3].map((n) => ticket(n, [leg("MONEYLINE", "Bears ML")])).concat([ticket(5, [leg("SPREAD", "Packers +3.5", 3.5)]), ticket(6, [leg("SPREAD", "Bears -3.5", -3.5)])]));
   const ml = tagViews(legTags(e, cand("MONEYLINE", "Bears ML")), e.openTickets);
-  check("Bears ML: ×3 amber, ↔ #5 with the middle", ml.map((v) => [v.kind, v.text, v.tone]), [
+  check("Bears ML: ×3 amber, ONE muted hedge chip (no line, no number, no middle)", ml.map((v) => [v.kind, v.text, v.tone]), [
     ["COUNT", "×3", "amber"],
-    ["HEDGE", "↔ #5 Packers +3.5 · middle if Chicago Bears wins by 1–3", "blue"],
+    ["HEDGE", "↔ Hedged on 1", "muted"],
   ]);
+  check("the hedge chip targets the game and the parlay on the other side", ml[1].hedge, { gameId: "nfl1", ticketIds: ["t5"] });
   const sp = tagViews(legTags(e, cand("SPREAD", "Bears -2.5", -2.5)), e.openTickets);
-  check("Bears -2.5: ×1 grey, hedge #5, Stacked purple", sp.map((v) => [v.kind, v.tone]), [["COUNT", "grey"], ["HEDGE", "blue"], ["STACKED", "purple"]]);
+  check("Bears -2.5: ×1 grey, hedge chip, Stacked purple", sp.map((v) => [v.kind, v.tone]), [["COUNT", "grey"], ["HEDGE", "muted"], ["STACKED", "purple"]]);
+  // The prod case: five opposing bets on five parlays, two of them on one parlay -> one chip, N = distinct parlays.
+  const many = computeExposure([
+    ticket(1, [leg("SPREAD", "Packers +5.5", 5.5)]),
+    ticket(2, [leg("SPREAD", "Packers +5.5", 5.5)]),
+    ticket(7, [leg("SPREAD", "Packers +7", 7), leg("MONEYLINE", "Packers ML")]),
+    ticket(9, [leg("SPREAD", "Packers +5.5", 5.5)]),
+  ]);
+  const chips = tagViews(legTags(many, cand("SPREAD", "Bears -5.5", -5.5)), many.openTickets).filter((v) => v.kind === "HEDGE");
+  check("many opposing bets: exactly one chip, Hedged on 4 (#7's two count once)", chips.map((v) => v.text), ["↔ Hedged on 4"]);
   const fresh = tagViews(legTags(e, cand("TOTAL", "Over 44.5", 44.5)), e.openTickets);
   check("an unrelated bet: New green", fresh.map((v) => [v.kind, v.text, v.tone]), [["NEW", "New", "green"]]);
   check("no open parlays: no tags at all (not even New)", tagViews(legTags(computeExposure([]), cand("TOTAL", "Over 44.5", 44.5)), 0), []);
@@ -155,11 +165,11 @@ check("SaveFooter bare", renderToStaticMarkup(React.createElement(SaveFooter)), 
   const exposure = computeExposure(tickets);
   const value = {
     enabled: true, data: { ...EMPTY_MY_PARLAYS, tickets, maxNumber: 3 }, now: new Date(0), open: tickets, exposure, nextNumber: 4,
-    tagsFor: (b: ExposureBet, own?: string) => legTags(exposure, b, own), refresh: async () => undefined, remove: async () => false, clearAll: async () => false, panelOpen: false, setPanelOpen: () => undefined,
+    tagsFor: (b: ExposureBet, own?: string) => legTags(exposure, b, own), refresh: async () => undefined, remove: async () => false, clearAll: async () => false, panelOpen: false, setPanelOpen: () => undefined, hedgeFocus: null, openHedges: () => undefined,
   };
   const inCtx = (el: React.ReactElement) => renderToStaticMarkup(React.createElement(MyParlaysContext.Provider, { value }, el));
   const html = inCtx(React.createElement(ExposureTags, { bet: cand("MONEYLINE", "Bears ML") }));
-  check("tags render ×2 and the hedge", [html.includes(">×2<"), html.includes("↔ #3 Packers +3.5")], [true, true]);
+  check("tags render ×2 and the hedge chip (a button), no line on it", [html.includes(">×2<"), html.includes("↔ Hedged on 1"), html.includes("<button"), html.includes("Packers +3.5")], [true, true, true, false]);
   check("notice renders", inCtx(React.createElement(HeavyIfSentNotice, { legs: [{ bet: cand("MONEYLINE", "Bears ML"), label: "Bears ML" }] })).includes("would be on 3 of 4 parlays"), true);
   check("footer renders the next number", inCtx(React.createElement(SaveFooter)).includes("parlay #4"), true);
 }

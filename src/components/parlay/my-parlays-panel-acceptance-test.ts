@@ -88,7 +88,24 @@ async function main() {
   const { MyParlaysProvider } = await import("./my-parlays-provider");
   const { MyParlaysButton } = await import("./my-parlays-button");
   const { MyParlaysPanel } = await import("./my-parlays-panel");
+  const { ExposureTags } = await import("./exposure-tags");
+  const { boardBet } = await import("@/lib/parlay/exposure");
   const h = React.createElement;
+  // scrollIntoView: jsdom has none; record what the hedge chip scrolls to.
+  const scrolled: string[] = [];
+  win.HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) {
+    scrolled.push(this.getAttribute("data-hedge-entry") ?? "ticket:" + this.getAttribute("data-ticket"));
+  };
+  // Two generator leg tiles outside the panel: Bears ML (its game has a Hedges entry: Packers +3.5 on #3) and an NBA
+  // Under 220.5 not yet sent (against #2's Over 220.5; the NBA game has no entry - no pair among the parlays).
+  const board = (g: typeof NFL, betType: string, detail: string, line: number | null) =>
+    boardBet({ gameId: g.eventId, leagueName: g.leagueName, homeTeam: g.homeTeam, awayTeam: g.awayTeam, gameTime: g.gameTime, betType, period: "FULL_GAME", rawBetDetail: detail, line });
+  const tiles = h(
+    "div",
+    null,
+    h("div", { "data-tile": "bears" }, h(ExposureTags, { bet: board(NFL, "MONEYLINE", "Bears ML", null) })),
+    h("div", { "data-tile": "under" }, h(ExposureTags, { bet: board(NBA, "TOTAL", "Under 220.5", 220.5) }))
+  );
   const act = (fn: () => void | Promise<void>) => React.act(async () => fn());
   const settle = async () => {
     for (let i = 0; i < 4; i++) await act(async () => void (await new Promise((r) => setTimeout(r, 0))));
@@ -106,7 +123,7 @@ async function main() {
   win.document.body.appendChild(el);
   const root = createRoot(el);
   await act(() =>
-    root.render(h(ParlayPoolProvider, { userId: "u1", children: null }, h(MyParlaysProvider, { initial: INITIAL, children: null }, h(Probe), h(MyParlaysButton), h(MyParlaysPanel, { leagues: ["NFL", "NBA"] }))))
+    root.render(h(ParlayPoolProvider, { userId: "u1", children: null }, h(MyParlaysProvider, { initial: INITIAL, children: null }, h(Probe), h(MyParlaysButton), tiles, h(MyParlaysPanel, { leagues: ["NFL", "NBA"] }))))
   );
   await settle();
 
@@ -164,12 +181,12 @@ async function main() {
   await click($("[data-hero-tile='unused']"));
   check("tap the tile again: the list closes", $("[data-eligible-list]"), null);
   check("slot card: label and caption", [$("[data-slot-card]")?.textContent?.includes("Where your 5 leg slots go"), $("[data-slot-card]")?.textContent?.includes("wider = on more parlays")], [true, true]);
-  check("section headers in title case", $$("[data-my-parlays-panel] h3").map((h) => h.textContent), ["The Big Picture", "What's Going On", "Your Parlays"]);
+  check("section headers in title case", $$("[data-my-parlays-panel] h3").map((h) => h.textContent), ["The Big Picture", "What's Going On", "Hedges", "Your Parlays"]);
   check("Open | Settled: the active side is the generator's primary blue pill", $("[data-view='OPEN']")?.className.includes("pill-active"), true);
 
   // --- (2) what's going on: tap to highlight ---
   const lines = $$("[data-summary-line]");
-  check("summary kinds", lines.map((l) => l.getAttribute("data-summary-line")), ["HEAVY", "HEDGED"]);
+  check("summary kinds (hedges have their own section)", lines.map((l) => l.getAttribute("data-summary-line")), ["HEAVY"]);
   const dimmed = () => $$("[data-ticket]").filter((t) => t.className.includes("opacity-35")).map((t) => t.getAttribute("data-ticket"));
   const litLegs = () => $$("[data-ticket-leg][data-lit]").map((l) => l.closest("[data-ticket]")!.getAttribute("data-ticket") + ":" + (l.querySelector("p")?.firstChild?.textContent ?? ""));
   check("nothing dimmed at first", dimmed(), []);
@@ -177,10 +194,13 @@ async function main() {
   check("Heavy line: parlay #3 dims", dimmed(), ["3"]);
   check("Heavy line: the Bears ML legs light up", litLegs(), ["2:Bears ML", "1:Bears ML"]);
   check("Show all parlays appears", text("[data-show-all]"), "Show all parlays");
-  await click($$("[data-summary-line]")[1]);
-  check("Hedged line: all three parlays are in it", dimmed(), []);
-  check("Hedged line: both sides light up", litLegs(), ["3:Packers +3.5", "2:Bears ML", "1:Bears ML"]);
-  await click($$("[data-summary-line]")[1]);
+  // --- Hedges: one entry per game, grouped by opposing line ---
+  check("Hedges: one entry, the NFL game", $$("[data-hedge-entry]").map((e) => e.getAttribute("data-hedge-entry")), ["nfl1"]);
+  check("Hedges entry text", text("[data-hedge-entry]"), "Green Bay Packers @ Chicago BearsBears ML (#1 #2)Packers +3.5 · #3 · middle if Chicago Bears wins by 1–3");
+  await click($("[data-hedge-entry]"));
+  check("Hedges entry: all three parlays are in it", dimmed(), []);
+  check("Hedges entry: both sides light up", litLegs(), ["3:Packers +3.5", "2:Bears ML", "1:Bears ML"]);
+  await click($("[data-hedge-entry]"));
   check("tap again clears", [dimmed(), litLegs(), !!$("[data-show-all]")], [[], [], false]);
   await click($$("[data-summary-line]")[0]);
   await click($("[data-show-all]"));
@@ -189,7 +209,34 @@ async function main() {
   // --- (3) tickets: status per leg, tags on open tickets ---
   check("open parlay order (newest first)", $$("[data-ticket]").map((t) => t.getAttribute("data-ticket")), ["3", "2", "1"]);
   check("open legs say Pending / Not graded yet (no pick)", $$("[data-ticket='1'] [data-leg-status]").map((s) => s.textContent), ["Not graded yet", "Not graded yet"]);
-  check("parlay #1's Bears ML is tagged ×2 and ↔ #3", ["×2", "↔ #3 Packers +3.5"].map((t) => ($("[data-ticket='1']")?.textContent ?? "").includes(t)), [true, true]);
+  check("parlay #1's Bears ML is tagged ×2 and one hedge chip", [$("[data-ticket='1']")?.textContent?.includes("×2"), $$("[data-ticket='1'] [data-exposure-tag='HEDGE']").map((c) => c.textContent)], [true, ["↔ Hedged on 1"]]);
+
+  // --- the hedge chip on a leg tile: opens the panel on that game's Hedges entry ---
+  await click($("[aria-label='Close']"));
+  check("panel closed", $("[data-my-parlays-panel]"), null);
+  check("generator tile: exactly one hedge chip, Hedged on 1, no line on the tile", [$$("[data-tile='bears'] [data-exposure-tag='HEDGE']").map((c) => c.textContent), text("[data-tile='bears']")?.includes("Packers")], [["↔ Hedged on 1"], false]);
+  await click($("[data-tile='bears'] [data-exposure-tag='HEDGE']"));
+  await settle();
+  check("chip: the panel opens on Open", [!!$("[data-my-parlays-panel]"), $("[data-view='OPEN']")?.getAttribute("aria-pressed")], [true, "true"]);
+  check("chip: that game's entry is highlighted and scrolled to", [$$("[data-hedge-entry][data-lit]").map((e) => e.getAttribute("data-hedge-entry")), scrolled], [["nfl1"], ["nfl1"]]);
+  check("chip: its parlays light up", litLegs(), ["3:Packers +3.5", "2:Bears ML", "1:Bears ML"]);
+  await click($("[aria-label='Close']"));
+  await click($("[data-my-parlays-button]"));
+  check("closing clears the chip's highlight", $$("[data-hedge-entry][data-lit]").length, 0);
+  // A chip inside the panel (on parlay #1's leg) lands on the entry too.
+  await click($("[data-ticket='1'] [data-exposure-tag='HEDGE']"));
+  await settle();
+  check("a parlay's own chip: highlights the entry", $$("[data-hedge-entry][data-lit]").map((e) => e.getAttribute("data-hedge-entry")), ["nfl1"]);
+  await click($("[data-show-all]"));
+  // A leg not yet sent: its game has no entry, so the parlays holding the other side light up.
+  await click($("[aria-label='Close']"));
+  check("Under 220.5 tile: Hedged on 1 (#2's Over 220.5)", $$("[data-tile='under'] [data-exposure-tag='HEDGE']").map((c) => c.textContent), ["↔ Hedged on 1"]);
+  scrolled.length = 0;
+  await click($("[data-tile='under'] [data-exposure-tag='HEDGE']"));
+  await settle();
+  check("no entry for its game: parlay #2 lit, scrolled to, the others dimmed", [dimmed(), scrolled, $$("[data-hedge-entry][data-lit]").length], [["3", "1"], ["ticket:2"], 0]);
+  await click($("[data-show-all]"));
+  check("Show all parlays clears it", dimmed(), []);
 
 
   // --- Settled ---
@@ -203,12 +250,14 @@ async function main() {
   await click($("[data-delete-ticket='3']"));
   await settle();
   check("delete: the action is called with the parlay id", deleted, ["t3"]);
-  check("delete: parlay #3 is gone, the hedge with it", [$$("[data-ticket]").map((t) => t.getAttribute("data-ticket")), $$("[data-summary-line]").map((l) => l.getAttribute("data-summary-line"))], [["2", "1"], ["HEAVY"]]);
+  check("delete: parlay #3 is gone, the hedge with it", [$$("[data-ticket]").map((t) => t.getAttribute("data-ticket")), $$("[data-summary-line]").map((l) => l.getAttribute("data-summary-line")), $("[data-hedges]")], [["2", "1"], ["HEAVY"], null]);
   check("delete: the button now says 2", text("[data-my-parlays-button]")?.startsWith("My Parlays (2)"), true);
 
   // --- 44px targets ---
-  const small = $$("[data-my-parlays-panel] button").filter((b) => !/(min-h-\[4[04]px\]|h-11)/.test(b.className)).map((b) => b.textContent);
+  const small = $$("[data-my-parlays-panel] button").filter((b) => !/(min-h-\[4[04]px\]|h-11)/.test(b.className) && !b.hasAttribute("data-exposure-tag")).map((b) => b.textContent);
   check("every panel button has a 40-44px target", small, []);
+  // The hedge chip is small to the eye; its invisible hit area reaches 44px.
+  check("hedge chips: an invisible 44px hit area", $$("[data-exposure-tag='HEDGE']").every((b) => b.className.includes("before:-inset-y-3")), true);
   check("no 'ticket' or 'die' in the panel's words", /\btickets?\b|\bdie/i.test($("[data-my-parlays-panel]")?.textContent ?? ""), false);
 
   // --- Start fresh ---

@@ -25,10 +25,16 @@ export type MyParlaysValue = {
   clearAll: () => Promise<boolean>;
   panelOpen: boolean;
   setPanelOpen: (open: boolean) => void;
+  // A leg's "↔ Hedged on N" chip: open the panel on that game's Hedges entry (or, with none - a leg not yet sent -
+  // on the parlays holding the other side). Cleared when the panel closes.
+  hedgeFocus: HedgeFocus | null;
+  openHedges: (focus: HedgeFocus) => void;
 };
 
+export type HedgeFocus = { gameId: string; ticketIds: string[] };
+
 export const EMPTY_MY_PARLAYS: MyParlaysData = { tickets: [], maxNumber: 0, pickStatuses: {}, ownStatuses: {} };
-const NO_TAGS: LegTags = { count: 0, ticketNumbers: [], hedges: [], stacked: false, isNew: false };
+const NO_TAGS: LegTags = { count: 0, ticketNumbers: [], hedgedOn: 0, hedgeTicketIds: [], hedgeGameId: null, stacked: false, isNew: false };
 
 export const MyParlaysContext = createContext<MyParlaysValue>({
   enabled: false,
@@ -43,6 +49,8 @@ export const MyParlaysContext = createContext<MyParlaysValue>({
   clearAll: async () => false,
   panelOpen: false,
   setPanelOpen: () => undefined,
+  hedgeFocus: null,
+  openHedges: () => undefined,
 });
 
 export const useMyParlays = () => useContext(MyParlaysContext);

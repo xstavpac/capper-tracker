@@ -23,6 +23,7 @@ import { classifyPair, describePick, describeProp, sameGame, type ParlayCandidat
 import { contrarianMatch } from "@/lib/parlay/contrarian-match";
 import { duplicateLine } from "@/lib/parlay/same-game-rules";
 import { ticketState, type StatusSource, type Ticket } from "@/lib/parlay/my-parlays";
+import { outcomeText, overUnderOpposition, sidesOpposition, type Opposition, type OppositionKind } from "@/lib/parlay/opposition";
 
 // ---------------------------------------------------------------------------
 // One bet, from a saved leg or from a pick on the board / in the slip.
@@ -116,85 +117,9 @@ export function betKeyOfBet(b: ExposureBet): string {
 export const exposureKeyOf = (betKey: string): string => betKey.slice(0, betKey.lastIndexOf("|"));
 
 // ---------------------------------------------------------------------------
-// Opposite sides: what every final result does to the two bets.
-//
-// Results are whole numbers, and landing exactly on a whole line is a PUSH, never a win. So each possible final
-// margin (two side bets) or final total (an over and an under) is graded for both bets - win, push or lose - and the
-// pair is reported as:
-//   MIDDLE     results where BOTH win            "middle if Miami Hurricanes wins by 6" / "... by 8–9"
-//   BOTH_LOSE  results where BOTH lose           "both lose if Miami Hurricanes wins by 1–5"
-//   PUSH       only a push overlaps (no result wins or loses both)   "push on Miami Hurricanes by 6"
-//   NONE       every result: one wins, the other loses               (no note: "they can't both win")
-//   PERIODS    opposite sides in different periods (R6): not on one scale, no note
-// For two opposite bets only one of MIDDLE / BOTH_LOSE can exist. A margin of 0 (a tie) is left out: no league
-// here ends level.
+// Opposite sides: what every final result does to the two bets - opposition.ts, the one implementation.
 // ---------------------------------------------------------------------------
-export type OppositionKind = "MIDDLE" | "BOTH_LOSE" | "PUSH" | "NONE" | "PERIODS";
-// `middle`: the note shown with the pair (null for NONE / PERIODS) - named for what it usually is.
-export type Opposition = { kind: OppositionKind; middle: string | null };
-
-type Grade = "W" | "P" | "L";
-const gradeAt = (score: number): Grade => (score > 0 ? "W" : score === 0 ? "P" : "L");
-const range = (from: number, to: number) => (from === to ? String(from) : `${from}–${to}`);
-
-// Contiguous runs of a sorted list of integers.
-function runs(values: number[]): [number, number][] {
-  const out: [number, number][] = [];
-  for (const v of values) {
-    const last = out[out.length - 1];
-    if (last && v === last[1] + 1) last[1] = v;
-    else out.push([v, v]);
-  }
-  return out;
-}
-
-// What happens at each result: `results` are the possible finals, `grade` grades both bets at one of them.
-function classifyResults(results: number[], grade: (r: number) => [Grade, Grade]): { both: number[]; lose: number[]; push: number[] } {
-  const both: number[] = [];
-  const lose: number[] = [];
-  const push: number[] = [];
-  for (const r of results) {
-    const [x, y] = grade(r);
-    if (x === "W" && y === "W") both.push(r);
-    else if (x === "L" && y === "L") lose.push(r);
-    else if (x === "P" || y === "P") push.push(r);
-  }
-  return { both, lose, push };
-}
-
-// Two side bets (ML / spread) on opposite teams. Each is (team, spread): an ML is a spread of 0. m = team A's final
-// margin; A's bet scores m + a, B's scores -m + b.
-export function sidesOpposition(teamA: string, a: number, teamB: string, b: number): Opposition {
-  const reach = Math.ceil(Math.max(Math.abs(a), Math.abs(b))) + 2;
-  const margins: number[] = [];
-  for (let m = -reach; m <= reach; m++) if (m !== 0) margins.push(m);
-  const c = classifyResults(margins, (m) => [gradeAt(m + a), gradeAt(-m + b)]);
-  // "Team A wins by 1–3 or Team B wins by 2": A's wins are m > 0, B's are m < 0.
-  const byTeam = (ms: number[], verb: string) => {
-    const parts: string[] = [];
-    for (const [from, to] of runs(ms.filter((m) => m < 0).map((m) => -m).sort((x, y) => x - y))) parts.push(`${teamB}${verb} by ${range(from, to)}`);
-    for (const [from, to] of runs(ms.filter((m) => m > 0).sort((x, y) => x - y))) parts.push(`${teamA}${verb} by ${range(from, to)}`);
-    return parts.join(" or ");
-  };
-  if (c.both.length > 0) return { kind: "MIDDLE", middle: `middle if ${byTeam(c.both, " wins")}` };
-  if (c.lose.length > 0) return { kind: "BOTH_LOSE", middle: `both lose if ${byTeam(c.lose, " wins")}` };
-  if (c.push.length > 0) return { kind: "PUSH", middle: `push on ${byTeam(c.push, "")}` };
-  return { kind: "NONE", middle: null };
-}
-
-// An over at `over` and an under at `under` of one number (`what`: "the total", "the stat").
-export function overUnderOpposition(over: number, under: number, what: string): Opposition {
-  const lo = Math.floor(Math.min(over, under)) - 2;
-  const hi = Math.ceil(Math.max(over, under)) + 2;
-  const totals: number[] = [];
-  for (let t = Math.max(0, lo); t <= hi; t++) totals.push(t);
-  const c = classifyResults(totals, (t) => [gradeAt(t - over), gradeAt(under - t)]);
-  const lands = (ts: number[]) => runs(ts).map(([from, to]) => range(from, to)).join(" or ");
-  if (c.both.length > 0) return { kind: "MIDDLE", middle: `middle if ${what} lands ${lands(c.both)}` };
-  if (c.lose.length > 0) return { kind: "BOTH_LOSE", middle: `both lose if ${what} lands ${lands(c.lose)}` };
-  if (c.push.length > 0) return { kind: "PUSH", middle: `push if ${what} lands ${lands(c.push)}` };
-  return { kind: "NONE", middle: null };
-}
+export { overUnderOpposition, sidesOpposition, outcomeText, type Opposition, type OppositionKind } from "@/lib/parlay/opposition";
 
 const NONE: Opposition = { kind: "NONE", middle: null };
 
@@ -269,16 +194,26 @@ export type KeyCount = {
 };
 
 export type HedgePair = {
+  gameId: string;
+  game: string;
+  gameTime: string;
   a: { betKey: string; label: string; ticketNumbers: number[]; ticketIds: string[] };
   b: { betKey: string; label: string; ticketNumbers: number[]; ticketIds: string[] };
   kind: OppositionKind;
   middle: string | null;
 };
 
+// My Parlays' Hedges section: one entry per hedged game. In it, each of the user's bets on one side (the anchor: the
+// side with fewer distinct lines) with every opposing line under it - its parlays and what the pair does (opposition.ts).
+export type HedgeRow = { betKey: string; label: string; ticketNumbers: number[]; kind: OppositionKind; text: string };
+export type HedgeGroup = { anchor: { betKey: string; label: string; ticketNumbers: number[] }; rows: HedgeRow[] };
+export type HedgeGame = { gameId: string; game: string; gameTime: string; ticketIds: string[]; groups: HedgeGroup[] };
+
 export type StackedGroup = KeyCount;
 
-export type SummaryKind = "HEAVY" | "WATCH" | "TEAM" | "HEDGED" | "STACKED";
-export const SUMMARY_KIND_LABEL: Record<SummaryKind, string> = { HEAVY: "Heavy on", WATCH: "Watch", TEAM: "Team", HEDGED: "Hedged", STACKED: "Stacked" };
+// Hedges are not summary lines: they have their own section (hedgeGames).
+export type SummaryKind = "HEAVY" | "WATCH" | "TEAM" | "STACKED";
+export const SUMMARY_KIND_LABEL: Record<SummaryKind, string> = { HEAVY: "Heavy on", WATCH: "Watch", TEAM: "Team", STACKED: "Stacked" };
 
 // Heavy: on MORE than half of the open parlays. Watch: 40% to half. Both need 2+ parlays. A Team line (one team's ML +
 // spread together) needs the Watch share too.
@@ -298,6 +233,7 @@ export type Exposure = {
   uniqueLegs: number;
   biggestRisk: BiggestRisk | null;
   hedgePairs: HedgePair[];
+  hedgeGames: HedgeGame[];
   stackedGroups: StackedGroup[];
   perKeyCounts: Record<string, KeyCount>;
   // Every key, most tickets first (ties: the earlier game, then the label). The one order the bar, the legend,
@@ -382,6 +318,64 @@ function teamLines(entries: readonly Entry[], perKeyCounts: Record<string, KeyCo
   return out.sort((x, y) => y.count - x.count || (x.firstGame < y.firstGame ? -1 : x.firstGame > y.firstGame ? 1 : 0)).map((o) => o.line);
 }
 
+// The Hedges section from the pairs: per game, per connected set of opposing bets, the side with fewer distinct
+// lines (then more parlays, then the label) is the anchor; each anchor lists its opposing lines, first parlay first.
+function hedgeGamesOf(pairs: readonly HedgePair[]): HedgeGame[] {
+  type Node = { betKey: string; label: string; ticketNumbers: number[]; ticketIds: string[]; edges: { other: string; pair: HedgePair }[] };
+  const byGame = new Map<string, HedgePair[]>();
+  for (const p of pairs) byGame.set(p.gameId, [...(byGame.get(p.gameId) ?? []), p]);
+  const first = (n: { ticketNumbers: number[] }) => n.ticketNumbers[0] ?? 0;
+  const byFirst = (x: { ticketNumbers: number[]; label: string }, y: { ticketNumbers: number[]; label: string }) => first(x) - first(y) || x.label.localeCompare(y.label);
+  const games: HedgeGame[] = [];
+  for (const [gameId, ps] of byGame) {
+    const nodes = new Map<string, Node>();
+    const node = (s: HedgePair["a"]) => {
+      const n = nodes.get(s.betKey) ?? { betKey: s.betKey, label: s.label, ticketNumbers: s.ticketNumbers, ticketIds: s.ticketIds, edges: [] };
+      nodes.set(s.betKey, n);
+      return n;
+    };
+    for (const p of ps) {
+      node(p.a).edges.push({ other: p.b.betKey, pair: p });
+      node(p.b).edges.push({ other: p.a.betKey, pair: p });
+    }
+    // Two-colour each connected set (opposing bets always sit on opposite sides).
+    const side = new Map<string, 0 | 1>();
+    const groups: HedgeGroup[] = [];
+    for (const start of nodes.values()) {
+      if (side.has(start.betKey)) continue;
+      const comp: Node[][] = [[], []];
+      const queue: Node[] = [start];
+      side.set(start.betKey, 0);
+      while (queue.length > 0) {
+        const n = queue.shift()!;
+        comp[side.get(n.betKey)!].push(n);
+        for (const e of n.edges) {
+          if (side.has(e.other)) continue;
+          side.set(e.other, side.get(n.betKey) === 0 ? 1 : 0);
+          queue.push(nodes.get(e.other)!);
+        }
+      }
+      const tickets = (ns: Node[]) => new Set(ns.flatMap((x) => x.ticketIds)).size;
+      const label = (ns: Node[]) => ns.map((x) => x.label).sort()[0] ?? "";
+      const [s0, s1] = comp;
+      const anchors = s0.length !== s1.length ? (s0.length < s1.length ? s0 : s1) : tickets(s0) !== tickets(s1) ? (tickets(s0) > tickets(s1) ? s0 : s1) : label(s0) <= label(s1) ? s0 : s1;
+      for (const a of [...anchors].sort(byFirst)) {
+        const rows: HedgeRow[] = a.edges
+          .map((e) => {
+            const o = nodes.get(e.other)!;
+            return { betKey: o.betKey, label: o.label, ticketNumbers: o.ticketNumbers, kind: e.pair.kind, text: outcomeText({ kind: e.pair.kind, middle: e.pair.middle }) };
+          })
+          .sort(byFirst);
+        groups.push({ anchor: { betKey: a.betKey, label: a.label, ticketNumbers: a.ticketNumbers }, rows });
+      }
+    }
+    groups.sort((x, y) => byFirst(x.anchor, y.anchor));
+    const ticketIds = Array.from(new Set(ps.flatMap((p) => [...p.a.ticketIds, ...p.b.ticketIds])));
+    games.push({ gameId, game: ps[0].game, gameTime: ps[0].gameTime, ticketIds, groups });
+  }
+  return games.sort((x, y) => (x.gameTime < y.gameTime ? -1 : x.gameTime > y.gameTime ? 1 : x.game.localeCompare(y.game)));
+}
+
 export function computeExposure(openTickets: readonly Ticket[]): Exposure {
   const entries: Entry[] = [];
   for (const t of openTickets) {
@@ -437,7 +431,15 @@ export function computeExposure(openTickets: readonly Ticket[]): Exposure {
       if (!o) continue;
       const [p, q] = x.betKey < y.betKey ? [x, y] : [y, x];
       const id = p.betKey + "\u0000" + q.betKey;
-      const pair = pairs.get(id) ?? { a: { betKey: p.betKey, label: p.label, ticketNumbers: [], ticketIds: [] }, b: { betKey: q.betKey, label: q.label, ticketNumbers: [], ticketIds: [] }, kind: o.kind, middle: o.middle };
+      const pair = pairs.get(id) ?? {
+        gameId: p.bet.eventId,
+        game: `${p.bet.awayTeam} @ ${p.bet.homeTeam}`,
+        gameTime: p.bet.gameTime,
+        a: { betKey: p.betKey, label: p.label, ticketNumbers: [], ticketIds: [] },
+        b: { betKey: q.betKey, label: q.label, ticketNumbers: [], ticketIds: [] },
+        kind: o.kind,
+        middle: o.middle,
+      };
       for (const [side, e] of [[pair.a, p], [pair.b, q]] as const) {
         if (!side.ticketIds.includes(e.ticketId)) {
           side.ticketIds.push(e.ticketId);
@@ -449,6 +451,7 @@ export function computeExposure(openTickets: readonly Ticket[]): Exposure {
   }
   const hedgePairs = Array.from(pairs.values());
   for (const h of hedgePairs) for (const s of [h.a, h.b]) s.ticketNumbers.sort((x, y) => x - y);
+  const hedgeGames = hedgeGamesOf(hedgePairs);
 
   // The one order: most tickets first (ties: the earlier game, then the label).
   const n = openTickets.length;
@@ -494,18 +497,6 @@ export function computeExposure(openTickets: readonly Ticket[]): Exposure {
   const order = (kind: SummaryKind) => (kind === "HEAVY" ? 0 : 1);
   const summaryLines: SummaryLine[] = counted.sort((x, y) => order(x.line.kind) - order(y.line.kind) || y.count - x.count).map((c) => c.line);
   summaryLines.push(...teamLines(entries, perKeyCounts, n));
-  for (const h of hedgePairs) {
-    const both = `${h.a.label} (${ticketList(h.a.ticketNumbers)}) and ${h.b.label} (${ticketList(h.b.ticketNumbers)})`;
-    const text =
-      h.kind === "MIDDLE" || h.kind === "BOTH_LOSE"
-        ? `${both} are opposite sides — ${h.middle}.`
-        : h.kind === "PUSH"
-          ? `${both} are opposite sides — ${h.middle}, otherwise one side loses.`
-          : h.kind === "PERIODS"
-            ? `${both} are opposite sides in different periods.`
-            : `${both} are opposite sides — they can't both win.`;
-    summaryLines.push({ kind: "HEDGED", text, keys: [exposureKeyOf(h.a.betKey), exposureKeyOf(h.b.betKey)], ticketIds: [...h.a.ticketIds, ...h.b.ticketIds] });
-  }
   for (const g of stackedGroups) {
     const at = g.lines.map((l) => `${l.label} (${ticketList(l.ticketNumbers)})`).join(", ");
     summaryLines.push({ kind: "STACKED", text: `Same bet at ${g.lines.length} lines: ${at}.`, keys: [g.key], ticketIds: [...g.ticketIds] });
@@ -517,6 +508,7 @@ export function computeExposure(openTickets: readonly Ticket[]): Exposure {
     uniqueLegs: Object.keys(perKeyCounts).length,
     biggestRisk,
     hedgePairs,
+    hedgeGames,
     stackedGroups,
     perKeyCounts,
     ranked,
@@ -533,8 +525,11 @@ export type LegTags = {
   // Open tickets holding this exposure key (any line).
   count: number;
   ticketNumbers: number[];
-  // Opposite sides on open tickets (another ticket than `ownTicketId`).
-  hedges: { number: number; label: string; middle: string | null }[];
+  // How many distinct open parlays (other than `ownTicketId`) hold an opposing bet on this game - a parlay holding two
+  // counts once - and that game's id in the Hedges section (hedgeGames). The words live there, not on the leg.
+  hedgedOn: number;
+  hedgeTicketIds: string[];
+  hedgeGameId: string | null;
   // The same exposure key is on an open ticket at another line.
   stacked: boolean;
   // On no open ticket.
@@ -544,18 +539,14 @@ export type LegTags = {
 export function legTags(exposure: Exposure, bet: ExposureBet, ownTicketId?: string): LegTags {
   const betKey = betKeyOfBet(bet);
   const k = exposure.perKeyCounts[exposureKeyOf(betKey)];
-  const hedges: LegTags["hedges"] = [];
-  const seen = new Set<string>();
+  const hedgeTickets = new Set<string>();
+  let hedgeGameId: string | null = null;
   for (const e of exposure.entries) {
-    if (e.ticketId === ownTicketId) continue;
-    const o = opposition(bet, e.bet);
-    if (!o) continue;
-    const id = e.number + "|" + e.betKey;
-    if (seen.has(id)) continue;
-    seen.add(id);
-    hedges.push({ number: e.number, label: e.label, middle: o.middle });
+    if (e.ticketId === ownTicketId || hedgeTickets.has(e.ticketId)) continue;
+    if (!opposition(bet, e.bet)) continue;
+    hedgeTickets.add(e.ticketId);
+    hedgeGameId ??= e.bet.eventId;
   }
-  hedges.sort((x, y) => x.number - y.number);
   const stacked = !!k && k.lines.some((l) => l.betKey !== betKey);
-  return { count: k?.count ?? 0, ticketNumbers: k ? [...k.ticketNumbers] : [], hedges, stacked, isNew: !k };
+  return { count: k?.count ?? 0, ticketNumbers: k ? [...k.ticketNumbers] : [], hedgedOn: hedgeTickets.size, hedgeTicketIds: Array.from(hedgeTickets), hedgeGameId, stacked, isNew: !k };
 }

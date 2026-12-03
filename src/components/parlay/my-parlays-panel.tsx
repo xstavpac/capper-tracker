@@ -2,7 +2,8 @@
 
 // My Parlays panel (opened by my-parlays-button.tsx): a full-screen sheet on phones, a drawer on the right on wider
 // screens (wide enough on desktop for The Big Picture's five tiles in one row). Open | Settled; The Big Picture (with
-// Eligible picks unused), What's Going On (tap a line to highlight its parlays) and Your Parlays. Information only.
+// Eligible picks unused), What's Going On (tap a line to highlight its parlays), Hedges (one entry per hedged game;
+// a leg's "↔ Hedged on N" chip opens the panel on it) and Your Parlays. Information only.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { TINTS } from "@/components/dashboard/panel-shell";
 import { AlertTriangleIcon, BoltIcon, LayersIcon, ListChecksIcon, ShieldCheckIcon, TicketIcon } from "@/components/dashboard/cappers-icons";
@@ -12,7 +13,7 @@ import { getEligibleUnusedAction } from "@/server/actions/my-parlays";
 import { useMyParlays } from "@/components/parlay/my-parlays-context";
 import { ExposureTags } from "@/components/parlay/exposure-tags";
 import { useParlayPool } from "@/components/parlay/parlay-pool-context";
-import { betKeyOfBet, exposureKeyOf, labelAtLine, SUMMARY_KIND_LABEL, ticketLegBet, type Exposure, type SummaryKind, type SummaryLine } from "@/lib/parlay/exposure";
+import { betKeyOfBet, exposureKeyOf, labelAtLine, SUMMARY_KIND_LABEL, ticketLegBet, type Exposure, type HedgeGame, type SummaryKind, type SummaryLine } from "@/lib/parlay/exposure";
 import { heavyOverlap, mostRidingOn, LEG_STATUS_TEXT, slotSegments, ticketPriceText, ticketStateText } from "@/lib/parlay/exposure-ui";
 import { ticketState, type LegStatus, type Ticket } from "@/lib/parlay/my-parlays";
 
@@ -37,6 +38,7 @@ export function TicketCard({ ticket, dim = false, litKeys }: { ticket: Ticket; d
   return (
     <article
       data-ticket={ticket.number}
+      data-ticket-id={ticket.id}
       className={
         "rounded-[14px] border border-[#E6E8EF] bg-white px-3.5 py-3 transition-opacity dark:border-border dark:bg-card " + (dim ? "opacity-35" : "")
       }
@@ -102,7 +104,6 @@ const REST_TONE = "bg-slate-300 dark:bg-slate-600";
 
 const KIND_TONE: Record<SummaryKind, string> = {
   HEAVY: "bg-orange-100 text-orange-800 dark:bg-orange-500/15 dark:text-orange-300",
-  HEDGED: "bg-sky-100 text-sky-800 dark:bg-sky-500/15 dark:text-sky-300",
   STACKED: "bg-violet-100 text-violet-800 dark:bg-violet-500/15 dark:text-violet-300",
   WATCH: "bg-slate-100 text-slate-700 dark:bg-white/10 dark:text-slate-300",
   TEAM: "bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300",
@@ -310,6 +311,42 @@ export function BigPicture({ exposure, eligible }: { exposure: Exposure; eligibl
 }
 
 const sectionTitle = "text-[15px] font-bold text-foreground";
+
+type Selection = { kind: "LINE"; i: number } | { kind: "GAME"; id: string } | { kind: "TICKETS"; ids: string[] } | null;
+
+const numbers = (ns: readonly number[]) => ns.map((n) => "#" + n).join(" ");
+
+// One hedged game in the Hedges section: each of the user's bets on one side, with every opposing line under it -
+// its parlays and what the pair does (opposition.ts outcomeText). Tap to light its parlays.
+export function HedgeEntry({ game, lit, onToggle }: { game: HedgeGame; lit: boolean; onToggle: () => void }) {
+  return (
+    <button
+      type="button"
+      data-hedge-entry={game.gameId}
+      data-lit={lit || undefined}
+      aria-pressed={lit}
+      onClick={onToggle}
+      className={
+        "min-h-[44px] w-full rounded-xl border px-3 py-2.5 text-left transition " +
+        (lit ? "border-sky-400 bg-sky-50 ring-1 ring-sky-300 dark:border-sky-500/60 dark:bg-sky-500/10 dark:ring-sky-500/40" : "border-[#E6E8EF] bg-white hover:bg-muted/60 dark:border-border dark:bg-card")
+      }
+    >
+      <span className="block text-[11.5px] font-medium text-muted-foreground">{game.game}</span>
+      {game.groups.map((g) => (
+        <span key={g.anchor.betKey} data-hedge-group className="mt-1 block">
+          <span data-hedge-anchor className="block text-sm font-semibold text-foreground [overflow-wrap:anywhere]">
+            {g.anchor.label} <span className="font-medium text-muted-foreground">({numbers(g.anchor.ticketNumbers)})</span>
+          </span>
+          {g.rows.map((r) => (
+            <span key={r.betKey} data-hedge-row={r.kind} className="block pl-3 text-[13px] font-medium text-foreground/85 [overflow-wrap:anywhere]">
+              {r.label} · {numbers(r.ticketNumbers)} · {r.text}
+            </span>
+          ))}
+        </span>
+      ))}
+    </button>
+  );
+}
 // No parlays at all (a new user, or right after Start fresh).
 const EMPTY_TEXT = "No parlays yet — parlays you send to FanDuel show up here.";
 
@@ -321,7 +358,9 @@ export function MyParlaysPanel({ leagues = [] }: { leagues?: string[] }) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const open = my.panelOpen;
   const [view, setView] = useState<"OPEN" | "SETTLED">("OPEN");
-  const [selected, setSelected] = useState<number | null>(null);
+  // What lights parlays: a What's Going On line, a Hedges entry, or (a leg's hedge chip whose game has no entry - a
+  // leg not yet sent) the parlays holding the other side.
+  const [sel, setSel] = useState<Selection>(null);
   // "Start fresh": the confirm step (null = closed), and whether the delete is in flight.
   const [confirmClear, setConfirmClear] = useState(false);
   const [clearing, setClearing] = useState(false);
@@ -359,23 +398,57 @@ export function MyParlaysPanel({ leagues = [] }: { leagues?: string[] }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per open
   }, [open]);
 
+  // A leg's hedge chip: show Open, select that game's Hedges entry (or the parlays on the other side), scroll to it.
+  const focus = my.hedgeFocus;
+  // Closing the panel clears what was lit.
+  useEffect(() => {
+    if (!open) setSel(null);
+  }, [open]);
+  useEffect(() => {
+    if (!open || !focus) return;
+    setView("OPEN");
+    const hasEntry = my.exposure.hedgeGames.some((g) => g.gameId === focus.gameId);
+    setSel(hasEntry ? { kind: "GAME", id: focus.gameId } : { kind: "TICKETS", ids: focus.ticketIds });
+    // After the render that shows the entry.
+    const timer = setTimeout(() => {
+      const root = dialogRef.current;
+      const find = (attr: string, ids: string[]) => Array.from(root?.querySelectorAll(`[${attr}]`) ?? []).find((el) => ids.includes(el.getAttribute(attr) ?? ""));
+      const target = hasEntry ? find("data-hedge-entry", [focus.gameId]) : find("data-ticket-id", focus.ticketIds);
+      target?.scrollIntoView?.({ block: "center", behavior: "smooth" });
+    }, 0);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per chip tap
+  }, [open, focus]);
+
   const openIds = useMemo(() => new Set(my.open.map((t) => t.id)), [my.open]);
   const lines = my.exposure.summaryLines;
-  // A line that no longer exists (a parlay deleted or settled) clears the selection.
-  const line: SummaryLine | null = selected !== null && selected < lines.length ? lines[selected] : null;
+  const hedgeGames = my.exposure.hedgeGames;
+  // A line or entry that no longer exists (a parlay deleted or settled) clears the selection.
+  const line: SummaryLine | null = sel?.kind === "LINE" && sel.i < lines.length ? lines[sel.i] : null;
+  const game: HedgeGame | null = sel?.kind === "GAME" ? (hedgeGames.find((g) => g.gameId === sel.id) ?? null) : null;
   if (!my.enabled || !open) return null;
 
   const openTickets = my.data.tickets.filter((t) => openIds.has(t.id));
   const settledTickets = my.data.tickets.filter((t) => !openIds.has(t.id));
-  const litTickets = line && line.ticketIds.length > 0 ? new Set(line.ticketIds) : null;
-  const litKeys = line ? new Set(line.keys) : undefined;
+  const litIds = line ? line.ticketIds : game ? game.ticketIds : sel?.kind === "TICKETS" ? sel.ids.filter((id) => openIds.has(id)) : [];
+  const litTickets = litIds.length > 0 ? new Set(litIds) : null;
+  const litKeys = line
+    ? new Set(line.keys)
+    : game
+      ? new Set(game.groups.flatMap((g) => [g.anchor.betKey, ...g.rows.map((r) => r.betKey)]).map(exposureKeyOf))
+      : undefined;
+  const showAll = (
+    <button type="button" data-show-all onClick={() => setSel(null)} className="min-h-[44px] text-sm font-semibold text-sky-700 hover:underline dark:text-sky-400">
+      Show all parlays
+    </button>
+  );
   const total = my.data.tickets.length;
   const clearAll = async () => {
     setClearing(true);
     await my.clearAll();
     setClearing(false);
     setConfirmClear(false);
-    setSelected(null);
+    setSel(null);
   };
 
   return (
@@ -448,11 +521,7 @@ export function MyParlaysPanel({ leagues = [] }: { leagues?: string[] }) {
                 <section aria-label="What's Going On" data-whats-going-on>
                   <div className="flex min-h-[44px] items-center justify-between gap-3">
                     <h3 className={sectionTitle}>What&apos;s Going On</h3>
-                    {line && (
-                      <button type="button" data-show-all onClick={() => setSelected(null)} className="min-h-[44px] text-sm font-semibold text-sky-700 hover:underline dark:text-sky-400">
-                        Show all parlays
-                      </button>
-                    )}
+                    {line && showAll}
                   </div>
                   <ul className="space-y-1.5">
                     {lines.map((l, i) => (
@@ -460,11 +529,11 @@ export function MyParlaysPanel({ leagues = [] }: { leagues?: string[] }) {
                         <button
                           type="button"
                           data-summary-line={l.kind}
-                          aria-pressed={selected === i}
-                          onClick={() => setSelected(selected === i ? null : i)}
+                          aria-pressed={line === l}
+                          onClick={() => setSel(line === l ? null : { kind: "LINE", i })}
                           className={
                             "flex min-h-[44px] w-full items-start gap-2.5 rounded-xl border px-3 py-2.5 text-left text-sm font-medium text-foreground transition " +
-                            (selected === i ? "border-sky-400 bg-sky-50 dark:border-sky-500/60 dark:bg-sky-500/10" : "border-[#E6E8EF] bg-white hover:bg-muted/60 dark:border-border dark:bg-card")
+                            (line === l ? "border-sky-400 bg-sky-50 dark:border-sky-500/60 dark:bg-sky-500/10" : "border-[#E6E8EF] bg-white hover:bg-muted/60 dark:border-border dark:bg-card")
                           }
                         >
                           <span className={"mt-px shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold " + KIND_TONE[l.kind]}>{SUMMARY_KIND_LABEL[l.kind]}</span>
@@ -476,8 +545,27 @@ export function MyParlaysPanel({ leagues = [] }: { leagues?: string[] }) {
                 </section>
               )}
 
+              {hedgeGames.length > 0 && (
+                <section aria-label="Hedges" data-hedges>
+                  <div className="flex min-h-[44px] items-center justify-between gap-3">
+                    <h3 className={sectionTitle}>Hedges</h3>
+                    {game && showAll}
+                  </div>
+                  <ul className="space-y-1.5">
+                    {hedgeGames.map((g) => (
+                      <li key={g.gameId}>
+                        <HedgeEntry game={g} lit={game?.gameId === g.gameId} onToggle={() => setSel(game?.gameId === g.gameId ? null : { kind: "GAME", id: g.gameId })} />
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+
               <section aria-label="Your Parlays">
-                <h3 className={sectionTitle}>Your Parlays</h3>
+                <div className="flex min-h-[44px] items-center justify-between gap-3">
+                  <h3 className={sectionTitle}>Your Parlays</h3>
+                  {sel?.kind === "TICKETS" && litTickets && showAll}
+                </div>
                 {openTickets.length === 0 ? (
                   <p data-empty className="mt-1.5 text-sm font-medium text-muted-foreground">
                     {total === 0 ? EMPTY_TEXT : "No open parlays. A parlay you open on FanDuel from the generator is saved here."}
