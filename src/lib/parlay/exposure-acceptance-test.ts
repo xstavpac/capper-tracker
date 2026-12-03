@@ -1,7 +1,7 @@
 // Proof for exposure.ts (My Parlays: how open tickets overlap). Pure: no DB.
 // Run with:
 //   npx tsx src/lib/parlay/exposure-acceptance-test.ts
-import { computeExposure, exposureKeyOf, betKeyOfBet, legTags, openTicketsOf, opposition, boardBet, ticketList, type ExposureBet } from "@/lib/parlay/exposure";
+import { computeExposure, exposureKeyOf, betKeyOfBet, labelAtLine, legTags, openTicketsOf, opposition, boardBet, ticketList, type ExposureBet } from "@/lib/parlay/exposure";
 import { hybridTicketLeg, type Ticket, type TicketLeg } from "@/lib/parlay/my-parlays";
 
 let failures = 0;
@@ -43,7 +43,7 @@ const betOf = (l: TicketLeg): ExposureBet => ({ ...l });
 {
   const e = computeExposure([ticket(1, [bearsML(), lionsML()]), ticket(2, [bearsML()])]);
   const k = e.perKeyCounts[exposureKeyOf(betKeyOfBet(betOf(bearsML())))];
-  check("identical legs: one key on 2 tickets", [k.count, k.ticketNumbers], [2, [1, 2]]);
+  check("identical legs: one key on 2 parlays", [k.count, k.ticketNumbers], [2, [1, 2]]);
   check("identical legs: total vs unique", [e.totalLegs, e.uniqueLegs], [3, 2]);
   check("identical legs: not stacked, not hedged", [e.stackedGroups.length, e.hedgePairs.length], [0, 0]);
 }
@@ -51,7 +51,7 @@ const betOf = (l: TicketLeg): ExposureBet => ({ ...l });
 // --- stacked lines ---
 {
   const e = computeExposure([ticket(1, [spread("Bears -3.5", -3.5)]), ticket(2, [spread("Bears -2.5", -2.5)]), ticket(3, [spread("Bears -3.5", -3.5)])]);
-  check("stacked: one key on 3 tickets", e.uniqueLegs, 1);
+  check("stacked: one key on 3 parlays", e.uniqueLegs, 1);
   check("stacked: one group, easiest line first", e.stackedGroups.map((g) => g.lines.map((l) => [l.line, l.ticketNumbers])), [[[-2.5, [2]], [-3.5, [1, 3]]]]);
   check("stacked: summary line", e.summaryLines.find((s) => s.kind === "STACKED")?.text, "Same bet at 2 lines: Bears -2.5 (#2), Bears -3.5 (#1 and #3).");
   check("same line twice is not stacked", computeExposure([ticket(1, [spread("Bears -3.5", -3.5)]), ticket(2, [spread("Bears -3.5", -3.5)])]).stackedGroups.length, 0);
@@ -59,11 +59,14 @@ const betOf = (l: TicketLeg): ExposureBet => ({ ...l });
 
 // --- ML vs the other team's spread ---
 {
-  const noMiddle = computeExposure([ticket(1, [bearsML()]), ticket(2, [spread("Packers -3.5", -3.5)])]);
-  check("ML vs opposing spread laying points: plain hedge", noMiddle.hedgePairs.map((h) => [h.a.ticketNumbers.concat(h.b.ticketNumbers).sort(), h.middle]), [[[1, 2], null]]);
+  const bothLose = computeExposure([ticket(1, [bearsML()]), ticket(2, [spread("Packers -3.5", -3.5)])]);
+  check("ML vs the other team laying points: both lose if that team wins by less", bothLose.hedgePairs.map((h) => [h.a.ticketNumbers.concat(h.b.ticketNumbers).sort(), h.kind, h.middle]), [[[1, 2], "BOTH_LOSE", "both lose if Green Bay Packers wins by 1–3"]]);
+  check("both-lose summary", bothLose.summaryLines.find((s) => s.kind === "HEDGED")?.text, "Bears ML (#1) and Packers -3.5 (#2) are opposite sides — both lose if Green Bay Packers wins by 1–3.");
   const middle = computeExposure([ticket(1, [bearsML()]), ticket(2, [spread("Packers +3.5", 3.5)])]);
-  check("ML vs the dog's spread: middle", middle.hedgePairs.map((h) => h.middle), ["middle if Chicago Bears win by 1–3"]);
-  check("hedged summary names the middle", middle.summaryLines.find((s) => s.kind === "HEDGED")?.text, "Bears ML (#1) and Packers +3.5 (#2) are opposite sides — middle if Chicago Bears win by 1–3, otherwise one side loses.");
+  check("ML vs the dog's spread: middle", middle.hedgePairs.map((h) => h.middle), ["middle if Chicago Bears wins by 1–3"]);
+  check("hedged summary names the middle", middle.summaryLines.find((s) => s.kind === "HEDGED")?.text, "Bears ML (#1) and Packers +3.5 (#2) are opposite sides — middle if Chicago Bears wins by 1–3.");
+  const mlVsMl = computeExposure([ticket(1, [bearsML()]), ticket(2, [leg({ betType: "MONEYLINE", betDetail: "Packers ML" })])]);
+  check("ML vs ML: they can't both win", mlVsMl.summaryLines.find((s) => s.kind === "HEDGED")?.text, "Bears ML (#1) and Packers ML (#2) are opposite sides — they can't both win.");
   const sameTeam = computeExposure([ticket(1, [bearsML()]), ticket(2, [spread("Bears -3.5", -3.5)])]);
   check("ML and the same team's spread: not a hedge", sameTeam.hedgePairs.length, 0);
 }
@@ -71,13 +74,52 @@ const betOf = (l: TicketLeg): ExposureBet => ({ ...l });
 // --- spread vs spread ---
 {
   const m = computeExposure([ticket(1, [spread("Bears -2.5", -2.5)]), ticket(2, [spread("Packers +4.5", 4.5)])]);
-  check("opposite spreads with a gap: middle", m.hedgePairs.map((h) => h.middle), ["middle if Chicago Bears win by 3–4"]);
+  check("opposite spreads with a gap: middle", m.hedgePairs.map((h) => h.middle), ["middle if Chicago Bears wins by 3–4"]);
   const plain = computeExposure([ticket(1, [spread("Bears -3.5", -3.5)]), ticket(2, [spread("Packers +3.5", 3.5)])]);
-  check("exact opposite spreads: plain hedge", plain.hedgePairs.map((h) => h.middle), [null]);
+  check("exact opposite spreads: they can't both win", [plain.hedgePairs.map((h) => [h.kind, h.middle]), plain.summaryLines.find((s) => s.kind === "HEDGED")?.text], [[["NONE", null]], "Bears -3.5 (#1) and Packers +3.5 (#2) are opposite sides — they can't both win."]);
   const whole = computeExposure([ticket(1, [spread("Bears -3", -3)]), ticket(2, [spread("Packers +4", 4)])]);
-  check("-3 / +4: no margin wins both (3 and 4 push one side)", whole.hedgePairs.map((h) => h.middle), [null]);
+  check("-3 / +4: no margin wins or loses both; 3 and 4 push one side", whole.hedgePairs.map((h) => [h.kind, h.middle]), [["PUSH", "push on Chicago Bears by 3–4"]]);
   const dogs = computeExposure([ticket(1, [spread("Bears +2.5", 2.5)]), ticket(2, [spread("Packers +2.5", 2.5)])]);
-  check("two dogs: middle across zero", dogs.hedgePairs.map((h) => h.middle), ["middle if the margin lands between Green Bay Packers by 2 and Chicago Bears by 2"]);
+  check("two dogs: middle on either side (no tie)", dogs.hedgePairs.map((h) => h.middle), ["middle if Green Bay Packers wins by 1–2 or Chicago Bears wins by 1–2"]);
+}
+
+// --- the required whole-number cases (fav -line vs dog +line): a whole line landed on is a PUSH ---
+{
+  const M = { eventId: "ncaab1", leagueName: "NCAAB", homeTeam: "Miami Hurricanes", awayTeam: "Alabama Crimson Tide", gameTime: "2099-01-01T18:00:00.000Z" };
+  const N = { eventId: "nba9", leagueName: "NBA", homeTeam: "Detroit Pistons", awayTeam: "Memphis Grizzlies", gameTime: "2099-01-01T18:00:00.000Z" };
+  const D = { eventId: "nba8", leagueName: "NBA", homeTeam: "Denver Nuggets", awayTeam: "Philadelphia 76ers", gameTime: "2099-01-01T18:00:00.000Z" };
+  const F = { eventId: "ncaaf1", leagueName: "NCAAF", homeTeam: "Nebraska Cornhuskers", awayTeam: "Ohio State Buckeyes", gameTime: "2099-01-01T18:00:00.000Z" };
+  const s = (g: typeof M, detail: string, line: number) => leg({ betType: "SPREAD", betDetail: detail, line }, g);
+  const ml = (g: typeof M, detail: string) => leg({ betType: "MONEYLINE", betDetail: detail }, g);
+  const pair = (x: TicketLeg, y: TicketLeg) => {
+    const h = computeExposure([ticket(1, [x]), ticket(2, [y])]).hedgePairs;
+    return h.length === 1 ? [h[0].kind, h[0].middle] : h;
+  };
+  check("Miami -5.5 vs Alabama +7: middle by 6 only (7 = Alabama push)", pair(s(M, "Miami -5.5", -5.5), s(M, "Alabama +7", 7)), ["MIDDLE", "middle if Miami Hurricanes wins by 6"]);
+  check("Nebraska -7.5 vs Ohio State +9.5: middle by 8–9", pair(s(F, "Nebraska -7.5", -7.5), s(F, "Ohio State +9.5", 9.5)), ["MIDDLE", "middle if Nebraska Cornhuskers wins by 8–9"]);
+  check("Pistons -7 vs Grizzlies +7.5: no middle (7 = Pistons push)", pair(s(N, "Pistons -7", -7), s(N, "Grizzlies +7.5", 7.5)), ["PUSH", "push on Detroit Pistons by 7"]);
+  check("Pistons -7 vs Grizzlies +8.5: middle by 8", pair(s(N, "Pistons -7", -7), s(N, "Grizzlies +8.5", 8.5)), ["MIDDLE", "middle if Detroit Pistons wins by 8"]);
+  check("Pistons ML vs Grizzlies +7.5: middle by 1–7", pair(ml(N, "Pistons ML"), s(N, "Grizzlies +7.5", 7.5)), ["MIDDLE", "middle if Detroit Pistons wins by 1–7"]);
+  check("Pistons ML vs Grizzlies +8.5: middle by 1–8", pair(ml(N, "Pistons ML"), s(N, "Grizzlies +8.5", 8.5)), ["MIDDLE", "middle if Detroit Pistons wins by 1–8"]);
+  check("Nuggets -5.5 vs 76ers +8.5: middle by 6–8", pair(s(D, "Nuggets -5.5", -5.5), s(D, "76ers +8.5", 8.5)), ["MIDDLE", "middle if Denver Nuggets wins by 6–8"]);
+  check("Alabama ML vs Miami -5.5: both lose if Miami wins by 1–5", pair(ml(M, "Alabama ML"), s(M, "Miami -5.5", -5.5)), ["BOTH_LOSE", "both lose if Miami Hurricanes wins by 1–5"]);
+  const pushOnly = computeExposure([ticket(1, [s(M, "Alabama +6", 6)]), ticket(2, [s(M, "Miami -5.5", -5.5)])]);
+  check("Alabama +6 vs Miami -5.5: push on Miami by 6 only", pushOnly.hedgePairs.map((h) => [h.kind, h.middle]), [["PUSH", "push on Miami Hurricanes by 6"]]);
+  check("...its summary: otherwise one side loses", pushOnly.summaryLines.find((x) => x.kind === "HEDGED")?.text, "Alabama +6 (#1) and Miami -5.5 (#2) are opposite sides — push on Miami Hurricanes by 6, otherwise one side loses.");
+  check("the order of the two legs doesn't change the answer", pair(s(M, "Alabama +7", 7), s(M, "Miami -5.5", -5.5)), ["MIDDLE", "middle if Miami Hurricanes wins by 6"]);
+}
+
+// --- the same rule for totals (Over X vs Under Y) ---
+{
+  const t = (over: number, under: number) => {
+    const h = computeExposure([ticket(1, [total("Over " + over, over)]), ticket(2, [total("Under " + under, under)])]).hedgePairs;
+    return [h[0].kind, h[0].middle];
+  };
+  check("Over 44.5 / Under 47: middle 45–46 (47 = under push)", t(44.5, 47), ["MIDDLE", "middle if the total lands 45–46"]);
+  check("Over 44 / Under 44.5: no middle (44 = over push)", t(44, 44.5), ["PUSH", "push if the total lands 44"]);
+  check("Over 44 / Under 46.5: middle 45–46", t(44, 46.5), ["MIDDLE", "middle if the total lands 45–46"]);
+  check("Over 47 / Under 44.5: both lose 45–46 (47 = over push)", t(47, 44.5), ["BOTH_LOSE", "both lose if the total lands 45–46"]);
+  check("Over 44.5 / Under 44.5: they can't both win", t(44.5, 44.5), ["NONE", null]);
 }
 
 // --- Over / Under ---
@@ -87,7 +129,7 @@ const betOf = (l: TicketLeg): ExposureBet => ({ ...l });
   const m = computeExposure([ticket(1, [total("Over 44.5", 44.5)]), ticket(2, [total("Under 47.5", 47.5)])]);
   check("over 44.5 / under 47.5: middle 45-47", m.hedgePairs.map((h) => h.middle), ["middle if the total lands 45–47"]);
   const none = computeExposure([ticket(1, [total("Under 44.5", 44.5)]), ticket(2, [total("Over 47.5", 47.5)])]);
-  check("under 44.5 / over 47.5: a hedge with no middle", none.hedgePairs.map((h) => h.middle), [null]);
+  check("under 44.5 / over 47.5: both lose 45–47", none.hedgePairs.map((h) => h.middle), ["both lose if the total lands 45–47"]);
   const otherGame = computeExposure([ticket(1, [total("Over 44.5", 44.5)]), ticket(2, [leg({ betType: "TOTAL", betDetail: "Under 44.5", line: 44.5 }, G2)])]);
   check("over and under of two different games: no hedge", otherGame.hedgePairs.length, 0);
 }
@@ -108,7 +150,7 @@ const betOf = (l: TicketLeg): ExposureBet => ({ ...l });
   adjusted.lineAdjusted = true;
   check("an adjusted prop's key takes the sent line", betKeyOfBet(betOf(adjusted)).endsWith("|69.5"), true);
   const adjPair = computeExposure([ticket(1, [adjusted]), ticket(2, [prop("Caleb Williams under 64.5 rushing yards", 64.5)])]);
-  check("adjusted over 69.5 vs under 64.5: no middle (read at the sent line)", adjPair.hedgePairs.map((h) => h.middle), [null]);
+  check("adjusted over 69.5 vs under 64.5: no middle, both lose 65–69 (read at the sent line)", adjPair.hedgePairs.map((h) => h.middle), ["both lose if the stat lands 65–69"]);
 }
 
 // --- periods ---
@@ -126,13 +168,13 @@ const betOf = (l: TicketLeg): ExposureBet => ({ ...l });
   const t1 = ticket(1, [bearsML()]);
   const t2 = ticket(2, [bearsML()]);
   const t3 = ticket(3, [bearsML()]);
-  check("3 tickets with Bears ML", computeExposure([t1, t2, t3]).biggestRisk?.count, 3);
-  check("ticket #2 deleted (not passed in): 2", computeExposure([t1, t3]).biggestRisk?.count, 2);
+  check("3 parlays with Bears ML", computeExposure([t1, t2, t3]).biggestRisk?.count, 3);
+  check("parlay #2 deleted (not passed in): 2", computeExposure([t1, t3]).biggestRisk?.count, 2);
   const lost = { pickStatuses: { [t1.legs[0].pickId!]: "LOSS" } };
-  check("a settled ticket is not open", openTicketsOf([t1, t2, t3], lost, new Date("2099-01-01T19:00:00.000Z")).map((t) => t.number), [2, 3]);
+  check("a settled parlay is not open", openTicketsOf([t1, t2, t3], lost, new Date("2099-01-01T19:00:00.000Z")).map((t) => t.number), [2, 3]);
   const later = new Date("2099-01-02T06:00:00.000Z");
   check("every game more than 6h past: none open", openTicketsOf([t1, t2], { pickStatuses: {} }, later).length, 0);
-  check("no tickets: no risk, no lines", [computeExposure([]).biggestRisk, computeExposure([]).summaryLines.length], [null, 0]);
+  check("no parlays: no risk, no lines", [computeExposure([]).biggestRisk, computeExposure([]).summaryLines.length], [null, 0]);
 }
 
 // --- Hybrid legs (no pickId) ---
@@ -140,10 +182,10 @@ const betOf = (l: TicketLeg): ExposureBet => ({ ...l });
   const h = hybridTicketLeg({ kind: "HYBRID", ...G, marketKey: "h2h", outcomeName: "Chicago Bears", point: null, odds: -150 });
   const hybridLeg: TicketLeg = { ...h, id: "hy1", legIndex: 0 };
   const e = computeExposure([ticket(1, [hybridLeg]), ticket(2, [bearsML()])]);
-  check("a Hybrid ML and a pick on the same ML: one key on 2 tickets", [e.uniqueLegs, e.biggestRisk?.count], [1, 2]);
+  check("a Hybrid ML and a pick on the same ML: one key on 2 parlays", [e.uniqueLegs, e.biggestRisk?.count], [1, 2]);
   const hs = hybridTicketLeg({ kind: "HYBRID", ...G, marketKey: "alternate_spreads", outcomeName: "Green Bay Packers", point: 6.5, odds: -150 });
   const e2 = computeExposure([ticket(1, [{ ...hs, id: "hy2", legIndex: 0 }]), ticket(2, [bearsML()])]);
-  check("a Hybrid Packers +6.5 vs Bears ML: middle", e2.hedgePairs.map((p) => p.middle), ["middle if Chicago Bears win by 1–6"]);
+  check("a Hybrid Packers +6.5 vs Bears ML: middle", e2.hedgePairs.map((p) => p.middle), ["middle if Chicago Bears wins by 1–6"]);
 }
 
 // --- summary lines, biggest risk ---
@@ -153,12 +195,108 @@ const betOf = (l: TicketLeg): ExposureBet => ({ ...l });
   check("heavy line: 5 of 6", e.summaryLines.find((s) => s.text.startsWith("Bears ML"))?.text, "Bears ML is on 5 of 6 parlays — if it misses, 5 of 6 parlays would lose.");
   check("heavy line: on every parlay", e.summaryLines.find((s) => s.text.startsWith("Lions ML"))?.text, "Lions ML is on 6 of 6 parlays — if it misses, all 6 parlays would lose.");
   const r = e.biggestRisk;
-  check("biggest risk: the key on the most tickets", r?.kind === "ONE" ? [r.label, r.count, r.of, r.survivors] : r, ["Lions ML", 6, 6, []]);
-  check("heavy line highlights its tickets", e.summaryLines[0].ticketIds.length, 6);
+  check("biggest risk: the key on the most parlays", r?.kind === "ONE" ? [r.label, r.count, r.of, r.survivors] : r, ["Lions ML", 6, 6, []]);
+  check("heavy line highlights its parlays", e.summaryLines[0].ticketIds.length, 6);
   check("never 'die' or 'ticket' in a summary line", e.summaryLines.some((s) => /die|ticket/.test(s.text)), false);
   const watch = computeExposure([1, 2, 3, 4, 5, 6, 7].map((n) => ticket(n, n <= 3 ? [bearsML()] : [lionsML()])));
-  check("3 of 7: a Watch line, not Heavy", watch.summaryLines.filter((s) => s.text.startsWith("Bears ML")).map((s) => [s.kind, s.text]), [["WATCH", "Bears ML is on 3 of 7 parlays."]]);
+  check("3 of 7 (43%): a Watch line, not Heavy", watch.summaryLines.filter((s) => s.text.startsWith("Bears ML")).map((s) => [s.kind, s.text]), [["WATCH", "Bears ML is on 3 of 7 parlays — if it misses, 3 of 7 parlays would lose."]]);
   check("4 of 7: Heavy", watch.summaryLines.filter((s) => s.text.startsWith("Lions ML")).map((s) => s.kind), ["HEAVY"]);
+}
+
+// --- thresholds: Heavy > 50%, Watch 40–50%, both on 2+ parlays; all that qualify, Heavy first, by count ---
+{
+  const G3 = { ...G2, eventId: "nfl3", homeTeam: "Dallas Cowboys", awayTeam: "New York Giants" };
+  const cowboys = () => leg({ betType: "MONEYLINE", betDetail: "Cowboys ML" }, G3);
+  // 10 parlays: Lions ML on 6 (Heavy), Bears ML on 5 (50%: Watch), Cowboys ML on 4 (40%: Watch), Over on 3 (30%: none).
+  const tickets = Array.from({ length: 10 }, (_, i) => {
+    const n = i + 1;
+    const legs = [n <= 6 ? lionsML() : null, n <= 5 ? bearsML() : null, n >= 7 ? cowboys() : null, n === 1 || n === 9 || n === 10 ? total("Over 44.5", 44.5) : null].filter((l): l is TicketLeg => l !== null);
+    return ticket(n, legs);
+  });
+  const e = computeExposure(tickets);
+  check("thresholds: Heavy 6/10, Watch 5/10 and 4/10, nothing for 3/10 - Heavy first, by count", e.summaryLines.map((s) => [s.kind, s.text.split(" is on ")[0]]), [
+    ["HEAVY", "Lions ML"],
+    ["WATCH", "Bears ML"],
+    ["WATCH", "Cowboys ML"],
+  ]);
+  const two = computeExposure([ticket(1, [bearsML()]), ticket(2, [lionsML()]), ticket(3, [lionsML()]), ticket(4, [bearsML()]), ticket(5, [total("Over 44.5", 44.5)])]);
+  check("2 of 5 (40%, 2 parlays): Watch", two.summaryLines.filter((s) => s.kind === "WATCH").length, 1);
+  const one = computeExposure([ticket(1, [bearsML()]), ticket(2, [lionsML()])]);
+  check("1 of 2 (50% but 1 parlay): nothing", one.summaryLines.length, 0);
+}
+
+// --- a key names every line it counts ---
+{
+  const al = { eventId: "ncaab2", leagueName: "NCAAB", homeTeam: "Miami Hurricanes", awayTeam: "Alabama Crimson Tide", gameTime: "2099-01-01T18:00:00.000Z" };
+  const a6 = () => leg({ betType: "SPREAD", betDetail: "Alabama +6", line: 6 }, al);
+  const a7 = () => leg({ betType: "SPREAD", betDetail: "Alabama +7", line: 7 }, al);
+  const other = () => leg({ betType: "MONEYLINE", betDetail: "Lions ML" }, G2);
+  // 15 parlays: Alabama +6 on 4, +7 on 4 (8 of 15, Heavy), the rest Lions ML.
+  const e = computeExposure(Array.from({ length: 15 }, (_, i) => ticket(i + 1, i < 4 ? [a6()] : i < 8 ? [a7()] : [other()])));
+  check("Heavy line names every line: Alabama +6 / +7", e.summaryLines.find((s) => s.text.startsWith("Alabama"))?.text, "Alabama +6 / +7 is on 8 of 15 parlays — if it misses, 8 of 15 parlays would lose.");
+  check("Most riding on names them too", e.biggestRisk?.kind === "ONE" ? e.biggestRisk.label : e.biggestRisk, "Alabama +6 / +7");
+  const more = computeExposure([ticket(1, [a7()]), ticket(2, [a7()]), ticket(3, [a6()])]);
+  check("the line on the most parlays leads", more.biggestRisk?.kind === "ONE" ? more.biggestRisk.label : more.biggestRisk, "Alabama +7 / +6");
+}
+
+// --- Team line: one team's ML + spread together ---
+{
+  const B = { eventId: "nba5", leagueName: "NBA", homeTeam: "Chicago Bulls", awayTeam: "Boston Celtics", gameTime: "2099-01-01T18:00:00.000Z" };
+  const bullsML = () => leg({ betType: "MONEYLINE", betDetail: "Bulls ML" }, B);
+  const bullsSp = (line: number) => leg({ betType: "SPREAD", betDetail: `Bulls ${line > 0 ? "+" : ""}${line}`, line }, B);
+  const filler = () => leg({ betType: "MONEYLINE", betDetail: "Lions ML" }, G2);
+  // 15 parlays: ML on 1-5, spread (two lines) on 5-9 - #5 holds both, counted once: 9 parlays. ML 5, spread 5.
+  const tickets = Array.from({ length: 15 }, (_, i) => {
+    const n = i + 1;
+    const legs: TicketLeg[] = [];
+    if (n <= 5) legs.push(bullsML());
+    if (n >= 5 && n <= 9) legs.push(bullsSp(n % 2 ? -3.5 : -2.5));
+    if (n >= 10) legs.push(filler());
+    return ticket(n, legs);
+  });
+  const e = computeExposure(tickets);
+  const team = e.summaryLines.filter((s) => s.kind === "TEAM");
+  check("Team line: ML + spread on 9 distinct parlays (#5 once)", team.map((s) => s.text), ["Chicago Bulls (ML + spread) is on 9 of 15 parlays."]);
+  check("Team line: highlights those 9 parlays and both bets' legs", [team[0]?.ticketIds.length, team[0]?.keys.length], [9, 2]);
+  check("Team line: counting stays per bet (ML 5, spread 5)", [e.perKeyCounts[team[0].keys[0]].count, e.perKeyCounts[team[0].keys[1]].count], [5, 5]);
+  const small = computeExposure(tickets.slice(0, 6).concat(Array.from({ length: 10 }, (_, i) => ticket(20 + i, [filler()]))));
+  check("Team line: under 40% of the open parlays -> none", small.summaryLines.filter((s) => s.kind === "TEAM").length, 0);
+  const notHigher = computeExposure([ticket(1, [bullsML(), bullsSp(-3.5)]), ticket(2, [bullsML()]), ticket(3, [filler()])]);
+  check("Team line: not higher than the ML alone -> none", notHigher.summaryLines.filter((s) => s.kind === "TEAM").length, 0);
+  const totals = computeExposure([ticket(1, [bullsML()]), ticket(2, [leg({ betType: "TOTAL", betDetail: "Over 220.5", line: 220.5 }, B)]), ticket(3, [filler()])]);
+  check("Team line: a total never counts", totals.summaryLines.filter((s) => s.kind === "TEAM").length, 0);
+}
+
+// --- prod shapes: the same bet sent at another line reads at the SENT line (Ball State, Minnesota) ---
+{
+  const BS = { eventId: "879ba90885cce758963da331d6a64a78", leagueName: "NCAAB", homeTeam: "Akron Zips", awayTeam: "Ball State Cardinals", gameTime: "2026-12-03T00:00:00.000Z" };
+  const MN = { eventId: "69a0e178740a6c0a9a4eddaed77ed36e", leagueName: "NCAAB", homeTeam: "Michigan St Spartans", awayTeam: "Minnesota Golden Gophers", gameTime: "2026-12-02T23:30:00.000Z" };
+  const over = (line: number, adjusted: boolean) => leg({ betType: "TOTAL", betDetail: "Ball State over 136.5", line, lineAdjusted: adjusted }, BS);
+  const mn = (detail: string, line: number, adjusted: boolean) => leg({ betType: "SPREAD", betDetail: detail, line, lineAdjusted: adjusted, pickedSide: "AWAY" }, MN);
+  const live = { pickStatuses: {} };
+  const tickets = [
+    ticket(1, [mn("Minnesota +8.5", 7.5, true)]),
+    ticket(2, [mn("Minnesota +8.5", 7.5, true)]),
+    ticket(5, [mn("Minnesota Golden Gophers +8.5", 7.5, true), over(135.5, true)]),
+    ticket(6, [mn("Minnesota Golden Gophers +8.5", 8.5, false)]),
+    ticket(10, [over(135.5, true)]),
+    ticket(12, [over(135.5, true)]),
+    ticket(13, [over(136.5, false)]),
+  ];
+  const e = computeExposure(openTicketsOf(tickets, live, new Date("2026-12-02T12:00:00.000Z")));
+  const stacked = e.summaryLines.filter((s) => s.kind === "STACKED").map((s) => s.text);
+  check("Ball State: 135.5 (sent) and 136.5 are genuinely two lines, each named at its own line", stacked.find((t) => t.includes("Ball State")), "Same bet at 2 lines: Ball State over 135.5 (#5, #10 and #12), Ball State over 136.5 (#13).");
+  check("Minnesota: +7.5 (sent) and +8.5, each named at its own line (easiest first)", stacked.find((t) => t.includes("Minnesota")), "Same bet at 2 lines: Minnesota Golden Gophers +8.5 (#6), Minnesota +7.5 (#1, #2 and #5).");
+  check("Ball State: one exposure key on 4 parlays", e.ranked.find((k) => k.label.startsWith("Ball State"))?.count, 4);
+  check("Ball State key names both lines, the line on the most parlays first", e.ranked.find((k) => k.label.startsWith("Ball State"))?.label, "Ball State over 135.5 / 136.5");
+  const sameLine = computeExposure([ticket(1, [over(135.5, true)]), ticket(2, [over(135.5, true)])]);
+  check("the same sent line twice: one line, not Stacked", [sameLine.stackedGroups.length, sameLine.ranked[0].lines.length], [0, 1]);
+  check("labelAtLine: spread keeps its sign, total its number, an unadjusted leg its text", [
+    labelAtLine(betOf(mn("Minnesota +8.5", 7.5, true))),
+    labelAtLine(betOf(leg({ betType: "SPREAD", betDetail: "Akron -12.5", line: -13.5, lineAdjusted: true }, BS))),
+    labelAtLine(betOf(over(135.5, true))),
+    labelAtLine(betOf(over(136.5, false))),
+  ], ["Minnesota +7.5", "Akron -13.5", "Ball State over 135.5", "Ball State over 136.5"]);
   check("ticketList", [ticketList([4]), ticketList([4, 2]), ticketList([3, 1, 2])], ["#4", "#2 and #4", "#1, #2 and #3"]);
 }
 
@@ -186,13 +324,13 @@ const betOf = (l: TicketLeg): ExposureBet => ({ ...l });
   const cand = (detail: string, betType: string, line: number | null) =>
     boardBet({ gameId: G.eventId, leagueName: "NFL", homeTeam: G.homeTeam, awayTeam: G.awayTeam, gameTime: G.gameTime, betType, period: "FULL_GAME", rawBetDetail: detail, line });
   const ml = legTags(e, cand("Bears ML", "MONEYLINE", null));
-  check("Bears ML: on 1 ticket, hedged by #5 with a middle", [ml.count, ml.isNew, ml.hedges], [1, false, [{ number: 5, label: "Packers +3.5", middle: "middle if Chicago Bears win by 1–3" }]]);
+  check("Bears ML: on 1 parlay, hedged by #5 with a middle", [ml.count, ml.isNew, ml.hedges], [1, false, [{ number: 5, label: "Packers +3.5", middle: "middle if Chicago Bears wins by 1–3" }]]);
   const sp = legTags(e, cand("Bears -2.5", "SPREAD", -2.5));
   check("Bears -2.5: stacked against #2's -3.5, hedged by #5", [sp.count, sp.stacked, sp.hedges.map((h) => h.number)], [1, true, [5]]);
   const fresh = legTags(e, cand("Over 44.5", "TOTAL", 44.5));
   check("an unrelated market: New", [fresh.count, fresh.isNew, fresh.hedges.length], [0, true, 0]);
   const own = legTags(e, cand("Packers +3.5", "SPREAD", 3.5), "t5");
-  check("a ticket's own leg: its own ticket is not a hedge", own.hedges.map((h) => h.number).sort(), [1, 2]);
+  check("a parlay's own leg: its own parlay is not a hedge", own.hedges.map((h) => h.number).sort(), [1, 2]);
   check("opposition of a bet with itself: none", opposition(betOf(bearsML()), betOf(bearsML())), null);
 }
 
