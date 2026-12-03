@@ -337,6 +337,11 @@ export function formatOdds(odds: number): string {
   return odds > 0 ? "+" + odds : String(odds);
 }
 
+// A leg's price: "—" for an MLP leg with no price recorded at its exact line and side (Leg.odds null).
+export function formatLegOdds(odds: number | null): string {
+  return odds === null ? "—" : formatOdds(odds);
+}
+
 // Units returned on a win: unitsWonOnBet's formula (lib/settle.ts, the one
 // copy), with odds 0 paying nothing. Re-exported so call sites stay as they are.
 export { winUnits };

@@ -12,11 +12,11 @@
 import { parseCatalog } from "./parse-catalog";
 import { matchSlipLegs, mlpSupport, MLP_ONE_LEG_REASON, mlpDisplayOdds } from "./slip-import";
 import { expandMlpLine } from "./parse-catalog";
-import { mlpPrice, settleMlp, splitMlpToken, withBorrowedTeam, mlpHomeTeam } from "./mlp";
+import { mlpPrice, settleMlp, splitMlpToken, withBorrowedTeam, mlpHomeTeam, mlpLegOdds, combinedLegPrice } from "./mlp";
 import { betCategory } from "./parlay/bet-category";
 import { betTypeFilterCategory, BET_TYPE_FILTER_OPTIONS, betTypeOptionsForChipSet } from "./bet-type-filter";
 import { dedupCategory } from "./duplicate-pick-detection";
-import { buildPickLabel, marketTag } from "./pick-display";
+import { buildPickLabel, formatLegOdds, marketTag } from "./pick-display";
 
 let failures = 0;
 function check(label: string, actual: unknown, expected: unknown) {
@@ -120,6 +120,26 @@ check("else the legs' combined price", mlpPrice(null, [-110, -110]), 264);
 check("Hornets/Knicks/Baylor-style 3 legs combine", mlpPrice(null, [100, 100, 100]), 700);
 check("an unpriced leg = no price", mlpPrice(null, [-110, 0]), null);
 check("home placeholder", mlpHomeTeam(3), "3-leg MLP");
+
+console.log("---- D2. a leg with no recorded price (Leg.odds NULL) ----");
+check(
+  "leg price: written on the leg / found at its exact line are kept; the -110 placeholder (DEFAULTED) is NULL",
+  [mlpLegOdds(-150, "STATED"), mlpLegOdds(-122, "MARKET"), mlpLegOdds(-110, "DEFAULTED")],
+  [-150, -122, null]
+);
+check("combined price with an unpriced leg: none (never from part of the legs)", [combinedLegPrice([-105, null]), mlpPrice(null, [-105, null])], [null, null]);
+check("stated price still wins with an unpriced leg", mlpPrice(-118, [-102, null]), -118);
+check(
+  "a push with an unpriced winning leg: WIN, not repriced (the stated price stands)",
+  settleMlp([{ status: "WIN", odds: null }, { status: "PUSH", odds: -110 }, { status: "WIN", odds: 150 }]),
+  { status: "WIN", repricedOdds: null }
+);
+check(
+  "a push with every winning leg priced still reprices",
+  settleMlp([{ status: "WIN", odds: 150 }, { status: "PUSH", odds: null }, { status: "WIN", odds: 100 }]),
+  { status: "WIN", repricedOdds: 400 }
+);
+check("unpriced leg shows a dash", [formatLegOdds(null), formatLegOdds(-105), formatLegOdds(120)], ["—", "-105", "+120"]);
 
 console.log("---- E. records, generator, duplicates, filter ----");
 check("generator: an MLP is in no bet category", betCategory({ betType: "MLP" }), "UNCLASSIFIED");

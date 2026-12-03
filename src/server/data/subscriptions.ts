@@ -146,7 +146,8 @@ export type MlpLegInsert = {
   awayTeam: string;
   betType: Exclude<BetType, "MLP">;
   betDetail: string;
-  odds: number;
+  // null: no price recorded at the leg's exact line and side (never a main-line or -110 placeholder price).
+  odds: number | null;
   line: number | null;
   period: Period;
   gameTime: Date;

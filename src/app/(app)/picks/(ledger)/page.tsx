@@ -33,7 +33,7 @@ import {
   visibleBetTypeOptionsForChipSet,
   type BetTypeFilterKey,
 } from "@/lib/bet-type-filter";
-import { marketTag, splitIntoSections, dayConsensusHints, sideLabel, winUnits } from "@/lib/pick-display";
+import { formatLegOdds, marketTag, splitIntoSections, dayConsensusHints, sideLabel, winUnits } from "@/lib/pick-display";
 import { loadMlpLegs, toLedgerPick, toLedgerRow } from "@/server/data/picks-ledger-rows";
 import { olderPicksQueryKey, type OlderPicksQuery } from "@/lib/older-picks";
 import { formatPickLabel } from "@/lib/bet-line";
@@ -422,8 +422,7 @@ export default async function PicksPage({
                             </div>
                             <div className="mt-0.5 text-[11px] text-muted-foreground">
                               {formatPickLabel(leg.betDetail, leg.betType, leg.line) ?? leg.betType} -{" "}
-                              {leg.odds > 0 ? "+" : ""}
-                              {leg.odds}
+                              {formatLegOdds(leg.odds)}
                             </div>
                           </div>
                           <LegStatusButtons legId={leg.id} status={leg.status} />

@@ -3,7 +3,7 @@
 // reads exactly like a row on the first page.
 import type { LedgerRow, MlpLedgerLeg } from "@/components/picks/pick-ledger";
 import { prisma } from "@/lib/prisma";
-import { buildPickLabel, capperInitials, formatOdds, marketTag, pickPhase, winUnits, type GameFeedStatus, type LedgerPickInput, type PickPhase } from "@/lib/pick-display";
+import { buildPickLabel, capperInitials, formatLegOdds, formatOdds, marketTag, pickPhase, winUnits, type GameFeedStatus, type LedgerPickInput, type PickPhase } from "@/lib/pick-display";
 import type { getFilteredPicksForUser } from "@/server/data/picks";
 import { evBadgeData } from "@/lib/ev-badge";
 
@@ -81,10 +81,11 @@ export async function loadMlpLegs(picks: { id: string; betType: string }[]): Pro
     const row: MlpLedgerLeg = {
       id: l.id,
       sportName: l.sport.name,
-      label: buildPickLabel({ ...l, id: l.id, capperId: "", sportName: l.sport.name, category: null }),
+      // The label never reads odds; a leg with no recorded price (null) is shown "—" in oddsText below.
+      label: buildPickLabel({ ...l, odds: l.odds ?? 0, id: l.id, capperId: "", sportName: l.sport.name, category: null }),
       tag: marketTag({ betType: l.betType, period: l.period, sportName: l.sport.name, betDetail: l.betDetail }),
       matchup: l.awayTeam + " @ " + l.homeTeam,
-      oddsText: formatOdds(l.odds),
+      oddsText: formatLegOdds(l.odds),
       status: l.status,
     };
     const list = out.get(l.pickId!) ?? [];
