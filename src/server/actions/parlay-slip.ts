@@ -8,11 +8,12 @@
 // picks, so a pick id that belongs to someone else (or was deleted) reads as
 // missing.
 import { requireUser } from "@/server/auth";
-import { getOwnedSlipPickRows, loadSlipBoards, picksOnBoards } from "@/server/data/parlay-slip-picks";
+import { getOwnedSlipPickRows, loadSlipGameBoards, slipPicksOnGameBoards, slipPickStatesFrom, type SlipBoardGame } from "@/server/data/parlay-slip-picks";
 import type { PickStatus } from "@prisma/client";
-import { hasKickedOff, isGameOver, type GameFeedStatus } from "@/lib/parlay/game-over";
+import type { GameFeedStatus } from "@/lib/parlay/game-over";
 import type { GameLiveState } from "@/lib/parlay/game-progress";
 import { liveStatesForBoards } from "@/server/data/live-state";
+import { cardHasTeamNamedPick } from "@/server/data/picks";
 
 export type SlipPickState = {
   status: PickStatus;
@@ -45,28 +46,14 @@ export async function getSlipPickStatesAction(pickIds: string[]): Promise<Record
   const pending = rows.filter((r) => r.status === "PENDING");
   // A board that can't be loaded must not fail the whole check (status and
   // odds are still known): those picks just read as "kickoff not known here".
-  const boards = await loadSlipBoards(user.id, pending).catch(() => []);
-  const onBoard = picksOnBoards(
-    boards,
-    pending.map((r) => r.id)
+  // The boards are games only - no picks window read: the slip's own pending
+  // rows are placed on them (slipPicksOnGameBoards, parlay-slip-picks.ts).
+  const boards = await loadSlipGameBoards(pending).catch(() => []);
+  const onBoard = await slipPicksOnGameBoards(boards, pending, (label, card) => cardHasTeamNamedPick(user.id, label, card)).catch(
+    () => new Map<string, SlipBoardGame>()
   );
 
   const liveStates = await liveStatesForBoards(boards).catch(() => new Map<string, GameLiveState>());
 
-  const now = new Date();
-  const out: Record<string, SlipPickState> = {};
-  for (const r of rows) {
-    const board = onBoard.get(r.id);
-    const kickoff = board?.gameTime ?? (hasKickedOff(r.gameTime.toISOString(), now) ? null : r.gameTime.toISOString());
-    const gameStatus = board?.gameStatus ?? null;
-    out[r.id] = {
-      status: r.status,
-      odds: r.odds,
-      kickoff,
-      gameStatus,
-      over: kickoff === null ? null : isGameOver({ gameTime: kickoff, gameStatus }, now),
-      liveState: board ? (liveStates.get(board.gameId) ?? null) : null,
-    };
-  }
-  return out;
+  return slipPickStatesFrom(rows, onBoard, liveStates, new Date());
 }

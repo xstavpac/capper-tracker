@@ -9,10 +9,13 @@
 import type { Capper, Pick } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { LIVE_SPORTS } from "@/server/data/odds";
-import { getLiveBoardData, type LiveBoardData } from "@/server/data/live-board-picks";
+import { getLiveBoardData, getLiveBoardGames, type LiveBoardData, type LiveBoardGames } from "@/server/data/live-board-picks";
+import { assignPicksToNearestGame, matchPicksPerBoardGame, pickTeamsMatchCard } from "@/server/data/picks";
 import { toExpanderPick, gameStatusFor } from "@/server/data/expander-pick";
 import type { GeneratorPick } from "@/lib/parlay/auto-generate";
-import { OFF_BOARD_GAME_PREFIX } from "@/lib/parlay/game-over";
+import { OFF_BOARD_GAME_PREFIX, hasKickedOff, isGameOver, type GameFeedStatus } from "@/lib/parlay/game-over";
+import type { GameLiveState } from "@/lib/parlay/game-progress";
+import type { SlipPickState } from "@/server/actions/parlay-slip";
 import { findBoardGameForPick } from "@/lib/parlay/off-board-game";
 import { MAX_GAME_TIME_DRIFT_MS } from "@/server/data/grading";
 import { SPORT_LABEL_TO_KEY } from "@/lib/sport-seasons";
@@ -56,6 +59,86 @@ export async function loadSlipBoards(
     boards.push({ key: sport.key, label: sport.label, board: await getLiveBoardData(userId, sport.key, sport.label, pickStats?.[sport.label]) });
   }
   return boards;
+}
+
+// The slip's state check (getSlipPickStatesAction) needs, per pending pick, only
+// the game the board would put it on: its id, real kickoff and feed status. It
+// used to load each league's whole board (getLiveBoardData), which reads every
+// one of the user's picks in that board's time window (~140 rows) just to find
+// the few on the slip - on every page load and tab focus (>= 60 s apart) while
+// the slip holds a pending pick. Now it loads the board's games only and places
+// the slip's own rows with the board's matcher (matchPicksToBoardGames - the same
+// per-pick decision getPicksForGames makes, so the card is the same).
+// slip-state-board-parity-acceptance-test.ts holds the two to the same answer.
+export type SlipGameBoard = { key: string; label: string; board: LiveBoardGames };
+export type SlipBoardGame = { gameId: string; gameTime: string; gameStatus: GameFeedStatus | null };
+
+// One picks-free board per league among `rows`. Sequential, like loadSlipBoards.
+export async function loadSlipGameBoards(rows: SlipPickRow[]): Promise<SlipGameBoard[]> {
+  const boards: SlipGameBoard[] = [];
+  for (const sport of LIVE_SPORTS) {
+    if (!rows.some((r) => liveSportFor(r) === sport)) continue;
+    boards.push({ key: sport.key, label: sport.label, board: await getLiveBoardGames(sport.key) });
+  }
+  return boards;
+}
+
+// Each row's board game (by pick id), as picksOnBoards would report it from the
+// full board. A row whose league has no board, or that matches no card, is absent.
+// `cardHasTeamNamedPick` (picks.ts in production) answers the one question only the
+// whole window could: a card that reached one of these rows by nickname alone would
+// have skipped its nickname fallback on the board if ANY of the user's picks named
+// its teams - then the row is not on that card there either.
+export async function slipPicksOnGameBoards(
+  boards: SlipGameBoard[],
+  rows: SlipPickRow[],
+  cardHasTeamNamedPick: (label: string, card: SlipGameBoard["board"]["cards"][number]) => Promise<boolean>
+): Promise<Map<string, SlipBoardGame>> {
+  const found = new Map<string, SlipBoardGame>();
+  for (const { key, label, board } of boards) {
+    const own = rows.filter((r) => liveSportFor(r)?.label === label);
+    if (own.length === 0) continue;
+    const perGame = matchPicksPerBoardGame(own, label, board.cards);
+    for (let gi = 0; gi < perGame.length; gi++) {
+      const card = board.cards[gi];
+      // Matched by nickname: the slip's own rows named no card team (else the
+      // fallback would not have run), so only the rest of the window can.
+      if (perGame[gi].some((p) => !pickTeamsMatchCard(p, card, key)) && (await cardHasTeamNamedPick(label, card))) perGame[gi] = [];
+    }
+    assignPicksToNearestGame(perGame, board.cards).forEach((picks, gameIndex) => {
+      const game = board.odds[gameIndex];
+      for (const p of picks) {
+        found.set(p.id, { gameId: game.id, gameTime: game.commenceTime, gameStatus: gameStatusFor(board.scores, game, key) });
+      }
+    });
+  }
+  return found;
+}
+
+// getSlipPickStatesAction's answer for every row (pure): the board game's kickoff
+// and feed status when the pick is on a card, else the row's own time while it is
+// still ahead.
+export function slipPickStatesFrom(
+  rows: SlipPickRow[],
+  onBoard: Map<string, SlipBoardGame>,
+  liveStates: Map<string, GameLiveState>,
+  now: Date
+): Record<string, SlipPickState> {
+  const out: Record<string, SlipPickState> = {};
+  for (const r of rows) {
+    const board = onBoard.get(r.id);
+    const kickoff = board?.gameTime ?? (hasKickedOff(r.gameTime.toISOString(), now) ? null : r.gameTime.toISOString());
+    const gameStatus = board?.gameStatus ?? null;
+    out[r.id] = {
+      status: r.status,
+      odds: r.odds,
+      kickoff,
+      gameStatus,
+      over: kickoff === null ? null : isGameOver({ gameTime: kickoff, gameStatus }, now),
+      liveState: board ? (liveStates.get(board.gameId) ?? null) : null,
+    };
+  }
+  return out;
 }
 
 // Each wanted pick as the board shows it, under the game the board put it on.

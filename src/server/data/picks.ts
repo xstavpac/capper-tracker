@@ -421,6 +421,17 @@ export async function withCapperAndSportNames<T extends { capperId: string; spor
 // name alone isn't enough to tell "this specific game" from "the same
 // matchup two days ago." Same reasoning as findMatchingGameResult's
 // withinDrift, just picks-to-a-game instead of a-pick-to-its-game-result.
+// The exact branch of matchPicksToGameByTeams: the pick's stored teams are the
+// card's, either orientation. A pick a card matched WITHOUT this (the nickname
+// fallback) was matched only because no candidate passed it for that card - so
+// its card depends on the other picks read with it (see slipPicksOnGameBoards).
+export function pickTeamsMatchCard(pick: { homeTeam: string; awayTeam: string }, game: { homeTeam: string; awayTeam: string }, sportKey: string | undefined): boolean {
+  return (
+    (teamNamesMatch(pick.homeTeam, game.homeTeam, sportKey) && teamNamesMatch(pick.awayTeam, game.awayTeam, sportKey)) ||
+    (teamNamesMatch(pick.homeTeam, game.awayTeam, sportKey) && teamNamesMatch(pick.awayTeam, game.homeTeam, sportKey))
+  );
+}
+
 function matchPicksToGameByTeams<
   T extends { homeTeam: string; awayTeam: string; betDetail: string | null; gameTime: Date },
 >(
@@ -441,13 +452,7 @@ function matchPicksToGameByTeams<
   // Either orientation: a pick stores the home/away of the feed that resolved it
   // (ESPN), the card the Odds API's, and the two disagree for neutral-site and some
   // campus games (Auburn/Notre Dame 2026-11-19: pick Auburn-home, card ND-home).
-  const exact = withinDrift(
-    candidates.filter(
-      (p) =>
-        (teamNamesMatch(p.homeTeam, game.homeTeam, sportKey) && teamNamesMatch(p.awayTeam, game.awayTeam, sportKey)) ||
-        (teamNamesMatch(p.homeTeam, game.awayTeam, sportKey) && teamNamesMatch(p.awayTeam, game.homeTeam, sportKey))
-    )
-  );
+  const exact = withinDrift(candidates.filter((p) => pickTeamsMatchCard(p, game, sportKey)));
   if (exact.length > 0) return exact;
 
   // Fuzzy fallback for picks whose homeTeam/awayTeam is raw text, or is
@@ -638,12 +643,55 @@ export async function getPicksForGames(
   if (stats) stats.fetched = allPicks.length;
   if (allPicks.length === 0) return games.map(() => []);
 
-  // No per-game pre-filter: matchPicksToGame applies each game's own drift
-  // window itself (the +-2-day slice that used to sit here was always wider).
-  const matchedPerGame = games.map((game) => matchPicksToGame(allPicks, game, sportName));
-  const assigned = assignPicksToNearestGame(matchedPerGame, games);
+  const assigned = matchPicksToBoardGames(allPicks, sportName, games);
   if (stats) stats.matched = assigned.reduce((n, g) => n + g.length, 0);
   return assigned;
+}
+
+// The board's pick-to-card step, on picks already in hand: each pick goes to the
+// ONE card it matches nearest (matchPicksToGame per card, then
+// assignPicksToNearestGame). Same order as `games`. Pure. A pick's card depends on
+// the other picks passed in ONE way only: a card's nickname fallback runs only when
+// no passed pick names the card's teams (matchPicksToGameByTeams). The Parlay slip
+// places just its own picks and checks that case itself (slipPicksOnGameBoards).
+export function matchPicksToBoardGames<T extends { homeTeam: string; awayTeam: string; betDetail: string | null; gameTime: Date; gameNumber?: number | null }>(
+  picks: T[],
+  sportName: string,
+  games: { homeTeam: string; awayTeam: string; commenceTime: Date; gameNumber?: number | null }[]
+): T[][] {
+  return assignPicksToNearestGame(matchPicksPerBoardGame(picks, sportName, games), games);
+}
+
+// Every card's matches before each pick is narrowed to its nearest card.
+export function matchPicksPerBoardGame<T extends { homeTeam: string; awayTeam: string; betDetail: string | null; gameTime: Date }>(
+  picks: T[],
+  sportName: string,
+  games: { homeTeam: string; awayTeam: string; commenceTime: Date }[]
+): T[][] {
+  // No per-game pre-filter: matchPicksToGame applies each game's own drift
+  // window itself (the +-2-day slice that used to sit here was always wider).
+  return games.map((game) => matchPicksToGame(picks, game, sportName));
+}
+
+// Whether any of the user's picks in this league names this card's teams within
+// the drift window - i.e. whether the board's read would have made the card skip
+// its nickname fallback. Only the slip asks, and only for a card one of its picks
+// reached by nickname alone (rare: a pick whose stored teams are raw text).
+// Three short columns over one card's +-6 h, never the whole board window.
+export async function cardHasTeamNamedPick(
+  userId: string,
+  sportName: string,
+  game: { homeTeam: string; awayTeam: string; commenceTime: Date }
+): Promise<boolean> {
+  const sportId = await getSportIdByNameInsensitive(sportName);
+  if (!sportId) return false;
+  const t = game.commenceTime.getTime();
+  const rows = await prisma.pick.findMany({
+    where: { userId, sportId, gameTime: { gte: new Date(t - MAX_GAME_TIME_DRIFT_MS), lte: new Date(t + MAX_GAME_TIME_DRIFT_MS) } },
+    select: { homeTeam: true, awayTeam: true },
+  });
+  const sportKey = SPORT_LABEL_TO_KEY[sportName];
+  return rows.some((r) => pickTeamsMatchCard(r, game, sportKey));
 }
 
 // matchPicksToGame matches each game independently, so a pick can land on

@@ -85,6 +85,7 @@ const ALLOWLIST: Record<string, string[]> = {
     "status PENDING (the pending-triage list)",
     "the Picks page's Eastern date range",
     "boardPicksInWindow (getPicksForGame / getPicksForGames): one sport, [earliest game - 6h, latest game + 6h]",
+    "cardHasTeamNamedPick (Parlay slip state, only for a card a slip pick reached by nickname alone): one sport, one card +-6h, homeTeam + awayTeam",
   ],
   "src/server/data/sharp-money.ts": ["one Eastern day (no importer - dead)"],
 };
