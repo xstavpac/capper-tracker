@@ -24,6 +24,7 @@ const reads: string[] = [];
 let release: ((r: ScreenshotReadResult) => void) | null = null;
 const imports: { raw?: string; capperName: string }[][] = [];
 const parlayImports: { capperName: string; units: number; linesAsWritten?: boolean; legs: { description: string; odds: number; hasExplicitOdds: boolean }[] }[][] = [];
+const mlpImports: { capperName: string; units: number; lineText: string; statedOdds: number | null; legs: { raw?: string }[] }[][] = [];
 const parks: { questions: { type: string; pick: { raw: string } }[]; text: string; requestId: string }[] = [];
 let parkFails = false;
 stub("../../server/actions/screenshot-import", {
@@ -49,6 +50,10 @@ stub("../../server/actions/bulk-picks", {
   bulkImportParlaysAction: async (items: (typeof parlayImports)[number]) => {
     parlayImports.push(items);
     return { success: true, imported: items.length, unmatchedParlays: [], errors: [] };
+  },
+  bulkImportMlpsAction: async (items: (typeof mlpImports)[number]) => {
+    mlpImports.push(items);
+    return { success: true, imported: items.length, unmatched: [], duplicates: [], errors: [] };
   },
   previewBulkImportMatches: async () => ({ odds: {}, games: {} }),
   checkDuplicatePicksAction: async () => [],
@@ -279,14 +284,19 @@ async function main() {
   await click(button(/^Import/));
   eq("slip as singles: each leg its own pick at its own odds, no parlay", [imports.length - importsBefore, imports[imports.length - 1].map((p) => p.raw), parlayImports.length], [1, ["NBA Heat ML -150", "NBA Celtics -3.5 -110"], 1]);
 
-  // Typed text: a 3-leg MLP line gets the same choice, Parlay disabled with the reason, Singles by default.
+  // Typed text: an MLP line is ONE bet (lib/mlp.ts) - one MLP row with its legs, no Parlay / Singles choice.
+  const singlesBefore = imports.length;
   await type("Five Star\nNBA Heat ML + Celtics ML + Knicks ML mlp");
   await click(button(/Preview picks/));
-  eq("3-leg text parlay: Parlay disabled, Singles chosen", radios().map((r) => [r.value, r.checked, r.disabled]), [["parlay", false, true], ["singles", true, false]]);
-  check("3-leg text parlay: says why", text().includes("Parlays with more than 2 legs aren't supported yet - import legs as singles."), text());
-  check("3-leg text parlay: shows the line as written", text().includes("NBA Heat ML + Celtics ML + Knicks ML mlp"));
+  eq("typed MLP: no Parlay / Singles choice", radios().length, 0);
+  check("typed MLP: one MLP row with its leg count", text().includes("MLP · 3 legs"), text());
+  check("typed MLP: shows the line as written", text().includes("NBA Heat ML + Celtics ML + Knicks ML mlp"));
   await click(button(/^Import/));
-  eq("3-leg text parlay: every leg imported as a single, none dropped", imports[imports.length - 1].map((p) => p.raw), ["NBA Heat ML", "NBA Celtics ML", "NBA Knicks ML"]);
+  eq(
+    "typed MLP: imported as one MLP with 3 legs - no singles, no parlay",
+    [mlpImports.length, mlpImports[0]?.map((m) => [m.capperName, m.lineText, m.legs.length]), imports.slice(singlesBefore).flat().length, parlayImports.length],
+    [1, [["Five Star", "NBA Heat ML + Celtics ML + Knicks ML mlp", 3]], 0, 1]
+  );
 
   // ---- Daily cap ----
   await click(tab("Screenshot"));
