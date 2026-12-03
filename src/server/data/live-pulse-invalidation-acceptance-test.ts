@@ -54,6 +54,8 @@ const GRADING_FILES = [
   "src/server/actions/grade-due-picks.ts",
   "src/server/data/grading.ts",
   "src/server/data/page-grading.ts",
+  // an MLP pick settled from its legs (recomputeMlpPick)
+  "src/server/data/parlay-grading.ts",
 ];
 for (const f of GRADING_FILES) check(`A: ${f} (grading) does not bust the Pulse tag`, !BUST.test(read(f)));
 {
@@ -111,6 +113,8 @@ for (const s of SET_CHANGES) {
   const KNOWN = new Set([
     // grading (no bust, A)
     "src/server/data/grading.ts",
+    // grading an MLP pick from its legs (recomputeMlpPick; no bust, A)
+    "src/server/data/parlay-grading.ts",
     // manual status + delete: data layer under updatePickStatusAction / deletePickAction (B)
     "src/server/data/picks.ts",
     // the one insert, under insertPicksDeduped (callers in B)

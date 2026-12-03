@@ -64,6 +64,7 @@ const ACTION_CALLERS: Record<string, { via?: string }> = {
   "src/server/actions/cappers.ts": { via: "revalidatePickStats" },
   "src/server/actions/bulk-picks.ts": {},
   "src/server/data/bulk-import-core.ts": {},
+  "src/server/data/mlp-import.ts": {},
   "src/server/data/ingest-review.ts": {},
   "src/server/data/pick-recipients.ts": {},
 };
@@ -96,6 +97,8 @@ const CONDITIONAL_CALLERS: { file: string; fn: string; guard: RegExp }[] = [
   // insertReviewPick: the one insert behind both review answers (a stored choice, or a game from "Other game…").
   { file: "src/server/data/ingest-review.ts", fn: "insertReviewPick", guard: /if \(result\.cappersAdded > 0\) revalidateCapperRoster\(/ },
   { file: "src/server/data/pick-recipients.ts", fn: "fanOutImportedPicks", guard: /if \(out\.cappersAdded > 0\) revalidateCapperRoster\(/ },
+  // importMlpsForUser: a capper's MLPs, one pick each (lib/mlp.ts).
+  { file: "src/server/data/mlp-import.ts", fn: "importMlpsForUser", guard: /if \(result\.cappersAdded > 0\) revalidateCapperRoster\(/ },
   { file: "src/server/actions/bulk-picks.ts", fn: "bulkImportParlaysAction", guard: /if \(existingCappers\.length > rosterSizeBefore\) revalidateCapperRoster\(/ },
 ];
 
