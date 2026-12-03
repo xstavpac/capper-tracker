@@ -2,8 +2,10 @@ import { prisma } from "@/lib/prisma";
 import type { Leg, PickStatus } from "@prisma/client";
 import { getSportIdByName } from "@/server/data/sport-ids";
 import { resolveParlayStatus } from "@/lib/parlay/parlay-status";
+import { combinedLegPrice, settleMlp } from "@/lib/mlp";
 import {
   resolveOutcome,
+  resolvePlayerProp,
   gradeTouchdownProp,
   regradeLookbackCutoff,
   REGRADE_MAX_ROWS,
@@ -11,6 +13,7 @@ import {
   loadCandidatePool,
   matchAgainstPool,
   type CandidatePool,
+  type GradeOutcome,
 } from "@/server/data/grading";
 
 // Concurrency cap for the bulk write passes below - same value and same
@@ -73,14 +76,83 @@ export async function recomputeParlayBetStatus(parlayBetId: string): Promise<voi
   });
 }
 
-// Recomputes every parlay touched by one grading pass, deduped - cheaper
-// than calling recomputeParlayBetStatus once per leg, and still correct: the
-// function is a no-op compare-and-swap once a parlay isn't PENDING anymore,
-// so calling it more than once for the same parlay in the same pass (e.g.
-// two of its legs both graded in this batch) is harmless.
-async function recomputeAffectedParlays(parlayBetIds: string[]): Promise<void> {
-  const unique = Array.from(new Set(parlayBetIds));
-  await Promise.all(unique.map((id) => recomputeParlayBetStatus(id)));
+// ---- MLP picks (lib/mlp.ts) ----
+//
+// An MLP is one picks row whose legs are Leg rows with pickId set. Its status, gradedAt and - when it won with a
+// pushed or cancelled leg - its price come from those legs (settleMlp). Unlike a ParlayBet, an MLP is part of the
+// capper's record like any single, so a correction must reach it: how far a recompute may go depends on why it runs.
+//   grade:      a leg just left PENDING in a grading pass. Writes only while the pick is still PENDING - the same
+//               compare-and-swap as a parlay, so two legs settling in one batch can't race (and a pick the user
+//               graded by hand is never overwritten by a pass).
+//   correction: a fuzzy-matched leg was regraded against an exact final. Re-settles a pick that is already settled,
+//               unless the user graded the pick itself by hand (gradedViaFuzzyMatch false - updatePickStatus sets it).
+//   manual:     the user changed a leg's grade. Always re-settles, back to PENDING too when a leg went back to PENDING.
+export type MlpRecomputeMode = "grade" | "correction" | "manual";
+
+// Returns the pick's userId when its row changed (for the caller's cache invalidation), null otherwise.
+export async function recomputeMlpPick(pickId: string, mode: MlpRecomputeMode, now: Date = new Date()): Promise<string | null> {
+  const pick = await prisma.pick.findUnique({
+    where: { id: pickId },
+    select: { userId: true, betType: true, status: true, odds: true, oddsSource: true, gradedAt: true, gradedViaFuzzyMatch: true },
+  });
+  if (!pick || pick.betType !== "MLP") return null;
+  if (mode === "grade" && pick.status !== "PENDING") return null;
+  if (mode === "correction" && pick.gradedViaFuzzyMatch === false) return null;
+
+  const legs = await prisma.leg.findMany({ where: { pickId }, select: { status: true, odds: true }, orderBy: { legIndex: "asc" } });
+  if (legs.length === 0) return null;
+  const settled = settleMlp(legs);
+  if (mode === "grade" && settled.status === null) return null;
+  const status = settled.status ?? "PENDING";
+  // The price: repriced to the winning legs when a leg dropped out of a win. Otherwise the price as posted - the
+  // capper's stated price stays; a price computed from the legs (oddsSource not STATED) is computed again from all of
+  // them, so a correction that takes a push away also takes its repricing away.
+  const odds = settled.repricedOdds ?? (pick.oddsSource === "STATED" ? pick.odds : (combinedLegPrice(legs.map((l) => l.odds)) ?? pick.odds));
+  if (status === pick.status && odds === pick.odds) return null;
+
+  // Settled: when it first settled (a re-settle keeps that). Back to PENDING (a leg reopened by hand): not graded.
+  const gradedAt = status === "PENDING" ? null : (pick.gradedAt ?? now);
+  const { count } = await prisma.pick.updateMany({
+    where: mode === "grade" ? { id: pickId, status: "PENDING" } : { id: pickId },
+    data: { status, odds, gradedAt },
+  });
+  return count === 1 ? pick.userId : null;
+}
+
+// A leg's parent: the parlay it belongs to, or the MLP pick.
+type LegParentRef = { parlayBetId: string | null; pickId: string | null };
+
+// Recomputes every parent touched by one pass, deduped - cheaper than once per leg, and still correct: each
+// recompute reads the parent's current legs. Returns the users whose MLP picks changed.
+async function recomputeAffectedParents(legs: LegParentRef[], mlpMode: MlpRecomputeMode): Promise<Set<string>> {
+  const parlayIds = Array.from(new Set(legs.flatMap((l) => (l.parlayBetId ? [l.parlayBetId] : []))));
+  const pickIds = Array.from(new Set(legs.flatMap((l) => (l.pickId ? [l.pickId] : []))));
+  const [, users] = await Promise.all([
+    Promise.all(parlayIds.map((id) => recomputeParlayBetStatus(id))),
+    Promise.all(pickIds.map((id) => recomputeMlpPick(id, mlpMode))),
+  ]);
+  return new Set(users.filter((u): u is string => u !== null));
+}
+
+// One leg's result against its matched final. An MLP leg's player prop goes through the graders single props use
+// (resolvePlayerProp - NBA, NHL, MLB and NFL props, the same as My Parlays' sentLegOutcome); a ParlayBet leg's prop keeps
+// the touchdown grader it always had. Every game line goes through resolveOutcome with the leg's stored side.
+// null = no result yet (the leg stays PENDING).
+export async function legOutcome(
+  leg: Pick<Leg, "pickId" | "betType" | "betDetail" | "homeTeam" | "awayTeam" | "period" | "line" | "pickedSide" | "playerName" | "propMarket">,
+  game: Parameters<typeof resolveOutcome>[1] & { externalId: string },
+  sportName: string
+): Promise<GradeOutcome> {
+  if (leg.betType === "PLAYER_PROP" && !leg.pickId) return gradeTouchdownProp(leg, game.externalId, sportName);
+  if (leg.betType === "PLAYER_PROP") {
+    const r = await resolvePlayerProp(
+      { playerName: leg.playerName, propMarket: leg.propMarket, betDetail: leg.betDetail, homeTeam: leg.homeTeam, awayTeam: leg.awayTeam, period: leg.period },
+      game.externalId,
+      sportName
+    );
+    return r.outcome;
+  }
+  return resolveOutcome(leg, game);
 }
 
 // Leg-level grading only - this file does not yet know ParlayBet exists.
@@ -105,13 +177,13 @@ export async function gradeAllPendingLegs(
   sportKey: string,
   sportName: string,
   maxLegs = 500
-): Promise<{ graded: number; notMatched: number; remaining: number }> {
+): Promise<{ graded: number; notMatched: number; remaining: number; changedUserIds: Set<string> }> {
   const sportId = await getSportIdByName(sportName);
-  if (!sportId) return { graded: 0, notMatched: 0, remaining: 0 };
+  if (!sportId) return { graded: 0, notMatched: 0, remaining: 0, changedUserIds: new Set() };
   const { toProcess, remaining } = await readDuePendingLegs(sportId, maxLegs);
-  if (toProcess.length === 0) return { graded: 0, notMatched: 0, remaining: 0 };
-  const { graded, notMatched } = await gradeLegPool(toProcess, sportKey, sportName);
-  return { graded, notMatched, remaining };
+  if (toProcess.length === 0) return { graded: 0, notMatched: 0, remaining: 0, changedUserIds: new Set() };
+  const { graded, notMatched, changedUserIds } = await gradeLegPool(toProcess, sportKey, sportName);
+  return { graded, notMatched, remaining, changedUserIds };
 }
 
 // gradeAllPendingLegs' leg set: one sport's PENDING legs inside the lookback,
@@ -134,14 +206,17 @@ export async function readDuePendingLegs(sportId: string, maxLegs: number): Prom
 }
 
 // Grades these PENDING legs against the sport's candidate pool: the cron's
-// shared one (grading-run.ts), or one read for these legs alone.
+// shared one (grading-run.ts), or one read for these legs alone. A ParlayBet's
+// legs and an MLP pick's legs alike (one table); changedUserIds = the users
+// whose MLP picks this pass settled.
 export async function gradeLegPool(
   toProcess: Leg[],
   sportKey: string,
   sportName: string,
   sharedPool?: CandidatePool
-): Promise<{ graded: number; notMatched: number }> {
-  if (toProcess.length === 0) return { graded: 0, notMatched: 0 };
+): Promise<{ graded: number; notMatched: number; changedUserIds: Set<string> }> {
+  const changedUserIds = new Set<string>();
+  if (toProcess.length === 0) return { graded: 0, notMatched: 0, changedUserIds };
   const pool = sharedPool ?? (await loadCandidatePool(sportKey, toProcess.map((l) => l.gameTime.getTime())));
   const matches = await matchAgainstPool(toProcess, pool);
 
@@ -152,14 +227,12 @@ export async function gradeLegPool(
     const chunk = toProcess.slice(i, i + BULK_GRADE_CONCURRENCY);
     const outcomes = await Promise.all(
       chunk.map(async (leg) => {
+        const parent = { parlayBetId: leg.parlayBetId, pickId: leg.pickId };
         const result = matches.get(leg) ?? null;
-        if (!result) return { matched: false, parlayBetId: leg.parlayBetId };
+        if (!result) return { matched: false, parent };
 
-        const outcome =
-          leg.betType === "PLAYER_PROP"
-            ? await gradeTouchdownProp(leg, result.game.externalId, sportName)
-            : resolveOutcome(leg, result.game);
-        if (!outcome) return { matched: false, parlayBetId: leg.parlayBetId };
+        const outcome = await legOutcome(leg, result.game, sportName);
+        if (!outcome) return { matched: false, parent };
 
         // updateMany with a status:PENDING guard, not update({ where: { id } }):
         // if another pass already graded this leg, or its parlay was deleted
@@ -172,17 +245,18 @@ export async function gradeLegPool(
           where: { id: leg.id, status: "PENDING" },
           data: { status: outcome, gradedAt: new Date(), gradedViaFuzzyMatch: result.matchType === "fuzzy" },
         });
-        return { matched: count === 1, parlayBetId: leg.parlayBetId };
+        return { matched: count === 1, parent };
       })
     );
     for (const o of outcomes) o.matched ? graded++ : notMatched++;
 
     // Recompute once per chunk (deduped), not once per leg - see
-    // recomputeAffectedParlays.
-    await recomputeAffectedParlays(outcomes.filter((o) => o.matched).map((o) => o.parlayBetId));
+    // recomputeAffectedParents.
+    const users = await recomputeAffectedParents(outcomes.filter((o) => o.matched).map((o) => o.parent), "grade");
+    for (const u of users) changedUserIds.add(u);
   }
 
-  return { graded, notMatched };
+  return { graded, notMatched, changedUserIds };
 }
 
 // Global counterpart to regradeAllFuzzyMatchedPicks - same "upgrade a fuzzy
@@ -216,8 +290,9 @@ export async function regradeFuzzyLegPool(
   sportKey: string,
   sportName: string,
   sharedPool?: CandidatePool
-): Promise<{ checked: number; upgraded: number }> {
-  if (fuzzyGraded.length === 0) return { checked: 0, upgraded: 0 };
+): Promise<{ checked: number; upgraded: number; changedUserIds: Set<string> }> {
+  const changedUserIds = new Set<string>();
+  if (fuzzyGraded.length === 0) return { checked: 0, upgraded: 0, changedUserIds };
   const pool = sharedPool ?? (await loadCandidatePool(sportKey, fuzzyGraded.map((l) => l.gameTime.getTime())));
   const matches = await matchAgainstPool(fuzzyGraded, pool, { exactOnly: true });
 
@@ -225,16 +300,13 @@ export async function regradeFuzzyLegPool(
 
   for (let i = 0; i < fuzzyGraded.length; i += BULK_GRADE_CONCURRENCY) {
     const chunk = fuzzyGraded.slice(i, i + BULK_GRADE_CONCURRENCY);
-    const touchedParlayIds: string[] = [];
+    const touched: LegParentRef[] = [];
     await Promise.all(
       chunk.map(async (leg) => {
         const result = matches.get(leg) ?? null;
         if (!result || result.matchType !== "exact") return;
 
-        const outcome =
-          leg.betType === "PLAYER_PROP"
-            ? await gradeTouchdownProp(leg, result.game.externalId, sportName)
-            : resolveOutcome(leg, result.game);
+        const outcome = await legOutcome(leg, result.game, sportName);
         if (!outcome) return;
 
         const changed = outcome !== leg.status;
@@ -250,18 +322,18 @@ export async function regradeFuzzyLegPool(
         });
         if (count === 1 && changed) {
           upgraded++;
-          touchedParlayIds.push(leg.parlayBetId);
+          touched.push({ parlayBetId: leg.parlayBetId, pickId: leg.pickId });
         }
       })
     );
 
-    // Only legs whose status actually changed can possibly move a parlay
-    // out of PENDING (see recomputeParlayBetStatus's documented limitation:
-    // a correction after the parent already resolved is a deliberate no-op,
-    // so there's no point recomputing for legs whose correction happened
-    // after the fact with no new information for a still-PENDING parent).
-    await recomputeAffectedParlays(touchedParlayIds);
+    // Only legs whose status actually changed can move a parent. A ParlayBet
+    // already resolved stays as it is (recomputeParlayBetStatus's documented
+    // limitation); an MLP pick is re-settled even when already settled - it
+    // is in the capper's record (recomputeMlpPick, mode "correction").
+    const users = await recomputeAffectedParents(touched, "correction");
+    for (const u of users) changedUserIds.add(u);
   }
 
-  return { checked: fuzzyGraded.length, upgraded };
+  return { checked: fuzzyGraded.length, upgraded, changedUserIds };
 }

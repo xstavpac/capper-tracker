@@ -1,14 +1,22 @@
-// Proof for parseCatalog's MLP (moneyline parlay) detection - run with:
+// A capper's MLP (lib/mlp.ts): ANY line with the word "MLP" is ONE bet, whatever its leg count, bet types or leagues.
+// Pure (no network, no database). Run with:
 //   npx tsx src/lib/mlp-parsing-acceptance-test.ts
 //
-// MLP is two independently-resolvable picks coupled into one heads-up bet,
-// marked by a trailing "mlp" keyword: "Lions +12.5 + Lions/Bills o47 mlp".
-// The critical property under test is that the split on " + " (whitespace
-// BOTH sides) never confuses the leg separator with a spread number's own
-// sign ("+12.5", space before only) - and that a line NOT in this exact
-// shape (no "mlp", or "mlp" merely appearing as a stray word) is left alone
-// for normal single-pick parsing, never guessed at as a parlay.
+//   A. The parser: one MLP slip per line, each leg read like a single pick (2-leg, 3-leg, prop leg, mixed leagues);
+//      the MLP's units and written price; a bare total leg takes its team; a one-part line is held as a question.
+//   B. The import screen's rule (mlpSupport): ready only with every leg matched; never a Parlay / Singles choice.
+//   C. Settling from the legs (settleMlp): any loss = LOSS; a push drops out and the win is repriced; all pushed = PUSH.
+//   D. The price (mlpPrice): the price written, else the legs' combined price.
+//   E. Records: category "MLP" is in no chip set and no category key list (overall record only); the generator never
+//      classifies it as a candidate category; the duplicate key is the line itself; the bet-type filter has it.
 import { parseCatalog } from "./parse-catalog";
+import { matchSlipLegs, mlpSupport, MLP_ONE_LEG_REASON, mlpDisplayOdds } from "./slip-import";
+import { expandMlpLine } from "./parse-catalog";
+import { mlpPrice, settleMlp, splitMlpToken, withBorrowedTeam, mlpHomeTeam } from "./mlp";
+import { betCategory } from "./parlay/bet-category";
+import { betTypeFilterCategory, BET_TYPE_FILTER_OPTIONS, betTypeOptionsForChipSet } from "./bet-type-filter";
+import { dedupCategory } from "./duplicate-pick-detection";
+import { buildPickLabel, marketTag } from "./pick-display";
 
 let failures = 0;
 function check(label: string, actual: unknown, expected: unknown) {
@@ -17,73 +25,115 @@ function check(label: string, actual: unknown, expected: unknown) {
   if (!pass) failures++;
 }
 
-function main() {
-  // ---- Core shape: spread leg + total leg, sport inferred from nicknames ----
-  {
-    const { picks, parlays, unresolved } = parseCatalog("Bettor Bob\nLions +12.5 + Lions/Bills o47 mlp");
-    check("no plain picks produced", picks.length, 0);
-    check("nothing left unresolved", unresolved.length, 0);
-    check("exactly one parlay produced", parlays.length, 1);
-    if (parlays.length === 1) {
-      const p = parlays[0];
-      check("capper attributed correctly", p.capperName, "Bettor Bob");
-      check("sport inferred once for the whole line", p.sportName, "NFL");
-      check("leg A is a SPREAD", p.legs[0].betType, "SPREAD");
-      check("leg A keeps its own raw text (real line resolved later, not here)", p.legs[0].raw, "Lions +12.5");
-      check("leg B is a TOTAL (over)", p.legs[1].betType, "TOTAL");
-      check("leg B totalSide is over", p.legs[1].totalSide, "over");
-      check("default units with no explicit unit annotation", p.units, 1);
-    }
-  }
-
-  // ---- The spread's own "+" is never mistaken for the leg separator ----
-  // ("Lions +12.5" has a space BEFORE its + but not after - only " + " with
-  // whitespace on both sides is a real leg separator).
-  {
-    const { parlays } = parseCatalog("Bettor Bob\nLions +12.5 + Lions/Bills o47 mlp");
-    check("split into exactly 2 legs, not 3+", parlays[0]?.legs.length, 2);
-  }
-
-  // ---- Trailing units after the keyword apply to the whole parlay ----
-  {
-    const { parlays } = parseCatalog("Bettor Bob\nLions +12.5 + Lions/Bills o47 mlp 2u");
-    check("explicit trailing units override per-leg defaults", parlays[0]?.units, 2);
-  }
-  {
-    const { parlays } = parseCatalog("Bettor Bob\nLions +12.5 + Lions/Bills o47 mlp (3 units)");
-    check("parenthesized spelled-out trailing units also recognized", parlays[0]?.units, 3);
-  }
-
-  // ---- Moneyline vs moneyline (the original motivating example) ----
-  {
-    const { parlays } = parseCatalog("Bettor Bob\nChiefs ML + Bills ML mlp");
-    check("two-moneyline MLP recognized", parlays.length, 1);
-    if (parlays.length === 1) {
-      check("leg A moneyline", parlays[0].legs[0].betType, "MONEYLINE");
-      check("leg B moneyline", parlays[0].legs[1].betType, "MONEYLINE");
-    }
-  }
-
-  // ---- Not MLP-shaped: no trailing keyword at all - normal single pick ----
-  {
-    const { picks, parlays } = parseCatalog("Bettor Bob\nLions +12.5");
-    check("plain spread pick, not a parlay", parlays.length, 0);
-    check("parses as one normal pick", picks.length, 1);
-  }
-
-  // ---- Not MLP-shaped: "mlp" present but no " + " leg separator ----
-  {
-    const { parlays, unresolved } = parseCatalog("Bettor Bob\nLions +12.5 mlp");
-    check("no leg separator -> not treated as a parlay", parlays.length, 0);
-    // Falls through to whatever the normal single-pick path does with the
-    // stray trailing word - not asserting which bucket, just that it was
-    // never mis-split into 2 legs.
-    check("nothing incorrectly split into 2 legs", parlays.length === 0, true);
-    void unresolved;
-  }
-
-  console.log(`\n${failures === 0 ? "ALL PASS" : failures + " FAILURE(S)"}`);
-  if (failures > 0) process.exit(1);
+function legsOf(text: string, known: string[] = []) {
+  const r = parseCatalog(text, known);
+  const groups = matchSlipLegs(r.slips, r.picks.map((p, idx) => ({ p, idx })));
+  return { r, groups, legs: groups.map((g) => g.legIdx.map((i) => (i === null ? null : r.picks[i]))) };
 }
 
-main();
+console.log("---- A. parser ----");
+{
+  const { r, legs } = legsOf("Bettor Bob\nLions +12.5 + Lions/Bills o47 mlp");
+  check("2-leg: one MLP slip", r.slips.map((s) => [s.mlp, s.size, s.capperName]), [[true, 2, "Bettor Bob"]]);
+  check("2-leg: each leg read like a single pick", legs[0].map((p) => p && [p.sportName, p.betType, p.raw]), [
+    ["NFL", "SPREAD", "Lions +12.5"],
+    ["NFL", "TOTAL", "Lions/Bills o47"],
+  ]);
+  check("2-leg: the spread's own + is never a leg separator", r.slips[0].legs.length, 2);
+  check("2-leg: the line as written is kept", r.slips[0].source, "Lions +12.5 + Lions/Bills o47 mlp");
+  check("2-leg: ready as one pick", mlpSupport(r.slips[0], legs[0]), { ok: true });
+}
+{
+  const { r, legs } = legsOf("Cap\nNBA Lakers ML + Celtics ML + Knicks ML MLP 2u");
+  check("3-leg: one slip, 3 legs, units from the line", r.slips.map((s) => [s.mlp, s.size, s.units, s.legs.length]), [[true, 3, 2, 3]]);
+  check("3-leg: every leg is a moneyline", legs[0].map((p) => p?.betType), ["MONEYLINE", "MONEYLINE", "MONEYLINE"]);
+  check("3-leg: legs carry the line's league code", legs[0].map((p) => p?.sportName), ["NBA", "NBA", "NBA"]);
+}
+{
+  const { r, legs } = legsOf("Cap\nBills Josh Allen over 250.5 passing yards + Chiefs ML MLP");
+  check("prop leg: a player prop and a moneyline", legs[0].map((p) => p && [p.sportName, p.betType]), [
+    ["NFL", "PLAYER_PROP"],
+    ["NFL", "MONEYLINE"],
+  ]);
+  check("prop leg: ready as one pick (props allowed)", mlpSupport(r.slips[0], legs[0]), { ok: true });
+}
+{
+  // An NBA prop leg goes to the roster pass like any NBA prop line; it is still this MLP's leg, never a single.
+  const { r } = legsOf("Cap\nNBA Jayson Tatum 20+ Reb + Ast + Celtics ML mlp");
+  check("NBA prop leg: 'Reb + Ast' stays inside its leg", r.slips[0].legs, ["NBA Jayson Tatum 20+ Reb + Ast", "NBA Celtics ML"]);
+  check("NBA prop leg: held for the roster pass, owned by the MLP's capper", [r.unresolved, r.unresolvedCapperNames], [["NBA Jayson Tatum 20+ Reb + Ast"], ["Cap"]]);
+}
+{
+  const { r, legs } = legsOf("Cap\nCeltics ML + Chiefs ML MLP");
+  check("mixed leagues: each leg its own league", legs[0].map((p) => p?.sportName), ["NBA", "NFL"]);
+  check("mixed leagues: still one MLP", r.slips.filter((s) => s.mlp).length, 1);
+}
+{
+  const { r } = legsOf("Cap\nNFL 49ers +10.5 + Over 42.5 MLP");
+  check("bare total leg takes the team before it", r.picks.map((p) => [p.betType, p.raw]), [
+    ["SPREAD", "NFL 49ers +10.5"],
+    ["TOTAL", "NFL 49ers Over 42.5"],
+  ]);
+}
+{
+  const { r, legs } = legsOf("Cap\nSeahawks +3.5 MLP");
+  check("one-part line: one MLP slip of size 1", r.slips.map((s) => [s.mlp, s.size]), [[true, 1]]);
+  check("one-part line: held as a question", mlpSupport(r.slips[0], legs[0]), { ok: false, reason: MLP_ONE_LEG_REASON });
+  check("one-part reason text", MLP_ONE_LEG_REASON, "Only 1 leg found in this MLP");
+}
+{
+  const { r } = legsOf("Cap\nMLPicks Lakers ML");
+  check("'MLP' inside another word is not an MLP", r.slips.length, 0);
+  check("a plain pick stays a plain pick", legsOf("Cap\nLions +12.5").r.slips.length, 0);
+  check("an exact saved capper name with MLP is a capper, not an MLP", expandMlpLine("MLP Kings", ["MLP Kings"]), null);
+}
+{
+  const { r } = legsOf("Bob\nSHARP: Chargers +14 + Cowboys +7 MLP +250", ["Bob", "SHARP"]);
+  check("capper written on the line owns the MLP and every leg", [r.slips[0]?.capperName, r.picks.map((p) => p.capperName)], ["SHARP", ["SHARP", "SHARP"]]);
+  check("price written after MLP", r.slips[0]?.odds, 250);
+}
+check("token: units then price", splitMlpToken("A ML + B ML MLP 2u +250"), { body: "A ML + B ML", units: 2, odds: 250 });
+check("token: price then units", splitMlpToken("A ML + B ML mlp (-130) 1u"), { body: "A ML + B ML", units: 1, odds: -130 });
+check("token: any case, no extras", splitMlpToken("A ML + B ML Mlp"), { body: "A ML + B ML", units: null, odds: null });
+check("token: no MLP word", splitMlpToken("A ML + B ML"), null);
+check("borrowed team: only for a bare total", [withBorrowedTeam("Under 51", "Eagles +11.5"), withBorrowedTeam("Cowboys +7", "Chargers +14")], ["Eagles Under 51", "Cowboys +7"]);
+
+console.log("---- B. import screen ----");
+{
+  const { r, legs } = legsOf("Cap\nLakers ML + Celtics ML mlp");
+  check("a leg not read yet holds the MLP", mlpSupport(r.slips[0], [legs[0][0], null]).ok, false);
+  check("fewer legs read than written holds it", mlpSupport({ size: 3 }, legs[0]).ok, false);
+  check("price shown: written price wins", mlpDisplayOdds({ odds: -141 }, legs[0]), -141);
+}
+
+console.log("---- C. settling ----");
+check("all won: WIN, price stands", settleMlp([{ status: "WIN", odds: -150 }, { status: "WIN", odds: -110 }]), { status: "WIN", repricedOdds: null });
+check("one loss = LOSS", settleMlp([{ status: "WIN", odds: -150 }, { status: "LOSS", odds: -110 }, { status: "PENDING", odds: 120 }]), { status: "LOSS", repricedOdds: null });
+check("waiting on a leg = no result", settleMlp([{ status: "WIN", odds: -150 }, { status: "PENDING", odds: -110 }]).status, null);
+check("a push drops out and reprices to the winners", settleMlp([{ status: "WIN", odds: 150 }, { status: "PUSH", odds: -110 }, { status: "WIN", odds: 100 }]), { status: "WIN", repricedOdds: 400 });
+check("a cancelled leg drops out too", settleMlp([{ status: "WIN", odds: -200 }, { status: "CANCELLED", odds: -110 }]), { status: "WIN", repricedOdds: -200 });
+check("every leg pushed = PUSH", settleMlp([{ status: "PUSH", odds: -110 }, { status: "PUSH", odds: -110 }]), { status: "PUSH", repricedOdds: null });
+
+console.log("---- D. price ----");
+check("stated price wins", mlpPrice(250, [-110, -110]), 250);
+check("else the legs' combined price", mlpPrice(null, [-110, -110]), 264);
+check("Hornets/Knicks/Baylor-style 3 legs combine", mlpPrice(null, [100, 100, 100]), 700);
+check("an unpriced leg = no price", mlpPrice(null, [-110, 0]), null);
+check("home placeholder", mlpHomeTeam(3), "3-leg MLP");
+
+console.log("---- E. records, generator, duplicates, filter ----");
+check("generator: an MLP is in no bet category", betCategory({ betType: "MLP" }), "UNCLASSIFIED");
+check("filter key", betTypeFilterCategory({ betType: "MLP", period: "FULL_GAME", betDetail: "A + B MLP", propMarket: null }), "MLP");
+check("filter option exists", BET_TYPE_FILTER_OPTIONS.some((o) => o.value === "MLP"), true);
+check("filter offered for any league", betTypeOptionsForChipSet(["FAV_ML", "DOG_ML"]).has("MLP"), true);
+check(
+  "duplicate key: the same line = the same MLP, another line is another MLP",
+  [dedupCategory("MLP", "MLP", "Hornets ML + Knicks ML MLP", null), dedupCategory("MLP", "MLP", "hornets ml  + knicks ml mlp", null), dedupCategory("MLP", "MLP", "Bulls ML + Knicks ML MLP", null)],
+  ["MLP:hornets ml + knicks ml mlp", "MLP:hornets ml + knicks ml mlp", "MLP:bulls ml + knicks ml mlp"]
+);
+const ledgerInput = { id: "p", capperId: "c", sportName: "NBA", homeTeam: "3-leg MLP", awayTeam: "-", betType: "MLP", betDetail: "x MLP", line: null, period: "FULL_GAME", pickedSide: null, odds: 500, status: "PENDING", gameTime: new Date() } as const;
+check("ledger label", buildPickLabel(ledgerInput), "MLP · 3 legs");
+check("ledger tag", marketTag({ betType: "MLP", period: "FULL_GAME", sportName: "NBA", betDetail: "x" }), "MLP");
+
+console.log(`\n${failures === 0 ? "ALL PASS" : failures + " FAILURE(S)"}`);
+if (failures > 0) process.exit(1);

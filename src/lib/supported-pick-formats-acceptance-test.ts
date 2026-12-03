@@ -53,8 +53,9 @@ function checkExample(row: FormatRow, example: string) {
       return;
     }
     case "catalog-parlay": {
-      const { picks, parlays, unresolved } = catalogLine(example);
-      check(`${label} parses to one 2-leg parlay`, [picks.length, parlays.length, unresolved.length], [0, 1, 0]);
+      // An MLP (lib/mlp.ts): one slip marked mlp, its legs read like single picks, nothing left unread.
+      const { picks, slips, unresolved } = catalogLine(example);
+      check(`${label} parses to one 2-leg MLP`, [slips.filter((s) => s.mlp).length, slips[0]?.legs.length, picks.length, unresolved.length], [1, 2, 2, 0]);
       return;
     }
     case "catalog-asks": {

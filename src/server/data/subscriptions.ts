@@ -12,6 +12,7 @@ import {
 } from "@/lib/entitlements";
 import { pickCategory, PICK_CATEGORY_VERSION } from "@/server/data/stats";
 import { computeUniqueKey } from "@/lib/pick-unique-key";
+import { resolveOrCreateSportId } from "@/server/data/import-refs";
 import { evInsertColumns, type EvImportFields } from "@/lib/ev-stamp";
 import { LIVE_SPORTS } from "@/server/data/odds";
 
@@ -133,7 +134,27 @@ export type PickInsertData = {
   // Only ever set by pick-recipients.ts, on a copy delivered to a recipient (never on a user's own pick).
   isRecipientCopy?: boolean;
   sourcePickId?: string | null;
-} & EvImportFields; // the import's +EV result (ev-check.ts evImportFields); turned into EV columns at insert (lib/ev-stamp.ts)
+  // An MLP pick's legs (betType MLP, lib/mlp.ts): written as Leg rows with this pick's id, in the same transaction.
+  // Never on any other pick. Carried as-is to recipient copies (the copy row is this row).
+  mlpLegs?: MlpLegInsert[];
+} & EvImportFields;
+
+// One MLP leg, resolved like a single (bulk-import-core.ts resolveGameAndOdds): its own league, game, side and price.
+export type MlpLegInsert = {
+  sportName: string;
+  homeTeam: string;
+  awayTeam: string;
+  betType: Exclude<BetType, "MLP">;
+  betDetail: string;
+  odds: number;
+  line: number | null;
+  period: Period;
+  gameTime: Date;
+  pickedSide: PickedSide | null;
+  playerName: string | null;
+  propMarket: PropMarket | null;
+  gameNumber: number | null;
+}; // the import's +EV result (ev-check.ts evImportFields); turned into EV columns at insert (lib/ev-stamp.ts)
 
 // Explicit interactive-transaction bounds for the entitlement + insert transaction
 // (Prisma's defaults are maxWait 2 s / timeout 5 s).
@@ -307,9 +328,23 @@ export async function insertPicksInTransaction(
   // outlive Prisma's default 5 s interactive-transaction timeout. Rows come
   // back in input order. The stamp is still spread into every row.
   const created = await tx.pick.createManyAndReturn({
-    data: rows.map((row) => ({ ...row, userId, status: "PENDING" as const, ...stamp(row) })),
+    data: rows.map(({ mlpLegs: _legs, ...row }) => ({ ...row, userId, status: "PENDING" as const, ...stamp(row) })),
     select: { id: true },
   });
+  // An MLP's legs, pointed at its new pick id - one more INSERT for the whole batch, only when it has an MLP. Each leg's
+  // league is found (or created) like a pick's, inside this transaction.
+  if (rows.some((r) => r.mlpLegs?.length)) {
+    const sportCache = new Map<string, string>();
+    const legRows: Prisma.LegCreateManyInput[] = [];
+    for (let i = 0; i < rows.length; i++) {
+      const legs = rows[i].mlpLegs ?? [];
+      for (let legIndex = 0; legIndex < legs.length; legIndex++) {
+        const { sportName, ...leg } = legs[legIndex];
+        legRows.push({ ...leg, pickId: created[i].id, legIndex, sportId: await resolveOrCreateSportId(sportName, sportCache, tx) });
+      }
+    }
+    await tx.leg.createMany({ data: legRows });
+  }
   return { allowed: true, created };
 }
 

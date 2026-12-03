@@ -25,6 +25,7 @@ import { extractLine } from "@/lib/bet-line";
 import { createParlayBet, type LegCreateInput } from "@/server/data/parlays";
 import type { Period } from "@prisma/client";
 import type { DuplicateFlag } from "@/lib/duplicate-pick-detection";
+import { importMlpsForUser, type MlpImportItem, type MlpImportLeg, type MlpImportResult } from "@/server/data/mlp-import";
 
 export type {
   BulkImportItem,
@@ -34,6 +35,9 @@ export type {
   MissingTotalLineResult,
   DuplicateCheckItem,
   DuplicateFlag,
+  MlpImportItem,
+  MlpImportLeg,
+  MlpImportResult,
 };
 
 export async function previewBulkImportOdds(items: ResolvableItem[]): Promise<Record<number, number>> {
@@ -233,4 +237,11 @@ export async function bulkImportParlaysAction(items: BulkImportParlayItem[]): Pr
   revalidatePath("/dashboard");
 
   return { success: true, imported, skipped: items.length - imported, errors, unmatchedParlays };
+}
+
+// A capper's MLPs from the typed-text import screen (lib/mlp.ts): each one pick with its legs (mlp-import.ts). Runs
+// after bulkImportPicksAction, never alongside it, so a capper new to this paste is created once.
+export async function bulkImportMlpsAction(items: MlpImportItem[]): Promise<MlpImportResult> {
+  const user = await requireUser();
+  return importMlpsForUser(user.id, items);
 }

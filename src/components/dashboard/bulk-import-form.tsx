@@ -7,7 +7,6 @@ import {
   isPlayerAmbiguityKey,
   type AmbiguousOption,
   type ParsedPick,
-  type ParsedParlay,
 } from "@/lib/parse-catalog";
 import { autoResolveAmbiguousPicks } from "@/lib/resolve-ambiguous-catalog";
 import { importRowCapError } from "@/lib/import-limits";
@@ -15,6 +14,7 @@ import type { ImportAmbiguityEntry } from "@/lib/import-health";
 import {
   bulkImportPicksAction,
   bulkImportParlaysAction,
+  bulkImportMlpsAction,
   previewBulkImportMatches,
   checkDuplicatePicksAction,
   previewMissingTotalLines,
@@ -22,6 +22,7 @@ import {
   type PreviewMatchedGame,
   type BulkImportParlayLegItem,
   type BulkImportParlayItem,
+  type MlpImportItem,
 } from "@/server/actions/bulk-picks";
 import { logParseSkippedLinesAction } from "@/server/actions/import-skipped-lines";
 import { recoverUnresolvedPicksAction } from "@/server/actions/recover-unresolved-picks";
@@ -61,6 +62,8 @@ import {
   effectiveSlipChoice,
   matchSlipLegs,
   slipParlaySupport,
+  mlpSupport,
+  mlpDisplayOdds,
   slipTotalOdds,
   type ParsedSlip,
   type SlipChoice,
@@ -107,16 +110,8 @@ export function BulkImportForm({
   // Names one preview's trip to Needs review, so sending it twice adds nothing twice.
   const reviewRequestRef = useRef("");
   const [parsed, setParsed] = useState<ParsedPick[] | null>(null);
-  // MLP (moneyline parlay) lines parseCatalog split into 2 legs - kept
-  // separate from `parsed` rather than folded into ParsedPick, since a
-  // parlay has no single sportName/betType/odds of its own (see
-  // ParsedParlay's own comment). No preview enrichment (odds/duplicate/
-  // missing-total-line) for these in v1 - each leg is fully resolved against
-  // live data at import time regardless (see bulkImportParlaysAction), the
-  // same way it would be for a normal pick; only the up-front preview number
-  // is skipped here.
-  const [parlays, setParlays] = useState<ParsedParlay[]>([]);
-  // Multi-leg bet slips (lib/slip-import.ts) and the user's Parlay / Singles choice per slip (keyed by slip key).
+  // Multi-leg bet slips (lib/slip-import.ts) and the user's Parlay / Singles choice per slip (keyed by slip key). A
+  // capper's MLP (lib/mlp.ts) is a slip too (slip.mlp): always ONE pick, no choice.
   const [slips, setSlips] = useState<ParsedSlip[]>([]);
   const [slipChoices, setSlipChoices] = useState<Record<string, SlipChoice>>({});
   // Lines that looked pick-shaped but couldn't be resolved to any sport/team/
@@ -192,6 +187,9 @@ export function BulkImportForm({
     enteredLive: string[];
     pickLimitBlocked?: { message: string; remaining: number };
     parlaysImported: number;
+    // MLPs (lib/mlp.ts): saved as one pick each, not saved because a leg matched no game, and errors.
+    mlpsImported: number;
+    unmatchedMlps: string[];
     unmatchedParlays: string[];
     parlayErrors: string[];
     // Screenshot imports only: unanswered picks now waiting in Needs review, and whether sending them failed.
@@ -361,14 +359,11 @@ export function BulkImportForm({
     ]);
     const {
       picks: items,
-      parlays: parlayItems,
       unresolved,
       unresolvedCapperNames,
       droppedAsHeaders,
       slips: parsedSlips,
     } = parseCatalog(pasted, existingCapperNames, rosterFullNames, feedTeams);
-    const parlaySplit = splitByCapper(parlayItems);
-    setParlays(parlaySplit.withCapper);
     // A slip's legs are matched back to their picks by text on every render, after recovery and questions; a new
     // parse starts every slip at its default choice.
     setSlips(parsedSlips);
@@ -417,7 +412,7 @@ export function BulkImportForm({
     // A pick with no capper header above it is held back, never imported
     // under a placeholder: the user is asked to add the capper's name.
     const pickSplit = splitByCapper(effectiveItems);
-    setNoCapperLines([...pickSplit.noCapper, ...parlaySplit.noCapper]);
+    setNoCapperLines(pickSplit.noCapper);
     // autoResolveAmbiguousPicks preserves array order and length, so each
     // recovered pick keeps its slot in pickSplit.withCapper.
     const recoveredSet = new Set(recovered);
@@ -669,13 +664,22 @@ export function BulkImportForm({
   }
   // Each slip's legs among the rows, whether it can be imported as a parlay, and the choice in force: the user's,
   // else parlay when supported, else singles. A slip imported as a parlay takes its legs out of the single picks.
+  // An MLP (slip.mlp) has no choice: it is one pick when ready (mlpSupport), else held - its legs are never singles.
   const slipViews = matchSlipLegs(slips, allEntries).map((g) => {
     const legs = g.legIdx.map((i) => (i === null ? null : (parsed?.[i] ?? null)));
+    if (g.slip.mlp) {
+      return { ...g, legs, support: mlpSupport(g.slip, legs), choice: "mlp" as const, totalOdds: mlpDisplayOdds(g.slip, legs) };
+    }
     const support = slipParlaySupport(g.slip.size, legs);
     return { ...g, legs, support, choice: effectiveSlipChoice(support, slipChoices[g.key]), totalOdds: slipTotalOdds(legs) };
   });
   const slipParlays = slipViews.filter((v) => v.choice === "parlay");
-  const parlayLegIdx = new Set(slipParlays.flatMap((v) => v.legIdx.filter((i): i is number => i !== null)));
+  const readyMlps = slipViews.filter((v) => v.choice === "mlp" && v.support.ok);
+  const heldMlps = slipViews.filter((v) => v.choice === "mlp" && !v.support.ok);
+  // Legs that never go in as single picks: a slip imported as a parlay, and every MLP (ready or held).
+  const parlayLegIdx = new Set(
+    slipViews.filter((v) => v.choice !== "singles").flatMap((v) => v.legIdx.filter((i): i is number => i !== null))
+  );
   const slipLegIdx = new Set(slipViews.flatMap((v) => v.legIdx.filter((i): i is number => i !== null)));
   const includedEntries = validEntries.filter(
     (e) =>
@@ -762,7 +766,7 @@ export function BulkImportForm({
     // Runs even at 0 included picks as long as there's something to report -
     // re-pasting an already-imported catalog leaves nothing to import but
     // still needs the "all N skipped as duplicates" outcome shown.
-    if (includedPicks.length === 0 && skippedDuplicateEntries.length === 0 && parlays.length === 0 && slipParlays.length === 0 && openQuestions.length === 0) return;
+    if (includedPicks.length === 0 && skippedDuplicateEntries.length === 0 && readyMlps.length === 0 && slipParlays.length === 0 && openQuestions.length === 0) return;
     // Snapshot before the request - the preview (and these lists) are
     // cleared on success, and none of these picks are ever sent to the
     // server so it can't report them back. Covers every pre-submit skip
@@ -862,32 +866,31 @@ export function BulkImportForm({
         })) as [BulkImportParlayLegItem, BulkImportParlayLegItem],
       };
     });
-    const parlayRes =
-      parlays.length > 0 || slipParlayItems.length > 0
-        ? await bulkImportParlaysAction([
-            ...slipParlayItems,
-            ...parlays.map((parlay) => ({
-              capperName: resolvedCapperName(parlay.capperName),
-              units: parlay.units,
-              legs: parlay.legs.map((leg) => ({
-                sportName: leg.sportName,
-                description: leg.description,
-                betType: leg.betType,
-                odds: leg.odds ?? -110,
-                hasExplicitOdds: leg.odds !== null,
-                totalSide: leg.totalSide,
-                teamNicknames: leg.teamNicknames,
-                period: leg.period,
-                // Never parsed for parlay legs (see ParsedParlayLeg) - a leg
-                // whose game turns out to be a real MLB doubleheader is
-                // flagged (unresolved) rather than guessed at, the same
-                // "no gameNumber signal -> refuse to guess" rule a bare
-                // single pick gets. See pickBestScheduleCandidate.
-                gameNumber: null,
-              })) as [BulkImportParlayLegItem, BulkImportParlayLegItem], // ParsedParlay.legs is already a 2-tuple
-            })),
-          ])
-        : null;
+    const parlayRes = slipParlayItems.length > 0 ? await bulkImportParlaysAction(slipParlayItems) : null;
+    // MLPs (lib/mlp.ts): each one pick with its legs, every leg resolved like a single pick on the server.
+    const mlpItems: MlpImportItem[] = readyMlps.map((v) => {
+      const legs = v.legs as ParsedPick[];
+      return {
+        capperName: resolvedCapperName(v.slip.capperName),
+        units: v.slip.units ?? 1,
+        lineText: v.slip.source ?? legs.map((p) => p.raw).join(" + "),
+        statedOdds: v.slip.odds ?? null,
+        legs: legs.map((p, k) => ({
+          sportName: p.sportName,
+          description: p.description,
+          betType: p.betType,
+          odds: p.odds,
+          hasExplicitOdds: p.hasExplicitOdds,
+          totalSide: p.totalSide,
+          teamNicknames: p.teamNicknames,
+          period: p.period,
+          gameNumber: p.gameNumber,
+          raw: p.raw,
+          ...(v.legIdx[k] !== null && totalLineChoices[v.legIdx[k]!] === "confirm" ? { inferredLine: totalLineFlags[v.legIdx[k]!]?.inferredLine } : {}),
+        })),
+      };
+    });
+    const mlpRes = mlpItems.length > 0 ? await bulkImportMlpsAction(mlpItems) : null;
     setImporting(false);
     if (res.success) {
       // Only after the import went through, and never when the pick limit stopped it: the preview stays for a retry.
@@ -962,14 +965,22 @@ export function BulkImportForm({
         pickLimitBlocked: res.pickLimitBlocked,
         parlaysImported: parlayRes?.success ? parlayRes.imported : 0,
         unmatchedParlays: parlayRes?.success ? parlayRes.unmatchedParlays : [],
-        parlayErrors: parlayRes && !parlayRes.success ? [parlayRes.error] : parlayRes?.success ? parlayRes.errors : [],
+        parlayErrors: [
+          ...(parlayRes && !parlayRes.success ? [parlayRes.error] : parlayRes?.success ? parlayRes.errors : []),
+          ...(mlpRes && !mlpRes.success ? [mlpRes.error] : mlpRes?.success ? [...mlpRes.errors, ...(mlpRes.pickLimitBlocked ? [mlpRes.pickLimitBlocked.message] : [])] : []),
+        ],
+        mlpsImported: mlpRes?.success ? mlpRes.imported : 0,
+        unmatchedMlps: [
+          // Held on this screen: nothing of them was imported.
+          ...heldMlps.map((v) => resolvedCapperName(v.slip.capperName) + " - " + (v.slip.source ?? v.slip.legs.join(" + ")) + ": " + (v.support.ok ? "" : v.support.reason)),
+          ...(mlpRes?.success ? [...mlpRes.unmatched, ...mlpRes.duplicates.map((d) => d + " (already logged)")] : []),
+        ],
       });
       // Blocked by the pick limit means nothing was imported - keep the
       // pasted text and preview in place so upgrading and retrying doesn't
       // require re-pasting the whole catalog.
       if (!res.pickLimitBlocked) {
         setParsed(null);
-        setParlays([]);
     setSlips([]);
         setUnresolvedLines([]);
         setNoCapperLines([]);
@@ -1030,11 +1041,11 @@ export function BulkImportForm({
     const farFuturePending = isFarFutureFlagged(e) && farFutureChoices[e.idx] === undefined;
     return dupPending || totalPending || farFuturePending;
   }
-  const readyCount = includedPicks.length + parlays.length + slipParlays.length;
+  const readyCount = includedPicks.length + readyMlps.length + slipParlays.length;
   const reviewCount = allEntries.filter(needsReview).length + noCapperLines.length;
   const dupCheckStatus = duplicateCheckStatus(dupChecksPending, dupCheckFailed);
   const canImport =
-    !(includedPicks.length === 0 && skippedDuplicateEntries.length === 0 && parlays.length === 0 && slipParlays.length === 0 && openQuestions.length === 0) &&
+    !(includedPicks.length === 0 && skippedDuplicateEntries.length === 0 && readyMlps.length === 0 && slipParlays.length === 0 && openQuestions.length === 0) &&
     !duplicateCheckBlocksImport(dupCheckStatus);
   const allSkipCounts = pendingSkipCounts(reviewStates, ambiguousEntries.length);
   // Open questions headed for Needs review are not counted as "will be skipped" (a far-future one never was).
@@ -1070,7 +1081,6 @@ export function BulkImportForm({
 
   function clearPreview() {
     setParsed(null);
-    setParlays([]);
     setSlips([]);
     setUnresolvedLines([]);
     setNoCapperLines([]);
@@ -1121,6 +1131,41 @@ export function BulkImportForm({
         {label}
       </label>
     );
+    const legList = (
+      <ul className="mt-2 space-y-1.5">
+        {legEntries.map(({ i, n }) =>
+          i === null ? (
+            <li key={key + "-missing-" + n} className="rounded-lg border border-dashed border-amber-400 px-3 py-2 text-xs text-amber-900 dark:text-amber-200">
+              Leg {n + 1}: <span className="break-words font-mono">{slip.legs[n] ?? "-"}</span> - not matched yet; see &quot;couldn&apos;t read&quot; below.
+            </li>
+          ) : (
+            renderRow({ p: parsed![i], idx: i })
+          )
+        )}
+      </ul>
+    );
+    // A capper's MLP: one pick, no choice. Its legs are listed under it, each with its own questions.
+    if (choice === "mlp") {
+      return (
+        <div key={key} className="mt-2 rounded-lg border border-border bg-muted/30 px-3 py-2.5" data-slip={key} data-mlp="true">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <div className="text-sm font-semibold text-foreground">
+              MLP · {slip.size} leg{slip.size === 1 ? "" : "s"}
+              {slip.units !== null && <span className="ml-1.5 font-normal text-muted-foreground">· {slip.units}u</span>}
+            </div>
+            <div className="font-mono text-xs text-muted-foreground">
+              {totalOdds !== null ? formatOdds(totalOdds) + (slip.odds !== null && slip.odds !== undefined ? "" : " from legs") : "price from legs at import"}
+            </div>
+          </div>
+          {slip.source && <div className="mt-0.5 break-words font-mono text-[11px] text-muted-foreground">{slip.source}</div>}
+          {!support.ok && <p className="mt-1.5 text-xs text-amber-900 dark:text-amber-200">{support.reason} - not imported.</p>}
+          <p className="mt-1 text-[11px] text-muted-foreground">
+            Saved as ONE pick at {slip.units ?? 1}u - one bet in the capper&apos;s record, graded from its legs.
+          </p>
+          {legList}
+        </div>
+      );
+    }
     return (
       <div key={key} className="mt-2 rounded-lg border border-border bg-muted/30 px-3 py-2.5" data-slip={key}>
         <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -1143,17 +1188,7 @@ export function BulkImportForm({
             ? "Saved as one parlay at " + (slip.units ?? 1) + "u, each leg at its own line and odds."
             : "Each leg is saved as its own pick at its own odds, 1u each - edit any leg like a single pick."}
         </p>
-        <ul className="mt-2 space-y-1.5">
-          {legEntries.map(({ i, n }) =>
-            i === null ? (
-              <li key={key + "-missing-" + n} className="rounded-lg border border-dashed border-amber-400 px-3 py-2 text-xs text-amber-900 dark:text-amber-200">
-                Leg {n + 1}: <span className="break-words font-mono">{slip.legs[n]}</span> - not matched yet; see &quot;couldn&apos;t read&quot; below.
-              </li>
-            ) : (
-              renderRow({ p: parsed![i], idx: i })
-            )
-          )}
-        </ul>
+        {legList}
       </div>
     );
   }
@@ -1429,7 +1464,17 @@ export function BulkImportForm({
                       {result.parlaysImported} parlay{result.parlaysImported === 1 ? "" : "s"} saved
                     </Chip>
                   )}
+                  {result.mlpsImported > 0 && (
+                    <Chip tone="green">
+                      {result.mlpsImported} MLP{result.mlpsImported === 1 ? "" : "s"} saved
+                    </Chip>
+                  )}
                   {result.totalSkipped > 0 && <Chip tone="amber">{result.totalSkipped} skipped</Chip>}
+                  {result.unmatchedMlps.length > 0 && (
+                    <Chip tone="amber">
+                      {result.unmatchedMlps.length} MLP{result.unmatchedMlps.length === 1 ? "" : "s"} not saved
+                    </Chip>
+                  )}
                   {result.unmatchedParlays.length > 0 && (
                     <Chip tone="amber">
                       {result.unmatchedParlays.length} parlay{result.unmatchedParlays.length === 1 ? "" : "s"} unmatched
@@ -1520,7 +1565,7 @@ export function BulkImportForm({
 
             {parsed && (
               <div className="mt-3 space-y-4">
-                {capperGroups.length === 0 && parlays.length === 0 && noCapperLines.length === 0 && (
+                {capperGroups.length === 0 && slipViews.length === 0 && noCapperLines.length === 0 && (
                   <p className="rounded-lg border border-dashed border-border px-4 py-6 text-center text-sm text-muted-foreground">
                     No picks found in this paste.
                   </p>
@@ -1618,34 +1663,8 @@ export function BulkImportForm({
                   );
                 })}
 
-                {parlays.length > 0 && (
-                  <div>
-                    <h3 className="text-sm font-semibold text-foreground">
-                      {parlays.length} parlay{parlays.length === 1 ? "" : "s"} (MLP)
-                    </h3>
-                    <ul className="mt-2 space-y-1.5">
-                      {parlays.map((parlay, i) => (
-                        <li key={"parlay-" + i} className="rounded-lg border border-border-subtle bg-card px-3 py-2.5">
-                          <div className="flex items-start justify-between gap-3">
-                            <div className="min-w-0">
-                              <div className="break-words text-sm font-medium text-foreground">
-                                {parlay.legs[0].description} + {parlay.legs[1].description}
-                              </div>
-                              <div className="mt-0.5 text-xs text-muted-foreground">
-                                {resolvedCapperName(parlay.capperName)} · {parlay.sportName} · MLP · {parlay.units}u
-                              </div>
-                            </div>
-                            <StatusBadge kind="ready" />
-                          </div>
-                          <div className="mt-1 text-[11px] text-muted-foreground">
-                            Real line/odds for each leg are resolved from today&apos;s schedule at import - not the
-                            numbers above.
-                          </div>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
+                {/* An MLP whose capper has no row above (no leg of it was read): still shown, held, so it never vanishes. */}
+                {slipViews.filter((v) => v.slip.mlp && !capperGroups.some((g) => g.rawNames.includes(v.slip.capperName))).map(renderSlip)}
 
                 {unresolvedLines.length > 0 && (
                   <details className="rounded-lg border border-amber-400 bg-amber-50/60 text-xs text-amber-900 dark:border-amber-500/60 dark:bg-amber-500/5 dark:text-amber-200">
@@ -1901,11 +1920,11 @@ export function BulkImportForm({
                       ? "Importing..."
                       : dupCheckStatus === "checking"
                       ? "Checking for duplicates…"
-                      : openQuestions.length > 0 && includedPicks.length === 0 && parlays.length === 0
+                      : openQuestions.length > 0 && includedPicks.length === 0 && readyMlps.length === 0
                       ? "Send " + openQuestions.length + " to Needs review"
                       : importActionLabel(
                           importButtonLabel(includedPicks.length, 0) +
-                            (parlays.length > 0 ? " + " + parlays.length + " parlay" + (parlays.length === 1 ? "" : "s") : ""),
+                            (readyMlps.length > 0 ? " + " + readyMlps.length + " MLP" + (readyMlps.length === 1 ? "" : "s") : ""),
                           skipCounts
                         ) + (openQuestions.length > 0 ? " · " + openQuestions.length + " to Needs review" : "")}
                   </button>
@@ -2022,6 +2041,11 @@ export function BulkImportForm({
                   items={result.unmatchedParlays}
                   title={(n) => n + " parlay" + (n === 1 ? "" : "s") + " couldn't match"}
                   note="One or both legs couldn't be resolved to today's schedule/odds. They were NOT imported."
+                />
+                <ResultGroup
+                  items={result.unmatchedMlps}
+                  title={(n) => n + " MLP" + (n === 1 ? "" : "s") + " not saved"}
+                  note="An MLP is saved only as one pick with every leg matched to a game. None of these legs were imported as single picks."
                 />
               </div>
             )}

@@ -285,6 +285,16 @@ export async function fetchPendingPickTeamPairs(sportKey: string, fromMs: number
       AND p.status = 'PENDING'
       AND p."gameTime" >= ${new Date(fromMs)}
       AND p."gameTime" < ${new Date(toMs)}
+    UNION
+    -- An MLP's legs (lib/mlp.ts) are graded off these same finals: a pending MLP leg keeps its game's final too.
+    SELECT l."homeTeam", l."awayTeam"
+    FROM legs l
+    JOIN sports s ON s.id = l."sportId"
+    WHERE s.name = ${sportName}
+      AND l."pickId" IS NOT NULL
+      AND l.status = 'PENDING'
+      AND l."gameTime" >= ${new Date(fromMs)}
+      AND l."gameTime" < ${new Date(toMs)}
   `);
 }
 
@@ -624,7 +634,7 @@ function matchesSchoolName(detail: string, schools: string[], otherSchools: stri
   });
 }
 
-type GradeOutcome = SettleOutcome;
+export type GradeOutcome = SettleOutcome;
 
 // Which side of a game a pick's own text names - the fallback for a pick with
 // no stored pickedSide. `ambiguous` is true when the text answers to BOTH
@@ -1598,9 +1608,16 @@ export type DuePendingPick = Prisma.PickGetPayload<{ select: typeof DUE_PENDING_
 //   - not inside a retry backoff (see gradeRetryDelaySeconds): no failure row,
 //     or one whose nextAttemptAt has passed (NULL = due, for rows written
 //     before the column existed).
-export function gradeCandidateWhere(now: Date = new Date()): { gameTime: { gte: Date; lte: Date }; OR: Prisma.PickWhereInput[] } {
+// betType not MLP: an MLP pick (lib/mlp.ts) has no game of its own - its legs are graded by the leg pass
+// (parlay-grading.ts gradeLegPool), which settles the pick.
+export function gradeCandidateWhere(now: Date = new Date()): {
+  gameTime: { gte: Date; lte: Date };
+  betType: { not: "MLP" };
+  OR: Prisma.PickWhereInput[];
+} {
   return {
     gameTime: { gte: regradeLookbackCutoff(now), lte: new Date(now.getTime() + MAX_GAME_TIME_DRIFT_MS) },
+    betType: { not: "MLP" },
     OR: [{ gradeFailure: { is: null } }, { gradeFailure: { is: { OR: [{ nextAttemptAt: null }, { nextAttemptAt: { lte: now } }] } } }],
   };
 }

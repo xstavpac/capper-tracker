@@ -12,7 +12,7 @@
 //      and "corrected" Mizz St to Mizzou. Now: the text is built from the structured reply only; the exact name parses
 //      and matches Lindenwood @ Missouri State, where "Mizzou" would have named a different team.
 //   D. "N+" = at least N = Over N-0.5: parsed and graded that way for a combined stat (exactly N wins).
-//   E. Typed multi-leg parlays: a 3+ leg or player-prop MLP line becomes a slip with every leg kept (it used to read
+//   E. Typed MLPs: any MLP line becomes ONE MLP slip with every leg kept (lib/mlp.ts; it used to read
 //      as ONE moneyline on its first two teams); a two-leg game-line MLP is unchanged.
 import fs from "node:fs";
 import path from "node:path";
@@ -26,6 +26,7 @@ import {
   effectiveSlipChoice,
   matchSlipLegs,
   parseSlipHeader,
+  mlpSupport,
   slipParlaySupport,
   slipTotalOdds,
 } from "@/lib/slip-import";
@@ -194,17 +195,20 @@ async function main() {
   const three = importText("Cap\nNBA Lakers ML + Celtics ML + Knicks ML mlp 2u");
   eq("3 legs: every leg is a pick, none dropped", three.picks.map((p) => [p.description, p.betType]), [["Lakers ML", "MONEYLINE"], ["Celtics ML", "MONEYLINE"], ["Knicks ML", "MONEYLINE"]]);
   eq("3 legs: one slip, the line as written, the parlay's units on the slip", three.parsed.slips.map((s) => [s.size, s.units, s.source]), [[3, 2, "NBA Lakers ML + Celtics ML + Knicks ML mlp 2u"]]);
-  eq("3 legs: each leg imports at 1u as a single", three.picks.map((p) => p.units), [1, 1, 1]);
+  // An MLP is one pick (lib/mlp.ts): the slip is marked mlp and is ready as soon as every leg is matched.
+  eq("3 legs: an MLP slip", three.parsed.slips.map((s) => s.mlp), [true]);
   const threeLegs = matchSlipLegs(three.parsed.slips, three.picks.map((p, idx) => ({ p, idx })))[0].legIdx.map((i) => three.picks[i!]);
-  eq("3 legs: parlay not offered, the reason says why", slipParlaySupport(3, threeLegs), { ok: false, reason: PARLAY_TOO_MANY_LEGS_REASON });
+  eq("3 legs: ready as one MLP pick", mlpSupport(three.parsed.slips[0], threeLegs), { ok: true });
+  eq("a sportsbook slip of 3 is still not a parlay (reason unchanged)", slipParlaySupport(3, threeLegs), { ok: false, reason: PARLAY_TOO_MANY_LEGS_REASON });
   const four = importText("Cap\nNBA Lakers -4.5 + Celtics ML + Knicks ML + Heat +3 mlp");
   eq("4 legs: all four kept", [four.picks.map((p) => p.description), four.parsed.slips[0].legs.length], [["Lakers -4.5", "Celtics ML", "Knicks ML", "Heat +3"], 4]);
   const prop = importText("Cap\nNBA Jayson Tatum 20+ Reb + Ast + Celtics ML mlp");
   eq("2 legs with a prop: 'Reb + Ast' stays inside its leg", prop.picks.map((p) => p.description).sort(), ["Celtics ML", "Jayson Tatum Over 19.5 Reb + Ast"]);
   const propLegs = matchSlipLegs(prop.parsed.slips, prop.picks.map((p, idx) => ({ p, idx })))[0].legIdx.map((i) => prop.picks[i!]);
-  eq("2 legs with a prop: parlay not offered, prop reason", slipParlaySupport(2, propLegs), { ok: false, reason: PARLAY_PROP_REASON });
+  eq("2 legs with a prop: ready as one MLP pick", mlpSupport(prop.parsed.slips[0], propLegs), { ok: true });
+  eq("a sportsbook slip with a prop is still not a parlay (reason unchanged)", slipParlaySupport(2, propLegs), { ok: false, reason: PARLAY_PROP_REASON });
   const mlp = importText("Cap\nNBA Lakers ML + Celtics ML mlp");
-  eq("2 game-line legs: the MLP parlay, exactly as before", [mlp.parsed.parlays.map((p) => p.legs.map((l) => l.description)), mlp.picks.length, mlp.parsed.slips.length], [[["Lakers ML", "Celtics ML"]], 0, 0]);
+  eq("2 game-line legs: one MLP slip, never a parlay", [mlp.parsed.slips.map((s) => [s.mlp, s.legs]), mlp.picks.length], [[[true, ["NBA Lakers ML", "NBA Celtics ML"]]], 2]);
   const gameSlip = importText("Cap\n2 leg parlay\nNBA Lakers ML -150\nNBA Celtics -3.5 -110");
   const gameLegs = matchSlipLegs(gameSlip.parsed.slips, gameSlip.picks.map((p, idx) => ({ p, idx })))[0].legIdx.map((i) => gameSlip.picks[i!]);
   eq("a 2-leg game-line slip: parlay offered and the default", [slipParlaySupport(2, gameLegs), effectiveSlipChoice(slipParlaySupport(2, gameLegs), undefined), slipTotalOdds(gameLegs)], [{ ok: true }, "parlay", 218]);

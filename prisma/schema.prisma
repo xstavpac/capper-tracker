@@ -38,6 +38,9 @@ enum BetType {
   TEAM_TOTAL // one team's own score vs a line, e.g. "Athletics over 4.5" - NOT the same market as TOTAL (both teams combined); see grading.ts's gradePick for why these must never share a code path
   PLAYER_PROP
   NRFI // "No Run First Inning" - MLB-only, graded on combined 1st-inning runs
+  // A capper's MLP: ONE bet in the record, whatever its leg count, bet types or leagues. Its legs are Leg rows with
+  // pickId set (lib/mlp.ts); the pick's status comes from them (parlay-grading.ts), never from a game of its own.
+  MLP
 }
 
 enum PickStatus {
@@ -502,6 +505,7 @@ model Pick {
 
   gradeFailure PickGradeFailure? // why the grading pass last couldn't grade this pick (admin Grading tab) - its own table, no column here
   sentParlayLegs SentParlayLeg[] // My Parlays legs built from this pick (SetNull when the pick is deleted)
+  legs           Leg[] // an MLP pick's (betType MLP) legs; empty for every other pick. Deleted with the pick.
 
   @@index([userId, capperId])
   @@index([userId, status])
@@ -590,10 +594,16 @@ model ParlayBet {
 // odds at resolution time, not stored as a separate static field - a pushed
 // leg changes the effective payout, so there is no single "the parlay's
 // odds" that stays correct as a fixed input the way Pick.odds does.
+//
+// A leg has exactly ONE parent: a ParlayBet (a sportsbook slip imported as a parlay) or an MLP pick (betType MLP,
+// pickId). NOT EXPRESSIBLE HERE: the CHECK constraint legs_one_parent_check (migration
+// 20261203120000_add_mlp_pick_legs, raw SQL) - Prisma 5 has no schema syntax for it.
 model Leg {
-  id          String    @id @default(cuid())
-  parlayBetId String
-  parlayBet   ParlayBet @relation(fields: [parlayBetId], references: [id], onDelete: Cascade)
+  id          String     @id @default(cuid())
+  parlayBetId String?
+  parlayBet   ParlayBet? @relation(fields: [parlayBetId], references: [id], onDelete: Cascade)
+  pickId      String?
+  pick        Pick?      @relation(fields: [pickId], references: [id], onDelete: Cascade)
   legIndex    Int // display/entry order within the parlay, 0-based
 
   sportId  String
@@ -612,11 +622,18 @@ model Leg {
   status    PickStatus @default(PENDING)
   gradedAt  DateTime? // set once, on first transition out of PENDING - same rule as Pick.gradedAt
   gradedViaFuzzyMatch Boolean?
+  // MLP legs (pickId set) carry what a single pick carries for grading; null on a ParlayBet leg and on every leg
+  // stored before these existed. Same meaning as the Pick columns of the same name.
+  pickedSide PickedSide?
+  playerName String?
+  propMarket PropMarket?
+  gameNumber Int?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@unique([parlayBetId, legIndex])
+  @@unique([pickId, legIndex])
   // Mirrors picks' same index - supports the parlay counterpart of
   // gradeAllPendingLegs' cross-parlay scan and regradeAllFuzzyMatchedLegs'
   // bounded gameTime-windowed scan.

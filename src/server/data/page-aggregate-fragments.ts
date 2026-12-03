@@ -211,7 +211,7 @@ export function sportFirstKeysSelect(scope: { userId: string; capperId: string }
     SELECT s.name AS "sport", min(${CHRONO_KEY}) AS "firstKey"
     FROM picks p
     JOIN sports s ON s.id = p."sportId"
-    WHERE p."userId" = ${scope.userId} AND p."capperId" = ${scope.capperId}
+    WHERE p."userId" = ${scope.userId} AND p."capperId" = ${scope.capperId} AND p."betType" <> 'MLP' -- an MLP is in no league tab
     GROUP BY s.name
   `;
 }
@@ -664,7 +664,9 @@ export function decidedSeriesSelect(scope: { userId: string; capperId: string })
            round(extract(epoch FROM p."createdAt") * 1000)::bigint AS "createdAt",
            round(extract(epoch FROM p."gameTime") * 1000)::bigint AS "gameTime",
            CASE WHEN p."gradedAt" IS NULL THEN NULL ELSE round(extract(epoch FROM p."gradedAt") * 1000)::bigint END AS "gradedAt",
-           p.status::text AS "status", p.units AS "units", p.odds AS "odds", s.name AS "sport"
+           p.status::text AS "status", p.units AS "units", p.odds AS "odds",
+           -- An MLP (BetType MLP) counts in the overall series only: no league name, so no per-league chart picks it up.
+           CASE WHEN p."betType" = 'MLP' THEN '' ELSE s.name END AS "sport"
     FROM picks p
     JOIN sports s ON s.id = p."sportId"
     WHERE p."userId" = ${scope.userId} AND p."capperId" = ${scope.capperId}

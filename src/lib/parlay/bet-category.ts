@@ -40,6 +40,7 @@ export const BET_CATEGORY_LABELS: Record<BetCategory, string> = {
 
 // `satisfies Record<BetType, ...>`: a new BetType fails the build here until
 // someone decides which category it belongs in.
+// MLP: null - a capper's MLP (lib/mlp.ts) is never a generator pick (it is on no one game), so it is in no category.
 export const BET_CATEGORY_BY_BET_TYPE = {
   MONEYLINE: "MONEYLINE",
   SPREAD: "SPREAD",
@@ -47,15 +48,17 @@ export const BET_CATEGORY_BY_BET_TYPE = {
   TEAM_TOTAL: "TOTALS",
   NRFI: "TOTALS",
   PLAYER_PROP: "PROPS",
-} as const satisfies Record<BetType, BetCategory>;
+  MLP: null,
+} as const satisfies Record<BetType, BetCategory | null>;
 
 export type BetCategoryInput = { betType: string };
 
 const reported = new Set<string>();
 
 export function betCategory(pick: BetCategoryInput): BetCategoryResult {
-  const mapped = (BET_CATEGORY_BY_BET_TYPE as Record<string, BetCategory>)[pick.betType];
+  const mapped = (BET_CATEGORY_BY_BET_TYPE as Record<string, BetCategory | null>)[pick.betType];
   if (mapped) return mapped;
+  if (mapped === null) return "UNCLASSIFIED";
   if (process.env.NODE_ENV !== "production" && !reported.has(pick.betType)) {
     reported.add(pick.betType);
     console.warn(`[betCategory] unclassified bet type "${pick.betType}" - kept by All Picks only`);

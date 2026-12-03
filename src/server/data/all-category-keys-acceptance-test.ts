@@ -29,11 +29,15 @@ function check(label: string, pass: boolean, detail = "") {
 }
 
 const all = new Set<string>(ALL_CATEGORY_KEYS);
+// MLP (lib/mlp.ts) is a real category but counts only in the overall record: it is in no per-league / per-category
+// record, so ALL_CATEGORY_KEYS leaves it out on purpose (mlp-pick-acceptance-test.ts pins that).
+const OVERALL_ONLY = new Set<string>(["MLP"]);
+check("MLP is kept out of ALL_CATEGORY_KEYS", !all.has("MLP"), "MLP is in ALL_CATEGORY_KEYS");
 
 check("ALL_CATEGORY_KEYS has no duplicates", all.size === ALL_CATEGORY_KEYS.length, `${ALL_CATEGORY_KEYS.length} entries, ${all.size} distinct`);
 
 const labelKeys = Object.keys(PICK_CATEGORY_LABELS);
-const labelsMissing = labelKeys.filter((k) => !all.has(k));
+const labelsMissing = labelKeys.filter((k) => !all.has(k) && !OVERALL_ONLY.has(k));
 check(`every PickCategoryKey (${labelKeys.length}, via PICK_CATEGORY_LABELS) is in ALL_CATEGORY_KEYS`, labelsMissing.length === 0, `missing: ${labelsMissing.join(", ")}`);
 
 const inAllNotLabels = ALL_CATEGORY_KEYS.filter((k) => !(k in PICK_CATEGORY_LABELS));
@@ -51,7 +55,7 @@ for (const { input } of enumerateMatrix()) {
     continue;
   }
   produced.add(result);
-  if (!all.has(result) && !outsideExample.has(result)) outsideExample.set(result, JSON.stringify(input));
+  if (!all.has(result) && !OVERALL_ONLY.has(result) && !outsideExample.has(result)) outsideExample.set(result, JSON.stringify(input));
 }
 check(
   `every non-null pickCategory() output over ${cases} matrix cases (${nulls} null) is in ALL_CATEGORY_KEYS`,

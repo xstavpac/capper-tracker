@@ -127,7 +127,6 @@ export async function ingestBatch(source: IngestBatchSource, content: IngestBatc
     const unexpected =
       result.unresolvedLines.length +
       result.noCapperLines.length +
-      result.heldParlays.length +
       result.heldSlips.length +
       (result.importResult
         ? result.importResult.success

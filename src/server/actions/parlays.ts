@@ -1,6 +1,7 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
+import { revalidatePath, revalidateTag } from "next/cache";
+import { cacheKeys } from "@/lib/cache-keys";
 import { requireUser } from "@/server/auth";
 import { updateLegStatus, deleteParlayBet } from "@/server/data/parlays";
 import type { PickStatus } from "@prisma/client";
@@ -8,8 +9,8 @@ import type { PickStatus } from "@prisma/client";
 export type ParlayActionResult = { success: true } | { success: false; error: string };
 
 // No createParlayAction here - unlike the Aug 18 manual-parlay build this
-// replaces, ParlayBet/Leg rows are only ever created by the MLP bulk-import
-// path now (see bulkImportParlaysAction, server/actions/bulk-picks.ts),
+// replaces, ParlayBet rows are only ever created by the bet-slip "Import as parlay"
+// path (see bulkImportParlaysAction, server/actions/bulk-picks.ts) - never by an MLP, which is one pick (lib/mlp.ts) -
 // which calls createParlayBet (server/data/parlays.ts) directly with
 // already-resolved leg data - there is no manual entry form to validate
 // against.
@@ -17,15 +18,22 @@ export type ParlayActionResult = { success: true } | { success: false; error: st
 export async function updateLegStatusAction(legId: string, status: PickStatus): Promise<ParlayActionResult> {
   const user = await requireUser();
 
+  let changedUserIds: string[];
   try {
-    await updateLegStatus(user.id, legId, status);
+    changedUserIds = await updateLegStatus(user.id, legId, status);
   } catch (err) {
     const message = err instanceof Error ? err.message : "Something went wrong.";
     return { success: false, error: message };
   }
 
+  // An MLP leg re-settles a pick (and maybe recipient copies): their dashboard stats change.
+  for (const id of changedUserIds) revalidateTag(cacheKeys.dashboard(id));
   revalidatePath("/picks");
   revalidatePath("/dashboard");
+  if (changedUserIds.length > 0) {
+    revalidatePath("/cappers");
+    revalidatePath("/cappers/[capperId]", "page");
+  }
   return { success: true };
 }
 

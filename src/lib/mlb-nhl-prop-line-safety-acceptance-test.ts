@@ -34,7 +34,7 @@ const NHL = UNSUPPORTED_PROP_REASONS.NHL;
 function expectUnsupported(line: string, reason: string, capper = "Krash") {
   const r = parseCatalog(capper + "\n" + line);
   check(`unresolved: "${line}"`, r.unresolved, [line]);
-  check(`  no picks/parlays: "${line}"`, [r.picks.length, r.parlays.length], [0, 0]);
+  check(`  no picks/parlays: "${line}"`, [r.picks.length, r.slips.length], [0, 0]);
   check(`  attributed to ${capper}: "${line}"`, r.unresolvedCapperNames, [capper]);
   check(`  reason: "${line}"`, detectUnsupportedPropLine(line)?.reason, reason);
 }
@@ -47,7 +47,7 @@ function expectUnsupported(line: string, reason: string, capper = "Krash") {
 function expectParkedForRoster(line: string, capper = "Krash") {
   const r = parseCatalog(capper + "\n" + line);
   check(`unresolved: "${line}"`, r.unresolved, [line]);
-  check(`  no picks/parlays: "${line}"`, [r.picks.length, r.parlays.length], [0, 0]);
+  check(`  no picks/parlays: "${line}"`, [r.picks.length, r.slips.length], [0, 0]);
   check(`  attributed to ${capper}: "${line}"`, r.unresolvedCapperNames, [capper]);
   check(`  not flagged unsupported: "${line}"`, detectUnsupportedPropLine(line), null);
   check(`  read as a player prop naming a person: "${line}"`, parseSupportedNbaProp(line)?.subject, "person");
@@ -71,7 +71,7 @@ function expectCodedProp(sport: "NHL" | "MLB", line: string, capper: string) {
       : [r.unresolvedCapperNames[0], r.unresolvedCodes[0], r.picks.length, r.unresolved];
   const expected = r.picks.length === 1 ? [capper, sport, "PLAYER_PROP", "team"] : [capper, sport, 0, [line]];
   check(`${sport} pick with its team, or parked with its code: "${line}"`, outcome, expected);
-  check(`  no parlays: "${line}"`, r.parlays.length, 0);
+  check(`  no parlays: "${line}"`, r.slips.length, 0);
 }
 function expectNhlPick(line: string, capper = "Krash") {
   expectCodedProp("NHL", line, capper);
@@ -80,7 +80,7 @@ function expectNhlPick(line: string, capper = "Krash") {
 function expectNhlAwaitingRoster(line: string, capper = "Krash") {
   const r = parseCatalog([capper, line].join("\n"));
   check(`NHL line awaits roster recovery: "${line}"`, r.unresolved, [line]);
-  check(`  no picks/parlays: "${line}"`, [r.picks.length, r.parlays.length], [0, 0]);
+  check(`  no picks/parlays: "${line}"`, [r.picks.length, r.slips.length], [0, 0]);
   check(`  attributed to ${capper}: "${line}"`, r.unresolvedCapperNames, [capper]);
   check(`  no longer flagged unsupported: "${line}"`, detectUnsupportedPropLine(line), null);
 }
@@ -97,7 +97,7 @@ function expectMlbPick(line: string, capper = "Krash") {
 function expectMlbAwaitingRoster(line: string, capper = "Krash") {
   const r = parseCatalog([capper, line].join("\n"));
   check(`MLB line awaits roster recovery: "${line}"`, r.unresolved, [line]);
-  check(`  no picks/parlays: "${line}"`, [r.picks.length, r.parlays.length], [0, 0]);
+  check(`  no picks/parlays: "${line}"`, [r.picks.length, r.slips.length], [0, 0]);
   check(`  attributed to ${capper}: "${line}"`, r.unresolvedCapperNames, [capper]);
   check(`  no longer flagged unsupported: "${line}"`, detectUnsupportedPropLine(line), null);
 }
@@ -157,7 +157,7 @@ function main() {
     ].join("\n");
     const r = parseCatalog(paste);
     check("KRASH/RBS paste: 0 picks", r.picks.length, 0);
-    check("KRASH/RBS paste: 0 parlays", r.parlays.length, 0);
+    check("KRASH/RBS paste: 0 parlays", r.slips.length, 0);
     check("KRASH/RBS paste: 6 unresolved", r.unresolved.length, 6);
     check("KRASH/RBS paste: capper attribution", r.unresolvedCapperNames, [
       "KRASH",
@@ -285,7 +285,7 @@ function main() {
     "Oilers over 30.5 shots on goal",
   ]) {
     const r = parseCatalog("Krash\n" + line);
-    check(`team stat -> unresolved, never TOTAL: "${line}"`, [r.picks.length, r.parlays.length, r.unresolved], [0, 0, [line]]);
+    check(`team stat -> unresolved, never TOTAL: "${line}"`, [r.picks.length, r.slips.length, r.unresolved], [0, 0, [line]]);
     check(`  reason: "${line}"`, detectUnsupportedPropLine(line)?.reason, TEAM_STAT);
   }
   // Scoring totals / team totals are never touched (points, pts, runs, goals).
@@ -325,7 +325,7 @@ function main() {
     "Los Angeles Lakers vs Boston Celtics over 90.5 rebounds",
   ]) {
     const r = parseCatalog("Krash\n" + line);
-    check(`matchup stat -> unresolved, never TOTAL: "${line}"`, [r.picks.length, r.parlays.length, r.unresolved], [0, 0, [line]]);
+    check(`matchup stat -> unresolved, never TOTAL: "${line}"`, [r.picks.length, r.slips.length, r.unresolved], [0, 0, [line]]);
     check(`  reason: "${line}"`, detectUnsupportedPropLine(line)?.reason, GAME_STAT);
   }
   // A player's name after the matchup keeps the PLAYER-prop reason.

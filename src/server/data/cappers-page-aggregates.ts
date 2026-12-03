@@ -506,7 +506,7 @@ export function buildCappersPageQuery(q: CappersPageQuery): Prisma.Sql {
   add("ut", windowTotalsSelect({ userId: q.userId }));
   add("ut_r", Prisma.sql`SELECT * FROM ut WHERE "capperId" IN (SELECT id FROM roster)`);
   if (q.league) {
-    add("lroster", Prisma.sql`SELECT DISTINCT p."capperId" AS cid FROM picks p WHERE p."userId" = ${q.userId} AND p."sportId" IN (SELECT id FROM sports WHERE name = ${q.league})`);
+    add("lroster", Prisma.sql`SELECT DISTINCT p."capperId" AS cid FROM picks p WHERE p."userId" = ${q.userId} AND p."sportId" IN (SELECT id FROM sports WHERE name = ${q.league}) AND p."betType" <> 'MLP'`);
     add("lt", windowTotalsSelect({ userId: q.userId, sportName: q.league }));
   }
   ctes.push(...entryCtes("e", q.league ? "lt" : "ut", !!q.league, q.window));

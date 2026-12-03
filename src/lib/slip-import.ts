@@ -30,8 +30,18 @@ export function slipHeaderLine(size: number, units: number | null): string {
 // for a leg the parser had to hand to the roster pass, as the unresolved line - the recovered pick's `raw`).
 // A slip whose lines stopped short (fewer leg lines than the header says, or a line that was not a single pick)
 // keeps the legs it did read.
-// `source`: the line as written when the slip came from an MLP line the parser rewrote (expandSlipMlpLine).
-export type ParsedSlip = { capperName: string; size: number; units: number | null; legs: string[]; source?: string };
+// A capper's MLP (lib/mlp.ts, parse-catalog.ts expandMlpLine) is a slip too, marked `mlp`: ONE pick with these legs,
+// never a parlay and never singles. `size` is the number of parts the line was cut into (1 allowed - the import screen
+// holds it as a question), `source` the line as written, `odds` the price written for the whole MLP (null = none).
+export type ParsedSlip = {
+  capperName: string;
+  size: number;
+  units: number | null;
+  legs: string[];
+  source?: string;
+  mlp?: true;
+  odds?: number | null;
+};
 
 // A slip's legs among the picks on the import screen: the index of each leg's pick, or null when that leg is not
 // among them (still unresolved). Each pick is used once, in order, so two slips with an identical leg line each get
@@ -90,4 +100,28 @@ export function slipTotalOdds(legs: (ParsedPick | null)[]): number | null {
   if (legs.some((p) => p === null || !p.hasExplicitOdds)) return null;
   const combined = combineOdds(legs.map((p) => ({ odds: p!.odds })));
   return combined.status === "AVAILABLE" ? Math.round(combined.american) : null;
+}
+
+// ---- MLPs (lib/mlp.ts) ----
+//
+// An MLP is always ONE pick: no Parlay / Singles choice, and its legs never go in with the single picks. It is ready to
+// import only when every part of the line was read as a leg and every leg is matched to a game (each leg's own
+// questions - a team name with two leagues, say - are asked on its row). Otherwise it is held, with the reason, and
+// nothing of it is imported.
+export const MLP_ONE_LEG_REASON = "Only 1 leg found in this MLP";
+
+export function mlpSupport(slip: Pick<ParsedSlip, "size">, legs: (ParsedPick | null)[]): SlipParlaySupport {
+  if (slip.size < 2) return { ok: false, reason: MLP_ONE_LEG_REASON };
+  if (legs.length < slip.size) return { ok: false, reason: "Only " + legs.length + " of the " + slip.size + " legs in this MLP were read - fix the text and check again." };
+  const missing = legs.findIndex((p) => p === null);
+  if (missing >= 0) return { ok: false, reason: "Leg " + (missing + 1) + " isn't matched yet - see \"couldn't read\" below." };
+  const ambiguous = legs.findIndex((p) => p!.ambiguous);
+  if (ambiguous >= 0) return { ok: false, reason: "Answer the question on leg " + (ambiguous + 1) + " first." };
+  return { ok: true };
+}
+
+// The MLP's price as the screen shows it: the price written for it, else its legs' combined price when every leg has
+// a stated price (a placeholder -110 is not a price anyone quoted - the import prices those legs from the market).
+export function mlpDisplayOdds(slip: Pick<ParsedSlip, "odds">, legs: (ParsedPick | null)[]): number | null {
+  return slip.odds ?? slipTotalOdds(legs);
 }

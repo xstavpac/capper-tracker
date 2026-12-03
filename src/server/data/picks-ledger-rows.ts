@@ -1,7 +1,8 @@
 // The /picks ledger's row model, built from a loaded pick. Shared by the page
 // (its date window) and loadOlderPicksAction (older rows), so an older row
 // reads exactly like a row on the first page.
-import type { LedgerRow } from "@/components/picks/pick-ledger";
+import type { LedgerRow, MlpLedgerLeg } from "@/components/picks/pick-ledger";
+import { prisma } from "@/lib/prisma";
 import { buildPickLabel, capperInitials, formatOdds, marketTag, pickPhase, winUnits, type GameFeedStatus, type LedgerPickInput, type PickPhase } from "@/lib/pick-display";
 import type { getFilteredPicksForUser } from "@/server/data/picks";
 import { evBadgeData } from "@/lib/ev-badge";
@@ -51,6 +52,48 @@ export function toLedgerPick<P extends LedgerSourcePick>(
   };
 }
 
+// The legs of the MLP picks (lib/mlp.ts) among these rows, for their expandable leg list. ONE read, and none at all
+// when no row is an MLP. Only the columns a leg row shows; a few rows per MLP.
+export async function loadMlpLegs(picks: { id: string; betType: string }[]): Promise<Map<string, MlpLedgerLeg[]>> {
+  const ids = picks.filter((p) => p.betType === "MLP").map((p) => p.id);
+  const out = new Map<string, MlpLedgerLeg[]>();
+  if (ids.length === 0) return out;
+  const legs = await prisma.leg.findMany({
+    where: { pickId: { in: ids } },
+    select: {
+      id: true,
+      pickId: true,
+      homeTeam: true,
+      awayTeam: true,
+      betType: true,
+      betDetail: true,
+      line: true,
+      period: true,
+      pickedSide: true,
+      odds: true,
+      status: true,
+      gameTime: true,
+      sport: { select: { name: true } },
+    },
+    orderBy: [{ pickId: "asc" }, { legIndex: "asc" }],
+  });
+  for (const l of legs) {
+    const row: MlpLedgerLeg = {
+      id: l.id,
+      sportName: l.sport.name,
+      label: buildPickLabel({ ...l, id: l.id, capperId: "", sportName: l.sport.name, category: null }),
+      tag: marketTag({ betType: l.betType, period: l.period, sportName: l.sport.name, betDetail: l.betDetail }),
+      matchup: l.awayTeam + " @ " + l.homeTeam,
+      oddsText: formatOdds(l.odds),
+      status: l.status,
+    };
+    const list = out.get(l.pickId!) ?? [];
+    list.push(row);
+    out.set(l.pickId!, list);
+  }
+  return out;
+}
+
 export function toLedgerRow(
   lp: LedgerPick,
   ctx: {
@@ -59,8 +102,11 @@ export function toLedgerRow(
     feedStatuses: Map<string, { status: GameFeedStatus; score: { home: string; away: string } | null }>;
     consensus: string | null;
     consensusHref: string | null;
+    // loadMlpLegs' result; an MLP row without it shows no leg list.
+    mlpLegs?: Map<string, MlpLedgerLeg[]>;
   }
 ): LedgerRow {
+  if (lp.source.betType === "MLP") return toMlpLedgerRow(lp, ctx);
   const p = lp.source;
   const rec = ctx.capperRecords.get(p.capperId);
   const score = ctx.finalScores.get(p.id);
@@ -94,5 +140,40 @@ export function toLedgerRow(
     consensusHref: ctx.consensusHref,
     enteredLive: p.enteredLive,
     ev: evBadgeData(p),
+  };
+}
+
+// An MLP's row: "MLP · N legs", the line as written where a single pick shows its game, its price and units, and its
+// legs (with their own results and grade buttons) when opened. On no game: no score, no consensus.
+function toMlpLedgerRow(
+  lp: LedgerPick,
+  ctx: { capperRecords: Map<string, { wins: number; losses: number }>; mlpLegs?: Map<string, MlpLedgerLeg[]> }
+): LedgerRow {
+  const p = lp.source;
+  const rec = ctx.capperRecords.get(p.capperId);
+  const decidedUnits =
+    p.status === "WIN" ? "+" + fmtUnits(winUnits(p.units, p.odds)) + "u" : p.status === "LOSS" ? "-" + fmtUnits(p.units) + "u" : null;
+  return {
+    id: p.id,
+    sportName: p.sport.name,
+    gameTimeIso: p.gameTime.toISOString(),
+    label: buildPickLabel(lp),
+    tag: "MLP",
+    capperId: p.capperId,
+    capperName: p.capper.name,
+    capperInitials: capperInitials(p.capper.name),
+    capperRecord: rec ? rec.wins + "-" + rec.losses : null,
+    matchup: p.betDetail ?? "",
+    oddsText: formatOdds(p.odds),
+    unitsText: fmtUnits(p.units) + "u",
+    phase: lp.phase,
+    currentStatus: p.status,
+    liveScore: null,
+    resultUnitsText: decidedUnits,
+    consensus: null,
+    consensusHref: null,
+    enteredLive: false,
+    ev: null,
+    mlpLegs: ctx.mlpLegs?.get(p.id) ?? [],
   };
 }

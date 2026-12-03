@@ -76,6 +76,9 @@ export function dedupCategory(
   // NBA "POINTS" key never meet.
   sportName?: string | null
 ): string {
+  // An MLP (lib/mlp.ts) is the same bet only as the same legs: its line as written, case and spacing folded. Its teams
+  // ("2-leg MLP" / "-") and time say nothing about which MLP it is.
+  if (betType === "MLP") return category + ":" + (betDetail ?? "").toLowerCase().replace(/\s+/g, " ").trim();
   if (betType === "TEAM_TOTAL") {
     const detail = (betDetail ?? "").toLowerCase();
     const overUnder = detail.includes("over") ? "OVER" : detail.includes("under") ? "UNDER" : "UNK";

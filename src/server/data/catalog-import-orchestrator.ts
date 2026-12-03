@@ -13,7 +13,6 @@ import {
   isPlayerAmbiguityKey,
   withCollegeCandidates,
   type AmbiguousOption,
-  type ParsedParlay,
   type ParsedPick,
 } from "@/lib/parse-catalog";
 import { runAmbiguousHierarchy, type AutoResolveResult } from "@/lib/ambiguous-hierarchy";
@@ -115,10 +114,9 @@ export type CatalogImportResult = {
   unresolvedLines: string[];
   // Picks with no capper header above them: held back, never imported under a placeholder.
   noCapperLines: string[];
-  // MLP parlays parsed from the text. NOT imported here (the form imports them via a separate action).
-  heldParlays: ParsedParlay[];
   // Multi-leg bet slips (lib/slip-import.ts). NOT imported here, not even as singles: splitting a slip is the user's
-  // choice on the import screen, and an unattended import can't ask. Held like an MLP parlay.
+  // choice on the import screen, and an unattended import can't ask. An MLP line that reaches the parser (lib/mlp.ts) is
+  // one of these too, held the same way.
   heldSlips: ParsedSlip[];
   // Possible duplicates auto-skipped (logged as DUPLICATE_SKIPPED).
   duplicatesSkipped: number;
@@ -307,7 +305,7 @@ export async function runCatalogImportForUser(
   // it is also a roster player ("Alex Caruso" is the saved capper "Caruso"); it is filed under that capper below.
   const acceptNewHeader = (name: string): boolean => isCapperHeader(name, existingCapperNames, nameDecisions, { feedTeams, playerKeys });
 
-  const { picks: parsedPicks, parlays, unresolved, unresolvedCapperNames, droppedAsHeaders, rejectedHeaders, slips } = parseCatalog(
+  const { picks: parsedPicks, unresolved, unresolvedCapperNames, droppedAsHeaders, rejectedHeaders, slips } = parseCatalog(
     parseText,
     existingCapperNames,
     rosterFullNames,
@@ -385,12 +383,10 @@ export async function runCatalogImportForUser(
     });
   }
 
-  const parlaySplit = splitByCapper(parlays);
   const pickSplit = splitByCapper(effective);
   if (hooks.onLineOutcome) {
-    for (const raw of [...pickSplit.noCapper, ...parlaySplit.noCapper]) emit(raw, { status: "rejected", capperName: "", reason: "no_capper" });
-    for (const p of parlaySplit.withCapper) emit(p.raw, { status: "rejected", capperName: p.capperName, reason: "parlay_not_supported" });
-    // An MLP line the parser rewrote as a slip is reported as the line that was sent; a written-out slip, leg by leg.
+    for (const raw of pickSplit.noCapper) emit(raw, { status: "rejected", capperName: "", reason: "no_capper" });
+    // An MLP line is reported as the line that was sent; a written-out slip, leg by leg.
     for (const s of slips) {
       for (const raw of s.source !== undefined ? [s.source] : s.legs) emit(raw, { status: "rejected", capperName: s.capperName, reason: "parlay_not_supported" });
     }
@@ -528,8 +524,7 @@ export async function runCatalogImportForUser(
     importResult,
     questions,
     unresolvedLines: unresolvedAfter,
-    noCapperLines: [...pickSplit.noCapper, ...parlaySplit.noCapper],
-    heldParlays: parlaySplit.withCapper,
+    noCapperLines: pickSplit.noCapper,
     heldSlips: slips,
     duplicatesSkipped: skippedDuplicates.length,
     hookSkipped: hookSkippedLog.length,

@@ -57,7 +57,7 @@ async function main() {
   expect("all 6 prop lines are unresolved, with their exact text", out.unresolved, proplines);
   expect("first three attributed to KRASH, last three to RBS", out.unresolvedCapperNames, ["KRASH", "KRASH", "KRASH", "RBS", "RBS", "RBS"]);
   expect("KRASH, RBS never appear as unresolved lines", out.unresolved.some((l) => l === "KRASH" || l === "RBS"), false);
-  expect("no picks or parlays produced", [out.picks.length, out.parlays.length], [0, 0]);
+  expect("no picks or parlays produced", [out.picks.length, out.slips.length], [0, 0]);
 
   // The parse-time log entries for that paste: 6 PROP_UNSUPPORTED rows, none PARSE_SILENT.
   const pasteEntries = parseSkippedLineEntries({

@@ -133,7 +133,7 @@ export function savantCtes(userId: string, now: Date, feeds: readonly SavantFeed
           (count(*) FILTER (WHERE p."gameTime" >= ${trend}))::int AS n30
         FROM picks p
         JOIN sv_league l ON l.sid = p."sportId"
-        WHERE p."userId" = ${userId} AND p.status IN ('WIN', 'LOSS', 'PUSH')
+        WHERE p."userId" = ${userId} AND p.status IN ('WIN', 'LOSS', 'PUSH') AND p."betType" <> 'MLP' -- an MLP is in no league's record
           AND p."gameTime" >= ${lookback} AND p."gameTime" >= l.start
           AND p."capperId" IN (SELECT id FROM roster)
           AND (l.in_season OR NOT EXISTS (SELECT 1 FROM sv_league a WHERE a.in_season))

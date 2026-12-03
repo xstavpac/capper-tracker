@@ -32,7 +32,8 @@ import {
   ncaabDisplayName,
   ncaabFootballLevel,
 } from "@/lib/college-teams";
-import { parseSlipHeader, slipHeaderLine, type ParsedSlip } from "@/lib/slip-import";
+import { parseSlipHeader, type ParsedSlip } from "@/lib/slip-import";
+import { splitMlpToken, withBorrowedTeam } from "@/lib/mlp";
 import {
   detectUnsupportedProp,
   detectUnsupportedNflStat,
@@ -113,65 +114,6 @@ export type ParsedPick = {
   unresolvedReason?: string;
 };
 
-// One leg of a parsed MLP (moneyline-parlay) line - same shape as the
-// fields ParsedPick uses to identify a game/market, minus capperName/units
-// (those belong to the whole parlay, not a single leg - see ParsedParlay).
-// `raw` is that leg's own fragment of the original line, kept for the
-// unresolved/unmatched-games reporting path if this leg's game can't be
-// resolved later.
-export type ParsedParlayLeg = {
-  sportName: string;
-  description: string;
-  betType: ParsedPick["betType"];
-  odds: number | null;
-  totalSide?: "over" | "under";
-  period: SegmentPeriod;
-  teamNicknames: string[];
-  raw: string;
-};
-
-// Two independently-resolvable picks coupled into one heads-up bet with
-// combined odds (e.g. "Lions +12.5 + Lions/Bills o47 mlp"). The numbers
-// written in the raw text next to each leg are leg labels/shorthand, not
-// gradable truth - each leg's real line/odds gets resolved live off the
-// schedule/odds sources at import time, the same way a normal single pick
-// is resolved (see bulk-picks.ts's resolveLegAndOdds), never trusted from
-// this parse. Both legs share one sportName - detected once for the whole
-// line, same as any other pick line - and one units stake for the whole
-// coupled bet.
-export type ParsedParlay = {
-  capperName: string;
-  sportName: string;
-  legs: [ParsedParlayLeg, ParsedParlayLeg];
-  units: number;
-  raw: string;
-};
-
-// Matches a trailing "mlp" keyword marking a line as a moneyline parlay,
-// optionally followed by the whole bet's own unit annotation ("mlp 2u",
-// "mlp (2u)", "mlp 2 units") - checked before any leg-splitting. The units
-// group is captured here (not left to each leg's own parsePickText) because
-// it sits AFTER the keyword, outside either leg's own fragment once split.
-const MLP_TRAILING_KEYWORD = /\s+mlp(?:\s*\(?(\d+(?:\.\d+)?)\s*u(?:nits?)?\)?)?\.?$/i;
-
-// Splits an MLP-shaped line's rest-text (after sport detection/stripping)
-// into its two leg fragments. Requires the "mlp" keyword AND exactly two
-// fragments joined by " + " (whitespace on BOTH sides of the +) - critically
-// NOT the same as a bare "+", which also appears attached to a spread number
-// with no trailing space ("+12.5"). That distinction is what keeps "Lions
-// +12.5 + Lions/Bills o47" from being mis-split on the spread's own sign.
-// Returns null (falls through to normal single-pick parsing) for anything
-// that doesn't cleanly match - a line that merely contains a stray "mlp"
-// word or an unrelated "+" is never guessed at as a parlay.
-function splitMlpLegs(text: string): { legs: [string, string]; explicitUnits: number | null } | null {
-  const match = text.match(MLP_TRAILING_KEYWORD);
-  if (!match) return null;
-  const withoutKeyword = text.slice(0, match.index).trim();
-  const parts = withoutKeyword.split(/\s+\+\s+/).map((p) => p.trim());
-  if (parts.length !== 2 || !parts[0] || !parts[1]) return null;
-  return { legs: [parts[0], parts[1]], explicitUnits: match[1] ? parseFloat(match[1]) : null };
-}
-
 // A leg fragment that is really the tail of a combined stat ("Tatum 20+ Reb + Ast + Celtics ML mlp" splits into
 // "Tatum 20+ Reb", "Ast" and "Celtics ML"): it starts with a stat word, so it goes back onto the leg before it.
 const STAT_CONTINUATION_RE =
@@ -206,64 +148,36 @@ export function withoutLeadingLeagueCode(text: string): string {
   return code ? trimmed.slice(code[0].length).trim() : trimmed;
 }
 
-// An MLP line the two-leg parlay import can't take - three or more legs, or a player prop among them - rewritten as
-// a bet slip: "N leg parlay" (with the line's units) and one line per leg, each carrying the line's league code. The
-// import screen then offers the slip's legs as singles: never a silent split, never a dropped leg. (Before this, such
-// a line read as ONE moneyline matched on its first two teams.) null for any other line, including a two-leg
-// game-line MLP, which keeps its own path (splitMlpLegs).
-function expandSlipMlpLine(line: string): string[] | null {
-  const match = line.match(MLP_TRAILING_KEYWORD);
-  if (!match) return null;
-  let body = line.slice(0, match.index).trim();
+// The one MLP rule (lib/mlp.ts): ANY line with the word "MLP" in it (any case) is one bet, split on " + " (a plus with
+// a space on both sides - never the sign of "+12.5") into its legs. The parser reads the line as a header for the MLP
+// followed by one line per leg; each leg is then read exactly like a single pick (its own league, team, market), and
+// the import keeps the legs together as ONE pick (never singles, never a parlay_bets row).
+//   - the MLP token and what is written with it for the whole bet - units ("MLP 2u") and price ("MLP +250") - come
+//     off the line first (splitMlpToken)
+//   - a league code leading the line ("NFL 49ers +10.5 + Over 42.5 MLP") goes on every leg
+//   - a leg that is the tail of a combined stat ("Tatum 20+ Reb + Ast + Celtics ML") goes back onto the leg before it
+//   - a bare total leg ("Over 42.5") takes the team of the leg before it (withBorrowedTeam: that game's total)
+// A line with one part only ("Seahawks +3.5 MLP") still comes back, with one leg: the import screen holds it as a
+// question ("Only 1 leg found in this MLP"). null for a line without the word, and for a line that is exactly one of
+// the user's saved capper names.
+export type ExpandedMlpLine = { legs: string[]; units: number | null; odds: number | null };
+export function expandMlpLine(line: string, knownCapperNames: readonly string[] = []): ExpandedMlpLine | null {
+  const parts = splitMlpToken(line);
+  if (!parts) return null;
+  const normalized = normalizeName(line);
+  if (knownCapperNames.some((n) => normalizeName(n) === normalized)) return null;
+  let body = parts.body;
   const code = LEADING_LEAGUE_CODE.exec(body);
   if (code) body = body.slice(code[0].length);
   const legs: string[] = [];
   for (const part of body.split(/\s+\+\s+/).map((x) => x.trim())) {
-    if (!part) return null;
+    if (!part) continue;
     if (legs.length > 0 && STAT_CONTINUATION_RE.test(part)) legs[legs.length - 1] += " + " + part;
-    else legs.push(part);
+    else legs.push(withBorrowedTeam(part, legs[legs.length - 1] ?? null));
   }
-  if (legs.length < 2) return null;
-  const isProp = (leg: string) =>
-    parseNflNhlPlayerProp(leg) !== null ||
-    parseSupportedNbaProp(leg) !== null ||
-    parseSupportedMlbProp(leg) !== null ||
-    normalizeNbaNPlus(leg) !== leg ||
-    normalizeNPlusPlayerProp(leg) !== leg;
-  if (legs.length === 2 && !legs.some(isProp)) return null;
-  const units = match[1] ? parseFloat(match[1]) : null;
+  if (legs.length === 0) return null;
   const prefix = code ? code[1].toUpperCase() + " " : "";
-  return [slipHeaderLine(legs.length, units), ...legs.map((leg) => prefix + leg)];
-}
-
-// Resolves one MLP leg fragment to its own bet-type/odds/period/nicknames,
-// given the sportName already detected for the whole line. Mirrors exactly
-// what parseCatalog's own per-line branches do with parsePickText +
-// findTeamNicknames for a normal single pick - never a looser/parallel parse
-// for a leg.
-function parseMlpLeg(fragment: string, sportName: string): { leg: ParsedParlayLeg; units: number } {
-  const parsed = parsePickText(fragment, sportName);
-  return {
-    leg: {
-      sportName,
-      description: parsed.cleanDescription,
-      betType: parsed.betType,
-      odds: parsed.odds,
-      totalSide: parsed.totalSide,
-      period: parsed.period,
-      teamNicknames: findTeamNicknames(fragment, sportName),
-      raw: fragment,
-    },
-    units: parsed.units,
-  };
-}
-
-// Whichever leg fragment actually had an explicit unit token wins the whole
-// parlay's stake; parsePickText can't tell "found 1u because that's the
-// default" from "found 1u because the text said so", so the first leg's
-// parsed units is preferred only when it's not the bare default.
-function mlpUnits(unitsA: number, unitsB: number): number {
-  return unitsA !== 1 ? unitsA : unitsB;
+  return { legs: legs.map((leg) => prefix + leg), units: parts.units, odds: parts.odds };
 }
 
 type TeamEntry = [string, string];
@@ -3637,7 +3551,6 @@ export function parseCatalog(
   options?: { acceptNewHeader?: (name: string) => boolean }
 ): {
   picks: ParsedPick[];
-  parlays: ParsedParlay[];
   unresolved: string[];
   unresolvedCapperNames: string[];
   // unresolved-line index -> the league of the bare "NBA" / "NHL" sub-header
@@ -3661,21 +3574,20 @@ export function parseCatalog(
   slips: ParsedSlip[];
 } {
   const sortedNames = [...knownCapperNames].sort((a, b) => b.length - a.length);
-  // An MLP line the parlay import can't take becomes a slip header plus its legs (expandSlipMlpLine); the header's
-  // index maps back to the line as written.
+  // An MLP line (expandMlpLine) becomes its header line - kept as written, read as nothing but the MLP's start - then
+  // one line per leg. mlpHeaders maps the header's index to the MLP.
   const rawLines: string[] = [];
-  const slipSourceLines = new Map<number, string>();
+  const mlpHeaders = new Map<number, ExpandedMlpLine & { source: string }>();
   for (const l of normalizeTypography(text).split("\n")) {
     const lineText = normalizeNhlPlayerGoalsLine(normalizeMarketShorthand(l.trim()));
-    const expanded = expandSlipMlpLine(lineText.replace(/^-\s*/, ""));
-    if (expanded) {
-      slipSourceLines.set(rawLines.length, lineText);
-      rawLines.push(...expanded.map((x) => normalizeNhlPlayerGoalsLine(normalizeMarketShorthand(x))));
+    const mlp = expandMlpLine(lineText.replace(/^-\s*/, ""), knownCapperNames);
+    if (mlp) {
+      mlpHeaders.set(rawLines.length, { ...mlp, source: lineText });
+      rawLines.push(lineText, ...mlp.legs.map((x) => normalizeNhlPlayerGoalsLine(normalizeMarketShorthand(x))));
     } else rawLines.push(lineText);
   }
 
   const results: ParsedPick[] = [];
-  const parlays: ParsedParlay[] = [];
   // Lines that look pick-shaped (looksLikePick) but couldn't be resolved to
   // any sport/team/player - these must NOT fall through to being read as a
   // capper name (see the final fallback below), since a misread name then
@@ -3904,7 +3816,7 @@ export function parseCatalog(
       const m = teamPhraseRegex(pick.ambiguousKey).exec(line.toLowerCase());
       return m !== null && m.index < name.length;
     }
-    const sportName = pick?.sportName ?? probe.parlays[0]?.sportName;
+    const sportName = pick?.sportName;
     return sportName !== undefined && leadingTeamIsInBet(line, name.length, sportName, feedTeams ?? []);
   };
 
@@ -3977,18 +3889,55 @@ export function parseCatalog(
   // The slip whose leg lines are being read, and what the lists held before the current line (see settleSlipLeg).
   const slips: ParsedSlip[] = [];
   let openSlip: ParsedSlip | null = null;
-  let slipProbe: { results: number; unresolved: number; parlays: number } | null = null;
+  let slipProbe: { results: number; unresolved: number } | null = null;
   // After a line under an open slip: one new pick or unresolved line for the slip's capper is its next leg. A line
-  // that added nothing (a name joined to the next line) is passed over; anything else - an MLP line, a pick for
-  // another capper, a new capper header - ends the slip with the legs it has. Runs after flushBare, so a bare-team
-  // pick's raw is final.
+  // that added nothing (a name joined to the next line) is passed over; anything else - a pick for another capper, a
+  // new capper header - ends the slip with the legs it has. Runs after flushBare, so a bare-team pick's raw is final.
+  // An MLP's first leg names its capper when the line did ("SHARP: Chargers +14 + Cowboys +7 MLP").
+  // An open MLP's leg lines still to read, and the capper to restore once they are read (a leg line must never leave a
+  // capper header behind it).
+  let mlpLinesLeft = 0;
+  // The open MLP's leg picks (indexes into results).
+  let mlpLegResults: number[] = [];
   const settleSlipLeg = () => {
     const probe = slipProbe;
     slipProbe = null;
     if (!openSlip || !probe) return;
     const newPicks = results.length - probe.results;
     const newUnresolved = unresolved.length - probe.unresolved;
-    if (parlays.length !== probe.parlays || newPicks + newUnresolved > 1) {
+    if (openSlip.mlp) {
+      // Every pick or unresolved line a leg line made is that leg (none = a leg the import screen asks about, through
+      // the leg count). The MLP is one capper's bet: the first leg names the capper when the line did.
+      const legPicks = results.slice(results.length - newPicks);
+      for (let k = results.length - newPicks; k < results.length; k++) mlpLegResults.push(k);
+      if (openSlip.legs.length === 0 && legPicks.length > 0) openSlip.capperName = legPicks[0].capperName;
+      else if (openSlip.legs.length === 0 && newUnresolved > 0) openSlip.capperName = unresolvedCapperNames[unresolvedCapperNames.length - newUnresolved];
+      for (const p of legPicks) {
+        p.capperName = openSlip.capperName;
+        openSlip.legs.push(p.raw);
+      }
+      for (let k = unresolved.length - newUnresolved; k < unresolved.length; k++) {
+        unresolvedCapperNames[k] = openSlip.capperName;
+        openSlip.legs.push(unresolved[k]);
+      }
+      mlpLinesLeft--;
+      if (mlpLinesLeft <= 0) {
+        // A leg whose team name is shared by two leagues ("Lions +12.5" next to "Lions/Bills o47") takes the league
+        // of the MLP's other legs when exactly one of its options is in one of them; otherwise it is asked.
+        const sure = new Set(mlpLegResults.filter((k) => !results[k].ambiguous).map((k) => results[k].sportName));
+        for (const k of mlpLegResults) {
+          const options = results[k].ambiguous;
+          if (!options) continue;
+          const inLeague = options.filter((o) => sure.has(o.sport));
+          if (inLeague.length === 1) results[k] = resolveAmbiguousPick(results[k], inLeague[0]);
+        }
+        mlpLegResults = [];
+        currentCapper = openSlip.capperName;
+        openSlip = null;
+      }
+      return;
+    }
+    if (newPicks + newUnresolved > 1) {
       openSlip = null;
       return;
     }
@@ -4009,6 +3958,23 @@ export function parseCatalog(
     if (currentCapper !== droppedHeaderValue) trustedCapper = currentCapper;
     // Any line that changed the active capper (a "Name - pick" line, a tagline) ended its section.
     if (section && section.capper !== currentCapper) section = null;
+    // An MLP line's header (see mlpHeaders): opens the MLP; its legs are the lines after it.
+    const mlpHeader = mlpHeaders.get(i);
+    if (mlpHeader) {
+      precededByBlank = false;
+      openSlip = {
+        capperName: currentCapper,
+        size: mlpHeader.legs.length,
+        units: mlpHeader.units,
+        legs: [],
+        source: mlpHeader.source,
+        mlp: true,
+        odds: mlpHeader.odds,
+      };
+      slips.push(openSlip);
+      mlpLinesLeft = mlpHeader.legs.length;
+      continue;
+    }
     if (!line) {
       precededByBlank = true;
       continue;
@@ -4019,12 +3985,11 @@ export function parseCatalog(
     // "2 leg parlay": a bet slip's header. Never a capper name and never a pick; the lines under it are its legs.
     const slipHeader = parseSlipHeader(line.replace(/^-\s*/, ""));
     if (slipHeader) {
-      const source = slipSourceLines.get(i);
-      openSlip = { capperName: currentCapper, size: slipHeader.size, units: slipHeader.units, legs: [], ...(source ? { source } : {}) };
+      openSlip = { capperName: currentCapper, size: slipHeader.size, units: slipHeader.units, legs: [] };
       slips.push(openSlip);
       continue;
     }
-    if (openSlip) slipProbe = { results: results.length, unresolved: unresolved.length, parlays: parlays.length };
+    if (openSlip) slipProbe = { results: results.length, unresolved: unresolved.length };
 
     // "*Name" always forces this line to be read as a capper name, no matter
     // what words it contains - the explicit escape hatch for names that
@@ -4296,21 +4261,6 @@ export function parseCatalog(
         }
         continue;
       }
-      const inlineMlp = splitMlpLegs(detected.rest);
-      if (inlineMlp) {
-        const [fragA, fragB] = inlineMlp.legs;
-        const a = parseMlpLeg(fragA, detected.sportName);
-        const b = parseMlpLeg(fragB, detected.sportName);
-        parlays.push({
-          capperName: inlineMatch,
-          sportName: detected.sportName,
-          legs: [a.leg, b.leg],
-          units: inlineMlp.explicitUnits ?? mlpUnits(a.units, b.units),
-          raw: line,
-        });
-        continue;
-      }
-
       const parsed = parsePickText(detected.rest, detected.sportName);
       results.push({
         capperName: inlineMatch,
@@ -4470,21 +4420,6 @@ export function parseCatalog(
     }
 
     if (detected.sportName) {
-      const mlp = splitMlpLegs(effectiveRest);
-      if (mlp) {
-        const [fragA, fragB] = mlp.legs;
-        const a = parseMlpLeg(fragA, detected.sportName);
-        const b = parseMlpLeg(fragB, detected.sportName);
-        parlays.push({
-          capperName: currentCapper,
-          sportName: detected.sportName,
-          legs: [a.leg, b.leg],
-          units: mlp.explicitUnits ?? mlpUnits(a.units, b.units),
-          raw: strippedText,
-        });
-        continue;
-      }
-
       const parsed = parsePickText(effectiveRest, detected.sportName);
       results.push({
         capperName: currentCapper,
@@ -4623,19 +4558,18 @@ export function parseCatalog(
   // is its own market (lib/nhl-three-way.ts). Done here, once, because the
   // period is read from the text before the line's sport is known.
   for (const pick of results) pick.period = withRegulationPeriod(pick);
-  for (const parlay of parlays) for (const leg of parlay.legs) leg.period = withRegulationPeriod(leg);
 
   flushBare();
   settleSlipLeg();
   return {
     picks: results,
-    parlays,
     unresolved,
     unresolvedCapperNames,
     unresolvedLeagues,
     unresolvedCodes,
     droppedAsHeaders,
     rejectedHeaders,
-    slips: slips.filter((slip) => slip.legs.length > 0),
+    // An MLP is kept even with no leg read: the import screen asks about it (its legs are never imported as singles).
+    slips: slips.filter((slip) => slip.mlp || slip.legs.length > 0),
   };
 }

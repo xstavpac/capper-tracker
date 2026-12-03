@@ -34,7 +34,7 @@ import {
   type BetTypeFilterKey,
 } from "@/lib/bet-type-filter";
 import { marketTag, splitIntoSections, dayConsensusHints, sideLabel, winUnits } from "@/lib/pick-display";
-import { toLedgerPick, toLedgerRow } from "@/server/data/picks-ledger-rows";
+import { loadMlpLegs, toLedgerPick, toLedgerRow } from "@/server/data/picks-ledger-rows";
 import { olderPicksQueryKey, type OlderPicksQuery } from "@/lib/older-picks";
 import { formatPickLabel } from "@/lib/bet-line";
 import type { PickStatus } from "@prisma/client";
@@ -152,10 +152,11 @@ export default async function PicksPage({
   const summary = sqlSummary ?? summarizeLoadedPicks(picks);
 
   const loadedCapperIds = Array.from(new Set(picks.map((p) => p.capperId)));
-  const [capperRecords, finalScores] = await Promise.all([
+  // An MLP (lib/mlp.ts) is on no game: no final score, no live status - only its legs (one read, loadMlpLegs).
+  const [capperRecords, finalScores, mlpLegs] = await Promise.all([
     getCapperAllTimeRecords(user.id, loadedCapperIds),
     getFinalScoresForPicks(
-      picks.map((p) => ({
+      picks.filter((p) => p.betType !== "MLP").map((p) => ({
         id: p.id,
         sportName: p.sport.name,
         status: p.status,
@@ -167,12 +168,13 @@ export default async function PicksPage({
       })),
       now
     ),
+    loadMlpLegs(picks),
   ]);
 
   // Live status only for started, ungraded picks with no final result yet.
   const feedStatuses = await getFeedStatusesForPicks(
     picks
-      .filter((p) => p.status === "PENDING" && !finalScores.has(p.id))
+      .filter((p) => p.status === "PENDING" && p.betType !== "MLP" && !finalScores.has(p.id))
       .map((p) => ({ id: p.id, sportName: p.sport.name, homeTeam: p.homeTeam, awayTeam: p.awayTeam, gameTime: p.gameTime, gameNumber: p.gameNumber })),
     now
   );
@@ -303,6 +305,7 @@ export default async function PicksPage({
         feedStatuses,
         consensus: hints.get(lp.id) ?? null,
         consensusHref: hints.has(lp.id) ? (gameHrefs.get(gameKey(lp)) ?? null) : null,
+        mlpLegs,
       })
     ),
   }));

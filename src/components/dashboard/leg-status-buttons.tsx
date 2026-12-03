@@ -6,14 +6,27 @@ import type { PickStatus } from "@prisma/client";
 
 // Mirrors PickStatusButtons exactly (same statuses, same styling) - a leg is
 // graded/correctable the same way a Pick is. The one difference: setting a
-// leg's status also re-evaluates its parent parlay (see updateLegStatus,
-// parlays.ts), which this component doesn't need to know about - it's a
-// server-side effect of the same action call.
-export function LegStatusButtons({ legId, status }: { legId: string; status: PickStatus }) {
+// leg's status also re-evaluates its parent (a parlay, or an MLP pick - see
+// updateLegStatus, parlays.ts), which this component doesn't need to know
+// about - it's a server-side effect of the same action call.
+// allowChange: a graded leg keeps a "Change" link that opens the buttons again (an MLP's legs - a correction there
+// re-settles the MLP, which is in the capper's record). onChanged: after a status was saved.
+export function LegStatusButtons({
+  legId,
+  status,
+  allowChange = false,
+  onChanged,
+}: {
+  legId: string;
+  status: PickStatus;
+  allowChange?: boolean;
+  onChanged?: () => void;
+}) {
   const [current, setCurrent] = useState(status);
   const [updating, setUpdating] = useState(false);
+  const [changing, setChanging] = useState(false);
 
-  if (current !== "PENDING") {
+  if (current !== "PENDING" && !changing) {
     const label =
       current === "WIN" ? "Win" : current === "LOSS" ? "Loss" : current === "PUSH" ? "Push" : "Cancelled";
     const colorClass =
@@ -22,7 +35,16 @@ export function LegStatusButtons({ legId, status }: { legId: string; status: Pic
         : current === "LOSS"
           ? "text-red-600 dark:text-red-400"
           : "text-muted-foreground";
-    return <span className={"text-xs font-medium " + colorClass}>{label}</span>;
+    return (
+      <span className="inline-flex items-center gap-2">
+        <span className={"text-xs font-medium " + colorClass}>{label}</span>
+        {allowChange && (
+          <button type="button" onClick={() => setChanging(true)} className="text-[11px] font-medium text-muted-foreground underline hover:text-foreground">
+            Change
+          </button>
+        )}
+      </span>
+    );
   }
 
   async function setStatus(newStatus: PickStatus) {
@@ -31,6 +53,8 @@ export function LegStatusButtons({ legId, status }: { legId: string; status: Pic
     setUpdating(false);
     if (result.success) {
       setCurrent(newStatus);
+      setChanging(false);
+      onChanged?.();
     }
   }
 
@@ -57,6 +81,15 @@ export function LegStatusButtons({ legId, status }: { legId: string; status: Pic
       >
         Push
       </button>
+      {allowChange && current !== "PENDING" && (
+        <button
+          disabled={updating}
+          onClick={() => setStatus("PENDING")}
+          className="rounded-full px-2 py-0.5 text-[11px] font-medium text-muted-foreground hover:bg-muted disabled:opacity-50"
+        >
+          Pending
+        </button>
+      )}
     </div>
   );
 }

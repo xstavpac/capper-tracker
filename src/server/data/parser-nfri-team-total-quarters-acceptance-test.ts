@@ -36,8 +36,8 @@ function check(label: string, actual: unknown, expected: unknown) {
 // text, teams, line] - exactly one pick expected.
 function imported(line: string): unknown[] {
   const out = parseCatalog("Test Capper\n" + line, ["Test Capper"]);
-  if (out.picks.length !== 1 || out.unresolved.length > 0 || out.parlays.length > 0) {
-    return ["NOT ONE PICK", out.picks.length, out.unresolved, out.parlays.length];
+  if (out.picks.length !== 1 || out.unresolved.length > 0 || out.slips.length > 0) {
+    return ["NOT ONE PICK", out.picks.length, out.unresolved, out.slips.length];
   }
   const p = out.picks[0];
   return [p.sportName, p.betType, p.period, p.description, p.teamNicknames, extractLine(p.betType, p.description)];

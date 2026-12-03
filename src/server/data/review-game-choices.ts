@@ -8,6 +8,7 @@
 // the front. Best match: the game the shared resolver matched (the held row's game); for a row held before the fix,
 // the team's game on the received day when it has one (what the resolver says now), else the held game.
 import { easternDateKey } from "@/lib/dates";
+import type { SingleBetType } from "@/lib/mlp";
 import { looksLikeResultPost, RESULT_POST_NOTE } from "@/lib/result-post";
 import { sideForNickname } from "@/lib/team-name-match";
 import { teamShortName } from "@/lib/team-abbreviations";
@@ -85,7 +86,8 @@ export function itemFromStoredPick(p: StoredPick, lineText: string): StoredItem 
     capperName: p.capperName,
     sportName: p.sportName,
     description: p.betDetail ?? lineText,
-    betType: p.betType,
+    // A review row is always one game's pick: the unattended import never stores an MLP (it holds those lines).
+    betType: p.betType as SingleBetType,
     odds: p.odds,
     hasExplicitOdds: p.oddsSource === "STATED",
     ...(totalSide && (p.betType === "TOTAL" || p.betType === "TEAM_TOTAL") ? { totalSide } : {}),

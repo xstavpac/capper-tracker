@@ -313,6 +313,8 @@ const CATEGORY_ICONS: Record<PickCategoryKey, () => ReactElement> = {
   FIRST_HALF_SPREAD: () => <DiagonalArrowIcon direction="down" colorClass={AMBER_1H} />,
   // Legacy key (no chip set shows it): the neutral prop icon, like OTHER_PROP.
   TD_PROP: () => <OtherPropIcon />,
+  // MLP is in no chip set, so no tile ever shows this; an icon only to keep the map total.
+  MLP: () => <OtherPropIcon />,
   NRFI: () => <BadgeIcon glyph="no" colorClass={RED} />,
   YRFI: () => <BadgeIcon glyph="yes" colorClass={EMERALD} />,
   F5_SPREAD_MINUS: () => <DiagonalArrowIcon direction="down" colorClass={VIOLET} />,

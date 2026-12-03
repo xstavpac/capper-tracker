@@ -88,7 +88,9 @@ export type BetTypeFilterKey =
   | "REBOUNDS_ASSISTS"
   | "DOUBLE_DOUBLE"
   | "NRFI"
-  | "YRFI";
+  | "YRFI"
+  // A capper's MLP (lib/mlp.ts): one bet over several games and markets.
+  | "MLP";
 
 export const BET_TYPE_FILTER_OPTIONS: { value: BetTypeFilterKey; label: string }[] = [
   { value: "SPREAD", label: "Spread" },
@@ -138,6 +140,7 @@ export const BET_TYPE_FILTER_OPTIONS: { value: BetTypeFilterKey; label: string }
   { value: "HOME_RUNS", label: "Home Runs" },
   { value: "NRFI", label: "NRFI" },
   { value: "YRFI", label: "YRFI" },
+  { value: "MLP", label: "MLP" },
 ];
 
 // A flat "what kind of bet is this" classification over every sport's
@@ -150,6 +153,7 @@ export const BET_TYPE_FILTER_OPTIONS: { value: BetTypeFilterKey; label: string }
 export function betTypeFilterCategory(
   pick: { betType: BetType; period: Period; betDetail: string | null; propMarket: PropMarket | null }
 ): BetTypeFilterKey | null {
+  if (pick.betType === "MLP") return "MLP";
   if (pick.betType === "NRFI") {
     return nrfiSide(pick.betDetail) === "YES_RUN" ? "YRFI" : "NRFI";
   }
@@ -211,7 +215,8 @@ const FIRST_HALF_BET_TYPE_KEYS: BetTypeFilterKey[] = ["F5_SPREAD", "F5_MONEYLINE
 // dropdown state) - every option is relevant then, not just the ones every
 // chip set happens to share.
 export function betTypeOptionsForChipSet(chipSet: PickCategoryKey[] | null): Set<BetTypeFilterKey> {
-  const always: BetTypeFilterKey[] = ["SPREAD", "MONEYLINE", "TOTAL"];
+  // MLP too: an MLP sits under its first leg's league, whatever league that is.
+  const always: BetTypeFilterKey[] = ["SPREAD", "MONEYLINE", "TOTAL", "MLP"];
   if (!chipSet) return new Set(BET_TYPE_FILTER_OPTIONS.map((o) => o.value));
 
   const has = (keys: PickCategoryKey[]) => keys.some((k) => chipSet.includes(k));

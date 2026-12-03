@@ -20,7 +20,7 @@ import {
 } from "@/lib/older-picks";
 import { FILTERED_PICK_SELECT, withCapperAndSportNames } from "@/server/data/picks";
 import { getCapperAllTimeRecords, getFeedStatusesForPicks, getFinalScoresForPicks } from "@/server/data/picks-summary";
-import { toLedgerPick, toLedgerRow, type LedgerSourcePick } from "@/server/data/picks-ledger-rows";
+import { loadMlpLegs, toLedgerPick, toLedgerRow, type LedgerSourcePick } from "@/server/data/picks-ledger-rows";
 import type { LedgerRow } from "@/components/picks/pick-ledger";
 import type { PickStatus } from "@prisma/client";
 
@@ -37,6 +37,7 @@ const FIRST_HALF_KEYS: Record<string, "SPREAD" | "MONEYLINE" | "TOTAL"> = { F5_S
 export function betTypeWhere(key: string): Prisma.PickWhereInput | null {
   if (key === "NRFI" || key === "YRFI") return { betType: "NRFI" };
   if (key === "TEAM_TOTAL") return { betType: "TEAM_TOTAL" };
+  if (key === "MLP") return { betType: "MLP" };
   if (FIRST_HALF_KEYS[key]) return { betType: FIRST_HALF_KEYS[key], period: "FIRST_HALF" };
   if (FULL_GAME_KEYS[key]) return { betType: FULL_GAME_KEYS[key], period: { not: "FIRST_HALF" } };
   if (PROP_MARKETS.has(key)) return { betType: "PLAYER_PROP", OR: [{ propMarket: key as PropMarket }, { propMarket: null }] };
@@ -125,10 +126,10 @@ export async function buildOlderLedgerRows(
   const named: LedgerSourcePick[] = await withCapperAndSportNames(picks, [], []);
   const known = new Set(knownCapperIds);
   const newCapperIds = Array.from(new Set(named.map((p) => p.capperId))).filter((id) => !known.has(id));
-  const [capperRecords, finalScores] = await Promise.all([
+  const [capperRecords, finalScores, mlpLegs] = await Promise.all([
     getCapperAllTimeRecords(userId, newCapperIds),
     getFinalScoresForPicks(
-      named.map((p) => ({
+      named.filter((p) => p.betType !== "MLP").map((p) => ({
         id: p.id,
         sportName: p.sport.name,
         status: p.status,
@@ -141,15 +142,16 @@ export async function buildOlderLedgerRows(
       now,
       { span: "pickDays" }
     ),
+    loadMlpLegs(named),
   ]);
   const feedStatuses = await getFeedStatusesForPicks(
     named
-      .filter((p) => p.status === "PENDING" && !finalScores.has(p.id) && now.getTime() - p.gameTime.getTime() <= LIVE_WINDOW_MS)
+      .filter((p) => p.status === "PENDING" && p.betType !== "MLP" && !finalScores.has(p.id) && now.getTime() - p.gameTime.getTime() <= LIVE_WINDOW_MS)
       .map((p) => ({ id: p.id, sportName: p.sport.name, homeTeam: p.homeTeam, awayTeam: p.awayTeam, gameTime: p.gameTime, gameNumber: p.gameNumber })),
     now
   );
   const rows = named.map((p) =>
-    toLedgerRow(toLedgerPick(p, { now, finalScores, feedStatuses }), { capperRecords, finalScores, feedStatuses, consensus: null, consensusHref: null })
+    toLedgerRow(toLedgerPick(p, { now, finalScores, feedStatuses }), { capperRecords, finalScores, feedStatuses, consensus: null, consensusHref: null, mlpLegs })
   );
   return {
     rows,

@@ -1,7 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import type { BetType, Period, PickStatus, Prisma } from "@prisma/client";
 import { easternDateRange } from "@/lib/dates";
-import { recomputeParlayBetStatus } from "@/server/data/parlay-grading";
+import { recomputeMlpPick, recomputeParlayBetStatus } from "@/server/data/parlay-grading";
 
 export type LegCreateInput = {
   sportId: string;
@@ -119,9 +119,15 @@ export async function getParlaysForUser(userId: string, filters: ParlayFilters =
 // be exactly the piece of information a still-PENDING parlay was waiting on
 // (or, if the parlay already resolved, recomputeParlayBetStatus's own
 // PENDING guard makes this a harmless no-op - see its comment).
-export async function updateLegStatus(userId: string, legId: string, status: PickStatus) {
+//
+// An MLP pick's leg (pickId - lib/mlp.ts) re-settles the pick whatever its status (recomputeMlpPick "manual"): the MLP
+// is in the capper's record, so a corrected leg must correct it. Like updatePickStatus, an original's manual leg grade
+// carries to its recipient copies' same leg (by legIndex) while that copy leg is still PENDING.
+// Returns the users whose picks changed (dashboard cache invalidation); empty for a ParlayBet leg.
+export async function updateLegStatus(userId: string, legId: string, status: PickStatus): Promise<string[]> {
   const leg = await prisma.leg.findFirst({
-    where: { id: legId, parlayBet: { userId } },
+    where: { id: legId, OR: [{ parlayBet: { userId } }, { pick: { userId } }] },
+    select: { id: true, status: true, legIndex: true, parlayBetId: true, pickId: true },
   });
   if (!leg) {
     throw new Error("Leg not found.");
@@ -139,5 +145,39 @@ export async function updateLegStatus(userId: string, legId: string, status: Pic
     },
   });
 
-  await recomputeParlayBetStatus(leg.parlayBetId);
+  if (leg.parlayBetId) {
+    await recomputeParlayBetStatus(leg.parlayBetId);
+    return [];
+  }
+  if (!leg.pickId) return [];
+  const changed = new Set<string>([userId]);
+  await recomputeMlpPick(leg.pickId, "manual");
+  for (const u of await carryManualLegGradeToCopies(userId, leg.pickId, leg.legIndex, status)) changed.add(u);
+  return [...changed];
+}
+
+// The MLP counterpart of carryManualGradeToCopies (picks.ts): the same leg of the source pick's recipient copies, while
+// that copy leg is still PENDING, gets the same grade, and each copy re-settles. A copy has no copies of its own.
+// Reads: the source pick's copy flag, the source user's recipient ids, then those recipients' copies of this pick.
+async function carryManualLegGradeToCopies(sourceUserId: string, sourcePickId: string, legIndex: number, status: PickStatus): Promise<string[]> {
+  if (status === "PENDING") return [];
+  const source = await prisma.pick.findUnique({ where: { id: sourcePickId }, select: { isRecipientCopy: true } });
+  if (!source || source.isRecipientCopy) return [];
+  const recipients = await prisma.pickRecipient.findMany({ where: { sourceUserId }, select: { recipientUserId: true } });
+  if (recipients.length === 0) return [];
+  const copies = await prisma.pick.findMany({
+    where: { userId: { in: recipients.map((r) => r.recipientUserId) }, isRecipientCopy: true, sourcePickId, betType: "MLP" },
+    select: { id: true, userId: true },
+  });
+  const changed: string[] = [];
+  for (const copy of copies) {
+    const { count } = await prisma.leg.updateMany({
+      where: { pickId: copy.id, legIndex, status: "PENDING" },
+      data: { status, gradedViaFuzzyMatch: false, gradedAt: new Date() },
+    });
+    if (count === 0) continue;
+    await recomputeMlpPick(copy.id, "manual");
+    changed.push(copy.userId);
+  }
+  return changed;
 }
