@@ -50,6 +50,7 @@ import { createGeneratorSession, poolKey, type PoolInputs } from "@/lib/parlay/g
 import { removedHeading, removedPickText } from "@/lib/parlay/slip-state";
 import { FAVORITES_EMPTY, FAVORITES_STAR_LABEL, FAVORITES_SUBTITLE, NO_FAVORITES_SUBTITLE, readStoredFavoritesOnly, writeStoredFavoritesOnly } from "@/lib/parlay/favorites-only";
 import { INCLUDE_LIVE_LABEL, readStoredIncludeLive, writeStoredIncludeLive } from "@/lib/parlay/include-live";
+import { FAVORITES_MY_PICKS_TITLE, filterSlipPicks, MIN_WIN_RATE_MY_PICKS_TITLE, PICK_MIX_MY_PICKS_TITLE, skippedByFilterNote } from "@/lib/parlay/pick-filters";
 import { StarIcon } from "@/components/dashboard/star-icon";
 import { traceModeOf } from "@/lib/parlay/generator-trace";
 import type { FillFrom, GeneratedParlay, GeneratorSettings } from "@/lib/parlay/generator";
@@ -378,6 +379,10 @@ export function GeneratorCard({ leagues, hasFavorites = true, onSummary }: { lea
   // The leg count: 1 to the cap in every Fill from - the slip is a pool, never a floor. Once a build
   // has said what the pool holds, never more than it can supply.
   const yourPicksOnly = fillFrom === "YOUR_PICKS_ONLY";
+  // Your picks the Bet Types filter leaves out (pick-filters.ts, the engine's own step): Combined and Your
+  // picks only read the slip; Best available never does.
+  const slipFilter = useMemo(() => filterSlipPicks(fillFrom === "BEST_AVAILABLE" ? [] : pool, include), [fillFrom, pool, include]);
+  const skippedNote = skippedByFilterNote(slipFilter.skipped.length, slipFilter.categories);
   const built = parlay && builtFor === key ? parlay : null;
   // Recomputed from the current settings: a parlay built under other settings (Fill from, Bet types, ...) says nothing
   // about what these can supply, so until the rebuild lands the ceiling is the cap, never a stale capacity.
@@ -598,12 +603,18 @@ export function GeneratorCard({ leagues, hasFavorites = true, onSummary }: { lea
             </FilterRow>
             {/* relative: the Pick Mix popover opens under this row, at its width. */}
             <FilterRow label="Bet types" className="relative">
-              {/* Your picks only ignores Bet Types and Pick Mix (slip picks are never filtered): shown, not usable. */}
-              <div aria-disabled={yourPicksOnly || undefined} className={"flex flex-wrap items-center gap-2" + (yourPicksOnly ? " pointer-events-none opacity-45" : "")} inert={yourPicksOnly || undefined}>
+              {/* Bet types hold in every Fill from, your own picks included (pick-filters.ts). Pick Mix shapes
+                  generated legs, so Your picks only shows it but can't use it. */}
+              <div className="flex flex-wrap items-center gap-2">
                 <IncludePicksChips value={include} onToggle={onToggleInclude} />
-                {categories.length > 1 && <PickMixControl categories={categories} mix={mix} legCount={legCount} onChange={setMix} />}
+                {categories.length > 1 && (
+                  <span title={yourPicksOnly ? PICK_MIX_MY_PICKS_TITLE : undefined}>
+                    <span aria-disabled={yourPicksOnly || undefined} className={"inline-flex" + (yourPicksOnly ? " pointer-events-none opacity-45" : "")} inert={yourPicksOnly || undefined}>
+                      <PickMixControl categories={categories} mix={mix} legCount={legCount} onChange={setMix} />
+                    </span>
+                  </span>
+                )}
               </div>
-              {yourPicksOnly && <span className="text-xs font-medium text-muted-foreground">Applies to Best available</span>}
             </FilterRow>
             <FilterRow label="Live">
               <PillSwitch label={INCLUDE_LIVE_LABEL} on={includeLive} onToggle={toggleIncludeLive} />
@@ -614,9 +625,11 @@ export function GeneratorCard({ leagues, hasFavorites = true, onSummary }: { lea
                 onClick={toggleFavoritesOnly}
                 aria-pressed={favoritesOnly}
                 aria-label={FAVORITES_STAR_LABEL}
-                title={FAVORITES_STAR_LABEL}
+                // Describes cappers only: Your picks only builds from picks you chose yourself.
+                disabled={yourPicksOnly}
+                title={yourPicksOnly ? FAVORITES_MY_PICKS_TITLE : FAVORITES_STAR_LABEL}
                 className={
-                  "inline-flex min-h-9 items-center gap-2 rounded-full border px-3 text-xs font-semibold transition " +
+                  "inline-flex min-h-9 items-center gap-2 rounded-full border px-3 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-45 " +
                   (favoritesOnly
                     ? "border-[#f5c451] bg-[#fff7e0] text-[#b45309] dark:bg-amber-500/15 dark:text-amber-400"
                     : "pill-inactive hover:text-[#b45309]")
@@ -648,8 +661,12 @@ export function GeneratorCard({ leagues, hasFavorites = true, onSummary }: { lea
               <SettingRow
                 icon={<TrophyIcon className="h-5 w-5" />}
                 label="Minimum capper win rate"
+                note={yourPicksOnly ? "Applies to cappers' picks, not yours." : undefined}
               >
-                <StepperControl label="Minimum capper win rate" value={minWinPct} min={GATE_MIN} max={GATE_MAX} step={GATE_STEP} unit="%" onChange={setMinWinPct} />
+                {/* Describes cappers only: off under Your picks only (pick-filters.ts). */}
+                <span title={yourPicksOnly ? MIN_WIN_RATE_MY_PICKS_TITLE : undefined} className={yourPicksOnly ? "cursor-not-allowed opacity-45" : undefined}>
+                  <StepperControl label="Minimum capper win rate" value={minWinPct} min={GATE_MIN} max={GATE_MAX} step={GATE_STEP} unit="%" onChange={setMinWinPct} disabled={yourPicksOnly} />
+                </span>
               </SettingRow>
               {/* One row with its mix box: no rule between them. */}
               <div>
@@ -703,6 +720,11 @@ export function GeneratorCard({ leagues, hasFavorites = true, onSummary }: { lea
         </div>
         {parlay && builtFor === key && parlay.capacity < MAX_PARLAY_LEGS && legCount >= parlay.capacity && (
           <p className="mt-2 text-xs font-semibold text-amber-700 dark:text-amber-400">{parlay.capacityText}</p>
+        )}
+        {skippedNote && (
+          <p className="mt-2 text-right text-xs font-medium text-muted-foreground" data-testid="slip-filter-note">
+            {skippedNote}
+          </p>
         )}
         {inputs.leagues.length === 0 && <p className="mt-2 text-xs font-medium text-muted-foreground">Switch at least one league on to generate a parlay.</p>}
         {error && <p className="mt-2 text-xs font-medium text-red-600 dark:text-red-400">{error}</p>}

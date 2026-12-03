@@ -142,7 +142,8 @@ const crowd: Spec[] = [
   check("Props only: the parlay is props", props.legs.map((l) => betCategory(l.pick)), ["PROPS"]);
   check("Props only: only prop contrarians", [swaps.length > 0, swaps.every((p) => betCategory(p) === "PROPS")], [true, true]);
   const slipMl = buildGeneratedParlay(snap(specs, ["bulls-ml"]), { legCount: 1, maxLegsPerGame: 1, include: ["PROPS"], mix: null, fillFrom: "COMBINED", manualSlots: 25, scoreModel: "EDGE" }, null, NOW);
-  check("Props only: a slip ML finds no ML contrarian (the filter holds)", slipMl.contrarian.ALL.legs.find((l) => l.original.pick.pickId === "bulls-ml")?.unchangedReason, "NO_QUALIFYING_CONTRARIAN");
+  // Rule 0b: the slip ML is skipped by the filter, so it is never a leg and never searched; every contrarian is a prop.
+  check("Props only: a slip ML is skipped, never a leg; every contrarian a prop", [slipMl.legs.some((l) => l.pick.pickId === "bulls-ml"), slipMl.contrarian.ALL.legs.every((l) => !l.swap || betCategory(l.swap.pick) === "PROPS"), slipMl.slipFiltered?.count], [false, true, 1]);
 }
 
 // ---- 200 Regenerate seeds per mode: no same-game conflict, ever -----------------------------------
