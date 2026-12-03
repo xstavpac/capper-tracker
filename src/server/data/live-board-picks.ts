@@ -21,7 +21,7 @@ import {
   type OddsGame,
   type ScoreGame,
 } from "@/server/data/odds";
-import { getPicksForGames } from "@/server/data/picks";
+import { getPicksForGames, type BoardPickRow } from "@/server/data/picks";
 import { toExpanderPick, gameStatusFor } from "@/server/data/expander-pick";
 import { type ExpanderPick } from "@/components/live/game-picks-expander";
 import { slateCutoffKey } from "@/components/live/live-scoreboard-ordering";
@@ -34,6 +34,16 @@ export type LiveBoardData = {
   expanderPicksByGame: ExpanderPick[][];
 };
 
+// The board's games without any picks: the cards (odds, phantom cards dropped),
+// the score feed, and each card as the pick matcher sees it (`cards`, same order
+// as `odds`). No picks read - the Parlay slip's state check places its own
+// picks on these (slipPicksOnGameBoards) instead of reading the window.
+export type LiveBoardGames = {
+  odds: OddsGame[];
+  scores: ScoreGame[];
+  cards: { homeTeam: string; awayTeam: string; commenceTime: Date; gameNumber: number | null }[];
+};
+
 export async function getLiveBoardData(
   userId: string,
   activeSport: string,
@@ -41,6 +51,25 @@ export async function getLiveBoardData(
   // Diagnostics only (run trace): see getPicksForGames.
   pickStats?: { fetched: number; matched: number }
 ): Promise<LiveBoardData> {
+  const games = await getLiveBoardGames(activeSport);
+  const matchedPicksByGame = await getPicksForGames(userId, sportLabel, games.cards, pickStats);
+  return assembleLiveBoardData(games, matchedPicksByGame, activeSport, sportLabel);
+}
+
+// Each card's matched picks as the board renders them. Pure.
+export function assembleLiveBoardData(
+  { odds, scores }: LiveBoardGames,
+  matchedPicksByGame: BoardPickRow[][],
+  activeSport: string,
+  sportLabel: string
+): LiveBoardData {
+  const expanderPicksByGame: ExpanderPick[][] = matchedPicksByGame.map((matchedPicks, gameIndex) =>
+    matchedPicks.map((p) => toExpanderPick(p, odds[gameIndex], activeSport, sportLabel, gameStatusFor(scores, odds[gameIndex], activeSport)))
+  );
+  return { odds, scores, expanderPicksByGame };
+}
+
+export async function getLiveBoardGames(activeSport: string): Promise<LiveBoardGames> {
   const [allOdds, yesterdayOdds, scores] = await Promise.all([
     getBoardOddsForSport(activeSport),
     getYesterdayOddsForSport(activeSport),
@@ -68,23 +97,14 @@ export async function getLiveBoardData(
     scores
   );
 
-  const matchedPicksByGame = await getPicksForGames(
-    userId,
-    sportLabel,
-    odds.map((game, i) => ({
-      homeTeam: game.homeTeam,
-      awayTeam: game.awayTeam,
-      commenceTime: new Date(game.commenceTime),
-      // MLB doubleheader leg, when the schedule feed assigned this card one;
-      // null for a single game ("N") so it can never exclude a card.
-      gameNumber: scheduleGames[i]?.doubleHeaderStatus === "N" ? null : (scheduleGames[i]?.gameNumber ?? null),
-    })),
-    pickStats
-  );
+  const cards = odds.map((game, i) => ({
+    homeTeam: game.homeTeam,
+    awayTeam: game.awayTeam,
+    commenceTime: new Date(game.commenceTime),
+    // MLB doubleheader leg, when the schedule feed assigned this card one;
+    // null for a single game ("N") so it can never exclude a card.
+    gameNumber: scheduleGames[i]?.doubleHeaderStatus === "N" ? null : (scheduleGames[i]?.gameNumber ?? null),
+  }));
 
-  const expanderPicksByGame: ExpanderPick[][] = matchedPicksByGame.map((matchedPicks, gameIndex) =>
-    matchedPicks.map((p) => toExpanderPick(p, odds[gameIndex], activeSport, sportLabel, gameStatusFor(scores, odds[gameIndex], activeSport)))
-  );
-
-  return { odds, scores, expanderPicksByGame };
+  return { odds, scores, cards };
 }
