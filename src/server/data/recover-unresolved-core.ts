@@ -87,7 +87,9 @@ export async function gatherLiveTeamNames(getOdds: OddsLoader = getOddsForSport)
 export async function recoverUnresolvedPicks(
   text: string,
   knownCapperNames: string[] = [],
-  getOdds: OddsLoader = getOddsForSport
+  getOdds: OddsLoader = getOddsForSport,
+  // The importing user, so their learned team aliases apply here as in the first parse.
+  userId?: string
 ): Promise<RecoverUnresolvedResult> {
   // Fetched BEFORE parseCatalog (unlike before this function threaded roster
   // data into parseCatalog itself) - findAmbiguousNickname's player-prop
@@ -105,7 +107,7 @@ export async function recoverUnresolvedPicks(
 
   // Same feed-derived teams the client's own parse was given (see
   // getImportFeedTeamsAction), so both passes agree on which lines are unresolved.
-  const feedTeams = await getImportFeedTeams();
+  const feedTeams = await getImportFeedTeams(userId);
 
   const { picks, unresolved, unresolvedCapperNames, unresolvedLeagues, unresolvedCodes } = parseCatalog(text, knownCapperNames, rosterFullNames, feedTeams);
   if (unresolved.length === 0) return { recovered: [], stillUnresolved: [], reasons: {} };

@@ -100,10 +100,13 @@ function fold(text: string): string {
 }
 
 // "State" also matches "St" / "St.", a trailing period is optional, and an
-// apostrophe may be left out ("Hawai'i" / "Hawaii").
+// apostrophe may be left out ("Hawai'i" / "Hawaii"). The words of a key may be
+// joined by a space, a hyphen or nothing, however the key itself writes them:
+// "UT Martin" reads "UT-Martin", "Arkansas-Pine Bluff" reads "Arkansas Pine
+// Bluff", "Tennessee Martin" reads "Tennessee-Martin".
 function keyRegex(key: string): RegExp {
   const parts = fold(key)
-    .split(/\s+/)
+    .split(/[\s-]+/)
     .filter(Boolean)
     .map((word, i) => {
       if (word === "state" && i > 0) return "(?:state|st\\.?)";
@@ -111,7 +114,7 @@ function keyRegex(key: string): RegExp {
       const escaped = bare.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/['\u2019]/g, "['\u2019]?");
       return word.endsWith(".") || bare === "st" ? escaped + "\\.?" : escaped;
     });
-  return new RegExp("(?<![\\w&])" + parts.join("\\s+") + "(?![\\w&])");
+  return new RegExp("(?<![\\w&])" + parts.join("\\s*-?\\s*") + "(?![\\w&])");
 }
 
 // A static list runs every key of every school on every line, so the compiled
@@ -141,6 +144,23 @@ function standsAlone(folded: string, start: number, end: number): boolean {
   return true;
 }
 
+// A word joined to a match by a hyphen ("Tennessee-Martin", "Duke-UNC"), or none
+// when the joined word is a bet word ("Duke-ML"). A hyphen is never taken as a
+// matchup separator on its own: such a match stands only when the joined word is
+// itself a team (findFeedTeamHits, below).
+type Span = { start: number; end: number };
+function hyphenNeighbors(folded: string, start: number, end: number): Span[] {
+  const out: Span[] = [];
+  const after = /^\s*-\s*([a-z][\w&'.]*)/.exec(folded.slice(end));
+  if (after && !AFTER_OK.test(after[1].replace(/\.$/, ""))) {
+    const at = end + after[0].length - after[1].length;
+    out.push({ start: at, end: at + after[1].length });
+  }
+  const before = /([a-z][\w&'.]*)\s*-\s*$/.exec(folded.slice(0, start));
+  if (before && !BEFORE_OK.test(before[1].replace(/\.$/, ""))) out.push({ start: before.index, end: before.index + before[1].length });
+  return out;
+}
+
 // A bare mascot that two or more teams in the feed share ("Bobcats": Montana
 // State and Ohio) - the one mascot buildFeedTeams gives to neither, so
 // findFeedTeamHits never matches it. Returns every team sharing it, in feed
@@ -168,9 +188,14 @@ export function findSharedMascotTeams(text: string, teams: FeedTeam[]): { mascot
 // Every feed team named in `text`, in text order. One hit per team (its
 // longest matching key); a hit inside another team's longer hit is dropped,
 // and so are hits that tie on the same span.
-export function findFeedTeamHits(text: string, teams: FeedTeam[]): FeedTeamHit[] {
+//
+// A hit joined by a hyphen to a word that is not a bet word stands only when
+// that word lies inside another surviving hit, or inside one of `otherTeamSpans`
+// (the caller's hand-kept team phrases): "Duke-UNC" keeps Duke because UNC is a
+// team, while "Tennessee-Martin" can never leave Tennessee standing.
+export function findFeedTeamHits(text: string, teams: FeedTeam[], otherTeamSpans: Span[] = []): FeedTeamHit[] {
   const folded = fold(text);
-  const hits: FeedTeamHit[] = [];
+  const hits: (FeedTeamHit & { joined: Span[] })[] = [];
 
   for (const team of teams) {
     const keys: [FeedTeamHit["via"], string | undefined][] = [
@@ -180,6 +205,9 @@ export function findFeedTeamHits(text: string, teams: FeedTeam[]): FeedTeamHit[]
       ...(team.aliases ?? []).map((alias): [FeedTeamHit["via"], string] => ["short", alias]),
       ["mascot", team.mascot],
     ];
+    // The team's longest standing match: "UT-Chattanooga" is the alias "ut chattanooga", not the location
+    // "Chattanooga" with an unexplained word hyphened in front of it.
+    let best: (FeedTeamHit & { joined: Span[] }) | null = null;
     for (const [via, key] of keys) {
       if (!key) continue;
       const m = cachedKeyRegex(key).exec(folded);
@@ -187,12 +215,12 @@ export function findFeedTeamHits(text: string, teams: FeedTeam[]): FeedTeamHit[]
       const start = m.index;
       const end = start + m[0].length;
       if (via !== "name" && !standsAlone(folded, start, end)) continue;
-      hits.push({ team, start, end, via });
-      break;
+      if (!best || end - start > best.end - best.start) best = { team, start, end, via, joined: hyphenNeighbors(folded, start, end) };
     }
+    if (best) hits.push(best);
   }
 
-  return hits
+  const longest = hits
     .filter(
       (h) =>
         !hits.some(
@@ -205,6 +233,10 @@ export function findFeedTeamHits(text: string, teams: FeedTeam[]): FeedTeamHit[]
             // school, and which sport it means is decided elsewhere.
             (o.end - o.start > h.end - h.start || (o.start === h.start && o.end === h.end && o.team.sport === h.team.sport))
         )
-    )
+    );
+  const covered = (spans: Span[], w: Span) => spans.some((o) => o.start <= w.start && o.end >= w.end);
+  return longest
+    .filter((h) => h.joined.every((w) => covered(longest, w) || covered(otherTeamSpans, w)))
+    .map(({ joined: _joined, ...hit }): FeedTeamHit => hit)
     .sort((a, b) => a.start - b.start);
 }

@@ -11,6 +11,6 @@ export async function recoverUnresolvedPicksAction(
   text: string,
   knownCapperNames: string[] = []
 ): Promise<RecoverUnresolvedResult> {
-  await requireUser();
-  return recoverUnresolvedPicks(text, knownCapperNames);
+  const user = await requireUser();
+  return recoverUnresolvedPicks(text, knownCapperNames, undefined, user.id);
 }

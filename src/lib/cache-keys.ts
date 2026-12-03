@@ -21,6 +21,8 @@ export const cacheKeys = {
   // Busted by exactly the capper writes: create (manual and import), rename, favorite, merge,
   // delete (revalidateCapperRoster, capper-roster.ts).
   cappersRoster: (userId: string) => `cappers-roster:${userId}`,
+  // The user's learned team aliases (learned-team-aliases.ts). Own tag: busted only by an alias write or delete.
+  learnedTeamAliases: (userId: string) => `learned-team-aliases:${userId}`,
   // The Live tab's Picks Pulse rows: the user's picks on one slate day (all sports), already reduced to the
   // live-portfolio rows; the day is in the key so a slate rollover is a fresh entry. TAGGED with livePulseTag below,
   // NOT the dashboard tag: grading does not bust it (the Pulse settles pending picks on live scores), only a change

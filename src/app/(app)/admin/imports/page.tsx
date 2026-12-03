@@ -28,6 +28,10 @@ export default async function ImportsPage() {
             <Link href="/admin/imports/skipped-lines" className="text-foreground underline underline-offset-2">
               Skipped Lines report
             </Link>
+            {" · "}
+            <Link href="/admin/imports/learned-aliases" className="text-foreground underline underline-offset-2">
+              Learned team aliases
+            </Link>
           </p>
         </div>
         <CopyReportButton report={report} />
