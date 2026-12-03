@@ -84,9 +84,9 @@ async function main() {
     const picksSrc = readFileSync(join(__dirname, "picks.ts"), "utf8");
     check("picks.ts no longer reads sports directly with findFirst", /sport\.findFirst/.test(picksSrc), false);
     check(
-      "getPicksForGame and getPicksForGames both use the memo",
+      "getPicksForGame, getPicksForGames and cardHasTeamNamedPick all use the memo",
       (picksSrc.match(/await getSportIdByNameInsensitive\(/g) ?? []).length,
-      2
+      3
     );
   } finally {
     delegate.findFirst = realFindFirst;
