@@ -28,13 +28,42 @@ import { unstable_cache } from "next/cache";
 // gets (treat every result as read-only - see cached-single-flight-acceptance-
 // test.ts), and a joiner's own `fn` does not run (page-grading.ts's window claim
 // relies on exactly that: only the caller whose callback ran has the claim).
+//
+// Stale entries: past its `revalidate`, unstable_cache returns the stale value at
+// once and runs the callback in the background - a new background run on EVERY
+// stale hit (Next 14.2 overwrites store.pendingRevalidates[key], it never joins
+// one). By then the in-flight entry above is gone (the stale value came back
+// immediately), so two calls a few ms apart in one request each read the DB
+// (prod, 2026-12-03: the same sport's odds snapshot read twice, 16-190 ms apart,
+// under one request id). So the callback itself is single-flighted per key too
+// (runningCallbacks): a background run already going on this instance is joined.
+// Like the entry above, it is dropped the moment it settles. The wrapper reports
+// the caller's own source text and name, so the key Next derives from the
+// callback (`${cb.toString()}-${keyParts}`) is byte-for-byte what it was, and no
+// existing Data Cache entry is orphaned (cached-stale-revalidate-acceptance-test.ts).
 const inFlight = new Map<string, Promise<unknown>>();
+const runningCallbacks = new Map<string, Promise<unknown>>();
+
+function singleFlightCallback<T>(key: string, fn: () => Promise<T>): () => Promise<T> {
+  const shared = (): Promise<T> => {
+    const running = runningCallbacks.get(key) as Promise<T> | undefined;
+    if (running) return running;
+    const p = fn().finally(() => {
+      if (runningCallbacks.get(key) === p) runningCallbacks.delete(key);
+    });
+    runningCallbacks.set(key, p);
+    return p;
+  };
+  Object.defineProperty(shared, "toString", { value: () => fn.toString() });
+  Object.defineProperty(shared, "name", { value: fn.name });
+  return shared;
+}
 
 export function cachedByTag<T>(key: string, revalidateSeconds: number, fn: () => Promise<T>, tags: string[] = [key]): Promise<T> {
   const pending = inFlight.get(key) as Promise<T> | undefined;
   if (pending) return pending;
 
-  const run = unstable_cache(fn, [key], { tags, revalidate: revalidateSeconds });
+  const run = unstable_cache(singleFlightCallback(key, fn), [key], { tags, revalidate: revalidateSeconds });
   const promise = run()
     .catch((err: unknown) => {
       const msg = err instanceof Error ? err.message : String(err);

@@ -122,10 +122,15 @@ spy("gameResult", "findMany", () => counts.gameResultBatch++);
 // the JSON columns instead of transferring them) - count those too. Raw
 // queries reach the driver as a tagged template / Prisma.sql object whose
 // text mentions the table.
+// The ledger read is the board projection (getBoardOddsForSport ->
+// getBoardGamesProjection), a raw query on odds_snapshots: it counts as the
+// run's OddsSnapshot read, so the "zero / exactly one" expectations below are
+// the same ones the full-row findUnique was held to.
 const origQueryRaw = prisma.$queryRaw.bind(prisma);
 (prisma as unknown as { $queryRaw: unknown }).$queryRaw = (...a: unknown[]) => {
   const sqlText = JSON.stringify(a[0] ?? "");
   if (sqlText.includes("game_results")) counts.gameResultBatch++;
+  if (sqlText.includes("odds_snapshots")) counts.oddsSnapshot++;
   return (origQueryRaw as unknown as AnyFn)(...a);
 };
 restores.push(() => {
