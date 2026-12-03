@@ -129,7 +129,8 @@ export const IN_WINDOW = Prisma.sql`(w.wstart IS NULL OR (p."gradedAt" IS NOT NU
 function scopePredicates(scope: { userId?: string; sportName?: string; capperIds?: string[]; favoritesOnly?: boolean }): Prisma.Sql {
   const parts: Prisma.Sql[] = [];
   if (scope.favoritesOnly) parts.push(Prisma.sql`AND p."capperId" IN (SELECT id FROM cappers WHERE "userId" = ${scope.userId} AND "isFavorite")`);
-  if (scope.sportName) parts.push(Prisma.sql`AND p."sportId" IN (SELECT id FROM sports WHERE name = ${scope.sportName})`);
+  // A league scope never counts an MLP (BetType MLP): it is in the capper's overall record only, whatever its first leg's league.
+  if (scope.sportName) parts.push(Prisma.sql`AND p."sportId" IN (SELECT id FROM sports WHERE name = ${scope.sportName}) AND p."betType" <> 'MLP'`);
   if (scope.capperIds) parts.push(Prisma.sql`AND p."capperId" IN (${Prisma.join(scope.capperIds)})`);
   return parts.length ? Prisma.join(parts, " ") : Prisma.empty;
 }
@@ -172,7 +173,7 @@ export function windowTotalsSelect(scope: WindowScope): Prisma.Sql {
     FROM picks p
     JOIN w ON ${IN_WINDOW}
     ${sportJoin}
-    WHERE p."userId" = ${scope.userId} ${scopePredicates(scope)}
+    WHERE p."userId" = ${scope.userId} ${scopePredicates(scope)} ${scope.groupBySport ? Prisma.sql`AND p."betType" <> 'MLP'` : Prisma.empty}
     GROUP BY ${Prisma.join(groupCols)}
   `;
 }
@@ -283,7 +284,7 @@ export function specialistCandidatesSelect(scope: {
         (count(*) FILTER (WHERE p.status = 'PUSH'))::int AS pu,
         min(${KEY}) AS k
       FROM picks p
-      WHERE p."userId" = ${scope.userId} AND p.status IN ('WIN', 'LOSS', 'PUSH') ${sport} ${only}
+      WHERE p."userId" = ${scope.userId} AND p.status IN ('WIN', 'LOSS', 'PUSH') AND p."betType" <> 'MLP' ${sport} ${only}
       GROUP BY p."capperId", p.category
     ),
     t AS (

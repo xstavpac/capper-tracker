@@ -112,6 +112,7 @@ const PURE_DESPITE_PRISMA_IMPORT = new Set([
   "src/server/data/alt-line-odds-on-demand-acceptance-test.ts",
   "src/server/data/alt-ladders-acceptance-test.ts",
   "src/server/data/sport-ids-insensitive-acceptance-test.ts",
+  "src/server/data/mlp-pick-acceptance-test.ts",
 ]);
 
 function walk(dir) {

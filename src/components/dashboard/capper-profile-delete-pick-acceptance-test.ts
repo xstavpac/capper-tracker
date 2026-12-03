@@ -26,6 +26,10 @@ stub("../../server/actions/picks", {
   loadOlderPicksAction: async () => ({ rows: [], next: null }),
   reloadOlderPickRowAction: async () => null,
 });
+// The ledger's MLP rows grade their legs through this action (pick-ledger.tsx MlpLegList).
+stub("../../server/actions/parlays", {
+  updateLegStatusAction: async () => ({ success: true }),
+});
 
 const pick = (id: string, status: "PENDING" | "WIN") =>
   ({

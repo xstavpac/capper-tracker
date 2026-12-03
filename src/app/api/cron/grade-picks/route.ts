@@ -103,7 +103,12 @@ async function run(): Promise<Response> {
         legGrading,
         legRegrading,
         sentLegGrading,
-        changedUserIds: new Set([...grading.changedUserIds, ...regrading.changedUserIds]),
+        changedUserIds: new Set([
+          ...grading.changedUserIds,
+          ...regrading.changedUserIds,
+          ...legGrading.changedUserIds,
+          ...legRegrading.changedUserIds,
+        ]),
         timing: {
           persistMs,
           gradeMs,
@@ -174,10 +179,12 @@ async function run(): Promise<Response> {
   return Response.json({
     ok: true,
     invalidatedUsers: changedUserIds.size,
-    results: results.map(({ changedUserIds: _o, timing: _t, grading, regrading, ...rest }) => ({
+    results: results.map(({ changedUserIds: _o, timing: _t, grading, regrading, legGrading, legRegrading, ...rest }) => ({
       ...rest,
       ...(grading ? { grading: { graded: grading.graded, notMatched: grading.notMatched, remaining: grading.remaining } } : {}),
       ...(regrading ? { regrading: { checked: regrading.checked, upgraded: regrading.upgraded } } : {}),
+      ...(legGrading ? { legGrading: { graded: legGrading.graded, notMatched: legGrading.notMatched, remaining: legGrading.remaining } } : {}),
+      ...(legRegrading ? { legRegrading: { checked: legRegrading.checked, upgraded: legRegrading.upgraded } } : {}),
     })),
   });
 }

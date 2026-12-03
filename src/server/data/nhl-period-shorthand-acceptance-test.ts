@@ -71,7 +71,7 @@ check("a parenthetical '(1P)' is carried into the stored text", shape(parse("Cap
 check("team pair (an ambiguous 'Panthers' settled by 'Penguins')", shape(parse("Cap\nPanthers/Penguins under 1.5 1P").picks[0]), ["NHL", "TOTAL", "FIRST_PERIOD", "Panthers/Penguins under 1.5 1P"]);
 check(
   "parlay legs (MLP)",
-  parse("Cap\nNHL Avalanche ML 1P + Penguins ML 1P mlp").parlays[0]?.legs.map((l) => [l.sportName, l.period, l.description]),
+  parse("Cap\nNHL Avalanche ML 1P + Penguins ML 1P mlp").picks.map((l) => [l.sportName, l.period, l.description]),
   [
     ["NHL", "FIRST_PERIOD", "Avalanche ML 1P"],
     ["NHL", "FIRST_PERIOD", "Penguins ML 1P"],

@@ -5,7 +5,8 @@ import { parseMlbPlayerProp, type MlbPropMarket } from "@/lib/mlb-prop";
 import { parseNbaPlayerProp, type NbaPropMarket } from "@/lib/nba-prop";
 import { NUMBER_WORDS, normalizeSpelledOutPropNumber } from "@/lib/number-words";
 
-type BetTypeLike = "SPREAD" | "MONEYLINE" | "TOTAL" | "TEAM_TOTAL" | "PLAYER_PROP" | "NRFI";
+// MLP (a capper's multi-leg bet, one pick): no line, no side - every reader below returns null for it.
+type BetTypeLike = "SPREAD" | "MONEYLINE" | "TOTAL" | "TEAM_TOTAL" | "PLAYER_PROP" | "NRFI" | "MLP";
 type SideLike = "HOME" | "AWAY";
 
 const NUMBER_WORD_PATTERN = new RegExp("\\b(" + Object.keys(NUMBER_WORDS).join("|") + ")\\b", "i");
@@ -141,6 +142,8 @@ export function betTypeLabel(betType: string): string {
       return "Team Total";
     case "PLAYER_PROP":
       return "Player Prop";
+    case "MLP":
+      return "MLP";
     case "NRFI":
       return "NRFI";
     default:

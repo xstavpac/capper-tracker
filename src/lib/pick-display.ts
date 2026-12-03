@@ -77,6 +77,8 @@ function pickedTeam(p: LedgerPickInput): string | null {
 // stored text. A future import-time label generator can replace this function
 // wholesale - callers only depend on its (pick) => string shape.
 export function buildPickLabel(p: LedgerPickInput): string {
+  // A capper's MLP (lib/mlp.ts): "MLP · 3 legs" - its line as written is shown under it, its legs when opened.
+  if (p.betType === "MLP") return mlpLabel(p.homeTeam);
   const cleaned = cleanPickText(p.betDetail);
   switch (p.betType) {
     case "MONEYLINE": {
@@ -118,6 +120,7 @@ export function sideLabel(g: { betType: string; side: string; line: number | nul
 
 // The small market tag after the label (ML, Spread, Run line, F5 total, ...).
 export function marketTag(p: { betType: string; period: string; sportName: string; betDetail: string | null }): string {
+  if (p.betType === "MLP") return "MLP";
   if (p.betType === "NRFI") return nrfiSide(p.betDetail) === "YES_RUN" ? "YRFI" : "NRFI";
   const base =
     p.betType === "MONEYLINE"
@@ -337,3 +340,9 @@ export function formatOdds(odds: number): string {
 // Units returned on a win: unitsWonOnBet's formula (lib/settle.ts, the one
 // copy), with odds 0 paying nothing. Re-exported so call sites stay as they are.
 export { winUnits };
+
+// "MLP · 3 legs", from the MLP pick's stored home-team placeholder ("3-leg MLP" - lib/mlp.ts mlpHomeTeam).
+export function mlpLabel(homeTeam: string): string {
+  const n = parseInt(homeTeam, 10);
+  return Number.isFinite(n) && n > 0 ? "MLP · " + n + " leg" + (n === 1 ? "" : "s") : "MLP";
+}

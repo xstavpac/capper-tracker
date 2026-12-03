@@ -29,6 +29,9 @@ export const PICK_KIND_BY_BET_TYPE = {
   TEAM_TOTAL: "GAME_LINE",
   NRFI: "GAME_LINE",
   PLAYER_PROP: "PROP",
+  // A capper's MLP (lib/mlp.ts) never reaches the generator: it is on no one game, so no board and no slip carries it
+  // (parlay-slip-picks.ts refuses it). GAME_LINE only so the map stays total.
+  MLP: "GAME_LINE",
 } as const satisfies Record<BetType, PickKind>;
 
 export type PickKindInput = {

@@ -24,7 +24,8 @@ export type SlipPickRow = Pick & { capper: Capper; sport: { name: string } };
 export async function getOwnedSlipPickRows(userId: string, pickIds: string[]): Promise<SlipPickRow[]> {
   if (pickIds.length === 0) return [];
   return prisma.pick.findMany({
-    where: { userId, id: { in: pickIds } },
+    // Never an MLP (lib/mlp.ts): it is one bet on several games, never a slip item or a generated leg.
+    where: { userId, id: { in: pickIds }, betType: { not: "MLP" } },
     include: { capper: true, sport: { select: { name: true } } },
   });
 }

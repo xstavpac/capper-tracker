@@ -40,8 +40,9 @@ export const MAX_LEGS_PER_RUN = 500;
 export type SportGradingRun = {
   grading: { graded: number; notMatched: number; remaining: number; changedUserIds: Set<string> };
   regrading: { checked: number; upgraded: number; changedUserIds: Set<string> };
-  legGrading: { graded: number; notMatched: number; remaining: number };
-  legRegrading: { checked: number; upgraded: number };
+  // changedUserIds: users whose MLP picks (lib/mlp.ts) a leg pass settled or re-settled.
+  legGrading: { graded: number; notMatched: number; remaining: number; changedUserIds: Set<string> };
+  legRegrading: { checked: number; upgraded: number; changedUserIds: Set<string> };
   // My Parlays legs graded on their own (sent-parlay-grading.ts): lineAdjusted and Hybrid legs.
   sentLegGrading: { graded: number; notMatched: number; remaining: number };
   // Per-phase wall-clock for the route's grade-picks-run log line. gradeMs
@@ -130,8 +131,8 @@ export async function gradeSportRun(
     return {
       grading: { graded: 0, notMatched: 0, remaining: 0, changedUserIds: new Set() },
       regrading: { checked: 0, upgraded: 0, changedUserIds: new Set() },
-      legGrading: { graded: 0, notMatched: 0, remaining: 0 },
-      legRegrading: { checked: 0, upgraded: 0 },
+      legGrading: { graded: 0, notMatched: 0, remaining: 0, changedUserIds: new Set() },
+      legRegrading: { checked: 0, upgraded: 0, changedUserIds: new Set() },
       sentLegGrading: { graded: 0, notMatched: 0, remaining: 0 },
       timing: { gradeMs: lap(), regradeMs: 0, legGradeMs: 0, legRegradeMs: 0, sentLegGradeMs: 0 },
       snapshot: { sportId: null, duePending: [], gradedIds: [] },

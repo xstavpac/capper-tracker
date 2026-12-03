@@ -682,7 +682,10 @@ export type PickCategoryKey =
   // capper "Record by category" tiles stay full-game-only, but they ARE in
   // ALL_CATEGORY_KEYS, so the /live game-card snippet shows a segment pick
   // its own record instead of a conflated one.
-  | SegmentCategoryKey;
+  | SegmentCategoryKey
+  // A capper's MLP (BetType MLP, lib/mlp.ts): one bet in the capper's OVERALL record only. In no chip set and not in
+  // ALL_CATEGORY_KEYS, so no category tile, card or per-category record ever counts it.
+  | "MLP";
 
 // Player-prop category text (label / noun / specialist), from the one table in
 // lib/prop-category.ts.
@@ -778,6 +781,7 @@ export function splitSegmentCategoryKey(
 }
 
 export const PICK_CATEGORY_LABELS: Record<PickCategoryKey, string> = {
+  MLP: "MLP",
   FAV_ML: "Fav ML",
   DOG_ML: "Dog ML",
   SPREAD_MINUS: "Spread -",
@@ -831,6 +835,7 @@ const SEGMENT_MARKET_NOUN: Record<SegmentCategorySide, string> = {
   SPREAD: "spread",
 };
 export const PICK_CATEGORY_MARKET_NOUN: Record<PickCategoryKey, string> = {
+  MLP: "MLP",
   FAV_ML: "favorite moneyline",
   DOG_ML: "underdog moneyline",
   SPREAD_MINUS: "favorite spread",
@@ -1099,6 +1104,7 @@ type PickCategoryInput = {
 export const PICK_CATEGORY_VERSION = 5;
 
 export function pickCategory(pick: PickCategoryInput): PickCategoryKey | null {
+  if (pick.betType === "MLP") return "MLP";
   if (pick.betType === "NRFI") {
     // NRFI and YRFI share one BetType (see nrfiSide's own comment for why -
     // side is derived from betDetail, never a separate stored value), but
@@ -1212,6 +1218,7 @@ export function pickCategory(pick: PickCategoryInput): PickCategoryKey | null {
 // sentence fragment next to a capper's name ("Underdog specialist") rather
 // than a terse filter-chip label ("Dog ML").
 const SPECIALIST_LABELS: Record<PickCategoryKey, string> = {
+  MLP: "MLP specialist",
   FAV_ML: "Favorite specialist",
   DOG_ML: "Underdog specialist",
   SPREAD_MINUS: "Favorite spread specialist",

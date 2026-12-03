@@ -101,7 +101,7 @@ async function main() {
     // Other sports' filter options are untouched.
     // Prop categories PR 2: every new NBA value has a /picks filter option now (36 before + 10).
     check("every new value has a filter option", NEW_VALUES.filter((v) => !BET_TYPE_FILTER_OPTIONS.some((o) => o.value === v)), []);
-    check("the option list is the 36 from before plus the 11 NBA markets", BET_TYPE_FILTER_OPTIONS.length, 47);
+    check("the option list is the 36 from before plus the 11 NBA markets plus MLP (lib/mlp.ts)", BET_TYPE_FILTER_OPTIONS.length, 48);
     check("hockey's filter options are exactly the six NHL markets (no NBA-only one)", [...betTypeOptionsForChipSet(chipSetForLeague("NHL"))].filter((k) => NEW_VALUES.includes(k)), []);
   }
 

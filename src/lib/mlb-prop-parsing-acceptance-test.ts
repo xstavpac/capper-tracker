@@ -147,7 +147,7 @@ function pickOf(line: string, capper = "Krash") {
   return {
     picks: parseWithCodedRosterPass(text).map((p) => [p.capperName, p.sportName, p.betType, p.description]),
     unresolved: r.unresolved.filter((_, i) => r.unresolvedCodes[i] === undefined),
-    parlays: r.parlays.length,
+    parlays: r.slips.length,
   };
 }
 // Explicit sport -> an MLB PLAYER_PROP pick, N+ already normalized into the stored description.
@@ -185,7 +185,7 @@ for (const line of [
   "Juan Soto 1+ hits",
 ]) {
   const r = parseCatalog("Krash\n" + line);
-  check(`sport-less awaits roster recovery: "${line}"`, [r.picks.length, r.parlays.length, r.unresolved, r.unresolvedCapperNames, detectUnsupportedPropLine(line)], [0, 0, [line], ["Krash"], null]);
+  check(`sport-less awaits roster recovery: "${line}"`, [r.picks.length, r.slips.length, r.unresolved, r.unresolvedCapperNames, detectUnsupportedPropLine(line)], [0, 0, [line], ["Krash"], null]);
 }
 // No grader: stays unsupported with the MLB reason (and is NOT dropped as a capper header).
 for (const line of ["Judge stolen base", "Judge 1+ SB", "Judge 1+ stolen bases", "Judge to steal a base", "Skenes o3.5 hits allowed", "Mike Trout over 1.5 hits+runs+RBIs"]) {

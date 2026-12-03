@@ -63,13 +63,15 @@ import {
 import { recordImportSkippedLines, type SkippedLineEntry } from "@/server/data/import-skipped-lines";
 import { recordImportRun } from "@/server/data/import-runs";
 import { fanOutImportedPicks } from "@/server/data/pick-recipients";
-import type { BetType, Period } from "@prisma/client";
+import type { Period } from "@prisma/client";
+import type { SingleBetType } from "@/lib/mlp";
 
+// A single game's pick. An MLP is never an item here: it is imported whole by importMlpsForUser (mlp-import.ts).
 export type BulkImportItem = {
   capperName: string;
   sportName: string;
   description: string;
-  betType: BetType;
+  betType: SingleBetType;
   odds: number;
   hasExplicitOdds: boolean;
   totalSide?: "over" | "under";
@@ -150,7 +152,7 @@ export type BulkImportResult =
 
 export type ResolvableItem = {
   sportName: string;
-  betType: BetType;
+  betType: SingleBetType;
   hasExplicitOdds: boolean;
   odds: number;
   totalSide?: "over" | "under";

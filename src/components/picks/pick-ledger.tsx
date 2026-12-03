@@ -14,6 +14,8 @@ import { FloatingMenu } from "@/components/floating-menu";
 import { LivePickChip, useLivePickView } from "@/components/picks/live-portfolio";
 import { EvBadge } from "@/components/picks/ev-badge";
 import type { EvBadgeData } from "@/lib/ev-badge";
+import type { PickStatus } from "@prisma/client";
+import { LegStatusButtons } from "@/components/dashboard/leg-status-buttons";
 
 // Serializable row model built on the server (page.tsx) - all display strings
 // are precomputed there via lib/pick-display so this file is layout only.
@@ -38,6 +40,18 @@ export type LedgerRow = {
   consensusHref: string | null; // the game's /live page, when today's slate has it
   enteredLive: boolean; // imported while the game was in progress (Pick.enteredLive) - the "Live entry" chip
   ev?: EvBadgeData | null; // the +EV badge (lib/ev-badge.ts); null / absent = no badge
+  mlpLegs?: MlpLedgerLeg[]; // an MLP pick's legs (lib/mlp.ts), listed when the row is opened; absent on every other pick
+};
+
+// One leg of an MLP row: its own bet, game, price and result, gradable by hand like a single pick.
+export type MlpLedgerLeg = {
+  id: string;
+  sportName: string;
+  label: string;
+  tag: string;
+  matchup: string;
+  oddsText: string;
+  status: PickStatus;
 };
 
 // A section's own record and net units, shown in its header (Settled only).
@@ -288,6 +302,7 @@ function Row({ row, showDate, onChanged, n }: { row: LedgerRow; showDate: boolea
           ) : (
             <span className={CONSENSUS_PILL}>{row.consensus}</span>
           ))}
+        {row.mlpLegs && row.mlpLegs.length > 0 && <MlpLegList legs={row.mlpLegs} onChanged={onChanged} />}
       </div>
 
       <div className="flex flex-col items-end gap-1">
@@ -299,6 +314,42 @@ function Row({ row, showDate, onChanged, n }: { row: LedgerRow; showDate: boolea
 
       <RowMenu row={row} onChanged={onChanged} />
     </div>
+  );
+}
+
+// An MLP row's legs, closed by default: each leg's bet, game, price and result, with grade buttons - a leg graded or
+// corrected by hand re-settles the MLP (parlays.ts updateLegStatus), so the page is refreshed after it.
+function MlpLegList({ legs, onChanged }: { legs: MlpLedgerLeg[]; onChanged?: (change: "status" | "deleted") => void }) {
+  const router = useRouter();
+  return (
+    <details className="mt-1.5 text-xs">
+      <summary className={"cursor-pointer select-none font-semibold " + MUTED}>
+        {legs.length} leg{legs.length === 1 ? "" : "s"}
+      </summary>
+      <ul className="mt-1.5 space-y-1.5 border-l-2 border-border pl-2.5">
+        {legs.map((leg, k) => (
+          <li key={leg.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+            <div className="min-w-0">
+              <span className="font-semibold text-foreground">
+                {k + 1}. {leg.label}
+              </span>
+              <span className={"ml-1.5 " + MUTED}>
+                {leg.tag} · {leg.sportName} · {leg.matchup} · {leg.oddsText}
+              </span>
+            </div>
+            <LegStatusButtons
+              legId={leg.id}
+              status={leg.status}
+              allowChange
+              onChanged={() => {
+                onChanged?.("status");
+                router.refresh();
+              }}
+            />
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
 
