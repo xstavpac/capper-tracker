@@ -141,7 +141,7 @@ check("rotation restart: 4 picks, 3 a build -> ABC, DAB, CDA, BCD, ABC", (() => 
 }
 
 // ============================================================================
-// Slip picks exempt from the gate, the -250 cap, Bet Types, favorites only
+// Slip picks exempt from the gate, the -250 cap and favorites only - but not Bet Types (rule 0b)
 // ============================================================================
 {
   const exempt = [
@@ -153,10 +153,15 @@ check("rotation restart: 4 picks, 3 a build -> ABC, DAB, CDA, BCD, ABC", (() => 
   const capped = pick({ id: "auto-short", game: 25, bet: "UNDER", winPct: 90, odds: -400, favorite: true });
   const favOvers = AUTO.map((p) => ({ ...p, capperIsFavorite: true }));
   const snap = snapshotOf(exempt, [...favOvers, capped]);
-  const s = settingsOf(6, 3, { include: ["TOTALS"], favoritesOnly: true, minWinPct: 70 });
+  const s = settingsOf(6, 3, { include: ["MONEYLINE", "TOTALS"], favoritesOnly: true, minWinPct: 70 });
   const p = buildGeneratedParlay(snap, s, null, NOW);
-  check("exempt: below the gate, shorter than -250 and outside Bet Types all take manual slots", slipIds(p), ["x-low", "x-ml", "x-short"]);
-  check("exempt: the auto half still obeys Bet Types (Totals only) and the cap", [autoIds(p).length, p.legs.filter((l) => l.source === "GENERATED").every((l) => l.pick.betType === "TOTAL"), autoIds(p).includes("auto-short")], [3, true, false]);
+  check("exempt: below the gate, shorter than -250 and not a favorite all take manual slots", slipIds(p), ["x-low", "x-ml", "x-short"]);
+  check("exempt: the auto half still obeys Bet Types and the cap", [autoIds(p).length, p.legs.filter((l) => l.source === "GENERATED").every((l) => l.pick.betType === "TOTAL"), autoIds(p).includes("auto-short")], [3, true, false]);
+  // Totals only: the three slip moneylines are skipped (rule 0b) - the generator backfills, and the card is told.
+  const t = buildGeneratedParlay(snap, settingsOf(6, 3, { include: ["TOTALS"], favoritesOnly: true, minWinPct: 70 }), null, NOW);
+  check("Bet Types: Totals only skips the slip moneylines; 6 generated totals instead", [slipIds(t), autoIds(t).length, t.legs.every((l) => l.pick.betType === "TOTAL")], [[], 6, true]);
+  check("Bet Types: 3 skipped, named", t.slipFiltered?.note, "3 of your picks skipped by your bet-type filter (Moneyline)");
+  check("Bet Types: the skipped picks are dropped as filtered", t.dropped.filter((d) => d.reason === "filtered").map((d) => d.pickId).sort(), ["x-low", "x-ml", "x-short"]);
 }
 
 // ============================================================================

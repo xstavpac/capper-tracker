@@ -4,7 +4,7 @@
 //
 // Where the filter runs (generator.ts): keepsPick (include-picks.ts) at candidate intake, before scoring's
 // gate and before selection.ts sees anything; and in buildSwap on the game's picks before Hedge (AUTO_HEDGE)
-// and Contrarian rank alternates. Slip picks are never filtered (rules 1 and 6).
+// and Contrarian rank alternates. Slip picks go through the same filter (rule 0b, pick-filters.ts) in every mode.
 //
 // For Generate and 200 Regenerate seeds in Diversified and Explore:
 //   - Props only: every leg a prop, every Hedge (and Contrarian) alternate a prop;
@@ -12,7 +12,7 @@
 //   - Moneyline + Totals: no spread, no prop, anywhere.
 // Hedge alternates are R4 (side vs total) or R5 (nested scope, same family) - the slate carries First
 // Five moneylines and totals so a single-category filter still has in-filter alternates (R5) to draw.
-// Also pinned: what Your picks only does with slip picks outside the selection (they are used), and the
+// Also pinned: what Your picks only does with slip picks outside the selection (skipped, and counted), and the
 // Props-only leg count on this, the largest props slate in the generator tests (60 props on 10 games).
 import { buildGeneratedParlay, type EngineSwap, type GeneratedParlay, type GeneratorSettings, type GeneratorSnapshot, type Variation } from "@/lib/parlay/generator";
 import { betCategory, type BetCategory } from "@/lib/parlay/bet-category";
@@ -182,20 +182,21 @@ check("Props only: no Hedge alternate at all (the classifier doesn't relate prop
 }
 
 // ============================================================================
-// Slip picks under a filter (Best available): the slip stays whatever the filter; generated legs and every
-// alternate keep to it - a slip moneyline's Hedge under Props only is a prop or nothing.
+// Slip picks under a filter (Combined): a slip pick outside it is skipped like any pick (rule 0b);
+// generated legs and every alternate keep to it, slip legs included.
 // ============================================================================
 {
   const snap = makeSnapshot(["g0-HML", "g1-O85"]);
-  const t = sweep(snap, settingsOf(["PROPS"], 10, 2), ["PROPS"], false);
+  const t = sweep(snap, settingsOf(["PROPS"], 10, 2), ["PROPS"], true);
   report("Props only + a slip ML and Over", t, 10);
-  check("Props only with slip ML + Over: generated legs and every alternate are props", t.violations.slice(0, 5), []);
+  check("Props only with slip ML + Over: every leg (slip included) and every alternate is a prop", t.violations.slice(0, 5), []);
   const g = buildGeneratedParlay(snap, settingsOf(["PROPS"], 10, 2), null, NOW);
-  check("...the slip ML and Over are still legs (slip picks are never filtered)", ["g0-HML", "g1-O85"].every((id) => g.legs.some((l) => l.pick.pickId === id && l.source === "SLIP")), true);
+  check("...the slip ML and Over are skipped, never legs", ["g0-HML", "g1-O85"].some((id) => g.legs.some((l) => l.pick.pickId === id)), false);
+  check("...and counted: 2 skipped (Moneyline, Totals)", g.slipFiltered, { count: 2, categories: ["MONEYLINE", "TOTALS"], note: "2 of your picks skipped by your bet-type filter (Moneyline, Totals)" });
 }
 
 // ============================================================================
-// 3. Your picks only: slip picks outside the selected Bet Types
+// 3. Your picks only: slip picks outside the selected Bet Types are skipped (rule 0b)
 // ============================================================================
 {
   // 12 picks on 6 games, two per game: a moneyline or spread with a total or prop. Props only, 4 legs.
@@ -219,11 +220,14 @@ check("Props only: no Hedge alternate at all (the classifier doesn't relate prop
     `  Your picks only, Props selected, 12 slip picks (6 props, 6 game lines), 4 legs: Generate ${gen.legs.map((l) => l.pick.pickId).join(", ")}; ` +
       `over ${builds} Explore Regenerates ${nonPropLegs} legs were game lines; game lines drawn: ${nonPropUsed.join(", ") || "none"}`
   );
-  check("Your picks only: Bet Types never filter the slip - game-line slip picks are drawn under Props only", nonPropUsed.length > 0, true);
-  check("Your picks only: every leg is a slip pick, and Generate's 4 are the strongest regardless of type", [gen.legs.length, gen.legs.every((l) => l.source === "SLIP"), gen.generated], [4, true, 0]);
+  check("Your picks only: no game-line slip pick is ever drawn under Props only (Generate + 200 Regenerates)", [nonPropLegs, nonPropUsed], [0, []]);
+  check("Your picks only: every leg is a slip pick prop, 4 of them", [gen.legs.length, gen.legs.every((l) => l.source === "SLIP" && betCategory(l.pick) === "PROPS"), gen.generated], [4, true, 0]);
+  check("Your picks only: the 6 game lines are counted as skipped", gen.slipFiltered?.count, 6);
   const fewer = makeSnapshot(["g0-HML", "g1-O85", "g2-PH1"]);
   const r = buildGeneratedParlay(fewer, settingsOf(["PROPS"], 3, 2, "YOUR_PICKS_ONLY"), null, NOW);
-  check("Your picks only, slip = Total legs, Props selected: every slip pick is in, the ML and Over too", r.legs.map((l) => l.pick.pickId).sort(), ["g0-HML", "g1-O85", "g2-PH1"]);
+  check("Your picks only, slip = Total legs, Props selected: only the prop is in", r.legs.map((l) => l.pick.pickId).sort(), ["g2-PH1"]);
+  check("...the existing not-enough-picks message, naming the filter", r.shortfall, ["Your picks only: 1 pick in your slip. Switch Fill from to Best available to add legs. Your bet-type filter skipped 2 of your picks."]);
+  check("...and nothing is generated from cappers", r.generated, 0);
 }
 
 // ============================================================================

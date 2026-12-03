@@ -13,8 +13,12 @@
 //   0. Fill from = Best available is 100% auto: it never reads the slip
 //      (snapshotForFill) - not for building, not for the Swap modal. The slip
 //      is a pool for Your picks only (rule 6) and Combined (rule 7) alone.
+//   0b. Your picks go through the Bet Types filter (pick-filters.ts) in every mode: a slip pick
+//      outside the selected categories is skipped (reason "filtered") - never a leg, never a
+//      Swap row - and counted in slipFiltered. The capper filters (win-rate gate, the star) and
+//      the price floor still never touch your picks.
 //   1. Your picks only with no more live slip picks than the leg count: every
-//      slip pick is in, whatever the filters. Two slip picks that can't both be legs (opposing, or the same bet,
+//      slip pick is in (after Bet Types, 0b). Two slip picks that can't both be legs (opposing, or the same bet,
 //      at any line - blocks(), build-my-picks.ts) compete: the better record
 //      stays, then the better line. The other is listed in `dropped`. A slip
 //      pick whose game is over is dropped too (a live game's picks stay). When "max legs per game" is
@@ -35,7 +39,7 @@
 //      at its own price and chosen by selection.ts like Hedge. A leg must also
 //      pass the Include Picks filter (include-picks.ts: All Picks, or any of
 //      Moneyline / Spread / Totals / Props - betCategory, period ignored). Slip
-//      picks are never gated or filtered. Last 20 feeds the combined win % (weight F).
+//      picks are never gated (Bet Types only, 0b). Last 20 feeds the combined win % (weight F).
 //   4. One generated leg per game first, best games first. Only when games run
 //      out are same-game legs added, up to "max legs per game" counted with any
 //      slip picks on that game - across every category and every period (a
@@ -62,14 +66,14 @@
 //      draws (selection.ts) and never repeats a combination already shown on
 //      the result card - "No other parlays" only when every valid combination
 //      has been shown. The picks not used are listed in `dropped` as
-//      not_selected. Pick Mix and Include Picks never shape this mode: slip
-//      picks are never filtered. With no more usable picks than the leg count,
+//      not_selected. Pick Mix never shapes this mode; Include Picks
+//      does, through 0b. With no more usable picks than the leg count,
 //      rule 1 holds unchanged: every one is in.
 //   7. Fill from = Combined: two pools in a user-set split (combined-fill.ts).
 //      manualSlots legs (settings.manualSlots, 0..min(leg count, live slip
 //      picks), half by default) come from the slip, ranked among themselves by
-//      the same combined win % (rankSlip) and exempt from every filter like any
-//      slip pick; the rest are Best available's generated legs, ranked among
+//      the same combined win % (rankSlip) and exempt from every filter but Bet
+//      Types (0b), like any slip pick; the rest are Best available's generated legs, ranked among
 //      themselves, never a bet identical to a slip pick (same pick or betKey).
 //      Manual legs are chosen first (blocks() and max legs per game among
 //      them: a pick that can't fit is skipped for the next-best slip pick),
@@ -149,6 +153,7 @@ import { legSetKey } from "@/lib/parlay/parlay-set";
 import { isGameOver, type GameClock } from "@/lib/parlay/game-over";
 import { poolEligible } from "@/lib/parlay/game-progress";
 import { keepsLiveGame, LIVE_TARGET_NOTE, normalizeIncludeLive } from "@/lib/parlay/include-live";
+import { filterSlipPicks, skippedByFilterNote, skippedPickNote } from "@/lib/parlay/pick-filters";
 import type { LivePricing } from "@/lib/parlay/live-price";
 import type { Rule } from "@/lib/parlay/relationship-classifier";
 import { categoryFavDog, classifySwapCandidate, teamFavDog } from "@/lib/parlay/swap-classify";
@@ -322,7 +327,8 @@ export type DroppedSlipPick = {
   // not_selected: Your picks only with more picks than legs (rule 6) - not
   // drawn into this parlay; another build may use it.
   // live: "Include live games" is off and the pick's game has started (keepsLiveGame) - not used, like "over".
-  reason: "duplicate" | "opposes" | "over" | "live" | "left_out" | "not_selected";
+  // filtered: outside the Bet Types filter (pick-filters.ts) - not used, like "over".
+  reason: "duplicate" | "opposes" | "over" | "live" | "filtered" | "left_out" | "not_selected";
   // The slip pick that stayed (duplicate / opposes / left out).
   against: { pickId: string; label: string } | null;
   // "duplicates Capper — Over 53.5 — not used"
@@ -391,6 +397,9 @@ export type GeneratedParlay = {
   // (so a build with the switch on is byte-identical to one from before it).
   liveTargets?: string[];
   dropped: DroppedSlipPick[];
+  // Your picks the Bet Types filter skipped (pick-filters.ts), with their categories and the card's
+  // note. Absent when none were (so an unfiltered build is byte-identical to one from before it).
+  slipFiltered?: { count: number; categories: BetCategoryResult[]; note: string };
   // Hedge and Contrarian for each Swap setting (swap-scope.ts), all built with
   // the parlay so switching the setting is never a rebuild: the Primary - and
   // a Regenerate's draw - stays exactly as shown.
@@ -678,7 +687,7 @@ const countLivePriced = (s: GeneratorSnapshot) => [...s.slipPicks, ...s.games.fl
 // ---------------------------------------------------------------------------
 // A slip pick's notes that are about the pick itself (its game is over, or live with live games off), not about
 // fitting it beside the others: these stay when a mode replaces the fit notes.
-const isGone = (d: DroppedSlipPick) => d.reason === "over" || d.reason === "live";
+const isGone = (d: DroppedSlipPick) => d.reason === "over" || d.reason === "live" || d.reason === "filtered";
 
 // A slip pick that can be a leg at all: its game isn't over, and it hasn't started while live games are off.
 export function slipPickUsable(p: GeneratorPick, settings: Pick<GeneratorSettings, "includeLive">, now: Date): boolean {
@@ -717,10 +726,17 @@ export function buildGeneratedParlay(
   // ---- 1. Slip picks ------------------------------------------------------
   const dropped: DroppedSlipPick[] = [];
   const liveSlip: GeneratorPick[] = [];
+  // Bet Types holds for your own picks in every mode (0b, pick-filters.ts): the same keepsPick the generated legs get.
+  const slipFilter = filterSlipPicks(snapshot.slipPicks, include);
+  const filteredIds = new Set(slipFilter.skipped.map((p) => p.pickId));
+  const slipFiltered = slipFilter.skipped.length > 0
+    ? { count: slipFilter.skipped.length, categories: slipFilter.categories, note: skippedByFilterNote(slipFilter.skipped.length, slipFilter.categories)! }
+    : null;
   // "Include live games" holds for your own picks too: off, a slip pick whose game has started is not used, the
   // same test (keepsLiveGame) the generated legs get. On (the default) keeps every slip pick, as it always did.
   for (const p of snapshot.slipPicks) {
-    if (over(p)) dropped.push({ pickId: p.pickId, label: pickLabel(p), reason: "over", against: null, note: "game over — not used" });
+    if (filteredIds.has(p.pickId)) dropped.push({ pickId: p.pickId, label: pickLabel(p), reason: "filtered", against: null, note: skippedPickNote(p) });
+    else if (over(p)) dropped.push({ pickId: p.pickId, label: pickLabel(p), reason: "over", against: null, note: "game over — not used" });
     else if (!keepsLiveGame(includeLive, p, now)) dropped.push({ pickId: p.pickId, label: pickLabel(p), reason: "live", against: null, note: LIVE_TARGET_NOTE });
     else liveSlip.push(p);
   }
@@ -861,7 +877,10 @@ export function buildGeneratedParlay(
     }
   }
   const target = combined ? legCount : Math.max(legCount, slipLegs.length);
-  const fillFrom: FillFrom = combined ? "COMBINED" : slipLegs.length === 0 ? "BEST_AVAILABLE" : settings.fillFrom;
+  // Your picks only whose picks the Bet Types filter took out stays Your picks only: it never quietly fills from your cappers.
+  const fillFrom: FillFrom = combined ? "COMBINED" : slipLegs.length === 0 && !(settings.fillFrom === "YOUR_PICKS_ONLY" && slipFiltered) ? "BEST_AVAILABLE" : settings.fillFrom;
+  // The not-enough-picks messages below say when the filter took some of your picks.
+  const filteredTail = slipFiltered ? ` Your bet-type filter skipped ${plural(slipFiltered.count, "of your picks", "of your picks")}.` : "";
   // Combined: a generated leg is never a bet identical to one of your picks, chosen this time or not.
   const slipBetKeys = combined ? new Set(liveSlip.map(betKeyOf)) : null;
 
@@ -1148,11 +1167,11 @@ export function buildGeneratedParlay(
   const gamesUsed = perGame.size;
   if (legs.length < target) {
     if (subset) {
-      shortfall.push(`${legs.length} of ${target} legs: no ${target}-leg mix of your picks fits Max legs per game and the same-game rules.`);
+      shortfall.push(`${legs.length} of ${target} legs: no ${target}-leg mix of your picks fits Max legs per game and the same-game rules.` + filteredTail);
     } else if (combined) {
-      shortfall.push(`Built ${legs.length} of ${target} — no other eligible picks`);
+      shortfall.push(`Built ${legs.length} of ${target} — no other eligible picks` + (filteredTail ? "." + filteredTail : ""));
     } else if (fillFrom === "YOUR_PICKS_ONLY") {
-      shortfall.push(`Your picks only: ${plural(slipLegs.length, "pick")} in your slip. Switch Fill from to Best available to add legs.`);
+      shortfall.push(`Your picks only: ${plural(slipLegs.length, "pick")} in your slip. Switch Fill from to Best available to add legs.` + filteredTail);
     } else if (targeted) {
       shortfall.push(`${legs.length} of ${target} legs: the targeted games have no more picks that clear your bar and fit.`);
     } else {
@@ -1218,6 +1237,7 @@ export function buildGeneratedParlay(
     unavailableTargets,
     ...(liveTargets.length > 0 ? { liveTargets } : {}),
     dropped,
+    ...(slipFiltered ? { slipFiltered } : {}),
     hedge,
     contrarian,
     variety,
@@ -1307,7 +1327,8 @@ export function legAlternatives(
 
   // The slip picks not in the parlay (game not over), ungated, in the slip's order.
   const addUnusedSlipPicks = () => {
-    const unused = snapshot.slipPicks.filter((p) => !inParlay.has(p.pickId) && slipPickUsable(p, settings, now));
+    // Bet Types first (0b): a pick the filter skipped is never offered back by hand.
+    const unused = filterSlipPicks(snapshot.slipPicks, toIncludeSelection(settings.include)).kept.filter((p) => !inParlay.has(p.pickId) && slipPickUsable(p, settings, now));
     for (const p of rankSlip(unused, snapshot.leagueRecords, scoreOf)) {
       const tab = tabOf(p.gameId);
       if (!tab) continue;

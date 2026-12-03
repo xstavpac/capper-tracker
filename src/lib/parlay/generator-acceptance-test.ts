@@ -250,7 +250,7 @@ const slate = makeSlate(BASE);
   const s = makeSlate([...BASE, ...TEAMS.map((_, g) => ({ id: `g${g}p`, game: g, bet: "PROP" as const, wl: [58, 42] as [number, number], player: "Hitter " + "ABCDEFGH"[g] }))]);
   const r = run(snap(s, ["g0h"]), { include: ["PROPS"], legCount: 3 });
   check("Props: every generated leg is a prop", r.legs.filter((l) => l.source === "GENERATED").every((l) => l.pick.betType === "PLAYER_PROP"), true);
-  check("Props: the slip's moneyline is still in", ids(r).includes("g0h"), true);
+  check("Props: the slip's moneyline is skipped by the filter (rule 0b)", [ids(r).includes("g0h"), r.slipFiltered?.count ?? 0], [false, 1]);
   const m = run(snap(s, ["g0h"]), { legCount: 4, mix: { MONEYLINE: 25, SPREAD: 0, TOTALS: 25, PROPS: 50 } });
   const kinds = m.legs.map((l) => (l.pick.betType === "PLAYER_PROP" ? "P" : "G")).sort().join("");
   check("mix ML 25 · Totals 25 · Props 50 of 4, slip holds a moneyline: 2 game lines + 2 props overall", kinds, "GGPP");

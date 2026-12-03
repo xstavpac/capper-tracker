@@ -242,6 +242,7 @@ export function StepperControl({
   onChange,
   step: stepBy = 1,
   unit = "",
+  disabled = false,
 }: {
   // Names the buttons for assistive tech ("Fewer: Max legs per game").
   label: string;
@@ -252,18 +253,20 @@ export function StepperControl({
   // How far − and + move the value, and what follows it ("%").
   step?: number;
   unit?: string;
+  // Both buttons off (a setting that doesn't apply in the current mode).
+  disabled?: boolean;
 }) {
   const step = "glass-card flex h-6 w-6 items-center justify-center rounded-full text-sm leading-none text-[#243a5e] transition hover:bg-white/80 disabled:opacity-30 disabled:hover:bg-white/55 dark:text-foreground";
   return (
     <div className="flex items-center gap-1">
-      <button type="button" onClick={() => onChange(value - stepBy)} disabled={value <= min} aria-label={"Fewer: " + label} className={step}>
+      <button type="button" onClick={() => onChange(value - stepBy)} disabled={disabled || value <= min} aria-label={"Fewer: " + label} className={step}>
         &minus;
       </button>
       <span className={(unit ? "w-12" : "w-8") + " text-center text-[15px] font-semibold tabular-nums text-foreground"} aria-live="polite">
         {value}
         {unit}
       </span>
-      <button type="button" onClick={() => onChange(value + stepBy)} disabled={value >= max} aria-label={"More: " + label} className={step}>
+      <button type="button" onClick={() => onChange(value + stepBy)} disabled={disabled || value >= max} aria-label={"More: " + label} className={step}>
         +
       </button>
     </div>
