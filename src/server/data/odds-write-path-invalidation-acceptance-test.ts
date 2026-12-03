@@ -212,12 +212,23 @@ async function main() {
   // =====================================================================
   // 2. Non-writing / no-op paths -> zero invalidation attempts.
   // =====================================================================
-  patch("oddsSnapshot.findUnique", async () => ({ data: [] })); // existing row -> "cached", no write
+  const seedReadArgs: unknown[] = [];
+  patch("oddsSnapshot.findUnique", async (args: unknown) => {
+    seedReadArgs.push(args);
+    return { id: "existing-row" };
+  }); // existing row -> "cached", no write
   lines = captureConsoleError();
   const cachedResult = await seedOddsSnapshot(NFL);
   restoreConsoleError();
   restorePrisma();
   expect("No-op: seedOddsSnapshot with an existing row reports 'cached'", cachedResult.status, "cached");
+  // The existence check reads the id only - never the day's board (`data`) - and reads it once.
+  expect(
+    "No-op: the seed's existence check selects { id } only, one read",
+    JSON.stringify(seedReadArgs.map((a) => (a as { select?: unknown }).select)),
+    JSON.stringify([{ id: true }])
+  );
+  expect("No-op: an existing row's games are not re-read (null, not 0)", cachedResult.games, null);
   expect(
     "No-op: seedOddsSnapshot attempts ZERO invalidations when nothing was written",
     invalidationAttempts(lines, "seedOddsSnapshot", nflOddsKey),

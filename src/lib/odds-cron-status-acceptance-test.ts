@@ -25,6 +25,14 @@ check("refresh: every sport seeded with games -> ok / 200", classifyRefreshOddsR
   { status: "off_season", games: 0 },
 ]), { ok: true, status: "ok", httpStatus: 200 });
 
+// A re-run after today's rows landed: the seed checks existence by id and reports games: null
+// (not re-read). A row is never written empty, so that is "has games", never the all-empty warning.
+check("refresh: every in-season sport already cached (games not re-read, null) -> ok / 200", classifyRefreshOddsRun([
+  { status: "cached", games: null },
+  { status: "cached", games: null },
+  { status: "off_season", games: 0 },
+]), { ok: true, status: "ok", httpStatus: 200 });
+
 check("refresh: one sport fetch_failed -> error / 500", classifyRefreshOddsRun([
   { status: "seeded", games: 15 },
   { status: "fetch_failed", games: 0 },

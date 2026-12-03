@@ -578,8 +578,12 @@ export function oddsWriteInvalidatesCache(status: OddsFetchStatus): boolean {
 // is the ODDS_CACHE_TTL_SECONDS backstop, not a wrong result.
 export async function seedOddsSnapshot(
   sportKey: string
-): Promise<{ sportKey: string; status: OddsFetchStatus; games: number; creditsRemaining: number | null }> {
-  const { games, status, credits, fetchDate } = await getOddsForSportUncached(sportKey);
+): Promise<{ sportKey: string; status: OddsFetchStatus; games: number | null; creditsRemaining: number | null }> {
+  // Existence check first (id only): on every run after today's row landed - a
+  // manual re-run, a same-day redeploy's cron - the row's `data` is not read.
+  // games is then null ("row already there, not re-read"); a row is never
+  // written empty (see the empty-fetch rule below), so it is not zero.
+  const { games, status, credits, fetchDate, gamesRead } = await getOddsForSportUncached(sportKey, { existenceOnly: true });
   if (oddsWriteInvalidatesCache(status)) {
     try {
       revalidateTag(cacheKeys.odds(sportKey, fetchDate));
@@ -590,7 +594,7 @@ export async function seedOddsSnapshot(
       );
     }
   }
-  return { sportKey, status, games: games.length, creditsRemaining: credits?.remaining ?? null };
+  return { sportKey, status, games: gamesRead === false ? null : games.length, creditsRemaining: credits?.remaining ?? null };
 }
 
 const BULK_MARKET_KEYS = ["h2h", "spreads", "totals"];
@@ -807,10 +811,15 @@ type OddsFetchResult = { games: OddsGame[]; status: OddsFetchStatus; credits: Od
 // there is none, throws OddsSnapshotMissingError instead of fetching (see
 // odds-seed-claim.ts for why the read must not fetch, and must not return []).
 // The default (true) is the full path the crons and the claim winner use.
+//
+// existenceOnly: true is the refresh-odds seed's mode (seedOddsSnapshot). It only
+// needs to know whether today's row is already there, so it reads the row's id,
+// not its `data` (the day's whole board, ~65-770 KB), and a "cached" answer then
+// carries no games (gamesRead: false). Every other caller needs the games.
 async function getOddsForSportUncached(
   sportKey: string,
-  { fetchIfMissing = true }: { fetchIfMissing?: boolean } = {}
-): Promise<OddsFetchResult> {
+  { fetchIfMissing = true, existenceOnly = false }: { fetchIfMissing?: boolean; existenceOnly?: boolean } = {}
+): Promise<OddsFetchResult & { gamesRead?: false }> {
   // Computed first, before the season check - it's a pure local date
   // computation (no DB/network), so moving it ahead of the "out-of-season
   // never touches the cache table or the network at all" guarantee below
@@ -825,9 +834,21 @@ async function getOddsForSportUncached(
   // the network at all.
   if (!isSportInSeason(sportKey)) return { games: [], status: "off_season", credits: null, fetchDate };
 
-  const existing = await prisma.oddsSnapshot.findUnique({
-    where: { sportKey_fetchDate: { sportKey, fetchDate } },
-  });
+  if (existenceOnly) {
+    const row = await prisma.oddsSnapshot.findUnique({
+      where: { sportKey_fetchDate: { sportKey, fetchDate } },
+      select: { id: true },
+    });
+    if (row) return { games: [], status: "cached", credits: null, fetchDate, gamesRead: false };
+  }
+
+  // existenceOnly: the probe above already found no row, so it is not read again -
+  // straight to the fetch, as a miss here always went.
+  const existing = existenceOnly
+    ? null
+    : await prisma.oddsSnapshot.findUnique({
+        where: { sportKey_fetchDate: { sportKey, fetchDate } },
+      });
   if (existing) {
     const cachedGames = existing.data as unknown as OddsGame[];
     // Logged on every real Postgres read of the day's row, i.e. whenever the

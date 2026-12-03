@@ -141,6 +141,8 @@ expect(
     "NFL team stat upsert",
     "Odds API usage count",
     "Odds for tendencies",
+    "Odds seed check (refresh-odds, batched)",
+    "Odds snapshot createdAt check (fresh-odds, batched)",
     "Odds snapshot full row",
     "Pick uniqueKey backfill (cursor read)",
     "Pick uniqueKey write",

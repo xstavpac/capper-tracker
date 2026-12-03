@@ -249,7 +249,10 @@ async function main() {
     const fetchCall = uncached.indexOf("fetchMergedOddsListing(");
     expect("10 the missing-row guard sits before the Odds API fetch", guard > 0 && guard < fetchCall, true);
     const seedFn = src.slice(src.indexOf("export async function seedOddsSnapshot("), src.indexOf("const BULK_MARKET_KEYS"));
-    expect("10 the cron seed still calls the full fetch path directly", seedFn.includes("await getOddsForSportUncached(sportKey)"), true);
+    // existenceOnly only changes how an EXISTING row is checked (id, not data); fetchIfMissing stays
+    // at its default true, so a missing row still goes to the Odds API fetch.
+    expect("10 the cron seed still calls the full fetch path directly", seedFn.includes("await getOddsForSportUncached(sportKey, { existenceOnly: true })"), true);
+    expect("10 the cron seed never turns fetchIfMissing off", seedFn.includes("fetchIfMissing"), false);
   }
 
   if (failures > 0) {

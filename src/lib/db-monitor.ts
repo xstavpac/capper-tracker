@@ -162,6 +162,9 @@ const whereOf = (s: StatementShape) =>
     .trim();
 const whereIs = (s: StatementShape, re: RegExp) => re.test(whereOf(s));
 const GR_SPORT_ONLY = /^"game_results"\."sportKey" = \$\d+$/;
+// Two or more (sportKey, fetchDate) pairs OR'ed: Prisma's batch of concurrent odds_snapshots findUniques.
+const ODDS_KEY_PAIR = String.raw`"odds_snapshots"\."sportKey" = \$\d+ AND "odds_snapshots"\."fetchDate" = \$\d+`;
+const ODDS_KEY_PAIRS_OR = new RegExp(`^${ODDS_KEY_PAIR}(?: OR ${ODDS_KEY_PAIR})+$`);
 // A findMany with no `where` sends `WHERE 1=1` (pg_stat_statements: `$2=$3`).
 const ALWAYS_TRUE = /^(?:1=1|\$\d+=\$\d+)$/;
 const isRosterTable = (t: string | null) => t !== null && /^(?:nfl|mlb|nhl|nba)_roster_players$/.test(t);
@@ -671,6 +674,33 @@ export const STATEMENT_LABELS: StatementLabel[] = [
       reads(s, "odds_snapshots") &&
       has(s, /"odds_snapshots"\."data"/) &&
       whereIs(s, /^"odds_snapshots"\."sportKey" = \$\d+ AND "odds_snapshots"\."fetchDate" = \$\d+$/),
+  },
+  {
+    // Prisma batches findUnique calls that run concurrently into ONE statement whose WHERE is an
+    // OR of (sportKey, fetchDate) pairs - one pair per call - selecting the union of their columns
+    // plus the key fields. refresh-odds seeds every sport at once (Promise.all(seedOddsSnapshot)):
+    // until 2026-12-03 each looked for today's row with the full-row findUnique (`data` included,
+    // so the batch carries every existing row's board); since then with select { id } (the batch
+    // is id + the key fields). An on-demand seed that misses for several sports in one request
+    // batches the same full-row way.
+    label: "Odds seed check (refresh-odds, batched)",
+    source:
+      "getOddsForSportUncached's existence check (odds.ts) under refresh-odds' Promise.all(seedOddsSnapshot), batched by Prisma; also concurrent on-demand seeds (full row)",
+    matches: (s) =>
+      reads(s, "odds_snapshots") &&
+      whereIs(s, ODDS_KEY_PAIRS_OR) &&
+      (has(s, /"odds_snapshots"\."data"/) || !has(s, /"odds_snapshots"\."createdAt"/)),
+  },
+  {
+    // Same Prisma batching, of the fresh-odds gate's `select { createdAt }` read (8 bytes + the
+    // key fields per row, no board): several sports' or days' rows asked for in one request.
+    label: "Odds snapshot createdAt check (fresh-odds, batched)",
+    source: "readSnapshotAt (fresh-odds.ts): the day's row createdAt, per sport / past day, batched by Prisma",
+    matches: (s) =>
+      reads(s, "odds_snapshots") &&
+      whereIs(s, ODDS_KEY_PAIRS_OR) &&
+      !has(s, /"odds_snapshots"\."data"/) &&
+      has(s, /"odds_snapshots"\."createdAt"/),
   },
   {
     // Prisma count() over the usage log: two per Odds API call (today, month to date).
