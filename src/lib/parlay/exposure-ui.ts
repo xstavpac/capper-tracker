@@ -4,8 +4,9 @@ import { betKeyOfBet, exposureKeyOf, labelList, type Exposure, type ExposureBet,
 import { hybridTicketLeg, type HybridMarket, type LegStatus, type TicketState } from "@/lib/parlay/my-parlays";
 import { combineOdds, formatAmericanOdds } from "@/lib/parlay/combine-odds";
 
-export type TagTone = "grey" | "amber" | "orange" | "blue" | "purple" | "green";
-export type TagView = { kind: "COUNT" | "HEDGE" | "STACKED" | "NEW"; text: string; title: string; tone: TagTone };
+export type TagTone = "grey" | "amber" | "orange" | "blue" | "purple" | "green" | "muted";
+// `hedge`: the HEDGE chip's target in My Parlays (the game's Hedges entry; the parlays on the other side).
+export type TagView = { kind: "COUNT" | "HEDGE" | "STACKED" | "NEW"; text: string; title: string; tone: TagTone; hedge?: { gameId: string; ticketIds: string[] } };
 
 // ×N: on N open tickets. Grey 1-2, amber 3, orange 4+.
 export const countTone = (n: number): TagTone => (n >= 4 ? "orange" : n === 3 ? "amber" : "grey");
@@ -18,9 +19,16 @@ export function tagViews(tags: LegTags, openTickets: number): TagView[] {
     const list = tags.ticketNumbers.map((n) => "#" + n).join(", ");
     out.push({ kind: "COUNT", text: "×" + tags.count, title: `On parlay${tags.count === 1 ? "" : "s"} ${list} (${tags.count} of your ${openTickets} open)`, tone: countTone(tags.count) });
   }
-  for (const h of tags.hedges) {
-    const text = `↔ #${h.number} ${h.label}` + (h.middle ? ` · ${h.middle}` : "");
-    out.push({ kind: "HEDGE", text, title: `Opposite side of parlay #${h.number}'s ${h.label}` + (h.middle ? ` — ${h.middle}` : ""), tone: "blue" });
+  // One small chip however many opposing bets: the lines and what they do are in My Parlays' Hedges section.
+  if (tags.hedgedOn > 0 && tags.hedgeGameId) {
+    const n = tags.hedgedOn;
+    out.push({
+      kind: "HEDGE",
+      text: `↔ Hedged on ${n}`,
+      title: `The other side of this game is on ${n} open parlay${n === 1 ? "" : "s"} — tap for the details in My Parlays`,
+      tone: "muted",
+      hedge: { gameId: tags.hedgeGameId, ticketIds: [...tags.hedgeTicketIds] },
+    });
   }
   if (tags.stacked) out.push({ kind: "STACKED", text: "Stacked", title: "The same bet is on an open parlay at another line", tone: "purple" });
   if (tags.isNew) out.push({ kind: "NEW", text: "New", title: "On none of your open parlays", tone: "green" });
