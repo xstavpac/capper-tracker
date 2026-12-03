@@ -34,6 +34,7 @@ const TICKETS: Ticket[] = [
 const INITIAL: MyParlaysData = { tickets: TICKETS, maxNumber: 4, pickStatuses: { "won-pick": "WIN" }, ownStatuses: {} };
 
 const deleted: string[] = [];
+let clearCalls = 0;
 const eligibleCalls: unknown[][] = [];
 const eligiblePick = (n: number) => ({
   pickId: "e" + n, capperId: "c" + n, capperName: "Capper " + n, capperColorTag: null, capperIsFavorite: false, category: "SPREAD", leagueName: "NBA", gameId: "nba9", gameLabel: "Heat @ Magic",
@@ -52,7 +53,12 @@ function stub(relativePath: string, exports: Record<string, unknown>) {
 }
 stub("../../server/actions/parlay-slip", { getSlipPickStatesAction: async () => ({}) });
 stub("../../server/actions/my-parlays", {
-  getMyParlaysAction: async () => ({ ...INITIAL, tickets: INITIAL.tickets.filter((t) => !deleted.includes(t.id)) }),
+  getMyParlaysAction: async () =>
+    clearCalls > 0 ? { ...INITIAL, tickets: [], maxNumber: 0 } : { ...INITIAL, tickets: INITIAL.tickets.filter((t) => !deleted.includes(t.id)) },
+  clearMyParlaysAction: async () => {
+    clearCalls++;
+    return { ok: true, deleted: 3 };
+  },
   deleteSentParlayAction: async (tid: string) => {
     deleted.push(tid);
     return { ok: true };
@@ -88,9 +94,12 @@ async function main() {
     for (let i = 0; i < 4; i++) await act(async () => void (await new Promise((r) => setTimeout(r, 0))));
   };
 
+  const { useMyParlays } = await import("./my-parlays-context");
   let pool!: ReturnType<typeof useParlayPool>;
+  let mine!: ReturnType<typeof useMyParlays>;
   function Probe() {
     pool = useParlayPool();
+    mine = useMyParlays();
     return null;
   }
   const el = win.document.createElement("div");
@@ -201,6 +210,39 @@ async function main() {
   const small = $$("[data-my-parlays-panel] button").filter((b) => !/(min-h-\[4[04]px\]|h-11)/.test(b.className)).map((b) => b.textContent);
   check("every panel button has a 40-44px target", small, []);
   check("no 'ticket' or 'die' in the panel's words", /\btickets?\b|\bdie/i.test($("[data-my-parlays-panel]")?.textContent ?? ""), false);
+
+  // --- Start fresh ---
+  check("Start fresh: in the header, Open view", [text("[data-start-fresh]"), !!$("[data-my-parlays-panel] > div:first-child [data-start-fresh]")], ["Start fresh", true]);
+  await click($("[data-view='SETTLED']"));
+  check("Start fresh: not in the Settled view", $("[data-start-fresh]"), null);
+  await click($("[data-view='OPEN']"));
+  check("Start fresh: no confirm until tapped", $("[data-clear-confirm]"), null);
+  await click($("[data-start-fresh]"));
+  check("confirm: title counts every parlay, open and settled (#4, #2, #1)", text("#clear-confirm-title"), "Clear all 3 parlays?");
+  check(
+    "confirm: the warning",
+    text("#clear-confirm-text"),
+    "This removes every open and settled parlay from My Parlays and can't be undone. Your picks, slip and FanDuel bets aren't touched."
+  );
+  check("confirm: Cancel / Clear all (red)", [text("[data-clear-cancel]"), text("[data-clear-all]"), $("[data-clear-all]")?.className.includes("bg-red-600")], ["Cancel", "Clear all", true]);
+  check("confirm: every button has a 44px target", $$("[data-clear-confirm] button").every((b) => b.className.includes("min-h-[44px]")), true);
+  await click($("[data-clear-cancel]"));
+  check("Cancel: closes, nothing cleared", [$("[data-clear-confirm]"), clearCalls, $$("[data-ticket]").length], [null, 0, 2]);
+  await click($("[data-start-fresh]"));
+  await act(() => void win.document.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Escape" })));
+  check("Escape: closes the confirm first, the panel stays open", [$("[data-clear-confirm]"), !!$("[data-my-parlays-panel]"), clearCalls], [null, true, 0]);
+  await click($("[data-start-fresh]"));
+  await click($("[data-clear-all]"));
+  await settle();
+  check("Clear all: the action is called once", clearCalls, 1);
+  check("Clear all: no parlays left, the confirm closed", [$$("[data-ticket]").length, $("[data-clear-confirm]"), $$("[data-summary-line]").length], [0, null, 0]);
+  check("Clear all: the empty state", text("[data-empty]"), "No parlays yet — parlays you send to FanDuel show up here.");
+  check("Clear all: the next parlay is #1 again", mine.nextNumber, 1);
+  check("Clear all: Start fresh is gone (nothing to clear)", $("[data-start-fresh]"), null);
+  check("Clear all: the button says 0", text("[data-my-parlays-button]")?.startsWith("My Parlays (0)"), true);
+  await click($("[data-view='SETTLED']"));
+  check("Clear all: Settled shows the same empty state", $("[data-my-parlays-panel]")?.textContent?.includes("No parlays yet — parlays you send to FanDuel show up here."), true);
+  await click($("[data-view='OPEN']"));
 
   // --- a tie: Most riding on names how many, never one of them ---
   {

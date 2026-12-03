@@ -2152,6 +2152,9 @@ model SentParlay {
   mode     ParlayRunMode
   status   PickStatus      @default(PENDING)
   gradedAt DateTime?
+  // When the parlay became Settled (its legs resolve it, or every leg's game is 6 h+ past): stamped by every
+  // grade-picks run (server/data/sent-parlay-settle.ts). The 6 AM CT cleanup deletes the parlay 24 h after this.
+  settledAt DateTime?
   legs     SentParlayLeg[]
 
   @@unique([userId, number])

@@ -155,7 +155,7 @@ check("SaveFooter bare", renderToStaticMarkup(React.createElement(SaveFooter)), 
   const exposure = computeExposure(tickets);
   const value = {
     enabled: true, data: { ...EMPTY_MY_PARLAYS, tickets, maxNumber: 3 }, now: new Date(0), open: tickets, exposure, nextNumber: 4,
-    tagsFor: (b: ExposureBet, own?: string) => legTags(exposure, b, own), refresh: async () => undefined, remove: async () => false, panelOpen: false, setPanelOpen: () => undefined,
+    tagsFor: (b: ExposureBet, own?: string) => legTags(exposure, b, own), refresh: async () => undefined, remove: async () => false, clearAll: async () => false, panelOpen: false, setPanelOpen: () => undefined,
   };
   const inCtx = (el: React.ReactElement) => renderToStaticMarkup(React.createElement(MyParlaysContext.Provider, { value }, el));
   const html = inCtx(React.createElement(ExposureTags, { bet: cand("MONEYLINE", "Bears ML") }));

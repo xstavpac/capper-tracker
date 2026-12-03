@@ -47,6 +47,21 @@ export async function deleteSentParlayAction(id: unknown): Promise<{ ok: boolean
   }
 }
 
+// "Start fresh": every one of the user's parlays, open and settled. The user is the session's only; the tag busted
+// covers the parlay list and Eligible picks unused.
+export async function clearMyParlaysAction(): Promise<{ ok: boolean; deleted: number }> {
+  try {
+    const user = await (await session()).requireUser();
+    const { clearSentParlays, revalidateMyParlays } = await data();
+    const deleted = await clearSentParlays(user.id);
+    revalidateMyParlays(user.id);
+    return { ok: true, deleted };
+  } catch (err) {
+    console.error("[my-parlays] clear failed", err instanceof Error ? err.message : String(err));
+    return { ok: false, deleted: 0 };
+  }
+}
+
 // Eligible picks unused, read when the My Parlays panel opens (never on a generator render). minWinPct is the card's
 // localStorage value and is clamped server-side; leagues are checked against Live's list.
 export async function getEligibleUnusedAction(minWinPct: unknown, leagues: unknown): Promise<EligibleUnused | null> {
