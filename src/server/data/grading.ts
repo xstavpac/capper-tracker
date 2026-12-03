@@ -3,7 +3,7 @@ import { Prisma } from "@prisma/client";
 import type { GameResult, Pick, PickedSide, PropMarket } from "@prisma/client";
 import {
   getLiveScoresForSport,
-  getOddsForSport,
+  getBoardOddsForSport,
   getMlbEarlyInningScores,
   getNflGameFacts,
   getEspnGameSegments,
@@ -63,8 +63,10 @@ function findMarket(game: OddsGame, key: string) {
 }
 
 // Derives the team-trend ledger fields (see schema.prisma's GameResult
-// comment) from whichever odds snapshot is already cached for this sport
-// today - the SAME cache getOddsForSport always uses, not a separate fetch.
+// comment) from today's odds board for this sport - persistFinalScores passes
+// getBoardOddsForSport's projection (the /live board's own cached read): it
+// keeps every game whole and the first book carrying h2h / totals, which is
+// exactly what findMarket below reaches (ledger-board-odds-parity-acceptance-test.ts).
 // Not a rigorous closing line (see the schema comment); still the best data
 // this app captures today. Returns nulls when the game isn't in that
 // snapshot at all (e.g. the day's fetch was missed), no candidate falls on
@@ -352,7 +354,10 @@ export async function persistFinalScores(sportKey: string, changes?: GameResultC
     Object.fromEntries(scoredFinals.filter((g) => g.innings).map((g) => [g.id, g.innings]))
   );
 
-  // Same daily cache getOddsForSport always serves elsewhere - fetched at
+  // The projected board (getBoardOddsForSport), not the full snapshot: the ledger
+  // only needs each game's teams/start and its first h2h / totals market, which
+  // the projection keeps byte-for-byte (~1/3 of the full row's bytes), and its
+  // cache entry is the one /live already keeps warm. Fetched at
   // most once for this whole batch (not per-game) to derive the team-trend
   // ledger fields below, and ONLY when some final actually needs them (a row
   // that already has favTeam never consults the snapshot). A run with no
@@ -367,7 +372,7 @@ export async function persistFinalScores(sportKey: string, changes?: GameResultC
     const ex = existingById.get(g.id);
     return (!ex || ex.favTeam === null) && finalCanLedgerFromTodaySnapshot(g.commenceTime, todayKey);
   });
-  const oddsGames = anyNeedsLedger ? await getOddsForSport(sportKey) : [];
+  const oddsGames = anyNeedsLedger ? await getBoardOddsForSport(sportKey) : [];
 
   // What this run changed, for resetGradeFailuresForGames below: existing rows
   // that were corrected or backfilled (their id), and newly created ones (their
