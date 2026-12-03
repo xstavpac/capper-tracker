@@ -769,6 +769,27 @@ export const STATEMENT_FIXTURES: StatementFixture[] = [
     "expectFlags": []
   },
   {
+    "name": "odds seed check, batched full rows (refresh-odds before 2026-12-03)",
+    "run": "prod pg_stat_statements 2026-12-03 (queryid 1508539469114665068)",
+    "sql": "SELECT \"public\".\"odds_snapshots\".\"id\", \"public\".\"odds_snapshots\".\"sportKey\", \"public\".\"odds_snapshots\".\"fetchDate\", \"public\".\"odds_snapshots\".\"data\", \"public\".\"odds_snapshots\".\"createdAt\" FROM \"public\".\"odds_snapshots\" WHERE ((\"public\".\"odds_snapshots\".\"sportKey\" = $1 AND \"public\".\"odds_snapshots\".\"fetchDate\" = $2) OR (\"public\".\"odds_snapshots\".\"sportKey\" = $3 AND \"public\".\"odds_snapshots\".\"fetchDate\" = $4)) OFFSET $5",
+    "expectLabel": "Odds seed check (refresh-odds, batched)",
+    "expectFlags": []
+  },
+  {
+    "name": "odds seed check, batched select { id } (refresh-odds from 2026-12-03)",
+    "run": "the batch Prisma sends for concurrent findUnique({ select: { id: true } }): id plus the key fields, three pairs",
+    "sql": "SELECT \"public\".\"odds_snapshots\".\"id\", \"public\".\"odds_snapshots\".\"sportKey\", \"public\".\"odds_snapshots\".\"fetchDate\" FROM \"public\".\"odds_snapshots\" WHERE ((\"public\".\"odds_snapshots\".\"sportKey\" = $1 AND \"public\".\"odds_snapshots\".\"fetchDate\" = $2) OR (\"public\".\"odds_snapshots\".\"sportKey\" = $3 AND \"public\".\"odds_snapshots\".\"fetchDate\" = $4) OR (\"public\".\"odds_snapshots\".\"sportKey\" = $5 AND \"public\".\"odds_snapshots\".\"fetchDate\" = $6)) OFFSET $7",
+    "expectLabel": "Odds seed check (refresh-odds, batched)",
+    "expectFlags": []
+  },
+  {
+    "name": "odds snapshot createdAt check, batched (fresh-odds readSnapshotAt)",
+    "run": "prod pg_stat_statements 2026-12-03 (queryid -3685849206889288735)",
+    "sql": "SELECT \"public\".\"odds_snapshots\".\"id\", \"public\".\"odds_snapshots\".\"createdAt\", \"public\".\"odds_snapshots\".\"sportKey\", \"public\".\"odds_snapshots\".\"fetchDate\" FROM \"public\".\"odds_snapshots\" WHERE ((\"public\".\"odds_snapshots\".\"sportKey\" = $1 AND \"public\".\"odds_snapshots\".\"fetchDate\" = $2) OR (\"public\".\"odds_snapshots\".\"sportKey\" = $3 AND \"public\".\"odds_snapshots\".\"fetchDate\" = $4)) OFFSET $5",
+    "expectLabel": "Odds snapshot createdAt check (fresh-odds, batched)",
+    "expectFlags": []
+  },
+  {
     "name": "category panel, chip-set ANY variant",
     "run": "prod pg_stat_statements 2026-12-01 (queryid -7192412446929424864)",
     "sql": "WITH g AS (\n      SELECT\n        p.\"capperId\" AS cid,\n        p.category AS cat,\n        (count(*) FILTER (WHERE p.status = $6))::int AS w,\n        (count(*) FILTER (WHERE p.status = $7))::int AS l,\n        (count(*) FILTER (WHERE p.status = $8))::int AS pu,\n        min((lpad(round(extract($9 FROM p.\"createdAt\") * $10)::bigint::text, $11, $12) || p.id) COLLATE \"C\") AS k\n      FROM picks p\n      WHERE p.\"userId\" = $1 AND p.category = ANY($2::text[])\n        AND p.\"sportId\" IN (SELECT id FROM sports WHERE name = $3)\n      GROUP BY p.\"capperId\", p.category\n    ),\n    r AS (\n      SELECT g.*,\n        (sum(w) OVER (PARTITION BY cat))::int AS cw,\n        (sum(l) OVER (PARTITION BY cat))::int AS cl,\n        (sum(pu) OVER (PARTITION BY cat))::int AS cpu,\n        row_number() OVER (\n          PARTITION BY cat\n          ORDER BY (w + l + pu >= $4) DESC,\n                   CASE WHEN w + l > $13 THEN (w::float8 / (w + l)::float8) * $14 ELSE $15 END DESC,\n                   k\n        ) AS rk\n      FROM g\n    )\n    SELECT cid AS \"capperId\", cat AS \"category\", w AS \"wins\", l AS \"losses\", pu AS \"pushes\", k AS \"firstAnyKey\",\n           cw AS \"categoryWins\", cl AS \"categoryLosses\", cpu AS \"categoryPushes\"\n    FROM r WHERE rk <= $5",

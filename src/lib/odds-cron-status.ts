@@ -50,7 +50,8 @@ function verdict(status: "ok" | "warning" | "error"): CronRunVerdict {
 // explicit failure is a "warning" - usually a stale/failed snapshot, just
 // occasionally a genuinely gameless day, so it's ok:false but still HTTP 200.
 export function classifyRefreshOddsRun(
-  results: { status: OddsFetchStatus; games: number }[]
+  // games null: the row was already there and not re-read (seedOddsSnapshot) - never zero.
+  results: { status: OddsFetchStatus; games: number | null }[]
 ): CronRunVerdict {
   if (results.some((r) => FETCH_FAILURE_STATUSES.has(r.status))) return verdict("error");
   const inSeason = results.filter((r) => r.status !== "off_season");
