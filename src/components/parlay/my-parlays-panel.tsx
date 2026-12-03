@@ -309,6 +309,8 @@ export function BigPicture({ exposure, eligible }: { exposure: Exposure; eligibl
 }
 
 const sectionTitle = "text-[15px] font-bold text-foreground";
+// No parlays at all (a new user, or right after Start fresh).
+const EMPTY_TEXT = "No parlays yet — parlays you send to FanDuel show up here.";
 
 // leagues: every league the generator offers (the page's list); the card's league switches narrow it.
 export function MyParlaysPanel({ leagues = [] }: { leagues?: string[] }) {
@@ -319,10 +321,20 @@ export function MyParlaysPanel({ leagues = [] }: { leagues?: string[] }) {
   const open = my.panelOpen;
   const [view, setView] = useState<"OPEN" | "SETTLED">("OPEN");
   const [selected, setSelected] = useState<number | null>(null);
+  // "Start fresh": the confirm step (null = closed), and whether the delete is in flight.
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [clearing, setClearing] = useState(false);
+  const confirmRef = useRef(false);
+  confirmRef.current = confirmClear;
   useEffect(() => {
     if (!open) return;
     dialogRef.current?.focus();
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && my.setPanelOpen(false);
+    // Escape closes the confirm first, then the panel.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (confirmRef.current) setConfirmClear(false);
+      else my.setPanelOpen(false);
+    };
     document.addEventListener("keydown", onKey);
     const overflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
@@ -356,6 +368,14 @@ export function MyParlaysPanel({ leagues = [] }: { leagues?: string[] }) {
   const settledTickets = my.data.tickets.filter((t) => !openIds.has(t.id));
   const litTickets = line && line.ticketIds.length > 0 ? new Set(line.ticketIds) : null;
   const litKeys = line ? new Set(line.keys) : undefined;
+  const total = my.data.tickets.length;
+  const clearAll = async () => {
+    setClearing(true);
+    await my.clearAll();
+    setClearing(false);
+    setConfirmClear(false);
+    setSelected(null);
+  };
 
   return (
     <div
@@ -372,13 +392,13 @@ export function MyParlaysPanel({ leagues = [] }: { leagues?: string[] }) {
         aria-modal="true"
         aria-labelledby="my-parlays-title"
         data-my-parlays-panel
-        className="flex h-full w-full flex-col overflow-hidden bg-[#F6F7FA] pb-[env(safe-area-inset-bottom)] shadow-[0_24px_60px_rgba(3,11,41,0.35)] outline-none dark:bg-background sm:max-w-[640px] lg:max-w-[1080px]"
+        className="relative flex h-full w-full flex-col overflow-hidden bg-[#F6F7FA] pb-[env(safe-area-inset-bottom)] shadow-[0_24px_60px_rgba(3,11,41,0.35)] outline-none dark:bg-background sm:max-w-[640px] lg:max-w-[1080px]"
       >
-        <div className="flex items-center gap-2 border-b border-[#0F1420]/[0.07] bg-white px-4 py-2 dark:border-white/10 dark:bg-card">
+        <div className="flex flex-wrap items-center gap-2 border-b border-[#0F1420]/[0.07] bg-white px-4 py-2 dark:border-white/10 dark:bg-card">
           <h2 id="my-parlays-title" className="min-w-0 flex-1 truncate text-[17px] font-bold text-foreground">
             My Parlays
           </h2>
-          <div role="group" aria-label="Show" className="flex shrink-0 rounded-full border border-[#D6E4FA] bg-white p-0.5 text-sm font-semibold dark:border-border dark:bg-card">
+          <div role="group" aria-label="Show" className="flex shrink-0 rounded-full max-sm:order-last max-sm:w-full border border-[#D6E4FA] bg-white p-0.5 text-sm font-semibold dark:border-border dark:bg-card">
             {(["OPEN", "SETTLED"] as const).map((v) => (
               <button
                 key={v}
@@ -386,12 +406,22 @@ export function MyParlaysPanel({ leagues = [] }: { leagues?: string[] }) {
                 aria-pressed={view === v}
                 data-view={v}
                 onClick={() => setView(v)}
-                className={"min-h-[40px] whitespace-nowrap rounded-full px-3 " + (view === v ? "pill-active" : "text-foreground/70 hover:text-foreground")}
+                className={"min-h-[40px] whitespace-nowrap rounded-full px-3 max-sm:flex-1 " + (view === v ? "pill-active" : "text-foreground/70 hover:text-foreground")}
               >
                 {v === "OPEN" ? `Open (${openTickets.length})` : `Settled (${settledTickets.length})`}
               </button>
             ))}
           </div>
+          {view === "OPEN" && total > 0 && (
+            <button
+              type="button"
+              data-start-fresh
+              onClick={() => setConfirmClear(true)}
+              className="min-h-[40px] shrink-0 whitespace-nowrap rounded-full px-3 text-xs font-semibold text-muted-foreground transition hover:bg-muted hover:text-foreground"
+            >
+              Start fresh
+            </button>
+          )}
           <button type="button" onClick={() => my.setPanelOpen(false)} aria-label="Close" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-2xl leading-none text-muted-foreground transition hover:bg-muted hover:text-foreground">
             ×
           </button>
@@ -399,7 +429,9 @@ export function MyParlaysPanel({ leagues = [] }: { leagues?: string[] }) {
         <div className="flex-1 space-y-5 overflow-y-auto overflow-x-hidden px-3 py-4 sm:px-4">
           {view === "SETTLED" ? (
             settledTickets.length === 0 ? (
-              <p className="text-sm font-medium text-muted-foreground">No settled parlays in the last 30 days.</p>
+              <p className="text-sm font-medium text-muted-foreground">
+                {total === 0 ? EMPTY_TEXT : "No settled parlays. A settled parlay clears from here 24 hours after it settles."}
+              </p>
             ) : (
               <div className="space-y-2.5">
                 {settledTickets.map((t) => (
@@ -446,7 +478,9 @@ export function MyParlaysPanel({ leagues = [] }: { leagues?: string[] }) {
               <section aria-label="Your Parlays">
                 <h3 className={sectionTitle}>Your Parlays</h3>
                 {openTickets.length === 0 ? (
-                  <p className="mt-1.5 text-sm font-medium text-muted-foreground">No open parlays. A parlay you open on FanDuel from the generator is saved here.</p>
+                  <p data-empty className="mt-1.5 text-sm font-medium text-muted-foreground">
+                    {total === 0 ? EMPTY_TEXT : "No open parlays. A parlay you open on FanDuel from the generator is saved here."}
+                  </p>
                 ) : (
                   <div className="mt-1.5 space-y-2.5">
                     {openTickets.map((t) => (
@@ -458,6 +492,45 @@ export function MyParlaysPanel({ leagues = [] }: { leagues?: string[] }) {
             </>
           )}
         </div>
+        {confirmClear && (
+          <div data-clear-confirm-backdrop className="absolute inset-0 z-10 flex items-center justify-center bg-[#0F1420]/45 p-4">
+            <div
+              role="alertdialog"
+              aria-modal="true"
+              aria-labelledby="clear-confirm-title"
+              aria-describedby="clear-confirm-text"
+              data-clear-confirm
+              className="w-full max-w-[400px] rounded-2xl bg-white p-5 shadow-[0_24px_60px_rgba(3,11,41,0.35)] dark:bg-card"
+            >
+              <h3 id="clear-confirm-title" className="text-[17px] font-bold text-foreground">
+                Clear all {total} parlay{total === 1 ? "" : "s"}?
+              </h3>
+              <p id="clear-confirm-text" className="mt-1.5 text-sm font-medium text-muted-foreground">
+                This removes every open and settled parlay from My Parlays and can&apos;t be undone. Your picks, slip and FanDuel bets aren&apos;t touched.
+              </p>
+              <div className="mt-4 flex justify-end gap-2">
+                <button
+                  type="button"
+                  data-clear-cancel
+                  autoFocus
+                  onClick={() => setConfirmClear(false)}
+                  className="min-h-[44px] rounded-full border border-[#D6E4FA] px-4 text-sm font-semibold text-foreground transition hover:bg-muted dark:border-border"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  data-clear-all
+                  disabled={clearing}
+                  onClick={() => void clearAll()}
+                  className="min-h-[44px] rounded-full bg-red-600 px-4 text-sm font-semibold text-white transition hover:bg-red-700 disabled:opacity-60"
+                >
+                  Clear all
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

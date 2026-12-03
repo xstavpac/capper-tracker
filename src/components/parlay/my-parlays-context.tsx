@@ -21,6 +21,8 @@ export type MyParlaysValue = {
   tagsFor: (bet: ExposureBet, ownTicketId?: string) => LegTags;
   refresh: () => Promise<void>;
   remove: (ticketId: string) => Promise<boolean>;
+  // "Start fresh": every parlay, open and settled.
+  clearAll: () => Promise<boolean>;
   panelOpen: boolean;
   setPanelOpen: (open: boolean) => void;
 };
@@ -38,6 +40,7 @@ export const MyParlaysContext = createContext<MyParlaysValue>({
   tagsFor: () => NO_TAGS,
   refresh: async () => undefined,
   remove: async () => false,
+  clearAll: async () => false,
   panelOpen: false,
   setPanelOpen: () => undefined,
 });

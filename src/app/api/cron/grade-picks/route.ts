@@ -6,6 +6,7 @@ import { trackScoreSync, withFeedSyncs } from "@/server/data/feed-syncs";
 import { cacheKeys } from "@/lib/cache-keys";
 import { runCronLogged } from "@/server/data/cron-runs";
 import { cleanupLiveSnapshots, writeCronLiveSnapshots, type SportSnapshotInput } from "@/server/data/live-snapshot-cron";
+import { cleanupSettledParlays, stampSettledParlays } from "@/server/data/sent-parlay-settle";
 
 export const dynamic = "force-dynamic";
 // Pro plan default (15s) isn't enough headroom for a sport with a large
@@ -137,6 +138,20 @@ async function run(): Promise<Response> {
     }
   });
   console.log(JSON.stringify({ tag: "live-snapshots-run", ms: liveSnapshots[1], ...liveSnapshots[0] }));
+
+  // My Parlays (sent-parlay-settle.ts): stamp settledAt on the parlays this run's grades (or the clock) settled, then,
+  // in the 6 AM CT hour, delete the ones settled more than 24 h ago. Never allowed to fail the grading run.
+  const sentParlays = await timed(async () => {
+    try {
+      const settled = await stampSettledParlays(new Date());
+      const deleted = await cleanupSettledParlays(new Date());
+      return { settled, deleted };
+    } catch (err) {
+      console.error("[sent-parlays] settle / cleanup failed:", err);
+      return { error: err instanceof Error ? err.message : String(err) };
+    }
+  });
+  console.log(JSON.stringify({ tag: "sent-parlays-settle", ms: sentParlays[1], ...sentParlays[0] }));
 
   const changedUserIds = new Set<string>(results.flatMap((r) => [...r.changedUserIds]));
   for (const userId of changedUserIds) {

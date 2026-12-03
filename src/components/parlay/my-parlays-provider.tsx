@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { MyParlaysContext, type MyParlaysData, type MyParlaysValue } from "@/components/parlay/my-parlays-context";
 import { computeExposure, legTags, openTicketsOf, type ExposureBet } from "@/lib/parlay/exposure";
-import { deleteSentParlayAction, getMyParlaysAction } from "@/server/actions/my-parlays";
+import { clearMyParlaysAction, deleteSentParlayAction, getMyParlaysAction } from "@/server/actions/my-parlays";
 
 // Open / Settled turns on the clock (every leg's game 6 h past), so the clock moves on its own - no fetch.
 const CLOCK_MS = 5 * 60_000;
@@ -44,13 +44,23 @@ export function MyParlaysProvider({ initial, children }: { initial: MyParlaysDat
     [data, refresh]
   );
 
+  // "Start fresh": the view empties at once (the next parlay is #1); put back if the delete didn't land.
+  const clearAll = useCallback(async () => {
+    const before = data;
+    setData((d) => ({ ...d, tickets: [], maxNumber: 0 }));
+    const r = await clearMyParlaysAction().catch(() => ({ ok: false, deleted: 0 }));
+    if (!r.ok) setData(before);
+    else void refresh();
+    return r.ok;
+  }, [data, refresh]);
+
   const open = useMemo(() => openTicketsOf(data.tickets, data, now), [data, now]);
   const exposure = useMemo(() => computeExposure(open), [open]);
   const tagsFor = useCallback((bet: ExposureBet, ownTicketId?: string) => legTags(exposure, bet, ownTicketId), [exposure]);
 
   const value = useMemo<MyParlaysValue>(
-    () => ({ enabled: true, data, now, open, exposure, nextNumber: data.maxNumber + 1, tagsFor, refresh, remove, panelOpen, setPanelOpen }),
-    [data, now, open, exposure, tagsFor, refresh, remove, panelOpen]
+    () => ({ enabled: true, data, now, open, exposure, nextNumber: data.maxNumber + 1, tagsFor, refresh, remove, clearAll, panelOpen, setPanelOpen }),
+    [data, now, open, exposure, tagsFor, refresh, remove, clearAll, panelOpen]
   );
   return <MyParlaysContext.Provider value={value}>{children}</MyParlaysContext.Provider>;
 }

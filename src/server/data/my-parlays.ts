@@ -158,3 +158,12 @@ export async function deleteSentParlay(userId: string, id: string): Promise<bool
   const { count } = await prisma.sentParlay.deleteMany({ where: { id, userId } });
   return count === 1;
 }
+
+// "Start fresh": deletes every one of the user's parlays, open and settled (legs cascade). The ids are read first,
+// scoped to the user, and the delete is by those ids AND the user. The next save is #1 again (max number + 1).
+export async function clearSentParlays(userId: string): Promise<number> {
+  const rows = await prisma.sentParlay.findMany({ where: { userId }, select: { id: true } });
+  if (rows.length === 0) return 0;
+  const { count } = await prisma.sentParlay.deleteMany({ where: { userId, id: { in: rows.map((r) => r.id) } } });
+  return count;
+}
