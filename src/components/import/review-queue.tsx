@@ -391,8 +391,10 @@ function OtherGameSearch({
   }
 
   return (
-    <div className="basis-full rounded-xl border border-[#E2E6EE] p-2.5 dark:border-white/10">
-      <form onSubmit={run} className="flex flex-wrap items-center gap-2">
+    // Fits any panel width (2026-12-02: the input plus Search / Cancel ran off the right edge): the input keeps at
+    // least 12rem and takes the row, and Search / Cancel (together) wrap under it when the panel is too narrow for all three.
+    <div className="w-full min-w-0 basis-full rounded-xl border border-[#E2E6EE] p-2.5 dark:border-white/10">
+      <form onSubmit={run} className="flex min-w-0 flex-wrap items-center gap-2">
         <label htmlFor={"other-game-" + itemId} className="sr-only">
           Search for a team
         </label>
@@ -402,14 +404,16 @@ function OtherGameSearch({
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Team name"
-          className="min-h-[44px] min-w-0 flex-1 rounded-xl border border-[#E2E6EE] bg-white px-3 text-[13px] text-foreground outline-none focus:border-blue-500 dark:border-white/10 dark:bg-white/[0.04]"
+          className="min-h-[44px] w-full min-w-0 flex-[1_1_12rem] rounded-xl border border-[#E2E6EE] bg-white px-3 text-[13px] text-foreground outline-none focus:border-blue-500 dark:border-white/10 dark:bg-white/[0.04]"
         />
-        <button type="submit" disabled={loading || query.trim().length < 2} className={PLAIN_CHIP}>
-          {loading ? "Searching…" : "Search"}
-        </button>
-        <button type="button" onClick={onClose} className={PLAIN_CHIP + " text-muted-foreground"}>
-          Cancel
-        </button>
+        <div className="flex shrink-0 gap-2">
+          <button type="submit" disabled={loading || query.trim().length < 2} className={PLAIN_CHIP}>
+            {loading ? "Searching…" : "Search"}
+          </button>
+          <button type="button" onClick={onClose} className={PLAIN_CHIP + " text-muted-foreground"}>
+            Cancel
+          </button>
+        </div>
       </form>
       {results && (
         <div className="mt-2 flex flex-col gap-1.5">
@@ -418,8 +422,8 @@ function OtherGameSearch({
             const day = gameChipDay(r.game.commenceTime, local, nowMs);
             const status = gameChipStatus(r.game, local);
             return (
-              <div key={r.sportName + r.game.id} className="flex flex-wrap items-center gap-2">
-                <span className="text-xs text-muted-foreground">
+              <div key={r.sportName + r.game.id} className="flex min-w-0 flex-wrap items-center gap-2">
+                <span className="min-w-0 break-words text-xs text-muted-foreground">
                   {r.sportName} · {day ? day + " · " : ""}
                   {r.game.awayShort} @ {r.game.homeShort}
                 </span>

@@ -20,7 +20,7 @@ import {
   PERIOD_SHORTHAND_RE,
 } from "@/lib/bet-line";
 import { isKnownFullPlayerName, withRosterName } from "@/lib/player-roster-fallback";
-import { findFeedTeamHits, findSharedMascotTeams, type FeedTeam } from "@/lib/feed-teams";
+import { findFeedTeamHits, findSharedMascotTeams, type FeedTeam, type FeedTeamHit } from "@/lib/feed-teams";
 import { parseNhlPlayerProp } from "@/lib/nhl-prop";
 import { parseMlbPlayerProp, normalizeMlbNPlus } from "@/lib/mlb-prop";
 import { parseNbaProp, normalizeNbaNPlus, type ParsedNbaProp } from "@/lib/nba-prop";
@@ -2992,6 +2992,12 @@ export function findTeamNicknames(text: string, sportName: string): string[] {
   return kept.map((h) => h.phrase);
 }
 
+// findFeedTeamHits with the hand-kept team phrases as the other teams a hyphen may join a school to ("Duke-UNC": UNC
+// is a listed phrase, not a Division I list key), so a hyphenated two-team line keeps both sides.
+function feedTeamHits(text: string, teams: FeedTeam[]): FeedTeamHit[] {
+  return findFeedTeamHits(text, teams, staticTeamSpans(text.toLowerCase()));
+}
+
 // Every hand-kept team phrase found in the text, with where it sits and which
 // sport it names (null for an AMBIGUOUS_NICKNAMES key, which names several).
 function staticTeamSpans(lower: string): { start: number; end: number; sport: string | null }[] {
@@ -3030,7 +3036,7 @@ export function feedTeamNicknames(text: string, feedTeams: FeedTeam[]): string[]
 
   const lower = text.toLowerCase();
   const statics = staticTeamSpans(lower);
-  const hits = findFeedTeamHits(text, feedTeams).filter(
+  const hits = findFeedTeamHits(text, feedTeams, statics).filter(
     (h) => !statics.some((s) => s.start <= h.start && s.end >= h.end)
   );
   if (hits.length === 0) return null;
@@ -3336,7 +3342,7 @@ function leadingTeamIsInBet(line: string, prefixLength: number, sportName: strin
     TEAM_SPORT_ENTRIES.some(([phrase, sport]) => sport === sportName && leading(phrase)) ||
     (sportName === "NCAAF" && NCAAF_SCHOOLS.some(([, canonical]) => leading(canonical))) ||
     Object.entries(AMBIGUOUS_NICKNAMES).some(([key, options]) => options.some((o) => o.sport === sportName) && leading(key)) ||
-    findFeedTeamHits(line, feedTeams).some((h) => h.team.sport === sportName && h.start < prefixLength)
+    feedTeamHits(line, feedTeams).some((h) => h.team.sport === sportName && h.start < prefixLength)
   );
 }
 
@@ -3749,7 +3755,7 @@ export function parseCatalog(
       if (listed.length > 0) return listed;
       // An explicit "NCAAB Portland -3": the code settled the sport, so a school
       // a pro team also answers to is that school here.
-      return findFeedTeamHits(rest, basketballTeams).map((h) => h.team.name.toLowerCase());
+      return feedTeamHits(rest, basketballTeams).map((h) => h.team.name.toLowerCase());
     }
     if (sportName !== "NCAAF" || !feedTeams) return findTeamNicknames(rest, sportName);
     const viaFeed = feedTeamNicknames(rest, footballTeams);
@@ -3759,7 +3765,7 @@ export function parseCatalog(
     // The lists settled the sport but named no team (a full name whose accent
     // the school keys miss: "Hawai'i Rainbow Warriors"). A full feed name is
     // unambiguous on its own.
-    return findFeedTeamHits(rest, footballTeams)
+    return feedTeamHits(rest, footballTeams)
       .filter((h) => h.via === "name")
       .map((h) => h.team.name.toLowerCase());
   };
@@ -3881,7 +3887,7 @@ export function parseCatalog(
     looksPickLikeHeader(rest) ||
     detectSport(rest).sportName !== "" ||
     findAmbiguousNickname(rest) !== undefined ||
-    (feedTeams !== undefined && findFeedTeamHits(rest, feedTeams).length > 0) ||
+    (feedTeams !== undefined && feedTeamHits(rest, feedTeams).length > 0) ||
     isRosterPlayer(rest);
 
   // A line opening with a saved capper's name that is also a team or a roster

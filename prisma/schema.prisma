@@ -213,6 +213,7 @@ model User {
   screenshotReadUsage       ScreenshotReadUsage[]
   liveSnapshots             LiveSnapshot[]
   sentParlays               SentParlay[]
+  learnedTeamAliases        LearnedTeamAlias[]
 
   @@map("users")
 }
@@ -359,6 +360,24 @@ model CapperNameDecision {
 
   @@unique([userId, rawKey, suggestedKey])
   @@map("capper_name_decisions")
+}
+
+// A team spelling the user taught the importer by logging a held pick through Needs review's "Other game…": the
+// pick's team text (normalized, lib/learned-team-alias.ts) -> the feed's full team name. Per user and per league
+// (NCAAB / NCAAF only); the parser reads it as one more alias of that school. Written only by resolveReviewItemOnGame;
+// listed and deleted on /admin/imports/learned-aliases.
+model LearnedTeamAlias {
+  id                 String   @id @default(cuid())
+  userId             String
+  user               User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sportName          String // "NCAAB" | "NCAAF"
+  aliasText          String // normalized: lowercase, accents folded, hyphens / punctuation as single spaces
+  teamName           String // the feed's full name, e.g. "UT Martin Skyhawks"
+  sourceReviewItemId String?
+  createdAt          DateTime @default(now())
+
+  @@unique([userId, sportName, aliasText])
+  @@map("learned_team_aliases")
 }
 
 model Pick {

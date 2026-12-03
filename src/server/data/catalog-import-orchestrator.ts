@@ -293,7 +293,7 @@ export async function runCatalogImportForUser(
   const guard = hooks.guardCapperNames === true;
   const [rosterFullNames, feedTeams, roster, nameDecisions, otherPlayerNames] = await Promise.all([
     getCachedNflRosterFullNames().catch(() => undefined),
-    getImportFeedTeams().catch(() => undefined),
+    getImportFeedTeams(userId).catch(() => undefined),
     getCapperRoster(userId),
     getCapperNameDecisions(userId),
     // The guard's player check. Each is the shared day-long roster cache (no per-call DB read on a warm cache).
@@ -330,7 +330,7 @@ export async function runCatalogImportForUser(
   let recoveryRan = true;
   if (unresolved.length > 0) {
     try {
-      const res = await recoverUnresolvedPicks(parseText, existingCapperNames, getOdds);
+      const res = await recoverUnresolvedPicks(parseText, existingCapperNames, getOdds, userId);
       effective = [...parsedPicks, ...res.recovered];
       unresolvedAfter = res.stillUnresolved;
       reasons = res.reasons;

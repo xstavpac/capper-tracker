@@ -8,6 +8,6 @@ import type { FeedTeam } from "@/lib/feed-teams";
 // getImportFeedTeams). Fetched per parse, not once per session like the roster
 // names: the feed's team set changes as games enter and leave its window.
 export async function getImportFeedTeamsAction(): Promise<FeedTeam[]> {
-  await requireUser();
-  return getImportFeedTeams();
+  const user = await requireUser();
+  return getImportFeedTeams(user.id);
 }

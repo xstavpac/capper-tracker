@@ -176,15 +176,106 @@ export function ncaabFootballLevel(canonical: string): GeneratedCollegeTeam["foo
   return team ? team.football : undefined;
 }
 
+// ---- Generated aliases (2026-12-02) ----
+// Spellings derived from the generated ESPN data by rule, on top of the curated
+// NCAAB_ALIASES. Static, like the list: no fetch and no DB read at parse time.
+// Hyphen / space / no-space forms need no rows here: the matcher joins a key's
+// words any of those ways (feed-teams.ts keyRegex), and "State" / "St" likewise.
+
+// The "UT X" schools: which state the UT is, as cappers and the Odds API spell it
+// ("Tennessee-Martin", "Tenn-Martin", "Texas-Arlington").
+const UT_SYSTEM_STATE: Record<string, string[]> = {
+  "UT Martin": ["tennessee", "tenn"],
+  "UT Arlington": ["texas"],
+  "UT Rio Grande Valley": ["texas"],
+};
+
+// Spellings no rule produces, by ESPN location.
+const EXTRA_VARIANTS: Record<string, string[]> = {
+  Chattanooga: ["ut chattanooga", "tennessee chattanooga", "tenn chattanooga"],
+  "Miami (OH)": ["miami oh", "miami ohio", "miami of ohio"],
+  "UL Monroe": ["louisiana monroe"],
+  "SIU Edwardsville": ["southern illinois edwardsville"],
+  "Texas A&M-Corpus Christi": ["texas a&m cc"],
+};
+
+function ruleVariants(location: string): string[] {
+  const out: string[] = [];
+  const ut = /^UT (.+)$/.exec(location);
+  if (ut) for (const state of UT_SYSTEM_STATE[location] ?? []) out.push(`${state} ${ut[1]}`);
+  const unc = /^UNC (.+)$/.exec(location);
+  if (unc) out.push(`north carolina ${unc[1]}`);
+  const calState = /^Cal State (.+)$/.exec(location);
+  if (calState) out.push(`cs ${calState[1]}`, `csu ${calState[1]}`);
+  return [...out, ...(EXTRA_VARIANTS[location] ?? [])].map((k) => k.toLowerCase());
+}
+
+// ESPN abbreviations that pass the rules below but still read as something else:
+// a pro team's city code (JAX, CLT, NOLA, UTA is the Jazz), a word (MISS, MOST,
+// HALL, LAS), money (USD), or another school just as often (ISU, PSU, SHU, SJU,
+// SBU, DSU, USA, LEM).
+const ABBREVIATION_DENYLIST = new Set(["jax", "clt", "nola", "uta", "miss", "most", "hall", "las", "usd", "isu", "psu", "shu", "sju", "sbu", "dsu", "usa", "lem"]);
+
+const ABBREVIATION_COUNT = NCAAB_D1_TEAMS.reduce(
+  (m, t) => m.set(t.abbreviation.toLowerCase(), (m.get(t.abbreviation.toLowerCase()) ?? 0) + 1),
+  new Map<string, number>()
+);
+const CURATED_KEYS = new Set(
+  NCAAB_D1_TEAMS.flatMap((t) => [t.location, t.short, ...(NCAAB_ALIASES[t.location] ?? [])].map((k) => k.toLowerCase()))
+);
+
+// ESPN's abbreviation as a key, only when it is safe: 3-5 letters, an initialism
+// rather than the front of the school's first word (TENN, HOU, CLE and FOR are
+// cities, pro teams and words; UTM, UNCW, SIUE, BGSU are what cappers type), one
+// school's alone, not a conflict key, not already a key, not denylisted.
+function safeAbbreviation(t: GeneratedCollegeTeam): string | null {
+  const a = t.abbreviation.toLowerCase();
+  if (!/^[a-z]{3,5}$/.test(a)) return null;
+  const firstWord = t.location.toLowerCase().split(/[\s-]+/)[0].replace(/[^a-z0-9]/g, "");
+  if (firstWord.startsWith(a)) return null;
+  if ((ABBREVIATION_COUNT.get(a) ?? 0) > 1 || NCAAB_ALIAS_CONFLICTS[a] || CURATED_KEYS.has(a) || ABBREVIATION_DENYLIST.has(a)) return null;
+  return a;
+}
+
+// Every alias of a school beyond its location and short name: curated, then generated.
+function schoolAliases(t: GeneratedCollegeTeam): string[] {
+  const own = new Set([t.location.toLowerCase(), t.short.toLowerCase()]);
+  const abbr = safeAbbreviation(t);
+  const all = [...(NCAAB_ALIASES[t.location] ?? []).map((k) => k.toLowerCase()), ...ruleVariants(t.location), ...(abbr ? [abbr] : [])];
+  return [...new Set(all)].filter((k) => !own.has(k));
+}
+
+// The generated aliases alone, by ESPN location (tests and review).
+export const NCAAB_GENERATED_ALIASES: Record<string, string[]> = Object.fromEntries(
+  NCAAB_D1_TEAMS.flatMap((t) => {
+    const curated = new Set((NCAAB_ALIASES[t.location] ?? []).map((k) => k.toLowerCase()));
+    const generated = schoolAliases(t).filter((k) => !curated.has(k));
+    return generated.length > 0 ? [[t.location, generated]] : [];
+  })
+);
+
 // Every [key, canonical] a capper might type for an NCAAB school, structured like
 // NCAAF_SCHOOLS: several keys per school, the canonical being the name the score
 // feed returns, lowercased.
 export const NCAAB_SCHOOLS: [string, string][] = NCAAB_D1_TEAMS.flatMap((t) => {
-  const keys = new Set(
-    [t.location, t.short, ...(NCAAB_ALIASES[t.location] ?? [])].map((k) => k.toLowerCase())
-  );
+  const keys = new Set([t.location.toLowerCase(), t.short.toLowerCase(), ...schoolAliases(t)]);
   return [...keys].map((key): [string, string] => [key, canonicalOf(t)]);
 });
+
+// The aliases of a school by its full feed name (any league's spelling ESPN uses), for the NCAAF feed teams.
+const ALIASES_BY_CANONICAL = new Map(NCAAB_D1_TEAMS.map((t) => [canonicalOf(t), schoolAliases(t)]));
+export function collegeSchoolAliases(feedName: string): string[] {
+  return ALIASES_BY_CANONICAL.get(feedName.toLowerCase()) ?? [];
+}
+
+// Feed-built college teams (the NCAAF score feed's) with the same aliases their school has on the Division I list:
+// it is the same ESPN school ("Tennessee-Martin", "UTM", "Miami-Ohio" read in football too).
+export function withCollegeSchoolAliases(teams: FeedTeam[]): FeedTeam[] {
+  return teams.map((t) => {
+    const aliases = collegeSchoolAliases(t.name);
+    return aliases.length > 0 ? { ...t, aliases: [...new Set([...(t.aliases ?? []), ...aliases])] } : t;
+  });
+}
 
 // The list as FeedTeams, so it runs through the same matcher a live feed does
 // (longest match wins, a school must stand alone next to bet words). Never asked
@@ -194,7 +285,7 @@ export const NCAAB_LISTED_TEAMS: FeedTeam[] = NCAAB_D1_TEAMS.map((t) => ({
   name: t.name,
   location: t.location,
   ...(t.short !== t.location ? { shortName: t.short } : {}),
-  ...(NCAAB_ALIASES[t.location]?.length ? { aliases: NCAAB_ALIASES[t.location] } : {}),
+  ...(schoolAliases(t).length ? { aliases: schoolAliases(t) } : {}),
   listed: true,
 }));
 

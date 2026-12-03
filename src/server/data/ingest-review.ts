@@ -22,6 +22,11 @@ import { revalidateCapperRoster } from "@/server/data/capper-roster";
 import { revalidateReviewQueue } from "@/server/data/ingest-review-queue";
 import { recordCapperNameDecision } from "@/server/data/capper-name-decisions";
 import { buildGameChoiceOptions, chipTeamName, itemFromStoredPick, type StoredItem } from "@/server/data/review-game-choices";
+import { decideLearnedAlias, isLearnableSport, pickTeamText } from "@/lib/learned-team-alias";
+import { recordLearnedTeamAlias } from "@/server/data/learned-team-aliases";
+import { getImportFeedTeams } from "@/server/data/import-feed-teams";
+import { findFeedTeamHits } from "@/lib/feed-teams";
+import { findTeamNicknames, TEAM_NICKNAME_CANONICAL } from "@/lib/parse-catalog";
 
 // An "Other game…" search result: the game with the chip's short team names.
 export type ReviewSearchGame = { sportName: string; game: TeamCandidateGame & { homeShort: string; awayShort: string } };
@@ -300,7 +305,36 @@ export async function resolveReviewItemOnGame(
   if (!r.ok) return { ok: false, error: "no_game_match", message: r.reason };
   const capperName = item.options.choices.find((c) => c.pick)?.capperName ?? base.capperName;
   const res = await insertReviewPick(userId, { ...item, options: item.options }, pickRowToStored(r.row), capperName, "other:" + gameId);
+  if (res.ok) await learnAliasFromOtherGame(userId, item.id, item.lineText, league.label, game, side);
   return res.ok ? { ...res, gameFinal: game.status === "final" } : res;
+}
+
+// A college pick logged through "Other game…" whose team text named neither team of the chosen game teaches that
+// spelling (lib/learned-team-alias.ts decideLearnedAlias), so the next line spelled that way resolves on its own.
+// Best effort, after the pick is saved: a failure here never undoes or blocks the answer. Reads only the cached team
+// list (and the user's cached aliases) the importer reads.
+async function learnAliasFromOtherGame(
+  userId: string,
+  itemId: string,
+  lineText: string,
+  sportName: string,
+  game: { homeTeam: string; awayTeam: string },
+  side: "HOME" | "AWAY" | null
+): Promise<void> {
+  if (!isLearnableSport(sportName)) return;
+  try {
+    const text = pickTeamText(lineText);
+    if (!text) return;
+    const teams = (await getImportFeedTeams(userId)).filter((t) => t.sport === sportName);
+    const resolvedTeams = [
+      ...findFeedTeamHits(text, teams).map((h) => h.team.name),
+      ...findTeamNicknames(text, sportName).map((n) => TEAM_NICKNAME_CANONICAL[n] ?? n),
+    ];
+    const alias = decideLearnedAlias({ sportName, lineText, game, side, resolvedTeams });
+    if (alias) await recordLearnedTeamAlias(userId, alias, itemId);
+  } catch (err) {
+    console.error("[ingest-review] learning a team alias failed", itemId, err instanceof Error ? err.message : err);
+  }
 }
 
 // Rows held before 2026-12-02 carry one stored choice ("Yes, this game") and no chips. The queue calls this for them
