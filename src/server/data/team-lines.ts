@@ -22,6 +22,10 @@ import { PRO_TEAM_LEAGUES, type ProTeamLeague } from "@/lib/team-identity";
 import { espnCoreJson, refId } from "@/server/data/espn-core";
 
 export const REGULAR_SEASON_TYPE = 2;
+// ESPN competition types (competitions[0].type.slug) of season-type-2 games that don't count in the standings:
+// the NBA Cup and WNBA Commissioner's Cup championships ("commissioners-cup") and All-Star games ("allstar").
+// Ordinary games - NBA Cup group/knockout games, neutral-site and international games included - are "standard".
+export const NON_STANDINGS_COMPETITION_TYPES: ReadonlySet<string> = new Set(["commissioners-cup", "allstar"]);
 export const RESUME_OVERLAP_DAYS = 2;
 export const ODDS_SETTLE_DAYS = 3;
 export const ESPN_CONCURRENCY = 8;
@@ -179,7 +183,7 @@ export async function listEventIds(league: ProTeamLeague, day: string, limited: 
   return [...new Set(items.map((i) => refId(i, "events")).filter((x): x is string => x !== null))];
 }
 
-type GameFetch = { kind: "row"; row: TeamGameLineRow } | { kind: "skip"; reason: "not_regular_season" | "other_season" | "future" | "malformed" | "not_team_game" };
+type GameFetch = { kind: "row"; row: TeamGameLineRow } | { kind: "skip"; reason: "not_regular_season" | "other_season" | "future" | "malformed" | "not_team_game" | "not_standings_game" };
 
 // One event -> its row, or why it isn't stored. 1 read for the event, then status, both scores and the odds
 // in parallel - skipped entirely for a game that hasn't started. With `teamIds`, a game whose sides aren't both
@@ -191,6 +195,7 @@ export async function fetchGame(league: ProTeamLeague, season: number, eventId: 
   if (!ev || !comp) return { kind: "skip", reason: "malformed" };
   if (refId(ev.seasonType, "types") !== String(REGULAR_SEASON_TYPE)) return { kind: "skip", reason: "not_regular_season" };
   if (refId(ev.season, "seasons") !== String(season)) return { kind: "skip", reason: "other_season" };
+  if (NON_STANDINGS_COMPETITION_TYPES.has(String(comp.type?.slug ?? ""))) return { kind: "skip", reason: "not_standings_game" };
   const gameDate = new Date(ev.date ?? comp.date);
   if (!Number.isFinite(gameDate.getTime())) return { kind: "skip", reason: "malformed" };
   if (gameDate.getTime() > now.getTime()) return { kind: "skip", reason: "future" };
