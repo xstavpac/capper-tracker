@@ -15,6 +15,7 @@
 // ESPN's spreadWinner / moneylineWinner flags are never used (they are always false).
 
 export type LineGame = {
+  espnEventId?: string; // read by the profiles step's NHL overtime check
   gameDate: Date;
   homeEspnId: string;
   awayEspnId: string;
@@ -103,6 +104,31 @@ export function computeTeamBettingRecords(espnId: string, games: readonly LineGa
     }
   });
   return out;
+}
+
+// The team's last 10 finished games as one letter each, OLDEST first: W win, L loss, T tie (NFL), O a loss in
+// overtime or a shootout (NHL only - `isOvertimeLoss` is asked about a loss by one goal, the only kind an OT/SO
+// loss can be). "" with no games.
+export function lastTenResults(espnId: string, games: readonly LineGame[], isOvertimeLoss?: (g: LineGame) => boolean): string {
+  return games
+    .map((g) => ({ g, v: teamView(espnId, g) }))
+    .filter((x): x is { g: LineGame; v: NonNullable<ReturnType<typeof teamView>> } => x.v !== null)
+    .sort((a, b) => b.g.gameDate.getTime() - a.g.gameDate.getTime())
+    .slice(0, 10)
+    .reverse()
+    .map(({ g, v }) => (v.margin > 0 ? "W" : v.margin === 0 ? "T" : v.margin === -1 && isOvertimeLoss?.(g) ? "O" : "L"))
+    .join("");
+}
+
+// The team's last-10 games that need an overtime check (NHL): its one-goal losses.
+export function lastTenOneGoalLosses(espnId: string, games: readonly LineGame[]): LineGame[] {
+  return games
+    .map((g) => ({ g, v: teamView(espnId, g) }))
+    .filter((x) => x.v !== null)
+    .sort((a, b) => b.g.gameDate.getTime() - a.g.gameDate.getTime())
+    .slice(0, 10)
+    .filter((x) => x.v!.margin === -1)
+    .map((x) => x.g);
 }
 
 // Straight-up W-L(-T) of the team's last 10 finished games - only for a league whose ESPN record has no
