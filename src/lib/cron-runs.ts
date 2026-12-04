@@ -25,7 +25,7 @@ export const CRON_JOBS: CronJob[] = [
   { name: "nhl-goal-scorer-odds", path: "/api/cron/nhl-goal-scorer-odds", schedule: "30 16 * * *", maxDurationSec: 300, what: "second pass for NHL goal scorer / 3-way markets" },
   { name: "refresh-rosters", path: "/api/cron/refresh-rosters", schedule: "45 10 * * *", maxDurationSec: 60, what: "NFL / NHL / NBA / MLB roster tables" },
   { name: "db-stats-snapshot", path: "/api/cron/db-stats-snapshot", schedule: "15 8 * * *", maxDurationSec: 60, what: "daily per-query pg_stat_statements deltas for the DB Monitor trend" },
-  { name: "team-data", path: "/api/cron/team-data", schedule: "40 9 * * *", maxDurationSec: 300, what: "pro teams table from ESPN (seed / refresh)" },
+  { name: "team-data", path: "/api/cron/team-data", schedule: "40 9 * * *", maxDurationSec: 300, what: "pro teams table + regular-season closing lines from ESPN (seed / backfill / nightly)" },
 ];
 
 // ---------------------------------------------------------------------------
@@ -213,7 +213,16 @@ const SUMMARIZE: Record<CronName, (b: any) => { rowsTouched: number; summary: Re
       teamsUpdated: sum(t, (x) => num(x.updated)),
     };
     if (failed.length) summary.teamLeaguesFailed = failed.join(",");
-    return { rowsTouched: num(summary.teamsCreated) + num(summary.teamsUpdated), summary };
+    const l = b.lines?.leagues ?? [];
+    if (l.length) {
+      summary.linesWritten = sum(l, (x) => num(x.gamesWritten));
+      summary.lineFinalsWithoutOdds = sum(l, (x) => num(x.finalsWithoutLine));
+      const behind = l.filter((x: any) => x.status === "partial").map((x: any) => x.league);
+      const lineFailed = l.filter((x: any) => x.status === "failed").map((x: any) => x.league);
+      if (behind.length) summary.linesBackfilling = behind.join(",");
+      if (lineFailed.length) summary.lineLeaguesFailed = lineFailed.join(",");
+    }
+    return { rowsTouched: num(summary.teamsCreated) + num(summary.teamsUpdated) + num(summary.linesWritten), summary };
   },
   "db-stats-snapshot": (b) => ({
     rowsTouched: num(b.dailyRows),
