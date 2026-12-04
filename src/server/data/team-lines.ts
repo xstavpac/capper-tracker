@@ -179,11 +179,12 @@ export async function listEventIds(league: ProTeamLeague, day: string, limited: 
   return [...new Set(items.map((i) => refId(i, "events")).filter((x): x is string => x !== null))];
 }
 
-type GameFetch = { kind: "row"; row: TeamGameLineRow } | { kind: "skip"; reason: "not_regular_season" | "other_season" | "future" | "malformed" };
+type GameFetch = { kind: "row"; row: TeamGameLineRow } | { kind: "skip"; reason: "not_regular_season" | "other_season" | "future" | "malformed" | "not_team_game" };
 
 // One event -> its row, or why it isn't stored. 1 read for the event, then status, both scores and the odds
-// in parallel - skipped entirely for a game that hasn't started.
-export async function fetchGame(league: ProTeamLeague, season: number, eventId: string, limited: Limiter, now: Date): Promise<GameFetch> {
+// in parallel - skipped entirely for a game that hasn't started. With `teamIds`, a game whose sides aren't both
+// real teams is skipped too: ESPN types the MLB and WNBA All-Star games as regular season (MLB: AL 31 vs NL 32).
+export async function fetchGame(league: ProTeamLeague, season: number, eventId: string, limited: Limiter, now: Date, teamIds?: ReadonlySet<string>): Promise<GameFetch> {
   const base = `${league.espnPath}/events/${eventId}`;
   const ev = await limited(() => espnCoreJson<any>(base));
   const comp = ev?.competitions?.[0];
@@ -199,6 +200,7 @@ export async function fetchGame(league: ProTeamLeague, season: number, eventId: 
   const homeId = home?.id != null ? String(home.id) : null;
   const awayId = away?.id != null ? String(away.id) : null;
   if (!homeId || !awayId) return { kind: "skip", reason: "malformed" };
+  if (teamIds && (!teamIds.has(homeId) || !teamIds.has(awayId))) return { kind: "skip", reason: "not_team_game" };
 
   const compBase = `${base}/competitions/${comp.id ?? eventId}`;
   const [status, homeScore, awayScore, odds] = await Promise.all([
@@ -252,6 +254,7 @@ export type TeamLinesLeagueOutcome = {
   finalsWritten: number;
   finalsWithoutLine: number; // final games written this run that ESPN has no odds for
   skippedDone: number;
+  prunedNonTeam: number; // stored rows removed because a side isn't a real team (All-Star games)
   error?: string;
 };
 
@@ -260,7 +263,7 @@ export async function ingestTeamLines(opts: { deadline: number; now?: Date; leag
   const limited = createLimiter(ESPN_CONCURRENCY);
   const outcomes: TeamLinesLeagueOutcome[] = [];
   for (const league of opts.leagues ?? PRO_TEAM_LEAGUES) {
-    const out: TeamLinesLeagueOutcome = { league: league.label, season: null, status: "partial", daysScanned: 0, gamesWritten: 0, finalsWritten: 0, finalsWithoutLine: 0, skippedDone: 0 };
+    const out: TeamLinesLeagueOutcome = { league: league.label, season: null, status: "partial", daysScanned: 0, gamesWritten: 0, finalsWritten: 0, finalsWithoutLine: 0, skippedDone: 0, prunedNonTeam: 0 };
     outcomes.push(out);
     try {
       const win = await fetchSeasonWindow(league, limited);
@@ -275,6 +278,21 @@ export async function ingestTeamLines(opts: { deadline: number; now?: Date; leag
         out.status = "complete"; // the regular season hasn't started
         continue;
       }
+      // The league's real teams (~32 ids). Empty before the teams step has ever run: then nothing is filtered.
+      const teamRows = await prisma.team.findMany({ where: { sportKey: league.sportKey }, select: { espnId: true } });
+      const teamIds = teamRows.length > 0 ? new Set(teamRows.map((t) => t.espnId)) : undefined;
+      if (teamIds) {
+        // Rows stored before this filter existed: found by team ids, deleted by row id.
+        const known = [...teamIds];
+        const stray = await prisma.teamGameLine.findMany({
+          where: { sportKey: league.sportKey, season: win.year, OR: [{ homeEspnId: { notIn: known } }, { awayEspnId: { notIn: known } }] },
+          select: { id: true },
+        });
+        if (stray.length > 0) {
+          await prisma.teamGameLine.deleteMany({ where: { id: { in: stray.map((r) => r.id) } } });
+          out.prunedNonTeam = stray.length;
+        }
+      }
       const latest = await prisma.teamGameLine.aggregate({
         where: { sportKey: league.sportKey, season: win.year, status: "final" },
         _max: { gameDate: true },
@@ -284,7 +302,7 @@ export async function ingestTeamLines(opts: { deadline: number; now?: Date; leag
       out.fromDay = day;
       for (; day <= through; day = addDays(day, 1)) {
         if (Date.now() > opts.deadline) break;
-        await ingestDay(league, win.year, day, limited, now, out);
+        await ingestDay(league, win.year, day, limited, now, out, teamIds);
         out.daysScanned++;
         out.throughDay = day;
       }
@@ -297,7 +315,7 @@ export async function ingestTeamLines(opts: { deadline: number; now?: Date; leag
   return outcomes;
 }
 
-async function ingestDay(league: ProTeamLeague, season: number, day: string, limited: Limiter, now: Date, out: TeamLinesLeagueOutcome) {
+async function ingestDay(league: ProTeamLeague, season: number, day: string, limited: Limiter, now: Date, out: TeamLinesLeagueOutcome, teamIds?: ReadonlySet<string>) {
   const ids = await listEventIds(league, day, limited);
   if (ids.length === 0) return;
   const stored = await prisma.teamGameLine.findMany({
@@ -307,7 +325,7 @@ async function ingestDay(league: ProTeamLeague, season: number, day: string, lim
   const done = new Set(stored.filter((s) => isDone(s, now)).map((s) => s.espnEventId));
   const todo = ids.filter((id) => !done.has(id));
   out.skippedDone += ids.length - todo.length;
-  const fetched = await Promise.all(todo.map((id) => fetchGame(league, season, id, limited, now)));
+  const fetched = await Promise.all(todo.map((id) => fetchGame(league, season, id, limited, now, teamIds)));
   for (const f of fetched) {
     if (f.kind !== "row") continue;
     const { sportKey, espnEventId, ...rest } = f.row;

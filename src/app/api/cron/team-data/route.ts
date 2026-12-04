@@ -78,7 +78,7 @@ async function run(steps: Set<Step>): Promise<Response> {
     const lines = await ingestTeamLines({ deadline: start + LINES_BUDGET_MS });
     for (const l of lines) {
       console.log(
-        `[team-data] lines ${l.league} ${l.season ?? "-"}: ${l.status} ${l.fromDay ?? ""}..${l.throughDay ?? ""} days=${l.daysScanned} written=${l.gamesWritten} finals=${l.finalsWritten} noOdds=${l.finalsWithoutLine} skipped=${l.skippedDone}${l.error ? " (" + l.error + ")" : ""}`
+        `[team-data] lines ${l.league} ${l.season ?? "-"}: ${l.status} ${l.fromDay ?? ""}..${l.throughDay ?? ""} days=${l.daysScanned} written=${l.gamesWritten} finals=${l.finalsWritten} noOdds=${l.finalsWithoutLine} skipped=${l.skippedDone} pruned=${l.prunedNonTeam}${l.error ? " (" + l.error + ")" : ""}`
       );
     }
     body.lines = { leagues: lines };
