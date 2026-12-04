@@ -68,7 +68,7 @@ const T = (iso: string) => new Date(iso);
   expect("grade-picks list exactly at 10:07 -> 10:07", previousFireTime("7,22,37,52 * * * *", T("2026-10-19T10:07:00Z")).toISOString(), "2026-10-19T10:07:00.000Z");
   expect("grade-picks list at 10:30 -> 10:22 (never on :00 / :30)", previousFireTime("7,22,37,52 * * * *", T("2026-10-19T10:30:00Z")).toISOString(), "2026-10-19T10:22:00.000Z");
   expect("an uneven minute list reads hourly", describeSchedule("5,20,50 * * * *"), "hourly at :05, :20, :50");
-  expect("describeSchedule", CRON_JOBS.map((j) => describeSchedule(j.schedule)), ["every 15 min at :07, :22, :37, :52", "daily 06:55 UTC", "daily 05:05 UTC", "every 4h at :00", "daily 16:30 UTC", "daily 10:45 UTC", "daily 08:15 UTC"]);
+  expect("describeSchedule", CRON_JOBS.map((j) => describeSchedule(j.schedule)), ["every 15 min at :07, :22, :37, :52", "daily 06:55 UTC", "daily 05:05 UTC", "every 4h at :00", "daily 16:30 UTC", "daily 10:45 UTC", "daily 08:15 UTC", "daily 09:40 UTC"]);
   let threw = false;
   try {
     previousFireTime("0 0 1 * *", new Date());

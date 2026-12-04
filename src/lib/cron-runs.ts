@@ -6,7 +6,7 @@ import type { AdminReport } from "@/lib/admin-report";
 // finished run's HTTP response becomes a cron_runs row (status, rows
 // touched, a small summary), and whether a cron is failing or overdue.
 
-export type CronName = "grade-picks" | "refresh-scores" | "refresh-odds" | "backfill-odds" | "nhl-goal-scorer-odds" | "refresh-rosters" | "db-stats-snapshot";
+export type CronName = "grade-picks" | "refresh-scores" | "refresh-odds" | "backfill-odds" | "nhl-goal-scorer-odds" | "refresh-rosters" | "db-stats-snapshot" | "team-data";
 
 export type CronJob = {
   name: CronName;
@@ -25,6 +25,7 @@ export const CRON_JOBS: CronJob[] = [
   { name: "nhl-goal-scorer-odds", path: "/api/cron/nhl-goal-scorer-odds", schedule: "30 16 * * *", maxDurationSec: 300, what: "second pass for NHL goal scorer / 3-way markets" },
   { name: "refresh-rosters", path: "/api/cron/refresh-rosters", schedule: "45 10 * * *", maxDurationSec: 60, what: "NFL / NHL / NBA / MLB roster tables" },
   { name: "db-stats-snapshot", path: "/api/cron/db-stats-snapshot", schedule: "15 8 * * *", maxDurationSec: 60, what: "daily per-query pg_stat_statements deltas for the DB Monitor trend" },
+  { name: "team-data", path: "/api/cron/team-data", schedule: "40 9 * * *", maxDurationSec: 300, what: "pro teams table from ESPN (seed / refresh)" },
 ];
 
 // ---------------------------------------------------------------------------
@@ -203,6 +204,16 @@ const SUMMARIZE: Record<CronName, (b: any) => { rowsTouched: number; summary: Re
     };
     if (failed.length) summary.failedOrAborted = failed.join(",");
     return { rowsTouched: num(summary.rowsWritten), summary };
+  },
+  "team-data": (b) => {
+    const t = b.teams?.leagues ?? [];
+    const failed = t.filter((x: any) => x.status !== "ok").map((x: any) => x.league);
+    const summary: Record<string, number | string> = {
+      teamsCreated: sum(t, (x) => num(x.created)),
+      teamsUpdated: sum(t, (x) => num(x.updated)),
+    };
+    if (failed.length) summary.teamLeaguesFailed = failed.join(",");
+    return { rowsTouched: num(summary.teamsCreated) + num(summary.teamsUpdated), summary };
   },
   "db-stats-snapshot": (b) => ({
     rowsTouched: num(b.dailyRows),
