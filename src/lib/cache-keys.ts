@@ -44,6 +44,10 @@ export const cacheKeys = {
   // Every pro team row (teams table, ~139 rows) - one entry shared by all users, read by resolveTeam
   // (server/data/teams.ts). Busted only by the team-data cron's seed step when it wrote a row.
   teams: () => "teams:v1",
+  // One team's profile row (team_profile_snapshots), by league + slug or ESPN id. TAGGED with teamProfilesTag,
+  // which the team-data cron's profiles step busts once after it rewrites the rows.
+  teamProfile: (sportKey: string, slugOrEspnId: string) => `team-profile:v1:${sportKey}:${slugOrEspnId}`,
+  teamProfilesTag: () => "team-profiles",
   // The Live tab's Heavy Consensus hit rate for one viewer (their own history,
   // never pooled across users). Every entry also carries the one shared tag
   // below, so the nightly recompute in refresh-scores clears all of them with a

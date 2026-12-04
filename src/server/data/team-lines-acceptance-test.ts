@@ -204,6 +204,10 @@ async function main() {
   expect("a future game is skipped after one read", [await fetchGame(nhl, 2027, "401000001", limited, now), served.length - before], [{ kind: "skip", reason: "future" }, 1]);
   expect("preseason is skipped", await fetchGame(nhl, 2027, "401000002", limited, now), { kind: "skip", reason: "not_regular_season" });
   expect("another season is skipped", await fetchGame(nhl, 2027, "401000003", limited, now), { kind: "skip", reason: "other_season" });
+  // ESPN types All-Star games (MLB AL 31 vs NL 32, WNBA) as regular season: a side that isn't a real team skips.
+  const b2 = served.length;
+  expect("a game with a non-team side is skipped after one read", [await fetchGame(nhl, 2027, "401892642", limited, now, new Set(["7", "10"])), served.length - b2], [{ kind: "skip", reason: "not_team_game" }, 1]);
+  expect("both sides real teams -> stored", (await fetchGame(nhl, 2027, "401892642", limited, now, new Set(["7", "27"]))).kind, "row");
   expect("no request left the fixture", unexpected, []);
   expect("ESPN's spreadWinner / moneylineWinner are never read", /spreadWinner|moneylineWinner/.test(
     (await import("node:fs")).readFileSync(require.resolve("@/server/data/team-lines"), "utf8").replace(/\/\/.*$/gm, "")
