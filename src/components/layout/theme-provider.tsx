@@ -1,16 +1,9 @@
 "use client";
 
-import { createContext, useCallback, useContext, useState, useTransition } from "react";
+import { useCallback, useContext, useState, useTransition } from "react";
 import { Theme } from "@prisma/client";
 import { updateThemePreferenceAction } from "@/server/actions/settings";
-
-type ThemeContextValue = {
-  theme: Theme;
-  setTheme: (theme: Theme) => void;
-  isSaving: boolean;
-};
-
-const ThemeContext = createContext<ThemeContextValue | null>(null);
+import { ThemeContext } from "@/components/layout/theme-context";
 
 // Carries the `dark` class on a div wrapping the authenticated-app subtree
 // (not <html>) - only the root layout can render <html> in the App Router,
@@ -20,7 +13,10 @@ const ThemeContext = createContext<ThemeContextValue | null>(null);
 // use. Tailwind's `dark:` selector strategy just needs a `.dark` ancestor,
 // not specifically <html>, so scoping it to AppLayout's wrapper costs
 // marketing pages nothing.
-export function ThemeProvider({ initialTheme, children }: { initialTheme: Theme; children: React.ReactNode }) {
+// `portalFontClass`: the site typeface's class (themed-page.tsx SITE_FONT), handed in by the (app) layout so UI
+// portalled to <body> can wear it (theme-context.ts usePortalThemeClass) without importing next/font itself,
+// which can't load under the plain-Node tests.
+export function ThemeProvider({ initialTheme, portalFontClass = "", children }: { initialTheme: Theme; portalFontClass?: string; children: React.ReactNode }) {
   const [theme, setThemeState] = useState<Theme>(initialTheme);
   const [isSaving, startTransition] = useTransition();
 
@@ -32,7 +28,7 @@ export function ThemeProvider({ initialTheme, children }: { initialTheme: Theme;
   }, []);
 
   return (
-    <ThemeContext.Provider value={{ theme, setTheme, isSaving }}>
+    <ThemeContext.Provider value={{ theme, setTheme, isSaving, portalFontClass }}>
       {/* text-foreground here (not just the `dark` class) is load-bearing: <body>
           in the root layout sets text-foreground too, but it sits outside this
           `.dark` scope, so its computed color is always the light value and

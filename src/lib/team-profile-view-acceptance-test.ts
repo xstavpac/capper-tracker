@@ -39,7 +39,7 @@ const carolina: TeamProfileData = {
 
 // ---- 1. Basics ----
 expect("rate excludes pushes; under 5 decided -> null", [rate(17, 13), rate(3, 1), rate(4, 1), rate(0, 0)], [57, null, 80, null]);
-expect("tones: >=55 green, 45-55 blue, <45 red", [toneOf(55), toneOf(54), toneOf(45), toneOf(44)], ["green", "blue", "blue", "red"]);
+expect("tones: green at 50% and up, red below (no blue)", [toneOf(55), toneOf(50), toneOf(49), toneOf(20)], ["green", "green", "red", "red"]);
 expect("spread names", ["icehockey_nhl", "baseball_mlb", "basketball_nba", "americanfootball_nfl"].map((k) => spreadName(k).long), ["Puck Line", "Run Line", "ATS", "ATS"]);
 expect("stat formats", [formatStat(3.4, "dec2"), formatStat(31.84, "dec1"), formatStat(25, "pct"), formatStat(0.235, "avg"), formatStat(3, "signed"), formatStat(-2, "signed"), formatStat(0, "signed")], ["3.40", "31.8", "25.0%", ".235", "+3", "−2", "0"]);
 
@@ -64,9 +64,9 @@ expect("stat formats", [formatStat(3.4, "dec2"), formatStat(31.84, "dec1"), form
   expect("stats formatted", v.stats.map((s) => s.value), ["3.42", "31.8", "25.4%"]);
   expect("recent", v.recent, { last10: "7–3–0", last10Spread: "6–4", last10Totals: "6 Over • 4 Under", streak: "W3", results: ["W", "W", "L", "W", "W", "O", "W", "W", "W", "L"] });
   expect("insights", v.insights, [
-    "Strong at home with a 75% win rate (12–3–1).",
-    "Covers the puck line in 57% of games (17–13).",
-    "Totals split close to even: 53% overs (16–14 O/U).",
+    { text: "Strong at home with a 75% win rate (12–3–1).", tone: "up" },
+    { text: "Covers the puck line in 57% of games (17–13).", tone: "up" },
+    { text: "Totals split close to even: 53% overs (16–14 O/U).", tone: "neutral" },
   ]);
 }
 
@@ -96,12 +96,18 @@ expect("stat formats", [formatStat(3.4, "dec2"), formatStat(31.84, "dec1"), form
 {
   const road = buildTeamProfileView({ ...carolina, homeRecord: "4-6-0", awayRecord: "10-2-1", atsW: 8, atsL: 14, ouO: 9, ouU: 17, streak: "L5" });
   expect("road-heavy, poor cover, under lean", road.insights, [
-    "Better on the road with a 77% win rate (10–2–1).",
-    "Covers the puck line in only 36% of games (8–14).",
-    "Leans Under: 65% of decided totals went under (9–17 O/U).",
+    { text: "Better on the road with a 77% win rate (10–2–1).", tone: "up" },
+    { text: "Covers the puck line in only 36% of games (8–14).", tone: "down" },
+    { text: "Leans Under: 65% of decided totals went under (9–17 O/U).", tone: "neutral" },
   ]);
   const even = buildTeamProfileView({ ...carolina, sportKey: "basketball_nba", otLosses: null, homeRecord: "8-7", awayRecord: "8-7", wins: 16, losses: 14, ouO: 3, ouU: 1, streak: "W6" });
-  expect("no split, no O/U sample -> cover + streak", even.insights, ["Covers the spread in 57% of games (17–13).", "On a 6-game win streak."]);
+  expect("no split, no O/U sample -> cover + streak", even.insights, [
+    { text: "Covers the spread in 57% of games (17–13).", tone: "up" },
+    { text: "On a 6-game win streak.", tone: "up" },
+  ]);
+  // The Utah case from the bug report: a losing team's insights are never marked as good.
+  const losing = buildTeamProfileView({ ...carolina, sportKey: "basketball_nba", otLosses: null, wins: 4, losses: 16, homeRecord: "2-10", awayRecord: "2-6", atsW: 8, atsL: 12, ouO: 10, ouU: 10, streak: "L5" });
+  expect("losing team: struggling + poor cover are down", losing.insights.map((i) => i.tone), ["down", "down", "neutral"]);
 }
 
 if (failures > 0) {
