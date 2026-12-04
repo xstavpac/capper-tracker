@@ -3,6 +3,7 @@ import { LocalGameTime } from "@/components/local-game-time";
 import { getTeamColor } from "@/lib/team-colors";
 import { TeamColorBar } from "@/components/live/team-color-bar";
 import { TeamMark } from "@/components/live/team-mark";
+import { TeamLink } from "@/components/teams/team-link";
 import { scoreLogos } from "@/lib/team-logo";
 import type { ExpanderPick } from "@/components/live/game-picks-expander";
 import { getLiveGameProgress } from "@/lib/live-game-progress";
@@ -148,7 +149,7 @@ export function GridLiveGameList({
                 <div className="flex items-center justify-between gap-2">
                   <span className="flex min-w-0 items-center gap-1.5">
                     <TeamMark logoUrl={scoreLogos(score).away} fallback={<TeamColorBar color={getTeamColor(activeSport, game.awayTeam)} />} />
-                    <span className="truncate text-[13px] font-semibold text-foreground">{game.awayTeam}</span>
+                    <TeamLink sportKey={activeSport} name={game.awayTeam} className="truncate text-[13px] font-semibold text-foreground" />
                   </span>
                   <span className="shrink-0 text-[13px] font-semibold tabular-nums text-foreground">
                     {teamScore(score, game.awayTeam, activeSport) ?? ""}
@@ -157,7 +158,7 @@ export function GridLiveGameList({
                 <div className="mt-1 flex items-center justify-between gap-2">
                   <span className="flex min-w-0 items-center gap-1.5">
                     <TeamMark logoUrl={scoreLogos(score).home} fallback={<TeamColorBar color={getTeamColor(activeSport, game.homeTeam)} />} />
-                    <span className="truncate text-[13px] font-semibold text-foreground">{game.homeTeam}</span>
+                    <TeamLink sportKey={activeSport} name={game.homeTeam} className="truncate text-[13px] font-semibold text-foreground" />
                   </span>
                   <span className="shrink-0 text-[13px] font-semibold tabular-nums text-foreground">
                     {teamScore(score, game.homeTeam, activeSport) ?? ""}

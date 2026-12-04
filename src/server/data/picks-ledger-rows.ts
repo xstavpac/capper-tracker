@@ -131,6 +131,7 @@ export function toLedgerRow(
     matchup: score
       ? p.awayTeam + " " + score.away + " @ " + p.homeTeam + " " + score.home + " (Final)"
       : p.awayTeam + " @ " + p.homeTeam,
+    teams: { away: p.awayTeam, home: p.homeTeam, score: score ? { away: score.away, home: score.home } : null },
     oddsText: formatOdds(p.odds),
     unitsText: fmtUnits(p.units) + "u",
     phase: lp.phase,
