@@ -150,12 +150,12 @@ async function main() {
   // ---- 6. One event end to end (mocked ESPN) ----
   const nhl = PRO_TEAM_LEAGUES.find((l) => l.sportKey === "icehockey_nhl")!;
   const B = "/v2/sports/hockey/leagues/nhl";
-  const event = (id: string, date: string, type = "2", season = "2027") => ({
+  const event = (id: string, date: string, type = "2", season = "2027", compType = "standard") => ({
     id,
     date,
     season: { $ref: `${R}/hockey/leagues/nhl/seasons/${season}?lang=en` },
     seasonType: { $ref: `${R}/hockey/leagues/nhl/seasons/${season}/types/${type}?lang=en` },
-    competitions: [{ id, competitors: [{ id: "27", homeAway: "home" }, { id: "7", homeAway: "away" }] }],
+    competitions: [{ id, type: { id: "1", slug: compType, type: compType }, competitors: [{ id: "27", homeAway: "home" }, { id: "7", homeAway: "away" }] }],
   });
   const { unexpected, served } = mockFetch((url) => {
     if (url.hostname !== "sports.core.api.espn.com") return undefined;
@@ -168,6 +168,9 @@ async function main() {
     if (p === `${B}/events/401000001`) return event("401000001", "2026-12-10T00:00Z"); // future
     if (p === `${B}/events/401000002`) return event("401000002", "2026-09-22T23:00Z", "1"); // preseason
     if (p === `${B}/events/401000003`) return event("401000003", "2026-04-01T23:00Z", "2", "2026"); // last season
+    // Typed regular season by ESPN but outside the standings (real shapes: NBA Cup final 401809839, MLB ASG 401817370).
+    if (p === `${B}/events/401000004`) return event("401000004", "2026-11-20T01:00Z", "2", "2027", "commissioners-cup");
+    if (p === `${B}/events/401000005`) return event("401000005", "2026-11-20T01:00Z", "2", "2027", "allstar");
     if (p === `${B}/events/401892642/competitions/401892642/status`) return { type: { name: "STATUS_FINAL", state: "post", completed: true } };
     if (p === `${B}/events/401892642/competitions/401892642/competitors/27/score`) return { value: 3.0 };
     if (p === `${B}/events/401892642/competitions/401892642/competitors/7/score`) return { value: 1.0, winner: false };
@@ -204,6 +207,10 @@ async function main() {
   expect("a future game is skipped after one read", [await fetchGame(nhl, 2027, "401000001", limited, now), served.length - before], [{ kind: "skip", reason: "future" }, 1]);
   expect("preseason is skipped", await fetchGame(nhl, 2027, "401000002", limited, now), { kind: "skip", reason: "not_regular_season" });
   expect("another season is skipped", await fetchGame(nhl, 2027, "401000003", limited, now), { kind: "skip", reason: "other_season" });
+  expect("cup championship / All-Star (not in the standings) are skipped after one read", [
+    await fetchGame(nhl, 2027, "401000004", limited, now),
+    await fetchGame(nhl, 2027, "401000005", limited, now),
+  ], [{ kind: "skip", reason: "not_standings_game" }, { kind: "skip", reason: "not_standings_game" }]);
   // ESPN types All-Star games (MLB AL 31 vs NL 32, WNBA) as regular season: a side that isn't a real team skips.
   const b2 = served.length;
   expect("a game with a non-team side is skipped after one read", [await fetchGame(nhl, 2027, "401892642", limited, now, new Set(["7", "10"])), served.length - b2], [{ kind: "skip", reason: "not_team_game" }, 1]);
