@@ -41,6 +41,9 @@ export const cacheKeys = {
   // by all users (see feature-flags.ts). Nothing writes flags at request time
   // (they are flipped in SQL), so there is no revalidateTag for it: TTL only.
   featureFlags: () => "feature-flags:all",
+  // Every pro team row (teams table, ~139 rows) - one entry shared by all users, read by resolveTeam
+  // (server/data/teams.ts). Busted only by the team-data cron's seed step when it wrote a row.
+  teams: () => "teams:v1",
   // The Live tab's Heavy Consensus hit rate for one viewer (their own history,
   // never pooled across users). Every entry also carries the one shared tag
   // below, so the nightly recompute in refresh-scores clears all of them with a

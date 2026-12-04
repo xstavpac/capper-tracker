@@ -1185,7 +1185,7 @@ const NCAAF_TEAMS = NCAAF_SCHOOLS.map(([key]) => key);
 // resolved to the sport only, not to a game ("Philadelphia 76ers" does not
 // end with "sixers"); the alias adds the canonical translation that makes
 // bulk-picks.ts's endsWith match.
-const PRO_TEAM_ALIASES: [string, string, string][] = [
+export const PRO_TEAM_ALIASES: [string, string, string][] = [
   // MLB
   ["dbacks", "MLB", "diamondbacks"], ["d-backs", "MLB", "diamondbacks"],
   ["bosox", "MLB", "red sox"], ["sawx", "MLB", "red sox"],

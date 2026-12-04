@@ -29,6 +29,10 @@
       "schedule": "15 8 * * *"
     },
     {
+      "path": "/api/cron/team-data",
+      "schedule": "40 9 * * *"
+    },
+    {
       "path": "/api/cron/ev-check",
       "schedule": "* * * * *"
     }

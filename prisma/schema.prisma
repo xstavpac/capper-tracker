@@ -2214,3 +2214,28 @@ model SentParlayLeg {
   @@index([pickId])
   @@map("sent_parlay_legs")
 }
+
+// One pro team (NHL, NBA, NFL, MLB, WNBA) as ESPN's core API lists it: the first real team id in the app.
+// Everything else still keys on (sportKey, teamName); nothing joins to this table. A name is turned into a
+// row at read time by resolveTeam (server/data/teams.ts), never by rewriting picks or game_results.
+// Seeded and kept current by the team-data cron (team-seed.ts): idempotent upsert on (sportKey, espnId),
+// a row is written only when a field changed. aliases are the other spellings the app's hand-kept tables
+// already map to this team (PRO_TEAM_ALIASES, CROSS_SOURCE_TEAM_ALIASES, former names), recomputed from
+// code on every seed.
+model Team {
+  id           String   @id @default(cuid())
+  sportKey     String // The Odds API key, e.g. "icehockey_nhl"
+  espnId       String // ESPN's team id within that league ("7" = Carolina Hurricanes)
+  displayName  String // "Carolina Hurricanes"
+  shortName    String // "Hurricanes"
+  abbreviation String // "CAR"
+  slug         String // "carolina-hurricanes"
+  logoUrl      String?
+  aliases      String[] @default([])
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@unique([sportKey, espnId])
+  @@unique([sportKey, slug])
+  @@map("teams")
+}
