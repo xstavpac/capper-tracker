@@ -92,8 +92,9 @@ async function main() {
     console.log(`SKIP: commit ${LEGACY_COMMIT} is not available in this checkout (shallow clone?).`);
     return;
   }
+  // Written inside the try below, so the finally always removes it - even when the write itself, the sport
+  // lookup or anything after it throws (a stray copy fails capper-roster-guard and pick-read-guard).
   const legacyPath = join(process.cwd(), "src", "server", "actions", "legacy-bulk-picks.generated.ts");
-  writeFileSync(legacyPath, legacySource);
 
   const NOW = Date.now();
   const board = [
@@ -122,10 +123,11 @@ async function main() {
   })) as unknown as OddsGame[];
   const snapId = `${PREFIX}snap`;
   const users = { legacy: `${PREFIX}legacy`, core: `${PREFIX}core`, orch: `${PREFIX}orch` };
-  const existingSport = await prisma.sport.findUnique({ where: { name: "NFL" } });
   let createdSportId: string | null = null;
 
   try {
+    writeFileSync(legacyPath, legacySource);
+    const existingSport = await prisma.sport.findUnique({ where: { name: "NFL" } });
     await prisma.oddsSnapshot.create({
       data: { id: snapId, sportKey: "americanfootball_nfl", fetchDate: todayKey, data: board as unknown as Prisma.InputJsonValue },
     });
