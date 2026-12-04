@@ -24,7 +24,8 @@ export const maxDuration = 300;
 //          POST only, so a cross-site link can't trigger it.
 const STEPS = ["teams", "lines"] as const;
 type Step = (typeof STEPS)[number];
-const LINES_BUDGET_MS = 200_000;
+// Measured from the run's start; leaves room in maxDuration for the steps after it.
+const LINES_BUDGET_MS = 170_000;
 
 export async function GET(req: Request) {
   if (!isAuthorizedCronRequest(req.headers.get("authorization"), process.env.CRON_SECRET)) {
