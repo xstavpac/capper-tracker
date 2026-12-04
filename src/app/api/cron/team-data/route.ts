@@ -5,7 +5,8 @@ import { getCurrentUser } from "@/server/auth";
 import { isFeatureEnabledForUser, ADMIN_OPS_CONSOLE_FLAG_KEY } from "@/server/data/feature-flags";
 import { cacheKeys } from "@/lib/cache-keys";
 import { seedTeams } from "@/server/data/team-seed";
-import { ingestTeamLines } from "@/server/data/team-lines";
+import { ingestTeamLines, type TeamLinesLeagueOutcome } from "@/server/data/team-lines";
+import { writeTeamProfiles } from "@/server/data/team-profiles";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -22,9 +23,13 @@ export const maxDuration = 300;
 //   POST - an ops-console admin's own signed-in session (the admin_ops_console flag, same gate as /admin),
 //          for running it on demand in production without a local script or the cron secret. Same-origin
 //          POST only, so a cross-site link can't trigger it.
-const STEPS = ["teams", "lines"] as const;
+//   profiles - team_profile_snapshots (team-profiles.ts), after lines: one overwritten row per team, for the
+//           leagues whose lines changed this run (every league when run without the lines step); then the
+//           profiles cache tag is busted once.
+const STEPS = ["teams", "lines", "profiles"] as const;
 type Step = (typeof STEPS)[number];
-// Measured from the run's start; leaves room in maxDuration for the steps after it.
+// Measured from the run's start: leaves ~130 s of maxDuration for the profiles step (~280 ESPN reads, 8 in
+// flight) plus slack.
 const LINES_BUDGET_MS = 170_000;
 
 export async function GET(req: Request) {
@@ -59,6 +64,7 @@ async function run(steps: Set<Step>): Promise<Response> {
   const start = Date.now();
   const body: Record<string, unknown> = { steps: [...steps] };
   let ok = true;
+  let linesOutcomes: TeamLinesLeagueOutcome[] | null = null;
 
   if (steps.has("teams")) {
     const teams = await seedTeams();
@@ -77,6 +83,18 @@ async function run(steps: Set<Step>): Promise<Response> {
     }
     body.lines = { leagues: lines };
     ok &&= lines.every((l) => l.status !== "failed");
+    linesOutcomes = lines;
+  }
+
+  if (steps.has("profiles")) {
+    const profiles = await writeTeamProfiles({
+      force: !steps.has("lines"),
+      finalsWrittenByLeague: Object.fromEntries((linesOutcomes ?? []).map((l) => [l.league, l.finalsWritten])),
+    });
+    if (profiles.some((p) => p.written > 0)) revalidateTag(cacheKeys.teamProfilesTag());
+    for (const p of profiles) console.log(`[team-data] profiles ${p.league}: ${p.status} written=${p.written} failed=${p.failedTeams}${p.reason ? " (" + p.reason + ")" : ""}`);
+    body.profiles = { leagues: profiles };
+    ok &&= profiles.every((p) => p.status !== "failed");
   }
 
   return Response.json({ ok, ms: Date.now() - start, ...body });

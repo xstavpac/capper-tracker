@@ -2272,3 +2272,68 @@ model TeamGameLine {
   @@index([sportKey, awayEspnId, gameDate])
   @@map("team_game_lines")
 }
+
+// One pro team's profile for the current season - everything a team modal shows, in one small row.
+// Overwritten nightly by the team-data cron's profiles step (team-profiles.ts), after the lines step; no
+// history is kept. Read through getTeamProfile (cachedByTag, busted by that step).
+//   - Straight-up record, home/away/last-10 records and streak: ESPN core /record (last 10 is computed from
+//     team_game_lines where ESPN has no last-ten split - NFL).
+//   - Betting records: computed from team_game_lines finals (closing line, home perspective flipped to this
+//     team). ats* = against the spread (the puck line in the NHL, the run line in MLB); ou* = the game total
+//     over/under; mlFav*/mlDog* = straight-up result when this team closed the moneyline favourite / underdog.
+//     A push is an exact landing on the number. Last 10 = this team's last 10 final games.
+//   - stats: ~6 league-appropriate team stats, [{ key, label, value, format }] (team-profile-stats.ts).
+model TeamProfileSnapshot {
+  id           String   @id @default(cuid())
+  sportKey     String
+  espnId       String
+  slug         String
+  displayName  String
+  shortName    String
+  abbreviation String
+  logoUrl      String?
+  season       Int
+  seasonLabel  String // "2026-27 Regular Season"
+  wins         Int
+  losses       Int
+  otLosses     Int? // NHL only
+  ties         Int? // NFL only
+  homeRecord   String // "9-1-2" (W-L, plus OTL in the NHL / T in the NFL)
+  awayRecord   String
+  last10Record String
+  streak       String? // "W5" / "L2"; null with no games
+  atsW         Int
+  atsL         Int
+  atsP         Int
+  atsHomeW     Int
+  atsHomeL     Int
+  atsHomeP     Int
+  atsAwayW     Int
+  atsAwayL     Int
+  atsAwayP     Int
+  atsLast10W   Int
+  atsLast10L   Int
+  atsLast10P   Int
+  ouO          Int
+  ouU          Int
+  ouP          Int
+  ouHomeO      Int
+  ouHomeU      Int
+  ouHomeP      Int
+  ouAwayO      Int
+  ouAwayU      Int
+  ouAwayP      Int
+  ouLast10O    Int
+  ouLast10U    Int
+  ouLast10P    Int
+  mlFavW       Int
+  mlFavL       Int
+  mlDogW       Int
+  mlDogL       Int
+  stats        Json // [{ key, label, value, format }]
+  updatedAt    DateTime @updatedAt
+
+  @@unique([sportKey, espnId])
+  @@index([sportKey, slug])
+  @@map("team_profile_snapshots")
+}
