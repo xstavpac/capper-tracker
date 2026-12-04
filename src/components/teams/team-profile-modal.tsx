@@ -172,7 +172,10 @@ function HeaderStat({ pct, label, record, tone }: { pct: number | null; label: s
       <span className="truncate text-[13px] font-medium text-[#5B6275]">
         {label} <span className="tabular-nums">· {record}</span>
       </span>
-      <Bar pct={pct} tone={tone} className="mt-1 h-1.5" />
+      {/* In a row of its own: Bar is flex-1, which in this column card would collapse its height to 0. */}
+      <span className="mt-1 flex">
+        <Bar pct={pct} tone={tone} />
+      </span>
     </div>
   );
 }
