@@ -5,6 +5,7 @@ import { getLeagueRecordsAction } from "@/server/actions/picks";
 import type { CapperLeagueRecords } from "@/server/data/picks";
 import { PickCard } from "@/components/live/pick-card";
 import { TeamMark } from "@/components/live/team-mark";
+import { TeamLink } from "@/components/teams/team-link";
 import { TotalsSideList } from "@/components/live/totals-side-list";
 import { orderTeamSections, placeNonTeamSections, type GridLiveGamePanelData, type GridLiveTeamSideData } from "@/components/live/grid-live-team-panel-data";
 import { LiveProgressBar } from "@/components/live/live-progress-bar";
@@ -46,6 +47,7 @@ function TeamPickSection({
   teamColor,
   teamLogoUrl,
   teamRecord,
+  profile,
   picks,
   tone,
   headerRef,
@@ -67,6 +69,29 @@ function TeamPickSection({
   const [attempt, setAttempt] = useState(0);
 
   const picksKey = picks.map((p) => p.pickId).join(",");
+
+  // The header's logo (or dot) and name: one TeamLink for a team, plain for Totals / Other. self-center keeps the
+  // mark centred while the name and the record share a baseline.
+  const identity = (
+    <>
+      <TeamMark
+        logoUrl={teamLogoUrl}
+        sizeClass="h-6 w-6 self-center"
+        fallback={
+          <span
+            className={
+              "h-2.5 w-2.5 shrink-0 self-center rounded-full ring-1 ring-inset ring-black/10 dark:ring-white/15" +
+              (violet ? " bg-violet-500 dark:bg-violet-400" : "")
+            }
+            style={violet ? undefined : { backgroundColor: teamColor ?? "rgb(var(--muted-foreground))" }}
+            aria-hidden="true"
+          />
+        }
+      />
+      <span className="min-w-0 truncate text-sm font-semibold text-foreground">{teamLabel}</span>
+    </>
+  );
+  const identityClass = "flex min-w-0 items-baseline gap-2";
 
   useEffect(() => {
     let cancelled = false;
@@ -126,22 +151,15 @@ function TeamPickSection({
         tabIndex={-1}
         className="mb-2 flex scroll-mt-4 items-center gap-2 rounded-md px-1 py-0.5 outline-none focus-visible:ring-2 focus-visible:ring-brand-400"
       >
-        <TeamMark
-          logoUrl={teamLogoUrl}
-          sizeClass="h-6 w-6"
-          fallback={
-            <span
-              className={
-                "h-2.5 w-2.5 shrink-0 rounded-full ring-1 ring-inset ring-black/10 dark:ring-white/15" +
-                (violet ? " bg-violet-500 dark:bg-violet-400" : "")
-              }
-              style={violet ? undefined : { backgroundColor: teamColor ?? "rgb(var(--muted-foreground))" }}
-              aria-hidden="true"
-            />
-          }
-        />
         <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
-          <span className="min-w-0 truncate text-sm font-semibold text-foreground">{teamLabel}</span>
+          {profile ? (
+            // Keyed by the team: a game switch gets a fresh link, never the last team's.
+            <TeamLink key={profile.name} sportKey={profile.sportKey} name={profile.name} className={identityClass}>
+              {identity}
+            </TeamLink>
+          ) : (
+            <span className={identityClass}>{identity}</span>
+          )}
           {teamRecord && <span className="shrink-0 whitespace-nowrap text-xs font-medium tabular-nums text-[#5B6275] dark:text-muted-foreground">({formatTeamRecord(teamRecord)})</span>}
         </span>
         <span className="shrink-0 text-xs font-medium text-[#5B6275] dark:text-muted-foreground">
@@ -175,6 +193,22 @@ function TeamPickSection({
         </div>
       )}
     </div>
+  );
+}
+
+// One side of the panel's "Away @ Home" line: logo + name, opening the team's profile.
+function MatchupTeam({ side }: { side: GridLiveTeamSideData }) {
+  const content = (
+    <>
+      {side.teamLogoUrl && <TeamMark logoUrl={side.teamLogoUrl} fallback={null} sizeClass="mr-1.5 inline-block h-5 w-5 align-text-bottom" />}
+      {side.teamLabel}
+    </>
+  );
+  if (!side.profile) return content;
+  return (
+    <TeamLink key={side.profile.name} sportKey={side.profile.sportKey} name={side.profile.name}>
+      {content}
+    </TeamLink>
   );
 }
 
@@ -236,10 +270,7 @@ export function GameDetailPanel({
       {nav && <GameNavRow {...nav} />}
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
         <h2 className="min-w-0 truncate text-[15px] font-semibold tracking-[-0.01em] text-foreground">
-          {data.away.teamLogoUrl && <TeamMark logoUrl={data.away.teamLogoUrl} fallback={null} sizeClass="mr-1.5 inline-block h-5 w-5 align-text-bottom" />}
-          {data.away.teamLabel} @{" "}
-          {data.home.teamLogoUrl && <TeamMark logoUrl={data.home.teamLogoUrl} fallback={null} sizeClass="mr-1.5 inline-block h-5 w-5 align-text-bottom" />}
-          {data.home.teamLabel}
+          <MatchupTeam side={data.away} /> @ <MatchupTeam side={data.home} />
         </h2>
         <p className="flex shrink-0 items-center gap-2 text-xs font-medium text-[#5B6275] dark:text-muted-foreground">
           <LocalGameTime date={commenceTime} options={{ month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }} />
