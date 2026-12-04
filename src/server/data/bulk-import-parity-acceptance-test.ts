@@ -7,10 +7,16 @@
 // each under its own throwaway user, and asserts identical inserted picks, skipped-line log and ImportRun.
 //
 // No network: every score feed is mocked empty (the fixture board is the only
-// schedule), and any other request fails the test.
+// schedule), and any other request fails the test. The import reads today's odds for every sport a pasted line
+// can reach (the `zzqq` line makes it try them all), and the odds loader fetches the Odds API when today's
+// snapshot row is missing - so the test seeds today's row for EVERY LIVE_SPORTS sport that has none (the NFL
+// fixture board, an empty board for the rest). Which sports are in season changes through the year, so it
+// seeds the whole list rather than the ones a given date happens to reach.
 //
-// DB-backed and writes fixtures: runs only against a LOCAL database, and skips when the local DB already has a
-// real NFL odds snapshot for today. Every row is deleted by id. Run with:
+// DB-backed and writes fixtures: runs only against a LOCAL database. It first removes its own `__Parity__`
+// snapshots left by a killed run (one of those used to trip the skip below and hide failures), then skips only
+// when a REAL NFL snapshot for today exists (odds_snapshots is unique on sport + date, so seeding the fixture
+// board would mean overwriting real data). Every row it creates is deleted by id. Run with:
 //   npx tsx src/server/data/bulk-import-parity-acceptance-test.ts
 import { execFileSync } from "node:child_process";
 import { existsSync, unlinkSync, writeFileSync } from "node:fs";
@@ -78,7 +84,10 @@ async function main() {
     return;
   }
   const { easternDateKey } = await import("@/lib/dates");
+  const { LIVE_SPORTS } = await import("@/server/data/odds");
   const todayKey = easternDateKey(new Date());
+  // This test's own snapshots left behind by a killed run: removed first, so they can never pass for real data.
+  await prisma.oddsSnapshot.deleteMany({ where: { id: { startsWith: PREFIX } } });
   if (await prisma.oddsSnapshot.findUnique({ where: { sportKey_fetchDate: { sportKey: "americanfootball_nfl", fetchDate: todayKey } } })) {
     console.log(`SKIP: a real NFL odds snapshot for ${todayKey} exists locally - not overwriting it.`);
     return;
@@ -121,16 +130,23 @@ async function main() {
       },
     ],
   })) as unknown as OddsGame[];
-  const snapId = `${PREFIX}snap`;
   const users = { legacy: `${PREFIX}legacy`, core: `${PREFIX}core`, orch: `${PREFIX}orch` };
   let createdSportId: string | null = null;
+  // Every snapshot id this run created, for the finally.
+  const seededSnapIds: string[] = [];
 
   try {
     writeFileSync(legacyPath, legacySource);
     const existingSport = await prisma.sport.findUnique({ where: { name: "NFL" } });
-    await prisma.oddsSnapshot.create({
-      data: { id: snapId, sportKey: "americanfootball_nfl", fetchDate: todayKey, data: board as unknown as Prisma.InputJsonValue },
-    });
+    // Today's row for every sport: the NFL fixture board, an empty board for the rest. A sport that already has a
+    // real row for today keeps it (the loader then reads it, no request), and it is not touched.
+    for (const { key } of LIVE_SPORTS) {
+      const id = `${PREFIX}snap-${key}`;
+      if (key !== "americanfootball_nfl" && (await prisma.oddsSnapshot.findUnique({ where: { sportKey_fetchDate: { sportKey: key, fetchDate: todayKey } }, select: { id: true } }))) continue;
+      const games = key === "americanfootball_nfl" ? board : [];
+      await prisma.oddsSnapshot.create({ data: { id, sportKey: key, fetchDate: todayKey, data: games as unknown as Prisma.InputJsonValue } });
+      seededSnapIds.push(id);
+    }
     if (!existingSport) createdSportId = (await prisma.sport.create({ data: { name: "NFL" } })).id;
     for (const id of Object.values(users)) {
       await prisma.user.create({ data: { id, supabaseId: id + "-sb", email: id + "@example.invalid" } });
@@ -245,7 +261,7 @@ async function main() {
     await prisma.pick.deleteMany({ where: { userId: { in: ids } } });
     await prisma.capper.deleteMany({ where: { userId: { in: ids } } });
     await prisma.user.deleteMany({ where: { id: { in: ids } } });
-    await prisma.oddsSnapshot.deleteMany({ where: { id: snapId } });
+    if (seededSnapIds.length > 0) await prisma.oddsSnapshot.deleteMany({ where: { id: { in: seededSnapIds } } });
     if (createdSportId) await prisma.sport.deleteMany({ where: { id: createdSportId } });
     await prisma.$disconnect();
   }
