@@ -64,8 +64,10 @@ export function rate(w: number, l: number): number | null {
 }
 export const pctText = (p: number | null) => (p === null ? "—" : p + "%");
 
-export type Tone = "green" | "blue" | "red";
-export const toneOf = (p: number): Tone => (p >= 55 ? "green" : p >= 45 ? "blue" : "red");
+// Green or red only, split at 50% - the same rule as the app's record color (getRecordColor in server/data/stats.ts,
+// which this client-side module can't import).
+export type Tone = "green" | "red";
+export const toneOf = (p: number): Tone => (p >= 50 ? "green" : "red");
 
 const DASH = "–"; // en dash, as records are printed
 // Numbers joined with en dashes; a trailing push / tie / OTL part only when `keepLast` or non-zero.
@@ -116,8 +118,11 @@ export type TeamProfileView = {
   betting: BetRow[];
   stats: { key: string; label: string; value: string }[];
   recent: { last10: string; last10Spread: string; last10Totals: string; streak: string | null; results: ("W" | "L" | "O" | "T")[] };
-  insights: string[];
+  insights: Insight[];
 };
+
+// An insight sentence and its sentiment: good for the team (up), bad (down), or just a lean (neutral, e.g. Over/Under).
+export type Insight = { text: string; tone: "up" | "down" | "neutral" };
 
 export function formatStat(value: number, format: StatFormat): string {
   switch (format) {
@@ -196,41 +201,47 @@ export function buildTeamProfileView(p: TeamProfileData): TeamProfileView {
 
 // 2-3 plain sentences from the row. Each rule only speaks with MIN_DECIDED+ decided games behind it.
 // Order: the home/away split (or the overall win rate), the cover rate, the over/under lean, then a streak.
-export function buildInsights(p: TeamProfileData, v: TeamProfileView): string[] {
-  const out: string[] = [];
+export function buildInsights(p: TeamProfileData, v: TeamProfileView): Insight[] {
+  const out: Insight[] = [];
+  const up = (text: string): Insight => ({ text, tone: "up" });
+  const down = (text: string): Insight => ({ text, tone: "down" });
+  const neutral = (text: string): Insight => ({ text, tone: "neutral" });
   const { home, away } = v;
   if (home.winPct !== null && away.winPct !== null && Math.abs(home.winPct - away.winPct) >= 15) {
     out.push(
       home.winPct > away.winPct
-        ? `Strong at home with a ${home.winPct}% win rate (${home.record}).`
-        : `Better on the road with a ${away.winPct}% win rate (${away.record}).`
+        ? up(`Strong at home with a ${home.winPct}% win rate (${home.record}).`)
+        : up(`Better on the road with a ${away.winPct}% win rate (${away.record}).`)
     );
   } else if (v.winPct !== null && (v.winPct >= 60 || v.winPct <= 40)) {
-    out.push(v.winPct >= 60 ? `Winning ${v.winPct}% of games this season (${v.record}).` : `Struggling straight up: ${v.winPct}% of games won (${v.record}).`);
+    out.push(v.winPct >= 60 ? up(`Winning ${v.winPct}% of games this season (${v.record}).`) : down(`Struggling straight up: ${v.winPct}% of games won (${v.record}).`));
   }
 
   if (v.coverPct !== null) {
     const line = v.spreadLong === "ATS" ? "the spread" : `the ${v.spreadLong.toLowerCase()}`;
     out.push(
       v.coverPct >= 55
-        ? `Covers ${line} in ${v.coverPct}% of games (${v.coverRecord}).`
+        ? up(`Covers ${line} in ${v.coverPct}% of games (${v.coverRecord}).`)
         : v.coverPct < 45
-          ? `Covers ${line} in only ${v.coverPct}% of games (${v.coverRecord}).`
-          : `About even against ${line}: ${v.coverPct}% covered (${v.coverRecord}).`
+          ? down(`Covers ${line} in only ${v.coverPct}% of games (${v.coverRecord}).`)
+          : neutral(`About even against ${line}: ${v.coverPct}% covered (${v.coverRecord}).`)
     );
   }
 
+  // An Over or Under lean is neither good nor bad for the team.
   if (v.overPct !== null) {
     out.push(
-      v.overPct >= 55
-        ? `Trending Over with a ${v.overPct}% over rate (${v.overRecord} O/U).`
-        : v.overPct <= 45
-          ? `Leans Under: ${100 - v.overPct}% of decided totals went under (${v.overRecord} O/U).`
-          : `Totals split close to even: ${v.overPct}% overs (${v.overRecord} O/U).`
+      neutral(
+        v.overPct >= 55
+          ? `Trending Over with a ${v.overPct}% over rate (${v.overRecord} O/U).`
+          : v.overPct <= 45
+            ? `Leans Under: ${100 - v.overPct}% of decided totals went under (${v.overRecord} O/U).`
+            : `Totals split close to even: ${v.overPct}% overs (${v.overRecord} O/U).`
+      )
     );
   }
 
   const m = /^([WL])(\d+)$/.exec(p.streak ?? "");
-  if (out.length < 3 && m && Number(m[2]) >= 4) out.push(m[1] === "W" ? `On a ${m[2]}-game win streak.` : `Has lost ${m[2]} straight.`);
+  if (out.length < 3 && m && Number(m[2]) >= 4) out.push(m[1] === "W" ? up(`On a ${m[2]}-game win streak.`) : down(`Has lost ${m[2]} straight.`));
   return out.slice(0, 3);
 }

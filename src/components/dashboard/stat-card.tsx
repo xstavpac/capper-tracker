@@ -44,6 +44,7 @@ export function StatCard({
   mobileLabel,
   compactMobile = false,
   glass = false,
+  bar,
 }: {
   label: string;
   // A shorter label for the phone (below `sm`).
@@ -52,13 +53,15 @@ export function StatCard({
   // on one line, the value and a small sparkline under them, then the sub line, cut short with an
   // ellipsis rather than wrapped.
   compactMobile?: boolean;
-  icon: ReactNode;
-  iconClass: string;
+  // Both optional: a card with no icon (the team profile's stat tiles) starts with its label.
+  icon?: ReactNode;
+  iconClass?: string;
   // The sparkline's color.
-  color: string;
+  color?: string;
   value: string;
   valueClass?: string;
-  sub: ReactNode;
+  // Optional: a card with no sub line ends at its value (or its bar).
+  sub?: ReactNode;
   subClass?: string;
   // Omitted when the number has no history to draw: the card then has no sparkline.
   series?: number[];
@@ -67,6 +70,8 @@ export function StatCard({
   href?: string;
   // The frosted-glass surface (globals.css .glass-card) in place of the white card: the Parlay page.
   glass?: boolean;
+  // A thin bar under the sub line (the team profile's cover / over rate: category-card.tsx WinPctBar).
+  bar?: ReactNode;
 }) {
   const m = compactMobile;
   const card =
@@ -78,7 +83,7 @@ export function StatCard({
     (className ?? "");
   const body = (
     <>
-      <span className={"flex h-10 w-10 shrink-0 items-center justify-center rounded-full " + (m ? "max-sm:h-[22px] max-sm:w-[22px] max-sm:rounded-md max-sm:[&>svg]:h-3 max-sm:[&>svg]:w-3 " : "") + iconClass}>{icon}</span>
+      {icon && <span className={"flex h-10 w-10 shrink-0 items-center justify-center rounded-full " + (m ? "max-sm:h-[22px] max-sm:w-[22px] max-sm:rounded-md max-sm:[&>svg]:h-3 max-sm:[&>svg]:w-3 " : "") + (iconClass ?? "")}>{icon}</span>}
       <div className={"min-w-0 flex-1" + (m ? " max-sm:contents" : "")}>
         <p className={"truncate text-[10.5px] font-semibold uppercase tracking-[0.07em] " + MUTED}>
           {mobileLabel ? (
@@ -103,9 +108,10 @@ export function StatCard({
           >
             {value}
           </p>
-          {series && series.length > 1 && <Spark values={series} color={color} className={m ? " max-sm:h-5 max-sm:w-[54px]" : undefined} />}
+          {series && series.length > 1 && <Spark values={series} color={color ?? "currentColor"} className={m ? " max-sm:h-5 max-sm:w-[54px]" : undefined} />}
         </div>
-        <p className={"mt-0.5 text-[11.5px] font-medium leading-tight tabular-nums " + (m ? "max-sm:col-span-2 max-sm:mt-0 max-sm:truncate " : "") + (subClass ?? MUTED)}>{sub}</p>
+        {sub !== undefined && <p className={"mt-0.5 text-[11.5px] font-medium leading-tight tabular-nums " + (m ? "max-sm:col-span-2 max-sm:mt-0 max-sm:truncate " : "") + (subClass ?? MUTED)}>{sub}</p>}
+        {bar && <div className={"mt-2" + (m ? " max-sm:col-span-2" : "")}>{bar}</div>}
       </div>
     </>
   );

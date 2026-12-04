@@ -2,6 +2,7 @@ import type { CSSProperties } from "react";
 import { getRecordColor } from "@/server/data/stats";
 import { PicksCountPill } from "@/components/live/picks-count-pill";
 import { GREEN, MUTED, RED } from "@/components/dashboard/stat-card";
+import { WinPctBar, WIN_PCT_TRACK } from "@/components/dashboard/win-pct-bar";
 
 // One market's all-time record, shared by /dashboard and /live: W-L-P, the win % in the app's win/loss
 // color (getRecordColor) and a thin bar of the same number. A market with no win or loss yet (nothing,
@@ -29,16 +30,8 @@ const TINT = {
   red: "border border-[#F0BCBC] bg-[#FFF1F1] dark:border-red-500/45 dark:bg-red-500/10",
 };
 
-// The thin win % bar: green at a winning record, red below, empty while nothing is decided.
-// `className` is its place in the card and its track's color.
-export function WinPctBar({ winPct, decided, className }: { winPct: number; decided: boolean; className: string }) {
-  return (
-    <div aria-hidden className={"h-1 shrink-0 overflow-hidden rounded-md " + className}>
-      {decided && <div className={"h-full rounded-md " + (getRecordColor(winPct) === "green" ? "bg-[#22C55E]" : "bg-[#EF4444]")} style={{ width: Math.min(100, Math.max(0, winPct)) + "%" }} />}
-    </div>
-  );
-}
-export const WIN_PCT_TRACK = "bg-[#E3E8F5] dark:bg-white/10";
+// The thin win % bar lives in win-pct-bar.tsx (client-safe); re-exported for existing importers.
+export { WinPctBar, WIN_PCT_TRACK };
 
 export function CategoryCard({
   label,

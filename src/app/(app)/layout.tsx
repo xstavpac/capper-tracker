@@ -2,6 +2,7 @@ import { SiteHeader } from "@/components/layout/site-header";
 import { LiveTicker } from "@/components/marketing/live-ticker";
 import { MobileTabBar } from "@/components/layout/mobile-tab-bar";
 import { ThemeProvider } from "@/components/layout/theme-provider";
+import { SITE_FONT } from "@/components/dashboard/themed-page";
 import { ParlayPoolProvider } from "@/components/parlay/parlay-pool-context";
 import { getLiveTickerGames } from "@/server/data/live-ticker";
 import { requireUser } from "@/server/auth";
@@ -31,7 +32,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const adminAlertCount = showAdminOps ? await getFeedHealthSummary().then((s) => s.checkCount, () => 0) : 0;
 
   return (
-    <ThemeProvider initialTheme={user.themePreference}>
+    <ThemeProvider initialTheme={user.themePreference} portalFontClass={SITE_FONT}>
       <ParlayPoolProvider key={user.id} userId={user.id}>
         <div className="flex min-h-screen flex-col">
           <LiveTicker initialGames={tickerGames} />
