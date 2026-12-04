@@ -32,3 +32,7 @@ supabase/.temp/
 scripts/t2-harness/.snapshots/
 *.dump
 capper_tracker_7table.dump
+
+# Test fixture: bulk-import-parity-acceptance-test.ts writes the legacy bulk-import action here and deletes it
+# in its finally. Exact path only - the src/lib/generated/*.generated.ts files ARE committed.
+src/server/actions/legacy-bulk-picks.generated.ts
