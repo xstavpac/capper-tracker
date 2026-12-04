@@ -2301,6 +2301,7 @@ model TeamProfileSnapshot {
   homeRecord   String // "9-1-2" (W-L, plus OTL in the NHL / T in the NFL)
   awayRecord   String
   last10Record String
+  last10Results String? // "WWLWWOWWWL", oldest -> newest; W / L / O (NHL OT or shootout loss) / T (tie)
   streak       String? // "W5" / "L2"; null with no games
   atsW         Int
   atsL         Int

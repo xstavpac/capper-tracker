@@ -4,7 +4,7 @@
 //
 // No DB, no network. Run with:
 //   npx tsx src/server/data/team-profiles-acceptance-test.ts
-import { coverResult, totalResult, computeTeamBettingRecords, lastTenStraightUp, teamView, type LineGame } from "@/lib/team-betting-records";
+import { coverResult, totalResult, computeTeamBettingRecords, lastTenOneGoalLosses, lastTenResults, lastTenStraightUp, teamView, type LineGame } from "@/lib/team-betting-records";
 import { pickTeamStats, statisticsValues, recordStatValues, TEAM_PROFILE_STATS } from "@/lib/team-profile-stats";
 import { parseRecord } from "@/server/data/team-profiles";
 import { PRO_TEAM_LEAGUES } from "@/lib/team-identity";
@@ -131,6 +131,21 @@ expect("float lines never miss an exact landing", [coverResult(0.1 + 0.2 - 0.3, 
     { key: "oppPointsPerGame", label: "Opp PPG", value: 2.15, format: "dec1" },
   ]);
   expect("every league has 6 stats", PRO_TEAM_LEAGUES.map((l) => TEAM_PROFILE_STATS[l.sportKey]?.length), [6, 6, 6, 6, 6]);
+}
+
+// ---- 6. last10Results: oldest -> newest letters, NHL OT/SO losses as "O" ----
+{
+  // Team "1" at home; 12 games, days 1..12 in shuffled order. Scores: margin per day.
+  const margins = [2, -1, 3, -1, 1, -2, -1, 4, 0, 1, -1, 2]; // day n -> margins[n-1]
+  const games = margins.map((m, i) => ({ ...g(i + 1, 3 + Math.max(m, 0), 3 - Math.min(m, 0), null, null), espnEventId: "e" + (i + 1) }));
+  const shuffled = [...games].reverse();
+  // Last 10 = days 3..12, oldest first: 3:W 4:L(-1) 5:W 6:L(-2) 7:L(-1) 8:W 9:T 10:W 11:L(-1) 12:W
+  expect("no OT check -> plain W/L/T", lastTenResults("1", shuffled), "WLWLLWTWLW");
+  const ot = new Set(["e4", "e11", "e6"]); // e6 is a two-goal loss: never "O"
+  expect("one-goal losses that went to OT -> O", lastTenResults("1", shuffled, (x) => ot.has(x.espnEventId!)), "WOWLLWTWOW");
+  expect("only last-10 one-goal losses need a check", lastTenOneGoalLosses("1", shuffled).map((x) => x.espnEventId).sort(), ["e11", "e4", "e7"]);
+  expect("away side reads the same game flipped", lastTenResults("2", [g(1, 2, 3, null, null)]), "W");
+  expect("no games -> empty", lastTenResults("1", []), "");
 }
 
 if (failures > 0) {

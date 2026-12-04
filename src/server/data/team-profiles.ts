@@ -16,7 +16,7 @@ import { prisma } from "@/lib/prisma";
 import { cacheKeys } from "@/lib/cache-keys";
 import { cachedByTag } from "@/server/data/cached";
 import { PRO_TEAM_LEAGUES, toTeamSportKey, type ProTeamLeague } from "@/lib/team-identity";
-import { computeTeamBettingRecords, lastTenStraightUp, type LineGame } from "@/lib/team-betting-records";
+import { computeTeamBettingRecords, lastTenOneGoalLosses, lastTenResults, lastTenStraightUp, type LineGame } from "@/lib/team-betting-records";
 import { pickTeamStats, recordStatValues, statisticsValues, type TeamStat } from "@/lib/team-profile-stats";
 import { espnCoreJson } from "@/server/data/espn-core";
 import { createLimiter, etDay, fetchSeasonWindow, REGULAR_SEASON_TYPE } from "@/server/data/team-lines";
@@ -86,9 +86,22 @@ export async function writeTeamProfiles(opts: {
       const seasonLabel = `${seasonDoc?.displayName ?? win.year} Regular Season`;
       const rows = await prisma.teamGameLine.findMany({
         where: { sportKey: league.sportKey, season: win.year, seasonType: REGULAR_SEASON_TYPE, status: "final", homeScore: { not: null }, awayScore: { not: null } },
-        select: { gameDate: true, homeEspnId: true, awayEspnId: true, homeScore: true, awayScore: true, closeSpreadHome: true, closeTotal: true, closeMlHome: true, closeMlAway: true },
+        select: { espnEventId: true, gameDate: true, homeEspnId: true, awayEspnId: true, homeScore: true, awayScore: true, closeSpreadHome: true, closeTotal: true, closeMlHome: true, closeMlAway: true },
       });
       const games = rows as LineGame[]; // scores filtered non-null above
+
+      // NHL last-10 letters: a one-goal loss is "O" when it went past regulation (ESPN status period > 3: 4 = OT,
+      // 5 = shootout). One status read per such game, shared by both teams (~1-3 per team).
+      const isNhl = league.sportKey === "icehockey_nhl";
+      const overtimeChecks = new Map<string, Promise<boolean>>();
+      const wentToOvertime = (eventId: string) => {
+        let p = overtimeChecks.get(eventId);
+        if (!p) {
+          p = limited(() => espnCoreJson<{ period?: number }>(`${league.espnPath}/events/${eventId}/competitions/${eventId}/status`)).then((d) => Number(d?.period) > 3);
+          overtimeChecks.set(eventId, p);
+        }
+        return p;
+      };
 
       const base = `${league.espnPath}/seasons/${win.year}/types/${REGULAR_SEASON_TYPE}/teams`;
       await Promise.all(
@@ -102,6 +115,13 @@ export async function writeTeamProfiles(opts: {
             if (!rec) throw new Error("no record");
             const stats: TeamStat[] = pickTeamStats(league.sportKey, statisticsValues(statsDoc), rec.totalStats);
             const b = computeTeamBettingRecords(team.espnId, games);
+            const overtime = new Set<string>();
+            if (isNhl) {
+              for (const g of lastTenOneGoalLosses(team.espnId, games)) {
+                if (g.espnEventId && (await wentToOvertime(g.espnEventId))) overtime.add(g.espnEventId);
+              }
+            }
+            const last10Results = lastTenResults(team.espnId, games, (g) => !!g.espnEventId && overtime.has(g.espnEventId));
             const data = {
               slug: team.slug,
               displayName: team.displayName,
@@ -117,6 +137,7 @@ export async function writeTeamProfiles(opts: {
               homeRecord: rec.homeRecord,
               awayRecord: rec.awayRecord,
               last10Record: rec.last10Record ?? lastTenStraightUp(team.espnId, games),
+              last10Results: last10Results || null,
               streak: rec.streak,
               atsW: b.ats.all.w, atsL: b.ats.all.l, atsP: b.ats.all.p,
               atsHomeW: b.ats.home.w, atsHomeL: b.ats.home.l, atsHomeP: b.ats.home.p,
@@ -157,7 +178,7 @@ export async function writeTeamProfiles(opts: {
 const PROFILE_SELECT = {
   sportKey: true, espnId: true, slug: true, displayName: true, shortName: true, abbreviation: true, logoUrl: true,
   season: true, seasonLabel: true, wins: true, losses: true, otLosses: true, ties: true,
-  homeRecord: true, awayRecord: true, last10Record: true, streak: true,
+  homeRecord: true, awayRecord: true, last10Record: true, last10Results: true, streak: true,
   atsW: true, atsL: true, atsP: true, atsHomeW: true, atsHomeL: true, atsHomeP: true,
   atsAwayW: true, atsAwayL: true, atsAwayP: true, atsLast10W: true, atsLast10L: true, atsLast10P: true,
   ouO: true, ouU: true, ouP: true, ouHomeO: true, ouHomeU: true, ouHomeP: true,

@@ -46,7 +46,7 @@ export const cacheKeys = {
   teams: () => "teams:v1",
   // One team's profile row (team_profile_snapshots), by league + slug or ESPN id. TAGGED with teamProfilesTag,
   // which the team-data cron's profiles step busts once after it rewrites the rows.
-  teamProfile: (sportKey: string, slugOrEspnId: string) => `team-profile:v1:${sportKey}:${slugOrEspnId}`,
+  teamProfile: (sportKey: string, slugOrEspnId: string) => `team-profile:v2:${sportKey}:${slugOrEspnId}`,
   teamProfilesTag: () => "team-profiles",
   // The Live tab's Heavy Consensus hit rate for one viewer (their own history,
   // never pooled across users). Every entry also carries the one shared tag
