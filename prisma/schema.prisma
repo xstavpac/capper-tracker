@@ -2239,3 +2239,36 @@ model Team {
   @@unique([sportKey, slug])
   @@map("teams")
 }
+
+// One regular-season game of a pro league with its closing line, from ESPN's core API: the event (date, the
+// two ESPN team ids, final score, status) and the per-event odds' close values. Written only by the team-data
+// cron's lines step (team-lines.ts), which backfills the current season a bounded batch at a time and then
+// keeps up nightly; nothing else reads or writes it, and it never touches GameResult.
+// Lines are always from the HOME team's perspective: closeSpreadHome -1.5 = home lays 1.5 (puck line / run
+// line / spread). Null when ESPN has no odds for the game. ESPN's spreadWinner/moneylineWinner flags are
+// never read (always false); covers are computed from the score and the line.
+model TeamGameLine {
+  id              String   @id @default(cuid())
+  sportKey        String
+  espnEventId     String
+  season          Int // ESPN season year (NHL/NBA 2026-27 = 2027)
+  seasonType      Int // 2 = regular season - the only type stored
+  gameDate        DateTime // scheduled start, UTC
+  homeEspnId      String
+  awayEspnId      String
+  homeScore       Int?
+  awayScore       Int?
+  status          String // "final", "scheduled", "in_progress", "postponed", "canceled", ... (ESPN status, lowercased)
+  closeSpreadHome Float?
+  closeTotal      Float?
+  closeMlHome     Int?
+  closeMlAway     Int?
+  provider        String? // the sportsbook the close came from ("DraftKings")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@unique([sportKey, espnEventId])
+  @@index([sportKey, homeEspnId, gameDate])
+  @@index([sportKey, awayEspnId, gameDate])
+  @@map("team_game_lines")
+}
