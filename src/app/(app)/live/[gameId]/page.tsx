@@ -24,6 +24,7 @@ import { getTeamColor } from "@/lib/team-colors";
 import { PickStatusButtons } from "@/components/dashboard/pick-status-buttons";
 import { GameHeadToHeadHeader, type HeadToHeadSide } from "@/components/live/game-head-to-head-header";
 import { TeamMark } from "@/components/live/team-mark";
+import { TeamLink } from "@/components/teams/team-link";
 import { scoreLogos } from "@/lib/team-logo";
 import { GamePicksExpander, type ExpanderPick } from "@/components/live/game-picks-expander";
 import { getHeavyConsensusRate } from "@/server/data/heavy-consensus";
@@ -330,7 +331,7 @@ export default async function GameDetailPage({
               <div className="flex items-center justify-between">
                 <span className="flex min-w-0 items-center gap-2">
                   <TeamMark logoUrl={logos.away} fallback={null} />
-                  <span className="truncate text-sm font-medium">{game.awayTeam}</span>
+                  <TeamLink sportKey={sportMeta.key} name={game.awayTeam} className="truncate text-sm font-medium" />
                 </span>
                 <span className="text-xs text-muted-foreground">
                   {teamScore(score, game.awayTeam, sportMeta.key) ?? ""}
@@ -344,7 +345,7 @@ export default async function GameDetailPage({
               <div className="flex items-center justify-between">
                 <span className="flex min-w-0 items-center gap-2">
                   <TeamMark logoUrl={logos.home} fallback={null} />
-                  <span className="truncate text-sm font-medium">{game.homeTeam}</span>
+                  <TeamLink sportKey={sportMeta.key} name={game.homeTeam} className="truncate text-sm font-medium" />
                 </span>
                 <span className="text-xs text-muted-foreground">
                   {teamScore(score, game.homeTeam, sportMeta.key) ?? ""}

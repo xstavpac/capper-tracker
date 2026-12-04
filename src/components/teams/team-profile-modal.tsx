@@ -64,15 +64,18 @@ export function TeamProfileModal({ sportKey, team, name, onClose }: { sportKey: 
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     dialogRef.current?.focus();
+    // On window, capture phase: Escape closes only this modal, never also a panel under it (My Parlays listens on
+    // document for its own Escape).
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
+        e.stopPropagation();
         closeRef.current();
       }
     };
-    document.addEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
     return () => {
-      document.removeEventListener("keydown", onKey);
+      window.removeEventListener("keydown", onKey, true);
       document.body.style.overflow = prevOverflow;
       prevFocus?.focus?.();
     };

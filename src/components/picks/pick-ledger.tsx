@@ -16,6 +16,7 @@ import { EvBadge } from "@/components/picks/ev-badge";
 import type { EvBadgeData } from "@/lib/ev-badge";
 import type { PickStatus } from "@prisma/client";
 import { LegStatusButtons } from "@/components/dashboard/leg-status-buttons";
+import { TeamLink } from "@/components/teams/team-link";
 
 // Serializable row model built on the server (page.tsx) - all display strings
 // are precomputed there via lib/pick-display so this file is layout only.
@@ -30,6 +31,8 @@ export type LedgerRow = {
   capperInitials: string;
   capperRecord: string | null;
   matchup: string; // "Away @ Home" or the final score for settled picks
+  // The same game as `matchup`, in parts, so each team name can open its profile (TeamLink). Absent on an MLP.
+  teams?: { away: string; home: string; score: { away: number; home: number } | null };
   oddsText: string;
   unitsText: string;
   phase: PickPhase;
@@ -292,7 +295,17 @@ function Row({ row, showDate, onChanged, n }: { row: LedgerRow; showDate: boolea
           </Link>
           {row.capperRecord && <span className="tabular-nums">({row.capperRecord})</span>}
           <span aria-hidden="true">·</span>
-          <span className="min-w-0 [overflow-wrap:anywhere]">{row.matchup}</span>
+          <span className="min-w-0 [overflow-wrap:anywhere]">
+            {row.teams ? (
+              <>
+                <TeamLink sportKey={row.sportName} name={row.teams.away} />
+                {row.teams.score ? " " + row.teams.score.away : ""} @ <TeamLink sportKey={row.sportName} name={row.teams.home} />
+                {row.teams.score ? " " + row.teams.score.home + " (Final)" : ""}
+              </>
+            ) : (
+              row.matchup
+            )}
+          </span>
         </div>
         {row.consensus &&
           (row.consensusHref ? (

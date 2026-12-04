@@ -1,6 +1,7 @@
 import { PickStatusButtons } from "@/components/dashboard/pick-status-buttons";
 import { RowMenu } from "@/components/picks/pick-ledger";
 import { EvBadge } from "@/components/picks/ev-badge";
+import { TeamLink } from "@/components/teams/team-link";
 import { formatPickLabel, betTypeLabel } from "@/lib/bet-line";
 import { formatEastern } from "@/lib/dates";
 import { leagueColorVars } from "@/lib/league-colors";
@@ -43,7 +44,7 @@ export function RecentPickRow({ pick }: { pick: CapperPageView["recentPicks"][nu
       </span>
       <div className="min-w-0 flex-1">
         <div className="truncate text-sm font-medium text-foreground">
-          {pick.awayTeam} @ {pick.homeTeam}
+          <TeamLink sportKey={pick.sport} name={pick.awayTeam} /> @ <TeamLink sportKey={pick.sport} name={pick.homeTeam} />
         </div>
         {pick.ev ? (
           // One line: the +EV badge right after the pick, the rest truncating before anything wraps.

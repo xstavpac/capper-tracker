@@ -1,5 +1,6 @@
 import { getTeamColor } from "@/lib/team-colors";
 import { TeamMark } from "@/components/live/team-mark";
+import { TeamLink } from "@/components/teams/team-link";
 
 // Head-to-head redesign of the game-detail header for MLB/NFL only (see
 // live/[gameId]/page.tsx - every other sport keeps the original stacked
@@ -53,7 +54,9 @@ function TeamBlock({ side, align }: { side: HeadToHeadSide; align: "left" | "rig
   );
   const text = (
     <div className={"min-w-0 " + (align === "right" ? "text-right" : "")}>
-      <div className="truncate text-sm font-semibold text-foreground">{side.shortName}</div>
+      <TeamLink sportKey={side.sportKey} name={side.fullName} className="block truncate text-sm font-semibold text-foreground">
+        {side.shortName}
+      </TeamLink>
       {side.recordText && <div className="text-xs text-muted-foreground">{side.recordText}</div>}
       {side.oddsText && <div className="text-xs text-muted-foreground">{side.oddsText}</div>}
     </div>

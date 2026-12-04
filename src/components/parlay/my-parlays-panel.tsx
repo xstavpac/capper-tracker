@@ -12,6 +12,7 @@ import type { EligibleUnused } from "@/lib/parlay/eligible-unused";
 import { getEligibleUnusedAction } from "@/server/actions/my-parlays";
 import { useMyParlays } from "@/components/parlay/my-parlays-context";
 import { ExposureTags } from "@/components/parlay/exposure-tags";
+import { TeamLink } from "@/components/teams/team-link";
 import { useParlayPool } from "@/components/parlay/parlay-pool-context";
 import { betKeyOfBet, exposureKeyOf, labelAtLine, SUMMARY_KIND_LABEL, ticketLegBet, type Exposure, type HedgeGame, type SummaryKind, type SummaryLine } from "@/lib/parlay/exposure";
 import { heavyOverlap, mostRidingOn, LEG_STATUS_TEXT, slotSegments, ticketPriceText, ticketStateText } from "@/lib/parlay/exposure-ui";
@@ -78,7 +79,7 @@ export function TicketCard({ ticket, dim = false, litKeys }: { ticket: Ticket; d
                 <p className="min-w-0 text-sm font-semibold leading-snug text-foreground [overflow-wrap:anywhere]">
                   {labelAtLine(bet) ?? l.betType}
                   <span className="ml-2 text-[11.5px] font-medium text-muted-foreground">
-                    {l.awayTeam} @ {l.homeTeam}
+                    <TeamLink sportKey={l.leagueName} name={l.awayTeam} /> @ <TeamLink sportKey={l.leagueName} name={l.homeTeam} />
                   </span>
                 </p>
                 <p className="shrink-0 text-xs font-semibold tabular-nums text-foreground">{l.odds > 0 ? "+" + l.odds : l.odds}</p>

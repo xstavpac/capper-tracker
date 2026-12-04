@@ -15,6 +15,7 @@ import type { HeavyConsensusRate } from "@/lib/heavy-consensus";
 import { TargetGameCheckbox } from "@/components/parlay/target-game-checkbox";
 import { TeamColorBar } from "@/components/live/team-color-bar";
 import { TeamMark } from "@/components/live/team-mark";
+import { TeamLink } from "@/components/teams/team-link";
 import { scoreLogos } from "@/lib/team-logo";
 import { boardTeamRecords } from "@/lib/feed-team-record";
 import { BoardPulsePanel } from "@/components/live/board-pulse-panel";
@@ -196,7 +197,7 @@ export function LiveScoreboard({
                   <div className="flex items-center justify-between">
                     <span className="flex min-w-0 items-center gap-2">
                       <TeamMark logoUrl={scoreLogos(score).away} fallback={<TeamColorBar color={getTeamColor(activeSport, game.awayTeam)} />} />
-                      <span className="truncate text-sm font-medium">{game.awayTeam}</span>
+                      <TeamLink sportKey={activeSport} name={game.awayTeam} className="truncate text-sm font-medium" />
                     </span>
                     <span className="shrink-0 text-xs text-muted-foreground">
                       {teamScore(score, game.awayTeam, activeSport) ?? ""}
@@ -210,7 +211,7 @@ export function LiveScoreboard({
                   <div className="flex items-center justify-between">
                     <span className="flex min-w-0 items-center gap-2">
                       <TeamMark logoUrl={scoreLogos(score).home} fallback={<TeamColorBar color={getTeamColor(activeSport, game.homeTeam)} />} />
-                      <span className="truncate text-sm font-medium">{game.homeTeam}</span>
+                      <TeamLink sportKey={activeSport} name={game.homeTeam} className="truncate text-sm font-medium" />
                     </span>
                     <span className="shrink-0 text-xs text-muted-foreground">
                       {teamScore(score, game.homeTeam, activeSport) ?? ""}
