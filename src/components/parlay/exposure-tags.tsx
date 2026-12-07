@@ -1,7 +1,7 @@
 "use client";
 
 // My Parlays' badges on one leg (a generated leg, a Swap candidate, a Hybrid leg, a ticket's own leg): the side count
-// ("Pistons 4/9"), Hedged n/N, Partial hedge n/N (both open My Parlays on that game's Hedges entry, where the lines
+// ("Pistons 4/9"), Hedged n/N, Partial coverage n/N (both open My Parlays on that game's Hedges entry, where the lines
 // and middles are spelled out), Heavy on one side, New. Plus the legs header's Legend and the generator's summary
 // paragraph. Information only.
 import { useEffect, useRef, useState, type ReactNode } from "react";
