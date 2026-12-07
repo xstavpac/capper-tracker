@@ -4,6 +4,8 @@ import type { GameResult, Pick, PickedSide, PropMarket } from "@prisma/client";
 import {
   getLiveScoresForSport,
   getBoardOddsForSport,
+  getYesterdayOddsForSport,
+  yesterdayOddsDateKey,
   getMlbEarlyInningScores,
   getNflGameFacts,
   getEspnGameSegments,
@@ -63,8 +65,9 @@ function findMarket(game: OddsGame, key: string) {
 }
 
 // Derives the team-trend ledger fields (see schema.prisma's GameResult
-// comment) from today's odds board for this sport - persistFinalScores passes
-// getBoardOddsForSport's projection (the /live board's own cached read): it
+// comment) from the odds board of the game's own ET day - persistFinalScores passes
+// getBoardOddsForSport's projection, or getYesterdayOddsForSport's for a game that
+// started yesterday (ledgerSnapshotDay; both are /live's own cached reads): it
 // keeps every game whole and the first book carrying h2h / totals, which is
 // exactly what findMarket below reaches (ledger-board-odds-parity-acceptance-test.ts).
 // Not a rigorous closing line (see the schema comment); still the best data
@@ -84,18 +87,22 @@ export function deriveLedgerFields(
   oddsGames: OddsGame[],
   homeTeam: string,
   awayTeam: string,
-  referenceTime: Date
+  referenceTime: Date,
+  // Turns on that league's cross-source alias rows (team-name-match.ts): "LA
+  // Clippers" / "Los Angeles Clippers", NCAAB "State" / "St", the NCAAF FCS
+  // spellings. Without it those games never matched and kept null ledger fields.
+  sportKey: string
 ): { favTeam: string | null; totalLine: number | null } {
   // teamNamesMatch, not ===: homeTeam/awayTeam come from the score source
   // (ESPN), oddsGames from The Odds API, and the two disagree on a few names
   // (see team-name-match.ts). Either orientation: a neutral-site game has no
   // true home team and the two feeds pick differently (see score-orientation.ts).
   const feed = { homeTeam, awayTeam };
-  const candidates = oddsGames.filter((g) => teamOrientation(feed, g) !== null);
+  const candidates = oddsGames.filter((g) => teamOrientation(feed, g, sportKey) !== null);
   const sameDay = candidates.filter((g) => sameEasternDay(new Date(g.commenceTime), referenceTime));
   if (sameDay.length === 0) return { favTeam: null, totalLine: null };
   const match = closestByTime(sameDay, (g) => new Date(g.commenceTime).getTime(), referenceTime.getTime());
-  const reversed = teamOrientation(feed, match) === "reversed";
+  const reversed = teamOrientation(feed, match, sportKey) === "reversed";
 
   const h2h = findMarket(match, "h2h");
   const homeOutcome = h2h?.outcomes.find((o) => o.name === match.homeTeam);
@@ -114,23 +121,32 @@ export function deriveLedgerFields(
   return { favTeam, totalLine };
 }
 
-// Can a final take ledger fields from TODAY's odds snapshot at all? Only when it
-// starts on today's ET day (todayKey = easternDateKey(now), the day getOddsForSport
-// reads). Every game in today's snapshot starts on today's ET day or later: the
-// seed and the backfill both drop games that had already started when they fetched
-// (odds.ts), and the NFL-prop / NHL goal-scorer passes only enrich games already
-// there. deriveLedgerFields only accepts a same-ET-day match, so a final from an
-// earlier day (including one that started before midnight ET and ended after it)
-// always gets {favTeam: null, totalLine: null} from today's snapshot. Reading the
-// snapshot for it changes nothing; this lets persistFinalScores skip that read.
-// An unparseable commenceTime returns true, which keeps the old behavior (read).
+// Which day's board a final takes its ledger fields from, keyed on the game's own
+// ET START day - never on when grading happens to run.
 //
-// Known pre-existing gap, deliberately left alone here: such a final never gets
-// ledger fields, because the only snapshot consulted is today's.
-export function finalCanLedgerFromTodaySnapshot(commenceTime: string, todayKey: string): boolean {
+// Every snapshot write keeps only games that had not started yet, so a game is only
+// ever in its own ET day's row. A game that tips at 22:00 ET and goes final at
+// 00:40 ET is graded on the next ET day; reading "today's" board for it always found
+// nothing, and it kept null favTeam / totalLine forever.
+//
+//   start ET day == todayKey      -> "today"      getBoardOddsForSport (unchanged)
+//   start ET day == yesterdayKey  -> "yesterday"  getYesterdayOddsForSport: the same
+//                                    getBoardGamesProjection, cached, and already kept
+//                                    warm by /live
+//   anything else (older, or an unparseable start) -> null: no read. Older rows are
+//                                    a backfill's job, not the grading cron's.
+//
+// yesterdayKey must be yesterdayOddsDateKey() - the exact key getYesterdayOddsForSport
+// reads - so a "yesterday" final is never matched against another day's row.
+export type LedgerSnapshotDay = "today" | "yesterday" | null;
+
+export function ledgerSnapshotDay(commenceTime: string, todayKey: string, yesterdayKey: string): LedgerSnapshotDay {
   const start = new Date(commenceTime);
-  if (!Number.isFinite(start.getTime())) return true;
-  return easternDateKey(start) === todayKey;
+  if (!Number.isFinite(start.getTime())) return null;
+  const day = easternDateKey(start);
+  if (day === todayKey) return "today";
+  if (day === yesterdayKey) return "yesterday";
+  return null;
 }
 
 // What persistFinalScores needs to know about a game's already-persisted
@@ -360,15 +376,27 @@ export async function persistFinalScores(sportKey: string, changes?: GameResultC
   // finals, or whose finals are all already ledgered, never reads the odds
   // blob at all. A cache hit costs nothing extra; a miss just means no
   // ledger fields for this batch, same as any other day the fetch failed.
-  // Only a final on today's ET day counts (finalCanLedgerFromTodaySnapshot):
-  // an earlier day's final gets nulls from today's snapshot either way, so a run
-  // whose only unledgered finals are from earlier days skips the read.
-  const todayKey = easternDateKey(new Date());
-  const anyNeedsLedger = scoredFinals.some((g) => {
+  // Each final reads the board of its own ET start day (ledgerSnapshotDay): today's,
+  // or yesterday's projection for a game that went final after ET midnight. Each
+  // board is read at most once per run, and only when a final that needs a ledger
+  // falls on that day; finals older than yesterday never trigger a read.
+  const nowMs = Date.now();
+  const todayKey = easternDateKey(new Date(nowMs));
+  const yesterdayKey = yesterdayOddsDateKey(nowMs);
+  const ledgerDayById = new Map(scoredFinals.map((g) => [g.id, ledgerSnapshotDay(g.commenceTime, todayKey, yesterdayKey)]));
+  const ledgerDaysNeeded = new Set<LedgerSnapshotDay>();
+  for (const g of scoredFinals) {
     const ex = existingById.get(g.id);
-    return (!ex || ex.favTeam === null) && finalCanLedgerFromTodaySnapshot(g.commenceTime, todayKey);
-  });
-  const oddsGames = anyNeedsLedger ? await getBoardOddsForSport(sportKey) : [];
+    if (!ex || ex.favTeam === null) ledgerDaysNeeded.add(ledgerDayById.get(g.id) ?? null);
+  }
+  const [todayOddsGames, yesterdayOddsGames] = await Promise.all([
+    ledgerDaysNeeded.has("today") ? getBoardOddsForSport(sportKey) : Promise.resolve<OddsGame[]>([]),
+    ledgerDaysNeeded.has("yesterday") ? getYesterdayOddsForSport(sportKey) : Promise.resolve<OddsGame[]>([]),
+  ]);
+  const ledgerOddsFor = (gameId: string): OddsGame[] => {
+    const day = ledgerDayById.get(gameId) ?? null;
+    return day === "today" ? todayOddsGames : day === "yesterday" ? yesterdayOddsGames : [];
+  };
 
   // What this run changed, for resetGradeFailuresForGames below: existing rows
   // that were corrected or backfilled (their id), and newly created ones (their
@@ -471,7 +499,7 @@ export async function persistFinalScores(sportKey: string, changes?: GameResultC
       // only derive when this row doesn't already have a favTeam.
       const needsLedgerFields = !existing || existing.favTeam === null;
       const ledger = needsLedgerFields
-        ? deriveLedgerFields(oddsGames, g.homeTeam, g.awayTeam, new Date(g.commenceTime))
+        ? deriveLedgerFields(ledgerOddsFor(g.id), g.homeTeam, g.awayTeam, new Date(g.commenceTime), sportKey)
         : null;
       const ledgerHasData = ledger && (ledger.favTeam !== null || ledger.totalLine !== null);
 

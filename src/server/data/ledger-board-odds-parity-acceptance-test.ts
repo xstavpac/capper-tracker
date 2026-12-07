@@ -165,8 +165,8 @@ async function main() {
     check("projection adds no book or market", adds, []);
 
     for (const c of CASES) {
-      const viaFull = deriveLedgerFields(full, c.home, c.away, at(c.ref));
-      const viaBoard = deriveLedgerFields(board, c.home, c.away, at(c.ref));
+      const viaFull = deriveLedgerFields(full, c.home, c.away, at(c.ref), SPORT_KEY);
+      const viaBoard = deriveLedgerFields(board, c.home, c.away, at(c.ref), SPORT_KEY);
       check(`${c.label}: board === full`, viaBoard, viaFull);
       check(`${c.label}: expected value`, viaBoard, c.expected);
     }

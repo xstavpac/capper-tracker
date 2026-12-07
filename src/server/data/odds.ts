@@ -992,8 +992,17 @@ export function yesterdayOddsCacheParams(sportKey: string, fetchDate: string) {
   };
 }
 
+// The ET day getYesterdayOddsForSport reads. Exported so a caller choosing between
+// today's board and this one (persistFinalScores' ledger) tests a game's day against
+// exactly the key that will be read - on the one DST hour where "now minus 24 h" is
+// not the previous calendar day, a game on the real previous day simply doesn't
+// match and is skipped, never priced off the wrong day's row.
+export function yesterdayOddsDateKey(nowMs: number = Date.now()): string {
+  return easternDateKey(new Date(nowMs - 86400000));
+}
+
 export async function getYesterdayOddsForSport(sportKey: string): Promise<OddsGame[]> {
-  const fetchDate = easternDateKey(new Date(Date.now() - 86400000));
+  const fetchDate = yesterdayOddsDateKey();
   const p = yesterdayOddsCacheParams(sportKey, fetchDate);
   return cachedByTag(p.key, p.ttlSeconds, () => getYesterdayBoardGames(sportKey, fetchDate), p.tags);
 }

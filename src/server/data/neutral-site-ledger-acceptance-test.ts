@@ -51,18 +51,18 @@ function oddsGame(home: string, away: string, homePrice: number, awayPrice: numb
 // ============================================================================
 {
   // Same orientation (control): Auburn home.
-  check("same orientation, home favored: favTeam = home, total read", deriveLedgerFields([oddsGame(AUB, ND, -150, 130)], AUB, ND, startDate), { favTeam: AUB, totalLine: 150.5 });
-  check("same orientation, away favored: favTeam = away", deriveLedgerFields([oddsGame(AUB, ND, 130, -150)], AUB, ND, startDate).favTeam, ND);
+  check("same orientation, home favored: favTeam = home, total read", deriveLedgerFields([oddsGame(AUB, ND, -150, 130)], AUB, ND, startDate, SK), { favTeam: AUB, totalLine: 150.5 });
+  check("same orientation, away favored: favTeam = away", deriveLedgerFields([oddsGame(AUB, ND, 130, -150)], AUB, ND, startDate, SK).favTeam, ND);
 }
 {
   // Flipped: ESPN (caller) says Auburn home, the odds feed lists Notre Dame at home.
   const g = [oddsGame(ND, AUB, -150, 130)];
-  check("flipped, odds-home (Notre Dame) favored: favTeam = Notre Dame, totalLine kept", deriveLedgerFields(g, AUB, ND, startDate), { favTeam: ND, totalLine: 150.5 });
+  check("flipped, odds-home (Notre Dame) favored: favTeam = Notre Dame, totalLine kept", deriveLedgerFields(g, AUB, ND, startDate, SK), { favTeam: ND, totalLine: 150.5 });
   const g2 = [oddsGame(ND, AUB, 130, -150)];
-  check("flipped, odds-away (Auburn) favored: favTeam = Auburn", deriveLedgerFields(g2, AUB, ND, startDate).favTeam, AUB);
-  check("flipped with no totals market: favTeam still set, totalLine null", deriveLedgerFields([oddsGame(ND, AUB, -150, 130, null)], AUB, ND, startDate), { favTeam: ND, totalLine: null });
-  check("flipped, a different team pair: nothing", deriveLedgerFields(g, AUB, "Duke Blue Devils", startDate), { favTeam: null, totalLine: null });
-  check("flipped, other Eastern day: nothing", deriveLedgerFields(g, AUB, ND, new Date("2026-11-21T23:00:00Z")), { favTeam: null, totalLine: null });
+  check("flipped, odds-away (Auburn) favored: favTeam = Auburn", deriveLedgerFields(g2, AUB, ND, startDate, SK).favTeam, AUB);
+  check("flipped with no totals market: favTeam still set, totalLine null", deriveLedgerFields([oddsGame(ND, AUB, -150, 130, null)], AUB, ND, startDate, SK), { favTeam: ND, totalLine: null });
+  check("flipped, a different team pair: nothing", deriveLedgerFields(g, AUB, "Duke Blue Devils", startDate, SK), { favTeam: null, totalLine: null });
+  check("flipped, other Eastern day: nothing", deriveLedgerFields(g, AUB, ND, new Date("2026-11-21T23:00:00Z"), SK), { favTeam: null, totalLine: null });
 }
 
 // ============================================================================
