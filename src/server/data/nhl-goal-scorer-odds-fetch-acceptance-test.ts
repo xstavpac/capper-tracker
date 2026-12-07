@@ -23,6 +23,8 @@ import {
 } from "@/server/data/nhl-goal-scorer-odds";
 import { fetchAndMergeNflPropOdds } from "@/server/data/nfl-prop-odds";
 import type { OddsGame } from "@/server/data/odds";
+import { installOddsSnapshotSqlFake } from "@/server/data/__fixtures__/fake-odds-snapshot-sql";
+import { easternDateKey } from "@/lib/dates";
 
 let failures = 0;
 function expect(label: string, actual: unknown, expected: unknown) {
@@ -232,50 +234,47 @@ async function main() {
   const realApiKey = process.env.ODDS_API_KEY;
 
   // 3a. No API key -> no DB read, no fetch.
+  // Today's row is only ever reached through SQL: the ~5 KB summary and the in-Postgres merge (answered by the
+  // shared fake, which applies the merge with the JS merge). A full-row findUnique must never happen again.
+  patch("oddsSnapshot.findUnique", async () => {
+    throw new Error("the goal-scorer seed must never read the full row");
+  });
+  let sql = installOddsSnapshotSqlFake(prisma, () => null);
+  // The row as it stands after this run's merge (null when nothing was merged).
+  const mergedRow = () => {
+    const m = sql.reads.find((r) => r.read === "merge");
+    return m ? sql.rowNow(m.sportKey, m.fetchDate) : null;
+  };
+  const withRow = (games: OddsGame[]) => {
+    sql.restore();
+    sql = installOddsSnapshotSqlFake(prisma, () => games);
+  };
+
+  // 3a. No API key -> no DB read, no fetch.
   delete process.env.ODDS_API_KEY;
   stubEventOddsFetch({});
-  patch("oddsSnapshot.findUnique", async () => {
-    throw new Error("should not read the snapshot when there's no API key");
-  });
   expect("seed: no ODDS_API_KEY -> no_api_key", (await seedNhlGoalScorerOddsForToday()).status, "no_api_key");
-  restorePrisma();
+  expect("seed: ... and reads nothing", sql.reads.length, 0);
   restoreFetch();
 
   process.env.ODDS_API_KEY = "test-key";
 
   // 3b. No snapshot row today.
-  patch("oddsSnapshot.findUnique", async () => null);
   stubEventOddsFetch({});
   expect("seed: no snapshot row today -> no_snapshot", (await seedNhlGoalScorerOddsForToday()).status, "no_snapshot");
-  restorePrisma();
   restoreFetch();
 
   // 3c. Nothing inside the window -> no fetch, no write.
-  let writes = 0;
-  patch("oddsSnapshot.findUnique", async () => ({ data: [nhlGame("started", inHours(-1)), nhlGame("tomorrow", inHours(43)), alreadyHas] }));
-  patch("oddsSnapshot.update", async () => {
-    writes++;
-    return {};
-  });
+  withRow([nhlGame("started", inHours(-1)), nhlGame("tomorrow", inHours(43)), alreadyHas]);
   stubEventOddsFetch({});
   const idle = await seedNhlGoalScorerOddsForToday();
   expect("seed: started / beyond 24h / already-bought games -> no_games_to_fetch", idle.status, "no_games_to_fetch");
-  expect("seed: ... with zero fetch calls and no snapshot write", [fetchCalls.length, writes], [0, 0]);
-  restorePrisma();
+  expect("seed: ... with zero fetch calls, the summary read only, no merge", [fetchCalls.length, sql.reads.map((r) => r.read)], [0, ["summaries"]]);
   restoreFetch();
 
   // 3d. Happy path: the two games inside the window are bought, nothing else.
   let usageWrites: Record<string, unknown>[] = [];
-  let updated: OddsGame[] | null = null;
-  const requestedSnapshotKeys: string[] = [];
-  patch("oddsSnapshot.findUnique", async (args: { where: { sportKey_fetchDate: { sportKey: string } } }) => {
-    requestedSnapshotKeys.push(args.where.sportKey_fetchDate.sportKey);
-    return { data: slate };
-  });
-  patch("oddsSnapshot.update", async ({ data }: { data: { data: OddsGame[] } }) => {
-    updated = data.data;
-    return {};
-  });
+  withRow(slate);
   patch("oddsApiUsageLog.findFirst", async () => ({ creditsUsed: 1000, creditsRemaining: 19000 }));
   patch("oddsApiUsageLog.count", async () => 0);
   patch("oddsApiUsageLog.create", async ({ data }: { data: Record<string, unknown> }) => {
@@ -288,7 +287,11 @@ async function main() {
     // No route for started / tomorrow / nextWeek / hasIt - a request for any of them throws.
   });
   const happy = await seedNhlGoalScorerOddsForToday();
-  expect("seed: reads the NHL snapshot row", requestedSnapshotKeys, ["icehockey_nhl"]);
+  expect(
+    "seed: reads the NHL summary, then merges only the two fetched games",
+    sql.reads.map((r) => (r.read === "merge" ? [r.sportKey, Object.keys(r.updates)] : [r.read, r.sportKey])),
+    [["summaries", "icehockey_nhl"], ["icehockey_nhl", ["tonight", "lateTonight"]]]
+  );
   expect("seed: happy path status and counts", [happy.status, happy.eventsFetched, happy.eventsFailed], ["seeded", 2, 0]);
   expect("seed: one request per game inside the window, none for the rest", fetchCalls.length, 2);
   expect(
@@ -304,7 +307,7 @@ async function main() {
       ["icehockey_nhl", "player_goal_scorer_anytime,h2h_3_way", 1, 1002, 18998],
     ]
   );
-  const persisted = (updated ?? []) as OddsGame[];
+  const persisted = mergedRow() ?? [];
   expect("seed: the re-persisted row still holds every game, in order", persisted.map((g) => g.id), slate.map((g) => g.id));
   expect(
     "seed: only the two fetched games gained the market",
@@ -320,10 +323,24 @@ async function main() {
   expect("seed: and is now priced", resolveAnytimeGoalOddsFromGame(persisted.find((g) => g.id === "tonight") as OddsGame, "Connor McDavid"), 105);
 
   // 3e. A second run the same day over the enriched row buys nothing.
-  patch("oddsSnapshot.findUnique", async () => ({ data: persisted }));
+  // (the summary's market keys alone decide it: the placeholder-book path)
+  withRow(persisted);
   stubEventOddsFetch({});
   const second = await seedNhlGoalScorerOddsForToday();
   expect("seed: re-running over the enriched row makes zero calls", [second.status, fetchCalls.length], ["no_games_to_fetch", 0]);
+  restoreFetch();
+
+  // 3d2. The refresh-odds shape: the games the bulk seed just wrote, handed over in memory - no read at all.
+  withRow(slate);
+  usageWrites = [];
+  stubEventOddsFetch({
+    tonight: { ok: true, headers: { "x-requests-remaining": "18999", "x-requests-used": "1001" }, body: { ...sample, id: "tonight", bookmakers: both } },
+    lateTonight: { ok: true, headers: { "x-requests-remaining": "18998", "x-requests-used": "1002" }, body: { ...sample, id: "lateTonight", bookmakers: both } },
+  });
+  const inMemory = await seedNhlGoalScorerOddsForToday({ games: slate, fetchDate: easternDateKey(new Date()) });
+  expect("in memory: seeded, same two games, no summary read", [inMemory.status, inMemory.eventsFetched, sql.reads.map((r) => r.read)], ["seeded", 2, ["merge"]]);
+  expect("in memory: the row ends up exactly as on the summary path", mergedRow(), persisted);
+  expect("in memory: hands back the merged day", inMemory.games, persisted);
   restoreFetch();
 
   // 3e2. The afternoon run: one game got both markets at midnight, one got
@@ -333,8 +350,7 @@ async function main() {
   //      Tomorrow's matinee is left for tomorrow.
   clock = AFTERNOON_RUN;
   usageWrites = [];
-  updated = null;
-  patch("oddsSnapshot.findUnique", async () => ({ data: [boughtAtMidnight, threeWayOnly, tomorrowMatinee] }));
+  withRow([boughtAtMidnight, threeWayOnly, tomorrowMatinee]);
   stubEventOddsFetch({
     lateTonight: { ok: true, headers: { "x-requests-remaining": "18997", "x-requests-used": "1003" }, body: { ...sample, id: "lateTonight" } },
   });
@@ -342,43 +358,38 @@ async function main() {
   expect("afternoon run: one call, for the game still missing the market", [afternoon.status, afternoon.eventsFetched, fetchCalls.length], ["seeded", 1, 1]);
   expect("afternoon run: asks only for the market the game still lacks", fetchCalls[0].includes("&markets=player_goal_scorer_anytime&"), true);
   expect("afternoon run: logged to odds_api_usage_log like the midnight run", usageWrites.map((w) => [w.sportKey, w.marketsRequested, w.eventsRequested]), [["icehockey_nhl", "player_goal_scorer_anytime", 1]]);
+  const afternoonRow = mergedRow() ?? [];
   expect(
     "afternoon run: the game now carries both markets, its 3-way price untouched",
-    [missingMarkets(((updated ?? []) as OddsGame[])[1]), resolveThreeWayOddsFromGame({ ...((updated ?? []) as OddsGame[])[1] }, "DRAW")],
+    [missingMarkets(afternoonRow[1]!), resolveThreeWayOddsFromGame({ ...afternoonRow[1]! }, "DRAW")],
     [[], 310]
   );
   expect(
     "afternoon run: the late game is now priced, the others are untouched",
-    [hasGoalMarket(((updated ?? []) as OddsGame[])[1]), ((updated ?? []) as OddsGame[])[0], ((updated ?? []) as OddsGame[])[2]],
+    [hasGoalMarket(afternoonRow[1]!), afternoonRow[0], afternoonRow[2]],
     [true, boughtAtMidnight, tomorrowMatinee]
   );
   restoreFetch();
 
   // An empty response (books haven't posted): the call succeeded and the game
   // simply still lacks the market, so the next run asks again.
-  patch("oddsSnapshot.findUnique", async () => ({ data: [nhlGame("lateTonight", inHours(22.5))] }));
+  withRow([nhlGame("lateTonight", inHours(22.5))]);
   stubEventOddsFetch({ lateTonight: { ok: true, headers: { "x-requests-remaining": "18997", "x-requests-used": "1003" }, body: { id: "lateTonight", bookmakers: [] } } });
   await seedNhlGoalScorerOddsForToday();
-  expect("empty response: the game still qualifies for the next run", nhlGamesNeedingGoalScorerOdds((updated ?? []) as OddsGame[], new Date(AFTERNOON_RUN)).map((g) => g.id), ["lateTonight"]);
+  expect("empty response: the game still qualifies for the next run", nhlGamesNeedingGoalScorerOdds(mergedRow() ?? [], new Date(AFTERNOON_RUN)).map((g) => g.id), ["lateTonight"]);
   restoreFetch();
   clock = MIDNIGHT_RUN;
 
   // 3f. Credit gate at >=95%: nothing fetched, nothing written.
-  writes = 0;
-  patch("oddsSnapshot.findUnique", async () => ({ data: slate }));
-  patch("oddsSnapshot.update", async () => {
-    writes++;
-    return {};
-  });
+  withRow(slate);
   patch("oddsApiUsageLog.findFirst", async () => ({ creditsUsed: 19500, creditsRemaining: 500 }));
   stubEventOddsFetch({});
   const gated = await seedNhlGoalScorerOddsForToday();
-  expect("seed: credit gate skips both games", [gated.status, gated.eventsSkippedCreditGate, fetchCalls.length, writes], ["nothing_fetched", 2, 0, 0]);
+  expect("seed: credit gate skips both games", [gated.status, gated.eventsSkippedCreditGate, fetchCalls.length, sql.reads.filter((r) => r.read === "merge").length], ["nothing_fetched", 2, 0, 0]);
   restoreFetch();
 
-  // 3g. A preseason-listed game is requested under its own Odds API key.
-  patch("oddsSnapshot.findUnique", async () => ({ data: [nhlGame("pre", inHours(10), "icehockey_nhl_preseason")] }));
-  patch("oddsSnapshot.update", async () => ({}));
+  // 3g. A preseason-listed game is requested under its own Odds API key (the summary carries the game's own key).
+  withRow([nhlGame("pre", inHours(10), "icehockey_nhl_preseason")]);
   patch("oddsApiUsageLog.findFirst", async () => ({ creditsUsed: 1000, creditsRemaining: 19000 }));
   usageWrites = [];
   stubEventOddsFetch({ pre: { ok: true, headers: { "x-requests-remaining": "18997", "x-requests-used": "1003" }, body: { ...sample, id: "pre" } } });
@@ -406,6 +417,7 @@ async function main() {
     [["americanfootball_nfl", "player_pass_tds,player_pass_yds,player_pass_attempts,player_pass_completions,player_anytime_td,player_rush_yds,player_reception_yds,player_receptions,player_rush_reception_yds,player_pass_rush_yds", 1]]
   );
 
+  sql.restore();
   restorePrisma();
   restoreFetch();
   if (realApiKey === undefined) delete process.env.ODDS_API_KEY;

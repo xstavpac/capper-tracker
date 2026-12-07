@@ -28,6 +28,7 @@ import { prisma } from "@/lib/prisma";
 import { seedOddsSnapshot, backfillOddsForSport } from "@/server/data/odds";
 import { seedNflPropOddsForToday, resolvePropOdds } from "@/server/data/nfl-prop-odds";
 import { seedNhlGoalScorerOddsForToday } from "@/server/data/nhl-goal-scorer-odds";
+import { installOddsSnapshotSqlFake } from "@/server/data/__fixtures__/fake-odds-snapshot-sql";
 import { easternDateKey } from "@/lib/dates";
 import type { OddsGame } from "@/server/data/odds";
 
@@ -143,7 +144,8 @@ async function main() {
   //    the first one already fired (the gap this round's design closed).
   // =====================================================================
   patch("oddsSnapshot.findUnique", async () => null); // cache miss -> seedOddsSnapshot does a real fetch+upsert
-  patch("oddsSnapshot.upsert", async () => ({}));
+  const upsertArgs: { select?: unknown }[] = [];
+  patch("oddsSnapshot.upsert", async (args: { select?: unknown }) => (upsertArgs.push(args), { id: "row" }));
   patch("oddsApiUsageLog.count", async () => 0);
   patch("oddsApiUsageLog.create", async () => ({}));
   stubFetch({
@@ -162,27 +164,13 @@ async function main() {
     1
   );
 
-  // Now the NFL row "exists" (as seedOddsSnapshot just wrote it) with one
-  // not-yet-started game - seedNflPropOddsForToday reads it back and
-  // enriches it with a prop market.
-  const preEnrichment: OddsGame = {
-    id: "g1",
-    sportKey: NFL,
-    homeTeam: "Kansas City Chiefs",
-    awayTeam: "Denver Broncos",
-    commenceTime: laterToday,
-    bookmakers: [{ key: "draftkings", title: "DraftKings", markets: [{ key: "h2h", outcomes: [{ name: "Kansas City Chiefs", price: -150 }] }] }],
-  };
-  patch("oddsSnapshot.findUnique", async () => ({ data: [preEnrichment] }));
-  patch("oddsApiUsageLog.findFirst", async () => ({ creditsUsed: 1000, creditsRemaining: 19000 }));
-  patch("oddsApiUsageLog.count", async () => 0);
-  patch("oddsApiUsageLog.create", async () => ({}));
-  let enrichedWrite: unknown = null;
-  patch("oddsSnapshot.update", async ({ data }: { data: { data: OddsGame[] } }) => {
-    enrichedWrite = data.data;
-    return {};
-  });
-  stubFetch({
+  expect("Test A step 1: the upsert selects { id } only (the written board is not sent back)", upsertArgs.map((a) => a.select), [{ id: true }]);
+  expect("Test A step 1: seedOddsSnapshot hands back the games it wrote, under its fetchDate", [seedResult.written?.games.map((g) => g.id), seedResult.written?.fetchDate], [["g1"], fetchDate]);
+
+  // Step 2, as refresh-odds runs it: the NFL games step 1 wrote are handed to the prop seed in memory - it reads
+  // nothing back. The fetched props are merged into the row in SQL (mergeOddsEventBookmakers, applied here by the
+  // fake with the JS merge), then invalidated explicitly.
+  const propsFetch = {
     events: {
       g1: {
         id: "g1",
@@ -191,24 +179,65 @@ async function main() {
         ],
       },
     },
-  });
-  lines = captureConsoleError();
-  const propResult = await seedNflPropOddsForToday();
-  restoreConsoleError();
-  restoreFetch();
-  restorePrisma();
+  };
+  const hasPassYds = (games: OddsGame[] | null) =>
+    !!games?.[0]?.bookmakers.find((b) => b.key === "draftkings")?.markets.some((m) => m.key === "player_pass_yds");
+  const stubUsage = () => {
+    patch("oddsApiUsageLog.findFirst", async () => ({ creditsUsed: 1000, creditsRemaining: 19000 }));
+    patch("oddsApiUsageLog.count", async () => 0);
+    patch("oddsApiUsageLog.create", async () => ({}));
+  };
+  {
+    stubUsage();
+    const fullReads: unknown[] = [];
+    patch("oddsSnapshot.findUnique", async (a: unknown) => (fullReads.push(a), null));
+    const sql = installOddsSnapshotSqlFake(prisma, () => seedResult.written!.games);
+    stubFetch(propsFetch);
+    lines = captureConsoleError();
+    const propResult = await seedNflPropOddsForToday(seedResult.written!);
+    restoreConsoleError();
+    restoreFetch();
+    sql.restore();
+    restorePrisma();
+    expect("Test A step 2: seedNflPropOddsForToday reports 'seeded' (a real write happened)", propResult.status, "seeded");
+    expect(
+      "Test A step 2: seedNflPropOddsForToday attempted invalidation exactly once, for the SAME NFL key seedOddsSnapshot used",
+      invalidationAttempts(lines, "seedNflPropOddsForToday", nflOddsKey),
+      1
+    );
+    expect("Test A step 2: games in memory -> no read of the row at all (no summary, no findUnique)", [sql.reads.filter((r) => r.read !== "merge").length, fullReads.length], [0, 0]);
+    expect("Test A step 2: one SQL merge, carrying only the fetched bookmakers", sql.reads.map((r) => (r.read === "merge" ? Object.keys(r.updates) : r.read)), [["g1"]]);
+    ok("Test A step 2: the enrichment write actually landed (prop market present in the row)", hasPassYds(sql.rowNow(NFL, fetchDate)));
+  }
 
-  expect("Test A step 2: seedNflPropOddsForToday reports 'seeded' (a real write happened)", propResult.status, "seeded");
-  expect(
-    "Test A step 2: seedNflPropOddsForToday attempted invalidation exactly once, for the SAME NFL key seedOddsSnapshot used",
-    invalidationAttempts(lines, "seedNflPropOddsForToday", nflOddsKey),
-    1
-  );
-  const enrichedGames = enrichedWrite as OddsGame[] | null;
-  ok(
-    "Test A step 2: the enrichment write actually landed (prop market present in the persisted data)",
-    !!enrichedGames?.[0]?.bookmakers.find((b) => b.key === "draftkings")?.markets.some((m) => m.key === "player_pass_yds")
-  );
+  // The same step with nothing in memory (a re-run that found the row): the ~5 KB summary, never the row's data.
+  const preEnrichment: OddsGame = {
+    id: "g1",
+    sportKey: NFL,
+    homeTeam: "Kansas City Chiefs",
+    awayTeam: "Denver Broncos",
+    commenceTime: laterToday,
+    bookmakers: [{ key: "draftkings", title: "DraftKings", markets: [{ key: "h2h", outcomes: [{ name: "Kansas City Chiefs", price: -150 }] }] }],
+  };
+  {
+    stubUsage();
+    const fullReads: unknown[] = [];
+    patch("oddsSnapshot.findUnique", async (a: unknown) => (fullReads.push(a), null));
+    const sql = installOddsSnapshotSqlFake(prisma, () => [preEnrichment]);
+    stubFetch(propsFetch);
+    lines = captureConsoleError();
+    const propResult = await seedNflPropOddsForToday();
+    restoreConsoleError();
+    restoreFetch();
+    sql.restore();
+    restorePrisma();
+    expect("summary path: seeded, invalidated once", [propResult.status, invalidationAttempts(lines, "seedNflPropOddsForToday", nflOddsKey)], ["seeded", 1]);
+    expect("summary path: one summary read, one merge, no findUnique", [sql.reads.map((r) => r.read), fullReads.length], [["summaries", "merge"], 0]);
+    const row = sql.rowNow(NFL, fetchDate);
+    ok("summary path: the prop market landed and the stored h2h market stayed", hasPassYds(row) && !!row?.[0]?.bookmakers[0]?.markets.some((m) => m.key === "h2h"), row);
+    expect("summary path: no placeholder book is ever written", row?.[0]?.bookmakers.map((b) => b.key), ["draftkings"]);
+    expect("summary path: no placeholder games handed back", propResult.games, []);
+  }
 
   // =====================================================================
   // 2. Non-writing / no-op paths -> zero invalidation attempts.
@@ -238,11 +267,13 @@ async function main() {
 
   // every cached game already started -> no_games_to_fetch, nothing written
   const pastGame: OddsGame = { ...preEnrichment, id: "gPast", commenceTime: new Date(Date.now() - 3600000).toISOString() };
-  patch("oddsSnapshot.findUnique", async () => ({ data: [pastGame] }));
+  const pastSql = installOddsSnapshotSqlFake(prisma, () => [pastGame]);
   lines = captureConsoleError();
   const noGamesResult = await seedNflPropOddsForToday();
   restoreConsoleError();
+  pastSql.restore();
   restorePrisma();
+  expect("No-op: nothing merged", pastSql.reads.map((r) => r.read), ["summaries"]);
   expect("No-op: seedNflPropOddsForToday with only started games reports 'no_games_to_fetch'", noGamesResult.status, "no_games_to_fetch");
   expect(
     "No-op: seedNflPropOddsForToday attempts ZERO invalidations when nothing was written",
@@ -293,15 +324,11 @@ async function main() {
     commenceTime: laterToday,
     bookmakers: [{ key: "draftkings", title: "DraftKings", markets: [{ key: "h2h", outcomes: [{ name: "Boston Bruins", price: -130 }] }] }],
   };
-  patch("oddsSnapshot.findUnique", async () => ({ data: [nhlGame] }));
-  patch("oddsApiUsageLog.findFirst", async () => ({ creditsUsed: 1000, creditsRemaining: 19000 }));
-  patch("oddsApiUsageLog.count", async () => 0);
-  patch("oddsApiUsageLog.create", async () => ({}));
-  let nhlWrite: OddsGame[] | null = null;
-  patch("oddsSnapshot.update", async ({ data }: { data: { data: OddsGame[] } }) => {
-    nhlWrite = data.data;
-    return {};
-  });
+  // The 16:30 ET cron's shape: nothing in memory, so the ~5 KB summary, then the SQL merge.
+  stubUsage();
+  const nhlFullReads: unknown[] = [];
+  patch("oddsSnapshot.findUnique", async (a: unknown) => (nhlFullReads.push(a), null));
+  const nhlSql = installOddsSnapshotSqlFake(prisma, () => [nhlGame]);
   stubFetch({
     events: {
       n1: {
@@ -323,6 +350,7 @@ async function main() {
   const nhlResult = await seedNhlGoalScorerOddsForToday();
   restoreConsoleError();
   restoreFetch();
+  nhlSql.restore();
   restorePrisma();
   expect("seedNhlGoalScorerOddsForToday reports 'seeded' (a real write happened)", nhlResult.status, "seeded");
   expect(
@@ -330,16 +358,20 @@ async function main() {
     invalidationAttempts(lines, "seedNhlGoalScorerOddsForToday", nhlOddsKey),
     1
   );
+  expect("seedNhlGoalScorerOddsForToday: summary + merge, never the row's data", [nhlSql.reads.map((r) => r.read), nhlFullReads.length], [["summaries", "merge"], 0]);
+  const nhlWrite = nhlSql.rowNow(NHL, fetchDate);
   ok(
     "seedNhlGoalScorerOddsForToday: the goal-scorer market landed in the persisted data",
-    !!(nhlWrite as OddsGame[] | null)?.[0]?.bookmakers.some((b) => b.markets.some((m) => m.key === "player_goal_scorer_anytime"))
+    !!nhlWrite?.[0]?.bookmakers.some((b) => b.markets.some((m) => m.key === "player_goal_scorer_anytime"))
   );
   // Nothing to fetch (the game already carries both markets) -> no write, no invalidation.
-  patch("oddsSnapshot.findUnique", async () => ({ data: nhlWrite }));
+  const nhlNoopSql = installOddsSnapshotSqlFake(prisma, () => nhlWrite);
   lines = captureConsoleError();
   const nhlNoop = await seedNhlGoalScorerOddsForToday();
   restoreConsoleError();
+  nhlNoopSql.restore();
   restorePrisma();
+  expect("No-op: summary read only, no merge", nhlNoopSql.reads.map((r) => r.read), ["summaries"]);
   expect("No-op: seedNhlGoalScorerOddsForToday with complete games reports 'no_games_to_fetch'", nhlNoop.status, "no_games_to_fetch");
   expect("No-op: seedNhlGoalScorerOddsForToday attempts ZERO invalidations", invalidationAttempts(lines, "seedNhlGoalScorerOddsForToday", nhlOddsKey), 0);
 

@@ -30,7 +30,7 @@ import { revalidateTag } from "next/cache";
 import type { OddsGame, OddsApiCredits } from "@/server/data/odds";
 import { ODDS_API_BASE_URL, readOddsApiCredits, resolveOddsGame, type OddsLoader } from "@/server/data/odds";
 import { getLatestCreditUsageLevel, persistOddsApiUsage, type OddsApiCaller } from "@/server/data/odds-api-usage";
-import { prisma } from "@/lib/prisma";
+import { mergeOddsEventBookmakers, readOddsEventSummaries } from "@/server/data/odds-projections";
 import { easternDateKey } from "@/lib/dates";
 import { cacheKeys } from "@/lib/cache-keys";
 import type { PlayerPropMarket } from "@/lib/bet-line";
@@ -444,7 +444,10 @@ export type NflPropFetchSummary = {
 // docs/odds-expansion-reconciled-plan.md §1) rather than an oversight, but
 // it's exactly what the 95% stop-lower-priority gate below exists to catch
 // if it runs hotter than expected.
-export async function fetchAndMergeNflPropOdds(games: OddsGame[], apiKey: string): Promise<NflPropFetchSummary> {
+export async function fetchAndMergeNflPropOdds(
+  games: OddsGame[],
+  apiKey: string
+): Promise<NflPropFetchSummary & { fetched: Map<string, OddsGame["bookmakers"]> }> {
   return fetchAndMergeEventPropOdds(games, apiKey, NFL_EVENT_PROP_TARGET);
 }
 
@@ -456,7 +459,10 @@ export async function fetchAndMergeEventPropOdds(
   games: OddsGame[],
   apiKey: string,
   target: EventPropFetchTarget
-): Promise<NflPropFetchSummary> {
+): Promise<NflPropFetchSummary & { fetched: Map<string, OddsGame["bookmakers"]> }> {
+  // The raw bookmakers each successful call returned, by event id: what the seeds write back (merged in Postgres,
+  // odds-projections.ts mergeOddsEventBookmakers) - never the whole day's games.
+  const fetched = new Map<string, OddsGame["bookmakers"]>();
   let result = [...games];
   let eventsFetched = 0;
   let eventsSkippedCreditGate = 0;
@@ -482,6 +488,7 @@ export async function fetchAndMergeEventPropOdds(
     }
 
     result = result.map((g) => (g.id === game.id ? mergePropBookmakersIntoGame(g, bookmakers) : g));
+    fetched.set(game.id, bookmakers);
     eventsFetched++;
 
     if (credits) {
@@ -504,38 +511,91 @@ export async function fetchAndMergeEventPropOdds(
     );
   }
 
-  return { games: result, eventsFetched, eventsSkippedCreditGate, eventsFailed };
+  return { games: result, eventsFetched, eventsSkippedCreditGate, eventsFailed, fetched };
 }
 
-export type NflPropSeedStatus = "seeded" | "no_api_key" | "no_snapshot" | "no_games_to_fetch";
+// Today's games as an event-level prop seed sees them: handed over in memory by the refresh-odds run that just wrote
+// the row (input.games - the exact games it wrote), or else read as a ~5 KB summary (readOddsEventSummaries: id,
+// teams, start, which market keys the game's books carry) - never the 0.1-1 MB row. A summary game carries its
+// market keys on one placeholder book with no outcomes: enough for every "which games, which markets" decision
+// (start times, missingNhlEventMarkets), and it is never written back (only fetched bookmakers are). null: no row.
+export type PropSeedInput = { games: OddsGame[]; fetchDate: string };
+export const SUMMARY_PLACEHOLDER_BOOK = "__summary__";
+export async function gamesForPropSeed(
+  sportKey: string,
+  fetchDate: string,
+  input?: PropSeedInput
+): Promise<{ games: OddsGame[]; source: "memory" | "summary" } | null> {
+  if (input && input.fetchDate === fetchDate) return { games: input.games, source: "memory" };
+  const summaries = await readOddsEventSummaries(sportKey, fetchDate);
+  if (!summaries) return null;
+  return {
+    source: "summary",
+    games: summaries.map((s) => ({
+      id: s.id,
+      sportKey: s.sportKey,
+      homeTeam: s.homeTeam,
+      awayTeam: s.awayTeam,
+      commenceTime: s.commenceTime,
+      bookmakers: s.marketKeys.length
+        ? [{ key: SUMMARY_PLACEHOLDER_BOOK, title: "", markets: s.marketKeys.map((key) => ({ key, outcomes: [] })) }]
+        : [],
+    })),
+  };
+}
 
-// True only for the one NflPropSeedStatus where the update below actually
-// ran - "no_api_key"/"no_snapshot"/"no_games_to_fetch" all leave the row
-// untouched, same reasoning as odds.ts's oddsWriteInvalidatesCache /
-// backfillWriteInvalidatesCache for the other two OddsSnapshot write paths.
+// The write-back every event-level prop seed ends with: the fetched bookmakers merged into today's row IN Postgres
+// (no read of the row), then the explicit invalidation raw SQL owes - without it every cached reader (the import's
+// per-game entries, the board projection, getOddsForSport) would keep the pre-enrichment games until the end of the
+// ET day. Returns false when the row is gone (nothing written, nothing to invalidate).
+export async function writeFetchedPropBookmakers(
+  sportKey: string,
+  fetchDate: string,
+  fetched: Map<string, OddsGame["bookmakers"]>,
+  logTag: string
+): Promise<boolean> {
+  const written = await mergeOddsEventBookmakers(sportKey, fetchDate, fetched);
+  if (!written) return false;
+  try {
+    revalidateTag(cacheKeys.odds(sportKey, fetchDate));
+  } catch (err) {
+    console.error(
+      `[${logTag}] revalidateTag failed - odds write succeeded, cache invalidation did not; TTL backstop will catch up`,
+      JSON.stringify({ sportKey, fetchDate, error: err instanceof Error ? err.message : String(err) })
+    );
+  }
+  return true;
+}
+
+// "nothing_fetched": games qualified but no call succeeded (credit gate, or every request failed) - nothing is
+// written, so nothing is invalidated.
+export type NflPropSeedStatus = "seeded" | "no_api_key" | "no_snapshot" | "no_games_to_fetch" | "nothing_fetched";
+
+// True only for the one NflPropSeedStatus where the write below actually
+// ran - every other status leaves the row untouched, same reasoning as
+// odds.ts's oddsWriteInvalidatesCache / backfillWriteInvalidatesCache for the
+// other OddsSnapshot write paths.
 export function nflPropWriteInvalidatesCache(status: NflPropSeedStatus): boolean {
   return status === "seeded";
 }
 
 // The entry point the refresh-odds cron calls, once, right after its
 // existing Promise.all(LIVE_SPORTS.map(seedOddsSnapshot)) bulk seed - same
-// cron invocation, not a new poll cycle (see route.ts). Reads today's
-// OddsSnapshot row directly (already written by the bulk seed step earlier
-// in the SAME cron run, via getOddsForSportUncached/odds.ts) rather than
-// making a fresh call, so this never re-fetches game-lines, only adds
-// event-level prop markets on top of what's already cached today.
-export async function seedNflPropOddsForToday(): Promise<NflPropFetchSummary & { status: NflPropSeedStatus }> {
+// cron invocation, not a new poll cycle (see route.ts). That run hands over the
+// NFL games it just wrote (input); without them (a re-run that found the row
+// already there) the ~5 KB summary is read instead - never the row's data. Only
+// adds event-level prop markets on top of what's already stored today, merged in
+// Postgres (writeFetchedPropBookmakers), then invalidated.
+export async function seedNflPropOddsForToday(input?: PropSeedInput): Promise<NflPropFetchSummary & { status: NflPropSeedStatus }> {
   const apiKey = process.env.ODDS_API_KEY;
   if (!apiKey) {
     console.error("[nfl-prop-odds] no ODDS_API_KEY configured");
     return { games: [], eventsFetched: 0, eventsSkippedCreditGate: 0, eventsFailed: 0, status: "no_api_key" };
   }
 
-  const fetchDate = easternDateKey(new Date());
-  const existing = await prisma.oddsSnapshot.findUnique({
-    where: { sportKey_fetchDate: { sportKey: NFL_SPORT_KEY, fetchDate } },
-  });
-  if (!existing) {
+  const fetchDate = input?.fetchDate ?? easternDateKey(new Date());
+  const day = await gamesForPropSeed(NFL_SPORT_KEY, fetchDate, input);
+  if (!day) {
     // The bulk seed step hasn't written today's row yet (off-season, no API
     // key, or its own fetch failed) - nothing to attach props to. Not an
     // error here specifically; the bulk step already reported its own
@@ -543,7 +603,9 @@ export async function seedNflPropOddsForToday(): Promise<NflPropFetchSummary & {
     return { games: [], eventsFetched: 0, eventsSkippedCreditGate: 0, eventsFailed: 0, status: "no_snapshot" };
   }
 
-  const games = existing.data as unknown as OddsGame[];
+  // Summary games are placeholders: never handed back as if they were the day's games.
+  const games = day.games;
+  const shown = (list: OddsGame[]) => (day.source === "memory" ? list : []);
   const now = new Date();
   // Same "never fetch odds for an already-started game" guarantee as the
   // bulk fetch (odds.ts) - a game that kicked off between the bulk seed and
@@ -552,44 +614,21 @@ export async function seedNflPropOddsForToday(): Promise<NflPropFetchSummary & {
   // of this file's behavior exactly).
   const notStarted = games.filter((g) => new Date(g.commenceTime) > now);
   if (notStarted.length === 0) {
-    return { games, eventsFetched: 0, eventsSkippedCreditGate: 0, eventsFailed: 0, status: "no_games_to_fetch" };
+    return { games: shown(games), eventsFetched: 0, eventsSkippedCreditGate: 0, eventsFailed: 0, status: "no_games_to_fetch" };
   }
 
-  const summary = await fetchAndMergeNflPropOdds(notStarted, apiKey);
+  const { fetched, ...summary } = await fetchAndMergeNflPropOdds(notStarted, apiKey);
+  if (fetched.size === 0) return { ...summary, games: shown(games), status: "nothing_fetched" };
 
-  // Re-merge the (possibly enriched) not-started subset back into the full
-  // day's game list - `games` can also include already-started games from
-  // earlier today (an early-window game already kicked off while a late-
-  // window game hasn't), which fetchAndMergeNflPropOdds never saw and must
-  // pass through untouched.
+  // Only the fetched bookmakers go back, merged into their games in Postgres: already-started games and every
+  // untouched book / market stay exactly as stored. Its own invalidation of the SAME key seedOddsSnapshot just
+  // invalidated (this is the row's second write in the run): without it a read between the two writes would keep the
+  // pre-enrichment games cached all day (writeFetchedPropBookmakers).
+  if (!(await writeFetchedPropBookmakers(NFL_SPORT_KEY, fetchDate, fetched, "seedNflPropOddsForToday"))) {
+    return { ...summary, games: [], status: "no_snapshot" };
+  }
   const enrichedById = new Map(summary.games.map((g) => [g.id, g]));
   const merged = games.map((g) => enrichedById.get(g.id) ?? g);
-
-  await prisma.oddsSnapshot.update({
-    where: { sportKey_fetchDate: { sportKey: NFL_SPORT_KEY, fetchDate } },
-    data: { data: merged as any },
-  });
-
-  // Independent invalidation, not a reuse of seedOddsSnapshot's - this
-  // function runs right after seedOddsSnapshot in the SAME refresh-odds cron
-  // request (see route.ts) and writes to the SAME NFL row a second time,
-  // enriching it with prop markets. Without this call, any read landing
-  // between the two writes would repopulate the cache from the pre-
-  // enrichment data with nothing left to invalidate it again - the prop-
-  // enriched row would then stay masked until the TTL backstop or the next
-  // day's cron. Same try/catch/log-and-continue treatment as the other two
-  // write paths, and this call's own local fetchDate (already matches the
-  // WHERE clause above), never a second new Date() computation.
-  if (nflPropWriteInvalidatesCache("seeded")) {
-    try {
-      revalidateTag(cacheKeys.odds(NFL_SPORT_KEY, fetchDate));
-    } catch (err) {
-      console.error(
-        "[seedNflPropOddsForToday] revalidateTag failed - odds write succeeded, cache invalidation did not; TTL backstop will catch up",
-        JSON.stringify({ sportKey: NFL_SPORT_KEY, error: err instanceof Error ? err.message : String(err) })
-      );
-    }
-  }
 
   console.log(
     "[nfl-prop-odds] seeded",
@@ -602,5 +641,5 @@ export async function seedNflPropOddsForToday(): Promise<NflPropFetchSummary & {
     })
   );
 
-  return { ...summary, games: merged, status: "seeded" };
+  return { ...summary, games: shown(merged), status: "seeded" };
 }
