@@ -21,6 +21,10 @@
       "schedule": "7,22,37,52 * * * *"
     },
     {
+      "path": "/api/cron/live-snapshots",
+      "schedule": "2,7,12,17,22,27,32,37,42,47,52,57 * * * *"
+    },
+    {
       "path": "/api/cron/refresh-rosters",
       "schedule": "45 10 * * *"
     },

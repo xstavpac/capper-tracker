@@ -1,210 +1,506 @@
-// The grade-picks cron's live snapshots (live_snapshots, source 1): on EVERY run,
-// one row per user with a live pick on today's slate, valued exactly as the
-// /picks page's Live mode values it (lib/live-snapshot-value.ts). And, at the
-// 6 AM America/Chicago runs, the cleanup that keeps the last 30 days of slates (RETENTION_DAYS).
+// live_snapshots' only writer: the /api/cron/live-snapshots cron, every 5 minutes (vercel.json).
+// It grades nothing and has no cap: every user with a live pick gets a row on every live run.
 //
-// What the run already holds (no read): each sport's whole score feed
-// (persistFinalScores' loadedGames) and its due pending picks with units / odds
-// (readDuePendingPicks, DUE_PENDING_PICK_SELECT - the only grading read that carries
-// them), plus the ids the run graded.
+// One run, at most four statements:
+//   1. readGate: per feed sport, is there a started, ungraded pick that could still be in play
+//      (PENDING, not an MLP, started within LIVE_WINDOW_MS, today's slate), or a pick graded in the
+//      last FINAL_LOOKBACK_MS? Returns only the sports where either is true; none -> the run ends.
+//   2. The score feeds of the sports with a started pick (getLiveScoresForSport: the shared,
+//      cached feed the Live board reads). No database.
+//   3. readBetKeys: the DISTINCT bet keys (BetKey, lib/live-portfolio.ts) of every user's PENDING
+//      picks near a started feed game, one row per game with its markets as a JSON array. The app
+//      values each key ONCE (valueBetKey, the same function the /picks page runs per pick). Egress
+//      grows with the number of distinct markets in play, not with users or picks.
+//   4. writeSnapshots: ONE INSERT ... SELECT. The keyed outcomes go in as array parameters; the SQL
+//      joins every candidate user's slate picks to them, aggregates net cents and the six counts per
+//      user and per sport ("bySport", lib/live-snapshot-by-sport.ts), and inserts the rows. It
+//      returns one summary row (row counts by source), never the rows.
+// Plus, in the first run of the 6 AM America/Chicago hour, the rollup and the 30-day cleanup.
 //
-// Added statements per run, only when some user has a live pick:
-//   1. readSlateTotals: ONE aggregate row per such user (graded totals + pending counts).
-//   2. readRetryWaitingPicks: only when (1) reports a pick waiting on a grading
-//      retry - those picks alone, narrow columns, bounded by user + slate window.
-//   3. insertCronSnapshots: ONE multi-row INSERT, no RETURNING.
-// A user is skipped (and logged) when a sport of theirs hit the 500-pick read cap,
-// or when the rows held don't add up to the pending count in (1).
+// Who gets a row (source 1, LIVE_SOURCE): a user with at least one MOVABLE pick - WINNING, LOSING,
+// TIED, or PENDING on a game that is scheduled or in play (BetKeyValue.movable) - once one of their
+// handled picks has started. Handled = what grading handles: a league the score feed carries, not an
+// MLP. MLP picks, other leagues, and picks the feed can't value (no feed match once started, a live
+// game with no settle spec, postponed / cancelled) count as Pending but never keep a user writing.
+// Final-but-ungraded picks (AWAITING_GRADE) don't either: no more flat tails.
+// The final row (source 4, FINAL_SOURCE): exactly one when every handled pick of the slate is graded,
+// for a user who wrote a live row since their last final row. Unhandled pending picks don't hold it.
+//
+// Why there is no "rows held vs rows expected" check any more: the old grade-picks snapshot compared
+// the due-pending read (gradeCandidateWhere: no MLP, and a `now` taken before grading) with an
+// aggregate that counted every PENDING pick (MLPs included, a later `now`), and skipped the user when
+// they differed (skippedMismatch). Here the picks are read and counted by the same statement at one
+// `now`, so there is nothing to reconcile.
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { addDaysToDateKey, easternDateRange, easternDefaultDayKey } from "@/lib/dates";
 import { MAX_GAME_TIME_DRIFT_MS } from "@/lib/game-time-drift";
-import { isActiveRow, type LivePortfolioRow, type ScoresBySport } from "@/lib/live-portfolio";
-import { cronSnapshotPortfolio, rowsAreComplete, type SlateTotals } from "@/lib/live-snapshot-value";
-import { toLivePortfolioRows } from "@/server/data/live-portfolio-rows";
-import { toClientScores, type ScoreGame } from "@/server/data/odds";
+import { LIVE_WINDOW_MS } from "@/lib/pick-display";
+import { valueBetKey, type BetKeyValue, type ScoresBySport } from "@/lib/live-portfolio";
+import { BY_SPORT_FIELDS, BY_SPORT_VERSION, type BySportField } from "@/lib/live-snapshot-by-sport";
+import { SNAPSHOT_SOURCE } from "@/lib/live-points";
+import type { SettleSpec } from "@/lib/settle";
+import { getLiveScoresForSport, LIVE_SPORTS, toClientScores, type ScoreGame } from "@/server/data/odds";
 import { WIN_UNITS } from "@/server/data/capper-list-aggregates";
-import { DUE_PENDING_PICK_SELECT, type DuePendingPick } from "@/server/data/grading";
+import { liveSettleSpec } from "@/server/data/grading";
 
-export const CRON_SNAPSHOT_SOURCE = 1;
+// live_snapshots.source (lib/live-points.ts).
+export const LIVE_SOURCE = SNAPSHOT_SOURCE.live;
+export const FINAL_SOURCE = SNAPSHOT_SOURCE.final;
 
-// One sport's part of a grade-picks run.
-export type SportSnapshotInput = {
-  sportKey: string;
-  sportName: string;
-  sportId: string | null;
-  // The sport's score feed as persistFinalScores read it.
-  games: ScoreGame[];
-  // readDuePendingPicks' rows (read before grading) and the ids grading then moved out of PENDING.
-  duePending: DuePendingPick[];
-  gradedIds: string[];
-  // The due read hit MAX_PICKS_PER_RUN (remaining > 0): some pending picks weren't read.
-  capped: boolean;
+// A pick graded this recently makes its user a final-row candidate. Several 5-minute runs wide, so a
+// missed run or two still lands the final row; the INSERT's NOT EXISTS keeps it to one.
+export const FINAL_LOOKBACK_MS = 30 * 60 * 1000;
+
+// The feed sports (LIVE_SPORTS: also exactly the leagues grading handles, RESOLVABLE_SPORT_KEYS).
+const FEED_SPORT_NAMES: string[] = LIVE_SPORTS.map((s) => s.label);
+const KEY_BY_NAME = new Map<string, string>(LIVE_SPORTS.map((s) => [s.label, s.key]));
+
+// ---------------------------------------------------------------------------
+// The keyed outcome codes the INSERT reads (o.code), and what each counts as.
+//   W / L / T     winning / losing / tied                     (movable)
+//   P             pending, can still move                     (movable)
+//   X             pending, can't move: the feed can't value it
+//   AW/AL/AP/AN   final, awaiting grade: settles WIN / LOSS / PUSH / doesn't settle
+// Set in SQL, never sent: G (graded), U (unhandled: MLP or a league the feed doesn't carry), and, for a
+// pending pick whose key wasn't read (no started feed game near it), P when it starts later, else X.
+export type KeyCode = "W" | "L" | "T" | "P" | "X" | "AW" | "AL" | "AP" | "AN";
+
+export function codeOf(v: BetKeyValue): KeyCode {
+  switch (v.state) {
+    case "WINNING":
+      return "W";
+    case "LOSING":
+      return "L";
+    case "TIED":
+      return "T";
+    case "PENDING":
+      return v.movable ? "P" : "X";
+    case "AWAITING_GRADE":
+      return v.settle === "WIN" ? "AW" : v.settle === "LOSS" ? "AL" : v.settle === "PUSH" ? "AP" : "AN";
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Bet keys and their normalization
+//
+// A key's columns, as the key read returns them and as the INSERT gets them back. Matching is done
+// in SQL on both sides by ONE expression (betKeySql), over values of the same SQL types: the pick's
+// own columns on one side, the typed array parameters on the other. So the normalization is:
+//   - gameTime      -> epoch milliseconds as bigint (timestamp(3): exact both ways)
+//   - line          -> float8 rendered by float8out (shortest exact form: 4.5 and 4.50 are one float8,
+//                      so one string), never a JS-formatted string
+//   - enums         -> their text label
+//   - each nullable column (gameNumber, line, pickedSide, betDetail) -> 'N' when NULL, else 'V' + value,
+//     so NULL never equals any value (not even '' or 'N')
+//   - joined with chr(31) (unit separator), then md5
+export type BetKeyColumns = {
+  sportId: string;
+  homeTeam: string;
+  awayTeam: string;
+  gameTimeMs: number;
+  gameNumber: number | null;
+  betType: string;
+  period: string;
+  line: number | null;
+  pickedSide: string | null;
+  betDetail: string | null;
 };
 
-export type CronSnapshotRow = {
-  userId: string;
-  netCents: number;
-  winning: number;
-  losing: number;
-  tied: number;
-  pending: number;
-  awaitingGrade: number;
-  graded: number;
-};
+type KeySqlParts = { sid: Prisma.Sql; h: Prisma.Sql; a: Prisma.Sql; ms: Prisma.Sql; n: Prisma.Sql; b: Prisma.Sql; per: Prisma.Sql; l: Prisma.Sql; side: Prisma.Sql; d: Prisma.Sql };
 
-export type CronSnapshotSummary = {
-  slateDate: string;
-  liveUsers: number;
-  written: number;
-  skippedCapped: string[];
-  skippedMismatch: { userId: string; held: number; expected: number }[];
-  retryRead: number;
-};
+const nv = (x: Prisma.Sql) => Prisma.sql`CASE WHEN ${x} IS NULL THEN 'N' ELSE 'V' || ${x} END`;
 
-type Held = { rows: LivePortfolioRow[]; live: boolean; capped: boolean };
+export function betKeySql(c: KeySqlParts): Prisma.Sql {
+  return Prisma.sql`md5(concat_ws(chr(31), ${c.sid}, ${c.h}, ${c.a}, (${c.ms})::bigint::text, ${nv(Prisma.sql`(${c.n})::text`)}, ${c.b}, ${c.per}, ${nv(Prisma.sql`(${c.l})::float8::text`)}, ${nv(c.side)}, ${nv(c.d)}))`;
+}
 
-const toRow = (p: DuePendingPick, sportName: string): LivePortfolioRow =>
-  toLivePortfolioRows([{ ...p, status: "PENDING", sport: { name: sportName } }])[0];
+// The pick side of the match.
+const PICK_KEY = betKeySql({
+  sid: Prisma.sql`p."sportId"`,
+  h: Prisma.sql`p."homeTeam"`,
+  a: Prisma.sql`p."awayTeam"`,
+  ms: Prisma.sql`floor(extract(epoch FROM p."gameTime") * 1000)`,
+  n: Prisma.sql`p."gameNumber"`,
+  b: Prisma.sql`p."betType"::text`,
+  per: Prisma.sql`p.period::text`,
+  l: Prisma.sql`p.line`,
+  side: Prisma.sql`p."pickedSide"::text`,
+  d: Prisma.sql`p."betDetail"`,
+});
 
-// Today's slate picks the run holds, per user (pure). A pick graded this run still
-// marks its user live (its game was in play this run) but is no longer a pending row:
-// the aggregate counts it as graded.
-export function heldBySlateUser(sports: SportSnapshotInput[], start: Date, end: Date, now: Date): Map<string, Held> {
-  const byUser = new Map<string, Held>();
-  for (const s of sports) {
-    const graded = new Set(s.gradedIds);
-    for (const p of s.duePending) {
-      if (p.gameTime < start || p.gameTime >= end) continue;
-      let u = byUser.get(p.userId);
-      if (!u) byUser.set(p.userId, (u = { rows: [], live: false, capped: false }));
-      const row = toRow(p, s.sportName);
-      if (isActiveRow(row, now)) u.live = true;
-      if (s.capped) u.capped = true;
-      if (!graded.has(p.id)) u.rows.push(row);
+// The parameter side (the unnest alias x below).
+const PARAM_KEY = betKeySql({
+  sid: Prisma.sql`x.sid`,
+  h: Prisma.sql`x.h`,
+  a: Prisma.sql`x.a`,
+  ms: Prisma.sql`floor(x.ms)`,
+  n: Prisma.sql`x.n`,
+  b: Prisma.sql`x.b`,
+  per: Prisma.sql`x.per`,
+  l: Prisma.sql`x.l`,
+  side: Prisma.sql`x.side`,
+  d: Prisma.sql`x.d`,
+});
+
+// ---------------------------------------------------------------------------
+// 1. The gate
+
+export type GateSport = { sportId: string; name: string; live: boolean; graded: boolean };
+
+// An instant as the UTC `timestamp` every DateTime column here stores. A bare Date parameter is a
+// timestamptz, and comparing it with a timestamp column casts through the session's TimeZone: right
+// only when that is UTC (Supabase's default), 6 hours off on a server set to America/Chicago.
+const utc = (d: Date) => Prisma.sql`(${d.toISOString()}::timestamptz AT TIME ZONE 'UTC')`;
+
+export async function readGate(now: Date, slateStart: Date, slateEnd: Date): Promise<GateSport[]> {
+  const liveLo = utc(new Date(Math.max(slateStart.getTime(), now.getTime() - LIVE_WINDOW_MS)));
+  const gradedSince = utc(new Date(now.getTime() - FINAL_LOOKBACK_MS));
+  return prisma.$queryRaw<GateSport[]>`
+    SELECT g."sportId", g.name, g.live, g.graded FROM (
+      SELECT s.id AS "sportId", s.name,
+        EXISTS (SELECT 1 FROM picks p WHERE p."sportId" = s.id AND p.status = 'PENDING' AND p."betType" <> 'MLP'
+                  AND p."gameTime" >= ${liveLo} AND p."gameTime" <= ${utc(now)}) AS live,
+        EXISTS (SELECT 1 FROM picks p WHERE p."sportId" = s.id AND p.status IN ('WIN', 'LOSS', 'PUSH')
+                  AND p."gameTime" >= ${utc(slateStart)} AND p."gameTime" < ${utc(slateEnd)} AND p."gradedAt" > ${gradedSince}) AS graded
+      FROM sports s WHERE s.name = ANY(${FEED_SPORT_NAMES}::text[])) g
+    WHERE g.live OR g.graded`;
+}
+
+// ---------------------------------------------------------------------------
+// 3. The distinct bet keys near started feed games
+
+// Per sport, the game-time range whose picks can match a started feed game (live, final, or a
+// scheduled game past its start time - a delayed start): within MAX_GAME_TIME_DRIFT_MS of the
+// earliest and latest such game (matchFeedGame's own window), inside the slate. null = no such game,
+// so none of the sport's picks can read anything but Pending, and none is read.
+export function keyWindow(games: ScoreGame[], now: Date, slateStart: Date, slateEnd: Date): { lo: number; hi: number } | null {
+  let min = Infinity;
+  let max = -Infinity;
+  for (const g of games) {
+    const t = Date.parse(g.commenceTime);
+    if (!Number.isFinite(t)) continue;
+    if (g.status === "live" || g.status === "final" || (g.status === "preview" && t <= now.getTime())) {
+      min = Math.min(min, t);
+      max = Math.max(max, t);
     }
   }
-  return byUser;
+  if (min === Infinity) return null;
+  const lo = Math.max(slateStart.getTime(), min - MAX_GAME_TIME_DRIFT_MS);
+  const hi = Math.min(slateEnd.getTime() - 1, max + MAX_GAME_TIME_DRIFT_MS);
+  return lo <= hi ? { lo, hi } : null;
 }
 
-// 1. One row per user: graded totals (each WIN rounded to the cent like toLivePortfolioRows:
-//    floor(x * 100 + 0.5) on the same IEEE double WIN_UNITS gives) and the pending counts.
-async function readSlateTotals(userIds: string[], start: Date, end: Date, dueEnd: Date, now: Date, feedSportIds: string[]): Promise<Map<string, SlateTotals>> {
-  const rows = await prisma.$queryRaw<(SlateTotals & { userId: string })[]>`
-    SELECT p."userId" AS "userId",
-      (count(*) FILTER (WHERE p.status IN ('WIN', 'LOSS', 'PUSH')))::int AS settled,
-      COALESCE(sum(floor(${WIN_UNITS} * 100 + 0.5)) FILTER (WHERE p.status = 'WIN' AND p.odds <> 0), 0)::float8 AS "winCents",
-      COALESCE(sum(p.units) FILTER (WHERE p.status = 'LOSS'), 0)::float8 AS "lossUnits",
-      COALESCE(sum(p.units) FILTER (WHERE p.status IN ('WIN', 'LOSS', 'PUSH')), 0)::float8 AS "settledRisk",
-      (count(*) FILTER (WHERE p.status = 'PENDING' AND p."gameTime" <= ${dueEnd}))::int AS "pendingDue",
-      (count(*) FILTER (WHERE p.status = 'PENDING' AND p."gameTime" <= ${dueEnd} AND NOT (p."sportId" = ANY(${feedSportIds}::text[]))))::int AS "pendingOther",
-      (count(*) FILTER (WHERE p.status = 'PENDING' AND p."gameTime" <= ${dueEnd} AND p."sportId" = ANY(${feedSportIds}::text[]) AND f."nextAttemptAt" > ${now}))::int AS "retryWaiting",
-      (count(*) FILTER (WHERE p.status = 'PENDING' AND p."gameTime" > ${dueEnd}))::int AS "pendingLater"
-    FROM picks p
-    LEFT JOIN pick_grade_failures f ON f."pickId" = p.id
-    WHERE p."userId" = ANY(${userIds}::text[])
-      AND p."gameTime" >= ${start} AND p."gameTime" < ${end}
-      AND p.status <> 'CANCELLED'
-    GROUP BY p."userId"`;
-  return new Map(rows.map(({ userId, ...t }) => [userId, t]));
+type KeyGameRow = { s: bigint | number; h: string; a: string; t: number; n: number | null; m: [string, string, number | null, string | null, string | null][] };
+
+export type KeyWindow = { sportId: string; lo: number; hi: number };
+
+export async function readBetKeys(windows: KeyWindow[]): Promise<{ keys: BetKeyColumns[]; games: number; bytes: number }> {
+  if (windows.length === 0) return { keys: [], games: 0, bytes: 0 };
+  const rows = await prisma.$queryRaw<KeyGameRow[]>`
+    SELECT k.s, k.h, k.a, floor(extract(epoch FROM k.gt) * 1000)::float8 AS t, k.n,
+      json_agg(json_build_array(k.b, k.per, k.l, k.side, k.d)) AS m
+    FROM (
+      SELECT DISTINCT w.i AS s, p."homeTeam" AS h, p."awayTeam" AS a, p."gameTime" AS gt, p."gameNumber" AS n,
+        p."betType"::text AS b, p.period::text AS per, p.line AS l, p."pickedSide"::text AS side, p."betDetail" AS d
+      FROM unnest(${windows.map((w) => w.sportId)}::text[], ${windows.map((w) => w.lo)}::float8[], ${windows.map((w) => w.hi)}::float8[])
+        WITH ORDINALITY AS w(sid, lo, hi, i)
+      JOIN picks p ON p."sportId" = w.sid AND p.status = 'PENDING' AND p."betType" <> 'MLP'
+        AND p."gameTime" >= to_timestamp(w.lo / 1000) AT TIME ZONE 'UTC' AND p."gameTime" <= to_timestamp(w.hi / 1000) AT TIME ZONE 'UTC'
+    ) k
+    GROUP BY k.s, k.h, k.a, k.gt, k.n`;
+  const keys: BetKeyColumns[] = [];
+  let bytes = 0;
+  for (const r of rows) {
+    const sportId = windows[Number(r.s) - 1].sportId;
+    bytes += JSON.stringify(r, (_k, v) => (typeof v === "bigint" ? Number(v) : v)).length;
+    for (const [betType, period, line, pickedSide, betDetail] of r.m) {
+      keys.push({ sportId, homeTeam: r.h, awayTeam: r.a, gameTimeMs: Number(r.t), gameNumber: r.n, betType, period, line, pickedSide, betDetail });
+    }
+  }
+  return { keys, games: rows.length, bytes };
 }
 
-// 2. Pending picks waiting on a grading retry (gradeCandidateWhere skips them), not already
-//    held (a pick this run just backed off is), for the users whose totals report one.
-async function readRetryWaitingPicks(userIds: string[], start: Date, dueEnd: Date, now: Date, feedSportIds: string[], heldIds: string[]) {
-  return prisma.pick.findMany({
-    where: {
-      userId: { in: userIds },
-      status: "PENDING",
-      sportId: { in: feedSportIds },
-      gameTime: { gte: start, lte: dueEnd },
-      gradeFailure: { is: { nextAttemptAt: { gt: now } } },
-      ...(heldIds.length > 0 ? { id: { notIn: heldIds } } : {}),
-    },
-    select: { ...DUE_PENDING_PICK_SELECT, sportId: true },
+// The key's settle spec, resolved exactly as toLivePortfolioRows resolves it for the /picks page.
+export function specForKey(k: BetKeyColumns, sportKey: string | null): SettleSpec | null {
+  return liveSettleSpec({
+    betType: k.betType,
+    period: k.period,
+    betDetail: k.betDetail,
+    homeTeam: k.homeTeam,
+    awayTeam: k.awayTeam,
+    line: k.line,
+    pickedSide: k.pickedSide as Parameters<typeof liveSettleSpec>[0]["pickedSide"],
+    sportKey,
   });
 }
 
-// 3. One INSERT for every user, stamped with the server's clock. No RETURNING.
-async function insertCronSnapshots(slateDate: string, rows: CronSnapshotRow[]): Promise<void> {
-  if (rows.length === 0) return;
-  const col = <K extends keyof CronSnapshotRow>(k: K) => rows.map((r) => r[k]);
-  await prisma.$executeRaw`
-    INSERT INTO live_snapshots ("userId", "slateDate", ts, "netCents", winning, losing, tied, pending, "awaitingGrade", graded, source)
-    SELECT u, ${slateDate}::date, (now() AT TIME ZONE 'UTC')::timestamp(3), n, w, l, t, p, a, g, ${CRON_SNAPSHOT_SOURCE}::smallint
-    FROM unnest(${col("userId")}::text[], ${col("netCents")}::int[], ${col("winning")}::smallint[], ${col("losing")}::smallint[],
-      ${col("tied")}::smallint[], ${col("pending")}::smallint[], ${col("awaitingGrade")}::smallint[], ${col("graded")}::smallint[])
-      AS x(u, n, w, l, t, p, a, g)`;
+// Each key valued once (pure).
+export function valueKeys(keys: BetKeyColumns[], sportKeyById: Map<string, string>, scores: ScoresBySport, now: Date): KeyCode[] {
+  return keys.map((k) => {
+    const sportKey = sportKeyById.get(k.sportId) ?? null;
+    const v = valueBetKey(
+      { sportKey, homeTeam: k.homeTeam, awayTeam: k.awayTeam, gameTimeIso: new Date(k.gameTimeMs).toISOString(), gameNumber: k.gameNumber, spec: specForKey(k, sportKey) },
+      scores,
+      now
+    );
+    return codeOf(v);
+  });
 }
 
-export async function writeCronLiveSnapshots(sports: SportSnapshotInput[], now: Date): Promise<CronSnapshotSummary> {
+// ---------------------------------------------------------------------------
+// 4. The INSERT ... SELECT
+
+// Each bySport array position, from BY_SPORT_FIELDS: the SQL builds the array in that order.
+const BY_SPORT_SQL: Record<BySportField, Prisma.Sql> = {
+  netCents: Prisma.sql`ps.cents`,
+  winning: Prisma.sql`ps.w`,
+  losing: Prisma.sql`ps.l`,
+  tied: Prisma.sql`ps.t`,
+  pending: Prisma.sql`ps.pending`,
+  awaitingGrade: Prisma.sql`ps.awaiting`,
+  graded: Prisma.sql`ps.graded`,
+};
+export const BY_SPORT_ARRAY_SQL = Prisma.sql`jsonb_build_array(${Prisma.join(BY_SPORT_FIELDS.map((f) => BY_SPORT_SQL[f]))})`;
+
+// JS's Math.round(Math.round(x * 100) / 100 * 100) (computeLivePortfolio's round2, then the old
+// snapshot's cents): Math.round is floor(x + 0.5), never Postgres' round().
+const cents = (x: Prisma.Sql) => Prisma.sql`floor(floor((${x}) * 100 + 0.5) / 100 * 100 + 0.5)::int`;
+
+export type WriteResult = { users: number; liveRows: number; finalRows: number };
+
+export type WriteParams = {
+  slateDate: string;
+  slateStart: Date;
+  slateEnd: Date;
+  now: Date;
+  liveSportIds: string[];
+  gradedSportIds: string[];
+  keys: BetKeyColumns[];
+  codes: KeyCode[];
+};
+
+export async function writeSnapshots(w: WriteParams): Promise<WriteResult> {
+  const liveLo = utc(new Date(Math.max(w.slateStart.getTime(), w.now.getTime() - LIVE_WINDOW_MS)));
+  const gradedSince = utc(new Date(w.now.getTime() - FINAL_LOOKBACK_MS));
+  const now = utc(w.now);
+  const slateStart = utc(w.slateStart);
+  const slateEnd = utc(w.slateEnd);
+  const col = <K extends keyof BetKeyColumns>(k: K) => w.keys.map((x) => x[k]);
+  const [r] = await prisma.$queryRaw<{ users: number; liveRows: number; finalRows: number }[]>`
+    WITH o AS (
+      SELECT ${PARAM_KEY} AS k, x.code
+      FROM unnest(${col("sportId")}::text[], ${col("homeTeam")}::text[], ${col("awayTeam")}::text[], ${col("gameTimeMs")}::float8[],
+        ${col("gameNumber")}::int[], ${col("betType")}::text[], ${col("period")}::text[], ${col("line")}::float8[],
+        ${col("pickedSide")}::text[], ${col("betDetail")}::text[], ${w.codes}::text[])
+        AS x(sid, h, a, ms, n, b, per, l, side, d, code)
+    ),
+    cand AS (
+      SELECT p."userId" FROM picks p
+      WHERE p."sportId" = ANY(${w.liveSportIds}::text[]) AND p.status = 'PENDING' AND p."betType" <> 'MLP'
+        AND p."gameTime" >= ${liveLo} AND p."gameTime" <= ${now}
+      UNION
+      SELECT p."userId" FROM picks p
+      WHERE p."sportId" = ANY(${w.gradedSportIds}::text[]) AND p.status IN ('WIN', 'LOSS', 'PUSH')
+        AND p."gameTime" >= ${slateStart} AND p."gameTime" < ${slateEnd} AND p."gradedAt" > ${gradedSince}
+    ),
+    sp AS (
+      SELECT p."userId", s.name AS sport, p.units, p.odds,
+        (p."gameTime" <= ${now} AND p."betType" <> 'MLP' AND s.name = ANY(${FEED_SPORT_NAMES}::text[])) AS started,
+        CASE
+          WHEN p.status <> 'PENDING' THEN 'G' || p.status::text
+          WHEN p."betType" = 'MLP' OR NOT (s.name = ANY(${FEED_SPORT_NAMES}::text[])) THEN 'U'
+          ELSE COALESCE(o.code, CASE WHEN p."gameTime" > ${now} THEN 'P' ELSE 'X' END)
+        END AS code
+      FROM cand c
+      JOIN picks p ON p."userId" = c."userId" AND p."gameTime" >= ${slateStart} AND p."gameTime" < ${slateEnd} AND p.status <> 'CANCELLED'
+      JOIN sports s ON s.id = p."sportId"
+      LEFT JOIN o ON p.status = 'PENDING' AND o.k = ${PICK_KEY}
+    ),
+    ps AS (
+      SELECT x.*, ${cents(Prisma.sql`x.net`)} AS cents FROM (
+        SELECT p."userId", p.sport,
+          COALESCE(sum(floor(${WIN_UNITS} * 100 + 0.5)) FILTER (WHERE p.code = 'GWIN' AND p.odds <> 0), 0)::float8 AS win_cents,
+          COALESCE(sum(p.units) FILTER (WHERE p.code = 'GLOSS'), 0)::float8 AS loss_units,
+          COALESCE(sum(${WIN_UNITS}) FILTER (WHERE p.code IN ('W', 'AW') AND p.odds <> 0), 0)::float8 AS live_win,
+          COALESCE(sum(p.units) FILTER (WHERE p.code IN ('L', 'AL')), 0)::float8 AS live_loss,
+          (count(*) FILTER (WHERE p.code = 'W'))::int AS w,
+          (count(*) FILTER (WHERE p.code = 'L'))::int AS l,
+          (count(*) FILTER (WHERE p.code = 'T'))::int AS t,
+          (count(*) FILTER (WHERE p.code IN ('P', 'X', 'U')))::int AS pending,
+          (count(*) FILTER (WHERE p.code LIKE 'A%'))::int AS awaiting,
+          (count(*) FILTER (WHERE p.code LIKE 'G%'))::int AS graded,
+          (count(*) FILTER (WHERE p.code IN ('W', 'L', 'T', 'P')))::int AS movable,
+          (count(*) FILTER (WHERE p.code NOT LIKE 'G%' AND p.code <> 'U'))::int AS blocking,
+          bool_or(p.started) AS started
+        FROM sp p
+        GROUP BY p."userId", p.sport
+      ) y
+      CROSS JOIN LATERAL (SELECT y.*, y.win_cents / 100 - y.loss_units + y.live_win - y.live_loss AS net) x
+    ),
+    pu AS (
+      SELECT ps."userId",
+        ${cents(Prisma.sql`sum(ps.win_cents) / 100 - sum(ps.loss_units) + sum(ps.live_win) - sum(ps.live_loss)`)} AS cents,
+        sum(ps.w)::int AS w, sum(ps.l)::int AS l, sum(ps.t)::int AS t, sum(ps.pending)::int AS pending,
+        sum(ps.awaiting)::int AS awaiting, sum(ps.graded)::int AS graded,
+        sum(ps.movable)::int AS movable, sum(ps.blocking)::int AS blocking, bool_or(ps.started) AS started,
+        jsonb_build_object('v', ${BY_SPORT_VERSION}::int, 's', jsonb_object_agg(ps.sport, ${BY_SPORT_ARRAY_SQL})) AS "bySport"
+      FROM ps
+      GROUP BY ps."userId"
+    ),
+    ins AS (
+      INSERT INTO live_snapshots ("userId", "slateDate", ts, "netCents", winning, losing, tied, pending, "awaitingGrade", graded, "bySport", source)
+      SELECT u."userId", ${w.slateDate}::date, (now() AT TIME ZONE 'UTC')::timestamp(3), u.cents,
+        u.w, u.l, u.t, u.pending, u.awaiting, u.graded, u."bySport",
+        CASE WHEN u.movable > 0 THEN ${LIVE_SOURCE}::smallint ELSE ${FINAL_SOURCE}::smallint END
+      FROM pu u
+      WHERE (u.movable > 0 AND u.started)
+         OR (u.movable = 0 AND u.blocking = 0 AND EXISTS (
+              SELECT 1 FROM live_snapshots s
+              WHERE s."userId" = u."userId" AND s."slateDate" = ${w.slateDate}::date AND s.source = ${LIVE_SOURCE}
+                AND NOT EXISTS (
+                  SELECT 1 FROM live_snapshots f
+                  WHERE f."userId" = u."userId" AND f."slateDate" = ${w.slateDate}::date AND f.source = ${FINAL_SOURCE} AND f.ts >= s.ts)))
+      RETURNING source
+    )
+    SELECT (SELECT count(*) FROM pu)::int AS users,
+      (SELECT count(*) FROM ins WHERE source = ${LIVE_SOURCE})::int AS "liveRows",
+      (SELECT count(*) FROM ins WHERE source = ${FINAL_SOURCE})::int AS "finalRows"`;
+  return r ?? { users: 0, liveRows: 0, finalRows: 0 };
+}
+
+// ---------------------------------------------------------------------------
+// The run
+
+export type LiveSnapshotRunSummary = {
+  at: string;
+  slateDate: string;
+  idle: boolean;
+  // Feed sports with a started, ungraded pick / with a pick graded in the last FINAL_LOOKBACK_MS.
+  liveSports: string[];
+  gradedSports: string[];
+  // Games per feed read; sports whose feed failed (their keys aren't read: they read Pending).
+  feeds: Record<string, number>;
+  feedErrors: string[];
+  keyGames: number;
+  keys: number;
+  // Bytes of the key rows as JSON: the egress proxy for the one read that grows with the slate.
+  keyBytes: number;
+  codes: Partial<Record<KeyCode, number>>;
+  users: number;
+  liveRows: number;
+  finalRows: number;
+  ms: { gate: number; feeds: number; keys: number; value: number; insert: number; total: number };
+  maintenance: MaintenanceResult | null;
+};
+
+export type LiveSnapshotDeps = {
+  getScores: (sportKey: string) => Promise<ScoreGame[]>;
+};
+
+const defaultDeps: LiveSnapshotDeps = { getScores: getLiveScoresForSport };
+
+export async function runLiveSnapshots(now: Date, deps: LiveSnapshotDeps = defaultDeps): Promise<LiveSnapshotRunSummary> {
+  const t0 = Date.now();
+  let lap = t0;
+  const split = () => {
+    const n = Date.now();
+    const ms = n - lap;
+    lap = n;
+    return ms;
+  };
   const slateDate = easternDefaultDayKey(now);
-  const { start, end } = easternDateRange(slateDate, slateDate);
-  const dueEnd = new Date(now.getTime() + MAX_GAME_TIME_DRIFT_MS);
-  const summary: CronSnapshotSummary = { slateDate, liveUsers: 0, written: 0, skippedCapped: [], skippedMismatch: [], retryRead: 0 };
+  const { start: slateStart, end: slateEnd } = easternDateRange(slateDate, slateDate);
+  const summary: LiveSnapshotRunSummary = {
+    at: now.toISOString(),
+    slateDate,
+    idle: true,
+    liveSports: [],
+    gradedSports: [],
+    feeds: {},
+    feedErrors: [],
+    keyGames: 0,
+    keys: 0,
+    keyBytes: 0,
+    codes: {},
+    users: 0,
+    liveRows: 0,
+    finalRows: 0,
+    ms: { gate: 0, feeds: 0, keys: 0, value: 0, insert: 0, total: 0 },
+    maintenance: null,
+  };
 
-  const held = heldBySlateUser(sports, start, end, now);
-  const candidates: string[] = [];
-  for (const [userId, h] of Array.from(held.entries())) {
-    if (!h.live) continue;
-    summary.liveUsers++;
-    if (h.capped) summary.skippedCapped.push(userId);
-    else candidates.push(userId);
-  }
-  if (candidates.length === 0) return summary;
+  const gate = await readGate(now, slateStart, slateEnd);
+  summary.ms.gate = split();
+  const live = gate.filter((g) => g.live);
+  const graded = gate.filter((g) => g.graded);
+  summary.liveSports = live.map((g) => g.name);
+  summary.gradedSports = graded.map((g) => g.name);
 
-  // The browser's scores (toClientScores), so feed matching sees the same games.
-  const scores: ScoresBySport = {};
-  for (const s of sports) scores[s.sportKey] = toClientScores(s.games);
-  const feedSportIds = sports.map((s) => s.sportId).filter((id): id is string => id !== null);
-  const sportById = new Map(sports.filter((s) => s.sportId !== null).map((s) => [s.sportId as string, s.sportName]));
+  if (gate.length > 0) {
+    summary.idle = false;
+    // 2. Feeds, only for sports with a started pick; the browser's shape (toClientScores).
+    const scores: ScoresBySport = {};
+    const sportKeyById = new Map<string, string>();
+    const windows: KeyWindow[] = [];
+    await Promise.all(
+      live.map(async (g) => {
+        const sportKey = KEY_BY_NAME.get(g.name);
+        if (!sportKey) return;
+        sportKeyById.set(g.sportId, sportKey);
+        try {
+          const games = toClientScores(await deps.getScores(sportKey));
+          scores[sportKey] = games;
+          summary.feeds[g.name] = games.length;
+          const win = keyWindow(games, now, slateStart, slateEnd);
+          if (win) windows.push({ sportId: g.sportId, ...win });
+        } catch (err) {
+          summary.feedErrors.push(g.name);
+          console.error("[live-snapshots] score feed failed:", g.name, err instanceof Error ? err.message : String(err));
+        }
+      })
+    );
+    summary.ms.feeds = split();
 
-  const totals = await readSlateTotals(candidates, start, end, dueEnd, now, feedSportIds);
+    // 3. Each distinct key, valued once.
+    const { keys, games, bytes } = await readBetKeys(windows);
+    summary.ms.keys = split();
+    const codes = valueKeys(keys, sportKeyById, scores, now);
+    for (const c of codes) summary.codes[c] = (summary.codes[c] ?? 0) + 1;
+    summary.keyGames = games;
+    summary.keys = keys.length;
+    summary.keyBytes = bytes;
+    summary.ms.value = split();
 
-  const retryUsers = candidates.filter((u) => (totals.get(u)?.retryWaiting ?? 0) > 0);
-  if (retryUsers.length > 0) {
-    const heldIds = retryUsers.flatMap((u) => held.get(u)?.rows.map((r) => r.id) ?? []);
-    const retry = await readRetryWaitingPicks(retryUsers, start, new Date(Math.min(end.getTime() - 1, dueEnd.getTime())), now, feedSportIds, heldIds);
-    summary.retryRead = retry.length;
-    for (const { sportId, ...p } of retry) {
-      const name = sportById.get(sportId);
-      if (name) held.get(p.userId)?.rows.push(toRow(p, name));
-    }
-  }
-
-  const out: CronSnapshotRow[] = [];
-  for (const userId of candidates) {
-    const t = totals.get(userId);
-    const rows = held.get(userId)?.rows ?? [];
-    if (!t || !rowsAreComplete(rows, t)) {
-      summary.skippedMismatch.push({ userId, held: rows.length, expected: t ? t.pendingDue - t.pendingOther : -1 });
-      continue;
-    }
-    const p = cronSnapshotPortfolio(rows, t, scores, now);
-    out.push({
-      userId,
-      netCents: Math.round(p.netUnits * 100),
-      winning: p.counts.winning,
-      losing: p.counts.losing,
-      tied: p.counts.tied,
-      pending: p.counts.pending,
-      awaitingGrade: p.counts.awaitingGrade,
-      graded: p.counts.settled,
+    // 4. Every user's row, in SQL.
+    const r = await writeSnapshots({
+      slateDate,
+      slateStart,
+      slateEnd,
+      now,
+      liveSportIds: live.map((g) => g.sportId),
+      gradedSportIds: graded.map((g) => g.sportId),
+      keys,
+      codes,
     });
+    summary.users = r.users;
+    summary.liveRows = r.liveRows;
+    summary.finalRows = r.finalRows;
+    summary.ms.insert = split();
   }
-  await insertCronSnapshots(slateDate, out);
-  summary.written = out.length;
+
+  const step = maintenanceStep(now);
+  if (step !== null) summary.maintenance = await maintainLiveSnapshots(now, step);
+  summary.ms.total = Date.now() - t0;
   return summary;
 }
 
 // ---------------------------------------------------------------------------
-// Cleanup
-
-// The cleanup runs during the 6 AM America/Chicago hour (the 6:07 CT run - grade-picks fires at
-// :07 / :22 / :37 / :52, vercel.json): its first run deletes,
-// the rest of that hour's runs find nothing. By then the default /picks day has
-// rolled over (4 AM ET); the cut is counted from that day, so a slate is never cut
-// while its late West Coast and overtime games can still be running.
+// Rollup + cleanup
+//
+// In the first four runs of the 6 AM America/Chicago hour (6:02, 6:07, 6:12, 6:17 CT), one step each.
+// By then the default /picks day has rolled over (4 AM ET); every cut is counted from that day, so a
+// slate is never touched while its late West Coast and overtime games can still be running.
 export const CLEANUP_HOUR_CHICAGO = 6;
 
 export function chicagoHour(now: Date): number {
@@ -213,25 +509,76 @@ export function chicagoHour(now: Date): number {
   );
 }
 
+// The 6 AM CT hour (sent-parlay-settle.ts keys its own daily cleanup on this too).
 export function cleanupDue(now: Date): boolean {
   return chicagoHour(now) === CLEANUP_HOUR_CHICAGO;
 }
 
+// One maintenance step per 5-minute run of that hour, so no single run carries all of it (10k-user
+// benchmark, 2026-12-07: one unreduced slate ~19 s, all three at once ~57 s against the 60 s limit).
+// Step i runs in minutes [5i, 5i + 5) (Chicago's offset is whole hours, so its minutes are UTC's):
+// 0..ROLLUP_CATCH_UP_SLATES-1 roll up slate today-(FULL_RESOLUTION_SLATES + i), then one 30-day cleanup.
+export function maintenanceStep(now: Date): number | null {
+  if (!cleanupDue(now)) return null;
+  const step = Math.floor(now.getUTCMinutes() / 5);
+  return step < MAINTENANCE_STEPS ? step : null;
+}
+
+export function maintenanceDue(now: Date): boolean {
+  return maintenanceStep(now) !== null;
+}
+
 // Snapshot history is kept for this many slates before today's (2026-12-07: 30-day retention).
 export const RETENTION_DAYS = 30;
+// Slates kept at full 5-minute resolution: today's and the 2 before it (the 3-day chart).
+export const FULL_RESOLUTION_SLATES = 3;
+// Older slates keep the last row of each 15-minute bucket (and always the final row).
+export const ROLLUP_BUCKET_SECONDS = 15 * 60;
+// The rollup re-checks this many of the newest rolled-up slates each day, so a missed day catches up.
+export const ROLLUP_CATCH_UP_SLATES = 3;
+// The rollup steps, then the cleanup step.
+export const MAINTENANCE_STEPS = ROLLUP_CATCH_UP_SLATES + 1;
 
 // The oldest slate kept: today's default /picks day minus RETENTION_DAYS. Rows of an earlier slate are deleted.
 export function cleanupCutoffDayKey(now: Date): string {
   return addDaysToDateKey(easternDefaultDayKey(now), -RETENTION_DAYS);
 }
 
-// Deletes every snapshot of a slate more than RETENTION_DAYS before today's. Rows deleted, or null when not due.
-//
-// APPROVED EXCEPTION to the project's delete-by-id rule (2026-12-01): live_snapshots is a
-// throwaway, per-slate table, and reading every id first would cost a read per row. This
-// date-scoped DELETE is allowed for THIS TABLE ONLY. Never copy it to another table.
-export async function cleanupLiveSnapshots(now: Date): Promise<number | null> {
-  if (!cleanupDue(now)) return null;
-  const cutoff = cleanupCutoffDayKey(now);
-  return prisma.$executeRaw(Prisma.sql`DELETE FROM live_snapshots WHERE "slateDate" < ${cutoff}::date`);
+// The one slate rollup step `step` reduces: today - (FULL_RESOLUTION_SLATES + step). Steps 0..2 cover
+// today-3 (the slate that just left the 3-day chart), then today-4 and today-5 (catch-up for a missed day).
+export function rollupSlate(now: Date, step: number): string {
+  return addDaysToDateKey(easternDefaultDayKey(now), -(FULL_RESOLUTION_SLATES + step));
+}
+
+// APPROVED EXCEPTION to the project's delete-by-id rule (2026-12-01, extended to the rollup 2026-12-07):
+// live_snapshots is a throwaway, per-slate table, and reading every id first would cost a read per row.
+// These date-scoped DELETEs are allowed for THIS TABLE ONLY. Never copy them to another table.
+export async function rollupLiveSnapshots(slate: string): Promise<number> {
+  return prisma.$executeRaw`
+    DELETE FROM live_snapshots d USING (
+      SELECT r.id FROM (
+        SELECT s.id, s.source, row_number() OVER (
+          PARTITION BY s."userId", s."slateDate", floor(extract(epoch FROM s.ts) / ${ROLLUP_BUCKET_SECONDS})
+          ORDER BY s.ts DESC, s.id DESC) AS rn
+        FROM live_snapshots s
+        WHERE s."slateDate" = ${slate}::date
+      ) r
+      WHERE r.rn > 1 AND r.source <> ${FINAL_SOURCE}
+    ) x
+    WHERE d.id = x.id`;
+}
+
+export async function cleanupLiveSnapshots(now: Date): Promise<number> {
+  return prisma.$executeRaw(Prisma.sql`DELETE FROM live_snapshots WHERE "slateDate" < ${cleanupCutoffDayKey(now)}::date`);
+}
+
+export type MaintenanceResult = { step: number; slate: string | null; rolledUp: number; cleanedUp: number };
+
+// One statement per step: a rollup of one slate, or the 30-day cleanup.
+export async function maintainLiveSnapshots(now: Date, step: number): Promise<MaintenanceResult> {
+  if (step < ROLLUP_CATCH_UP_SLATES) {
+    const slate = rollupSlate(now, step);
+    return { step, slate, rolledUp: await rollupLiveSnapshots(slate), cleanedUp: 0 };
+  }
+  return { step, slate: null, rolledUp: 0, cleanedUp: await cleanupLiveSnapshots(now) };
 }

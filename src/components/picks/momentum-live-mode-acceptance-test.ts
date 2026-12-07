@@ -4,8 +4,8 @@
 // the poll); nothing before the first start, nothing on a past day, and leaving the page aborts the poll.
 // The ledger's live chips and the live chart's points come from that poll in either mode.
 // The Live line's server snapshots (/api/live/snapshots): read once on load and again when the tab is
-// shown (only newer rows), written on the first score tick (timed, source 2) - and only on today's
-// unfiltered page. Nothing is kept in localStorage.
+// shown (only newer rows), and only on today's unfiltered page. The browser never writes them (the
+// live-snapshots cron is the only writer). Nothing is kept in localStorage.
 //
 // The real components are rendered on a jsdom document; global fetch is replaced and counted.
 // Run: npx tsx src/components/picks/momentum-live-mode-acceptance-test.ts
@@ -213,12 +213,7 @@ async function main() {
   expect("Settled: polls while a game is in progress - one request, for the started pick's sport only", scoreCalls().map((c) => c.url), ["/api/live/scores?sports=" + NBA]);
   expect("Settled: the ledger row shows its live chip (Winning)", chipText(a.container, "p1"), "chip:WINNING");
   expect("Settled: this tab's point joins the server's, in time order", points(a.container), [0.5, 0.91]);
-  const post = snapPosts()[0];
-  expect(
-    "first score tick: one timed snapshot written (source 2, cents and counts from the portfolio)",
-    [snapPosts().length, post ? JSON.parse(post.body ?? "{}") : null],
-    [1, { day: "2026-11-30", source: 2, netCents: 91, counts: { winning: 1, losing: 0, tied: 0, pending: 0, awaitingGrade: 0, graded: 0 } }]
-  );
+  expect("first score tick: no snapshot written (the live-snapshots cron is the only writer)", snapPosts().length, 0);
   check("nothing kept in localStorage", win.localStorage.length === 0);
 
 

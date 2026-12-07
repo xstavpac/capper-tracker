@@ -38,10 +38,11 @@ const T = (iso: string) => new Date(iso);
   const vercel = JSON.parse(src("vercel.json")) as { crons: { path: string; schedule: string }[] };
   // ev-check (every minute, +EV rechecks) is deliberately NOT a cron_runs job: an empty minute must exit without
   // logging or writing anything (egress), so it never writes a run row and would only ever read as "never run".
-  const NOT_LOGGED = new Set(["/api/cron/ev-check"]);
+  // live-snapshots (every 5 minutes) is the same: most runs are one gate read; it logs a JSON line instead.
+  const NOT_LOGGED = new Set(["/api/cron/ev-check", "/api/cron/live-snapshots"]);
   const fromVercel = vercel.crons.filter((c) => !NOT_LOGGED.has(c.path)).map((c) => `${c.path} ${c.schedule}`).sort();
-  expect("the not-logged crons are still in vercel.json", vercel.crons.filter((c) => NOT_LOGGED.has(c.path)).map((c) => c.path), [...NOT_LOGGED]);
-  expect("and never wrap runCronLogged", [...NOT_LOGGED].map((p) => src(`src/app${p}/route.ts`).includes("runCronLogged")), [false]);
+  expect("the not-logged crons are still in vercel.json", vercel.crons.filter((c) => NOT_LOGGED.has(c.path)).map((c) => c.path).sort(), [...NOT_LOGGED].sort());
+  expect("and never wrap runCronLogged", [...NOT_LOGGED].map((p) => src(`src/app${p}/route.ts`).includes("runCronLogged")), [false, false]);
   expect("CRON_JOBS = vercel.json crons (path + schedule)", CRON_JOBS.map((j) => `${j.path} ${j.schedule}`).sort(), fromVercel);
   expect("each job's name is its route folder", CRON_JOBS.every((j) => j.path === `/api/cron/${j.name}`), true);
   expect("every job has a grace", CRON_JOBS.every((j) => typeof CRON_GRACE_MINUTES[j.name] === "number"), true);

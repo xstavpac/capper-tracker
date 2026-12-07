@@ -1,21 +1,19 @@
-// The Momentum card's Live line: its points and the rules for when an open
-// /picks tab saves a snapshot. Pure and client-safe.
+// The Momentum card's Live line: its points. Pure and client-safe.
 //
 // One source of truth: the line is the server's live_snapshots rows for today's
-// slate (written by the grade-picks cron and by open tabs) plus the points this
-// tab has drawn in memory since it loaded. Nothing is kept on the device.
+// slate (written only by the live-snapshots cron, every 5 minutes) plus the points
+// this tab has drawn in memory since it loaded. Nothing is kept on the device, and
+// the browser never writes a row.
 
 export type LivePoint = { t: number; v: number };
 
 // In-memory points per tab; a long evening at a point per net change stays well under this.
 export const MAX_LIVE_POINTS = 2000;
 
-// An open tab saves a timed snapshot (source 2) at most this often. The server's
-// insert enforces the same gap (WHERE NOT EXISTS), so several tabs can't stack rows.
-export const TIMED_SNAPSHOT_GAP_MS = 5 * 60 * 1000;
-
-// Snapshot sources, as stored in live_snapshots.source.
-export const SNAPSHOT_SOURCE = { cron: 1, clientTimed: 2, clientFinal: 3 } as const;
+// Snapshot sources, as stored in live_snapshots.source: the cron's live row and its one final row
+// per finished slate. 2 and 3 were an open tab's own writes (timed / on a final), retired 2026-12-07;
+// rows written before then keep them.
+export const SNAPSHOT_SOURCE = { live: 1, final: 4 } as const;
 
 // Appends a point when the net moved (to the cent) or the series is empty;
 // returns the same array when nothing changed. Capped at MAX_LIVE_POINTS.
@@ -76,11 +74,4 @@ export function mergeServerAndLocal(server: LivePoint[], local: LivePoint[], nea
 // The newest server timestamp held, for the next refetch's `since`, or null.
 export function newestT(points: LivePoint[]): number | null {
   return points.length === 0 ? null : points[points.length - 1].t;
-}
-
-// Whether a score-poll tick should save a timed snapshot: the user's picks are in
-// play (the poll only runs then) and nothing was saved in the last 5 minutes.
-// `lastSavedAt` is the newest snapshot this tab knows of (loaded or written), or null.
-export function timedSnapshotDue(lastSavedAt: number | null, now: number): boolean {
-  return lastSavedAt === null || now - lastSavedAt >= TIMED_SNAPSHOT_GAP_MS;
 }

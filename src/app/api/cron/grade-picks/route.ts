@@ -1,11 +1,10 @@
 import { revalidateTag } from "next/cache";
 import { persistFinalScores, type GameResultChange } from "@/server/data/grading";
 import { gradeSportRun, loadFuzzyRecheckGate } from "@/server/data/grading-run";
-import { RESOLVABLE_SPORT_KEYS, LIVE_SPORTS, scoreFeedFetches, type ScoreGame } from "@/server/data/odds";
+import { RESOLVABLE_SPORT_KEYS, LIVE_SPORTS, scoreFeedFetches } from "@/server/data/odds";
 import { trackScoreSync, withFeedSyncs } from "@/server/data/feed-syncs";
 import { cacheKeys } from "@/lib/cache-keys";
 import { runCronLogged } from "@/server/data/cron-runs";
-import { cleanupLiveSnapshots, writeCronLiveSnapshots, type SportSnapshotInput } from "@/server/data/live-snapshot-cron";
 import { cleanupSettledParlays, stampSettledParlays } from "@/server/data/sent-parlay-settle";
 
 export const dynamic = "force-dynamic";
@@ -16,8 +15,7 @@ export const dynamic = "force-dynamic";
 // call, not to keep raising this.
 export const maxDuration = 60;
 
-// Runs every 15 minutes, at :07 / :22 / :37 / :52 (see vercel.json: off :00 / :30, so the live
-// snapshot it writes never samples the moment games tip off) - the automatic counterpart to the
+// Runs every 15 minutes, at :07 / :22 / :37 / :52 (see vercel.json) - the automatic counterpart to the
 // page-load grading /picks and /live/[gameId] already do. Those two remain
 // in place as a fast path (nobody waits 15 minutes to see a pick they just
 // watched finish); this route is what grades everyone else's picks even when
@@ -60,8 +58,7 @@ export async function GET(req: Request) {
 // runCronLogged - only after the auth check above passes.
 async function run(): Promise<Response> {
   const runStart = Date.now();
-  // Each sport's part of the run, for the live snapshots after it (live-snapshot-cron.ts).
-  const snapshotInputs: SportSnapshotInput[] = [];
+  // Live snapshots are not written here any more: /api/cron/live-snapshots is their only writer.
 
   // Each league's score pull is recorded in feed_syncs (one statement after
   // the batch) for the ops console's Feed health tab.
@@ -77,10 +74,8 @@ async function run(): Promise<Response> {
       // Every start-time / team change persistFinalScores makes to an existing
       // row, old -> new, so it lands in this run's cron_runs summary.
       const gameResultChanges: GameResultChange[] = [];
-      // The feed persistFinalScores reads anyway (live games too): the live snapshot's scores.
-      const games: ScoreGame[] = [];
       const [persisted, persistMs] = await timed(() =>
-        trackScoreSync(sportKey, scoreSyncs, scoreFeedFetches(sportKey), () => persistFinalScores(sportKey, gameResultChanges, games))
+        trackScoreSync(sportKey, scoreSyncs, scoreFeedFetches(sportKey), () => persistFinalScores(sportKey, gameResultChanges))
       );
       // The four grading passes against one shared candidate pool read (grading-run.ts).
       const {
@@ -90,9 +85,7 @@ async function run(): Promise<Response> {
         legRegrading,
         sentLegGrading,
         timing: { gradeMs, regradeMs, legGradeMs, legRegradeMs, sentLegGradeMs },
-        snapshot,
       } = await gradeSportRun(sportKey, sportName, { fuzzyGate, changes: gameResultChanges });
-      snapshotInputs.push({ sportKey, sportName, games, capped: grading.remaining > 0, ...snapshot });
 
       return {
         sport: sportKey,
@@ -130,19 +123,6 @@ async function run(): Promise<Response> {
   // Dashboard cache busted - never a global flush. Leg grading is
   // deliberately not included: that cached surface reads only Pick rows
   // (parlay stats are a separate uncached query).
-  // Live snapshots (source 1) for every user with a live pick, then the 6 AM CT cleanup.
-  // Never allowed to fail the grading run: an error is logged and the run carries on.
-  const liveSnapshots = await timed(async () => {
-    try {
-      const written = await writeCronLiveSnapshots(snapshotInputs, new Date());
-      const cleanedUp = await cleanupLiveSnapshots(new Date());
-      return { ...written, cleanedUp };
-    } catch (err) {
-      console.error("[live-snapshots] cron snapshot failed:", err);
-      return { error: err instanceof Error ? err.message : String(err) };
-    }
-  });
-  console.log(JSON.stringify({ tag: "live-snapshots-run", ms: liveSnapshots[1], ...liveSnapshots[0] }));
 
   // My Parlays (sent-parlay-settle.ts): stamp settledAt on the parlays this run's grades (or the clock) settled, then,
   // in the 6 AM CT hour, delete the ones settled more than 24 h ago. Never allowed to fail the grading run.

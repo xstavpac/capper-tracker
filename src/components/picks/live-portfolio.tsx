@@ -18,10 +18,10 @@
 // The Live line (lib/live-points.ts): the server's live_snapshots rows for today's
 // slate plus the points this tab draws in memory. The rows are fetched once on
 // load and again when the tab comes back into view (only rows newer than the
-// newest held) - never polled. An unfiltered tab also writes rows: one when a
-// game it watches goes final, and one on a score tick when nothing was saved in
-// the last 5 minutes (the server's insert enforces both gaps). A filtered view
-// has its own net, so it neither reads nor writes rows: its line starts at load.
+// newest held) - never polled. The browser never writes a row: the
+// live-snapshots cron (server/data/live-snapshot-cron.ts) writes every user's
+// rows every 5 minutes. A filtered view has its own net, so it doesn't read the
+// rows: its line starts at load.
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
@@ -48,8 +48,6 @@ import {
   mergeServerAndLocal,
   newestT,
   pointsFromSnapshotRows,
-  SNAPSHOT_SOURCE,
-  timedSnapshotDue,
   type LivePoint,
 } from "@/lib/live-points";
 import { liveWindowCutoff } from "@/lib/live-chart-window";
@@ -121,18 +119,6 @@ async function fetchSnapshotRows(dayKey: string, since: number | null, signal: A
   return Array.isArray(data?.rows) ? data.rows : [];
 }
 
-function postSnapshot(dayKey: string, source: 2 | 3, p: LivePortfolio): void {
-  const c = p.counts;
-  const body = {
-    day: dayKey,
-    source,
-    netCents: Math.round(p.netUnits * 100),
-    counts: { winning: c.winning, losing: c.losing, tied: c.tied, pending: c.pending, awaitingGrade: c.awaitingGrade, graded: c.settled },
-  };
-  // Best effort: a failed write only means one fewer point on the server's line.
-  fetch("/api/live/snapshots", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).catch(() => {});
-}
-
 const ACTIVE_CLOCK_MS = 15_000;
 const MAX_TIMER_MS = 30 * 60 * 1000;
 
@@ -155,7 +141,7 @@ export function LivePortfolioProvider({
   available: boolean;
   // The Live tab: the board's own score poll covers this sport, so this provider never requests it.
   feed?: FeedScores | null;
-  // false on the Live tab: a final is still noted (its snapshot write), but the page is not refreshed.
+  // false on the Live tab: a final is still noted, but the page is not refreshed.
   refreshOnFinal?: boolean;
   // /picks?momentum=live: the Momentum card opens on its Live view.
   initialLive?: boolean;
@@ -206,28 +192,12 @@ export function LivePortfolioProvider({
     });
   useEffect(() => () => gateRef.current?.dispose(), []);
 
-  // Server rows are read and written only for today's slate, unfiltered.
+  // Server rows are read only for today's slate, unfiltered (never written here).
   const snapshots = available && unfiltered;
-  const snapshotsRef = useRef(snapshots);
-  snapshotsRef.current = snapshots;
-  // The newest snapshot this tab knows of (loaded, or written by it), for the 5-minute gap.
-  const lastSavedRef = useRef<number | null>(null);
-  const [writeReq, setWriteReq] = useState<{ source: 2 | 3; seq: number } | null>(null);
-  const seqRef = useRef(0);
 
-  // One score set seen (a poll tick, or the feed's own tick): a final earns its snapshot write, and
-  // a timed one is due when nothing was saved in the last 5 minutes.
+  // One score set seen (a poll tick, or the feed's own tick): a game going final earns its one refresh.
   const observe = useCallback((data: ScoresBySport) => {
-    const finals = gateRef.current?.observe(gameStatusesForRows(rowsRef.current, data)) ?? [];
-    if (!snapshotsRef.current) return;
-    const t = Date.now();
-    if (finals.length > 0) {
-      lastSavedRef.current = t;
-      setWriteReq({ source: SNAPSHOT_SOURCE.clientFinal, seq: ++seqRef.current });
-    } else if (timedSnapshotDue(lastSavedRef.current, t)) {
-      lastSavedRef.current = t;
-      setWriteReq({ source: SNAPSHOT_SOURCE.clientTimed, seq: ++seqRef.current });
-    }
+    gateRef.current?.observe(gameStatusesForRows(rowsRef.current, data));
   }, []);
   const feedRef = useRef(feed);
   feedRef.current = feed;
@@ -279,8 +249,6 @@ export function LivePortfolioProvider({
           if (mine.signal.aborted || rows.length === 0) return;
           serverRef.current = mergeLivePoints(serverRef.current, pointsFromSnapshotRows(rows));
           setServerPoints(serverRef.current);
-          const newest = newestT(serverRef.current);
-          if (newest !== null && (lastSavedRef.current === null || newest > lastSavedRef.current)) lastSavedRef.current = newest;
         },
         () => {}
       );
@@ -295,15 +263,6 @@ export function LivePortfolioProvider({
       ctrl?.abort();
     };
   }, [snapshots, dayKey]);
-
-  // A write asked for by a score tick, sent with the portfolio that tick produced.
-  const portfolioRef = useRef(portfolio);
-  portfolioRef.current = portfolio;
-  useEffect(() => {
-    if (!writeReq || !ready || !snapshotsRef.current) return;
-    postSnapshot(dayKey, writeReq.source, portfolioRef.current);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [writeReq]);
 
   // Local points near a server row are dropped (device vs server clock): mergeServerAndLocal.
   const points = useMemo(() => mergeServerAndLocal(serverPoints, localPoints), [serverPoints, localPoints]);
