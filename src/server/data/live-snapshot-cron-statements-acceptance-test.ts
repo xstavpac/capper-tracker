@@ -3,8 +3,11 @@
 // every slate row) - which checks the SQL (key normalization, the keyed join, the per-user and
 // per-sport sums, the write rule) on real data.
 //
+//   clock                            -> pinned at 7:30 PM CT, outside the maintenance hour
 //   idle (no pick could move)        -> 1 statement (the gate), nothing written
 //   live run                         -> 3: the gate, the key read, the INSERT ... SELECT (no RETURNING rows)
+//   the 6 AM CT maintenance hour     -> steps 0..3 at 6:00-6:19 (CST and CDT); idle there = 2 (the gate + the
+//                                       step's one DELETE), live there = 4 (the 3 above + that DELETE)
 //   600 live picks over 60 users     -> every user gets a row (no 500 cap)
 //   keys                             -> one per market, however many users hold it; 85.5 written as
 //                                       '85.50', NULL vs '' details, NULL lines / sides all match
@@ -70,9 +73,16 @@ async function main() {
   const { decodeBySport } = await import("@/lib/live-snapshot-by-sport");
   const { toLivePortfolioRows } = await import("@/server/data/live-portfolio-rows");
   const { toClientScores } = await import("@/server/data/odds");
-  const { runLiveSnapshots, maintainLiveSnapshots, MAINTENANCE_STEPS, FINAL_SOURCE, LIVE_SOURCE } = await import("@/server/data/live-snapshot-cron");
+  const { runLiveSnapshots, maintainLiveSnapshots, maintenanceStep, chicagoHour, MAINTENANCE_STEPS, FINAL_SOURCE, LIVE_SOURCE } = await import("@/server/data/live-snapshot-cron");
 
-  const now = new Date();
+  // A pinned clock: 7:30 PM CT on a Saturday evening slate, outside the cron's 6 AM CT maintenance hour, so
+  // every count below is the run's own. (With the real clock, a run between 6:00 and 6:19 CT adds its step's
+  // one DELETE; CI at 12:01 UTC read idle 2 and live 4, which the old "minus 2 for maintenance" turned into
+  // 0 and 2 - a maintenance step has been one statement since the steps were split.) The maintenance hour has
+  // its own cases further down, with their own counts. Only the rows' write ts comes from the database clock (now()), and those are only
+  // compared with each other and with rows seeded at this pinned time, which is always earlier.
+  const now = new Date("2026-11-15T01:30:00.000Z");
+  check("the pinned clock is outside the maintenance hour", [chicagoHour(now), maintenanceStep(now)], [19, null]);
   const slate = easternDefaultDayKey(now);
   const { start: slateStart, end: slateEnd } = easternDateRange(slate, slate);
   // Started games inside today's slate (the default day runs to 4 AM ET, past the slate's midnight end).
@@ -157,15 +167,41 @@ async function main() {
   };
   const rowValue = (r: Awaited<ReturnType<typeof ownRows>>[number]) => ({ netCents: r.netCents, winning: r.winning, losing: r.losing, tied: r.tied, pending: r.pending, awaitingGrade: r.awaitingGrade, graded: r.graded });
   const run = () => counted(() => runLiveSnapshots(now, deps));
-  const maintenanceStatements = (s: { maintenance: unknown }) => (s.maintenance ? 2 : 0);
+  const GATE = /FROM sports s WHERE s\.name = ANY\(\$\d+::text\[\]\)\) g\s+WHERE g\.live OR g\.graded/;
+  const DELETE = /^\s*DELETE FROM live_snapshots/;
 
   // ---- idle: nothing of ours yet
   {
     const { value, statements } = await run();
     if (value.liveSports.length === 0 && value.gradedSports.length === 0) {
-      check("idle: 1 statement (the gate), nothing read or written", [statements.length - maintenanceStatements(value), value.idle, value.liveRows], [1, true, 0]);
-      check("...the gate reads picks by sport + status + gameTime and returns only sports that pass", /FROM sports s WHERE s\.name = ANY\(\$\d+::text\[\]\)\) g\s+WHERE g\.live OR g\.graded/.test(statements[0] ?? ""), true);
+      check("idle: 1 statement (the gate), nothing read or written, no maintenance", [statements.length, value.idle, value.liveRows, value.maintenance], [1, true, 0, null]);
+      check("...the gate reads picks by sport + status + gameTime and returns only sports that pass", GATE.test(statements[0] ?? ""), true);
     } else console.log("NOTE: this database already has live picks of its own; the idle check is skipped");
+  }
+
+  // ---- the 6 AM CT maintenance hour: which runs carry a step (no database)
+  // Nov 16 is CST (UTC-6), Jul 15 CDT (UTC-5): 6:02 CT is 12:02 / 11:02 UTC.
+  const at = (iso: string) => new Date(iso);
+  check(
+    "maintenance steps: 6:00-6:19 CT one each (0..3), none from 6:20, none at 5:59 or 7:00",
+    ["2026-11-16T11:59:00Z", "2026-11-16T12:00:00Z", "2026-11-16T12:04:59Z", "2026-11-16T12:07:00Z", "2026-11-16T12:12:00Z", "2026-11-16T12:17:00Z", "2026-11-16T12:20:00Z", "2026-11-16T12:59:00Z", "2026-11-16T13:00:00Z"].map((s) => maintenanceStep(at(s))),
+    [null, 0, 0, 1, 2, 3, null, null, null]
+  );
+  check("...daylight time: 6:02 CDT is 11:02 UTC (step 0); 12:02 UTC is 7:02 CDT (none)", [maintenanceStep(at("2026-07-15T11:02:00Z")), maintenanceStep(at("2026-07-15T12:02:00Z"))], [0, null]);
+
+  // ---- the maintenance hour, idle: the gate, then that step's one DELETE (2 statements), nothing else
+  {
+    const MAINT = ["2026-11-16T12:02:00Z", "2026-11-16T12:07:00Z", "2026-11-16T12:12:00Z", "2026-11-16T12:17:00Z"].map(at);
+    const runs = [];
+    for (const m of MAINT) runs.push(await counted(() => runLiveSnapshots(m, deps)));
+    if (runs.every((r) => r.value.liveSports.length === 0 && r.value.gradedSports.length === 0)) {
+      check(
+        "maintenance hour, idle: 2 statements each (the gate, one DELETE), steps 0..3, nothing written",
+        runs.map((r) => [r.statements.length, GATE.test(r.statements[0] ?? ""), DELETE.test(r.statements[1] ?? ""), r.value.maintenance?.step ?? null, r.value.idle, r.value.liveRows]),
+        [0, 1, 2, 3].map((step) => [2, true, true, step, true, 0])
+      );
+      check("...the rollup steps name their slates (today-3, -4, -5), the last is the cleanup", runs.map((r) => r.value.maintenance?.slate ?? null), ["2026-11-13", "2026-11-12", "2026-11-11", null]);
+    } else console.log("NOTE: this database has live picks of its own on 2026-11-16; the maintenance-hour idle check is skipped");
   }
 
   // ---- fixtures
@@ -209,7 +245,7 @@ async function main() {
   // ---- a live run
   {
     const { value, statements } = await run();
-    check("live run: 3 statements (gate, key read, INSERT ... SELECT)", statements.length - maintenanceStatements(value), 3);
+    check("live run: 3 statements (gate, key read, INSERT ... SELECT), no maintenance", [statements.length, value.maintenance], [3, null]);
     check("...the key read is one grouped DISTINCT over picks, PENDING, no MLP", /FROM \(\s*SELECT DISTINCT[\s\S]*JOIN picks p ON p\."sportId" = w\.sid AND p\.status = 'PENDING' AND p\."betType" <> 'MLP'[\s\S]*GROUP BY/.test(statements[1] ?? ""), true);
     check("...the write is one INSERT ... SELECT that returns one summary row (RETURNING source stays in SQL)", /^\s*WITH o AS[\s\S]*INSERT INTO live_snapshots[\s\S]*RETURNING source\s*\)\s*SELECT \(SELECT count\(\*\) FROM pu\)/.test(statements[2] ?? ""), true);
     // A's pending NBA markets: ML (NULL detail), ML (''), Celtics ML, Under 85.5, Over 180.5, Lakers -5.5, Nuggets AW, the prop.
@@ -274,6 +310,26 @@ async function main() {
     check("today-2: untouched (5-minute resolution for the 3-day chart)", on(d2).length, 12);
     check("today-30 kept, today-31 deleted", [on(d30).length, on(d31).length], [1, 0]);
     check("...rolledUp counts the bucket deletes (12 - 3 on today-3 for this user, at least)", value.rolledUp >= 9, true);
+  }
+
+  // ---- the maintenance hour, live: the run's 3 statements, then its step's one DELETE (4 in all)
+  // 6:02 CT on 2026-11-16: the slate is Nov 16 (the default day rolled over at 4 AM ET); one pick of M's on
+  // a game that started half an hour ago. Every earlier fixture is on the Nov 14 slate, outside the window.
+  {
+    const maintNow = at("2026-11-16T12:02:00Z");
+    const started = maintNow.getTime() - 0.5 * H;
+    const morning = [
+      { id: PREFIX + "g3", homeTeam: LIVE[0], awayTeam: LIVE[1], status: "live", period: 2, clock: "6:00", commenceTime: new Date(started).toISOString(), scores: [{ name: LIVE[0], score: "30" }, { name: LIVE[1], score: "20" }], segments: [{ home: 20, away: 12 }, { home: 10, away: 8 }], inningHalf: null, inningOrdinal: null, innings: null, fetchedAt: maintNow.toISOString() },
+    ] as unknown as ScoreGame[];
+    const M = await makeUser("M");
+    await seed(M, [{ at: started }]);
+    const { value, statements } = await counted(() => runLiveSnapshots(maintNow, { getScores: async (sportKey: string) => (sportKey === "basketball_nba" ? morning : []) }));
+    check(
+      "maintenance hour, live: 4 statements (gate, key read, INSERT ... SELECT, then step 0's DELETE)",
+      [statements.length, GATE.test(statements[0] ?? ""), /SELECT DISTINCT/.test(statements[1] ?? ""), /INSERT INTO live_snapshots/.test(statements[2] ?? ""), DELETE.test(statements[3] ?? ""), value.maintenance?.step ?? null],
+      [4, true, true, true, true, 0]
+    );
+    check("...M's live row on the Nov 16 slate", (await ownRows(M)).map((r) => [r.source, r.slateDate.toISOString().slice(0, 10)]), [[LIVE_SOURCE, "2026-11-16"]]);
   }
 }
 
