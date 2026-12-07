@@ -4,7 +4,7 @@
 // (POST /api/parlay/fanduel-link) to find each leg at FanDuel, then lists what
 // it found - FanDuel's current price beside the pick's own, FanDuel's line
 // beside the pick's on a leg sent at another line (marked "Worse line" when
-// the sent one is harder to win), and any leg that couldn't be sent with why -
+// the sent one is harder to win and two or more legs are sent), and any leg that couldn't be sent with why -
 // with a link that opens FanDuel's betslip holding the legs that were found.
 // Nothing is fetched until the button is tapped, and
 // only the legs' pick ids are sent. When two or more legs are on one game and
@@ -90,7 +90,22 @@ function SideMismatch({ leg }: { leg: FanDuelLegResult }) {
   );
 }
 
-function LegLine({ leg, betDetail, onRemove }: { leg: FanDuelLegResult; betDetail: string; onRemove: () => void }) {
+// The Worse line chip, its "harder to win" suffix and the banner are for a link carrying two or more legs. They
+// count the legs actually sent, not the slip's: a 2-leg slip that sends one is a one-leg bet and gets none.
+export const warnsWorseLine = (sentCount: number) => sentCount > 1;
+
+export function LegLine({
+  leg,
+  betDetail,
+  onRemove,
+  warnWorse = true,
+}: {
+  leg: FanDuelLegResult;
+  betDetail: string;
+  onRemove: () => void;
+  warnWorse?: boolean;
+}) {
+  const worse = leg.sentLine?.quality === "worse" && warnWorse;
   if (leg.status === "matched" || leg.status === "adjusted") {
     const moved = leg.fanDuelOdds !== null && leg.pickOdds !== null && leg.fanDuelOdds !== leg.pickOdds;
     const line = leg.sentLine;
@@ -104,7 +119,7 @@ function LegLine({ leg, betDetail, onRemove }: { leg: FanDuelLegResult; betDetai
           <SideMismatch leg={leg} />
           {line && (
             <p className="mt-0.5 text-xs font-medium text-amber-700 dark:text-amber-400">
-              {line.quality === "worse" && (
+              {worse && (
                 <span className="mr-1.5 whitespace-nowrap rounded-full bg-red-100 px-1.5 py-0.5 font-semibold text-red-700 dark:bg-red-500/15 dark:text-red-300">
                   Worse line
                 </span>
@@ -118,7 +133,7 @@ function LegLine({ leg, betDetail, onRemove }: { leg: FanDuelLegResult; betDetai
                 Sent as {formatLine(line.fanDuel, line.side)}, {formatLineDistance(line.delta)}
               </span>{" "}
               · pick {formatLine(line.pick, line.side)}
-              {line.quality === "worse" && <span className="text-red-700 dark:text-red-300"> · harder to win than your pick</span>}
+              {worse && <span className="text-red-700 dark:text-red-300"> · harder to win than your pick</span>}
               {line.quality === "better" && <span className="text-emerald-700 dark:text-emerald-300"> · easier to win than your pick</span>}
             </p>
           )}
@@ -218,7 +233,8 @@ export function SendToFanDuel({
   const remaining = result ? remainingSlip(result, removedSet) : null;
   const sent = remaining?.legs.filter(isSent) ?? [];
   const notSent = remaining?.legs.filter((l) => !isSent(l)) ?? [];
-  const worseLines = sent.filter((l) => l.sentLine?.quality === "worse").length;
+  const warnWorse = warnsWorseLine(sent.length);
+  const worseLines = warnWorse ? sent.filter((l) => l.sentLine?.quality === "worse").length : 0;
   const brokenGroups = result ? incompleteSameGameGroups(legs.filter((l) => !removedSet.has(l.pickId)), new Set(sent.map((l) => l.pickId))) : [];
   const removedLegs = result ? removed.filter((id) => result.legs.some((l) => l.pickId === id)) : [];
   const allRemoved = remaining !== null && result!.legs.length > 0 && remaining.legs.length === 0;
@@ -259,7 +275,13 @@ export function SendToFanDuel({
               </p>
               <ul className="divide-y divide-[#0F1420]/[0.06] dark:divide-white/10">
                 {sent.map((leg) => (
-                  <LegLine key={leg.pickId} leg={leg} betDetail={betDetailById.get(leg.pickId) ?? ""} onRemove={() => remove(leg.pickId)} />
+                  <LegLine
+                    key={leg.pickId}
+                    leg={leg}
+                    betDetail={betDetailById.get(leg.pickId) ?? ""}
+                    onRemove={() => remove(leg.pickId)}
+                    warnWorse={warnWorse}
+                  />
                 ))}
               </ul>
             </>
