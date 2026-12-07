@@ -9,15 +9,15 @@
 //   Overlay    - the same slates aligned by time of day; earlier slates as thin grey lines.
 // Dead hours are collapsed: each slate occupies only its active window (first point to last point).
 // Points are never invented: the only point added is the live net right now, at `now`, while games are live
-// (the header's own number). A gap between two points longer than GAP_DASH_MS is drawn dashed.
+// (the header's own number). Consecutive points are always joined by the one solid line, however far apart.
 import type { LivePoint } from "@/lib/live-points";
 import { windowLivePoints } from "@/lib/live-chart-window";
 import { localParts, xTicksFor } from "@/lib/momentum";
 
 export type SlateRows = { day: string; finalAt: number | null; rows: [number, number][] };
 
-// Two snapshot points further apart than this are joined by a dashed line (missed snapshots).
-export const GAP_DASH_MS = 10 * 60 * 1000;
+// A line narrower than this (CSS px) gets no area fill: a fill that thin draws as a stray vertical bar.
+export const MIN_FILL_PX = 6;
 // The 3D view: today and the 2 slates before it (the API's MAX_RANGE_SLATES).
 export const RANGE_SLATES = 3;
 // Shortest active window a slate is drawn with, so a single point still has room.
@@ -74,22 +74,7 @@ export function niceY(values: number[]): { min: number; max: number; ticks: numb
   return { min, max, ticks };
 }
 
-// ---- gaps and the curve -------------------------------------------------------------------------
-
-// A line's solid runs (consecutive points no more than gapMs apart) and the dashed joins between runs.
-export function splitAtGaps(pts: XPoint[], gapMs = GAP_DASH_MS): { runs: XPoint[][]; gaps: [XPoint, XPoint][] } {
-  const runs: XPoint[][] = [];
-  const gaps: [XPoint, XPoint][] = [];
-  for (let i = 0; i < pts.length; i++) {
-    const p = pts[i];
-    const prev = pts[i - 1];
-    if (!prev || p.t - prev.t > gapMs) {
-      if (prev) gaps.push([prev, p]);
-      runs.push([p]);
-    } else runs[runs.length - 1].push(p);
-  }
-  return { runs, gaps };
-}
+// ---- the curve and its fill ---------------------------------------------------------------------
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
 
@@ -132,6 +117,16 @@ export function monotonePath(p: { x: number; y: number }[]): string {
       " " + r1(p[i + 1].x) + " " + r1(p[i + 1].y);
   }
   return d;
+}
+
+// The area between a line (its monotone path `d` through pixel points `p`) and the zero line at y0, or null
+// when there is nothing to fill: fewer than two points, or a line narrower than MIN_FILL_PX (a sliver).
+export function areaPath(p: { x: number; y: number }[], d: string, y0: number): string | null {
+  if (p.length < 2) return null;
+  const a = p[0].x;
+  const b = p[p.length - 1].x;
+  if (!(b - a >= MIN_FILL_PX)) return null;
+  return d + " L" + b.toFixed(1) + " " + y0.toFixed(1) + " L" + a.toFixed(1) + " " + y0.toFixed(1) + " Z";
 }
 
 // ---- Today --------------------------------------------------------------------------------------
@@ -225,6 +220,11 @@ export function slateWeekday(day: string): string {
 export function slateDateLabel(day: string): string {
   const [, m, d] = day.split("-").map(Number);
   return slateWeekday(day) + " " + m + "/" + d;
+}
+// "Sun Dec 6 final": under the inactive card's number when it is that slate's settled result.
+export function slateFinalLabel(day: string): string {
+  const month = new Date(day + "T12:00:00Z").toLocaleDateString("en-US", { month: "short", timeZone: "UTC" });
+  return slateWeekday(day) + " " + month + " " + Number(day.split("-")[2]) + " final";
 }
 
 const signed1 = (v: number) => (v > 0.05 ? "+" : v < -0.05 ? "−" : "") + Math.abs(v).toFixed(1) + "u";

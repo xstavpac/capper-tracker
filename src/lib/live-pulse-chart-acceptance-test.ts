@@ -1,24 +1,24 @@
-// The Live tab's Picks Pulse chart model (lib/live-pulse-chart.ts): Today, Continuous and Overlay geometry, dashed
-// gaps, the smooth curve, the y axis, the slates read from the range, and the status panel's numbers. Plus the live /
-// inactive switch's input (computeLivePortfolio inPlay). Pure: no DOM, no database, no network.
+// The Live tab's Picks Pulse chart model (lib/live-pulse-chart.ts): Today, Continuous and Overlay geometry, the
+// area fill (no slivers), the smooth curve, the y axis, the slates read from the range, and the status panel's
+// numbers. Plus the live / inactive switch's input (computeLivePortfolio inPlay). Pure: no DOM, no database, no network.
 // Run: npx tsx src/lib/live-pulse-chart-acceptance-test.ts
 import {
+  areaPath,
   buildContinuousModel,
   buildOverlayModel,
   buildTodayModel,
   daysLoggedNote,
-  GAP_DASH_MS,
   lastSlateBefore,
+  MIN_FILL_PX,
   minuteOfSlate,
   monotonePath,
   niceY,
   pulseStatus,
+  slateFinalLabel,
   slateSettled,
   slatesForRange,
   slateWeekday,
-  splitAtGaps,
   type Slate,
-  type XPoint,
 } from "@/lib/live-pulse-chart";
 import { computeLivePortfolio, type LivePortfolioRow, type ScoresBySport } from "@/lib/live-portfolio";
 
@@ -36,18 +36,52 @@ const M = 60_000;
 const CT = "America/Chicago";
 // 2026-12-06 18:00 CT = 2026-12-07T00:00Z
 const T0 = Date.parse("2026-12-07T00:00:00Z");
-const xp = (t: number, v: number): XPoint => ({ x: t, t, v });
 
-console.log("\n########## dashed gaps (> 10 min between snapshots) ##########");
+console.log("\n########## area fill: never a sliver ##########");
 {
-  const pts = [xp(T0, 0), xp(T0 + 5 * M, 1), xp(T0 + 10 * M, 2), xp(T0 + 35 * M, 1), xp(T0 + 40 * M, 3)];
-  const { runs, gaps } = splitAtGaps(pts);
-  expect("two solid runs around the 25-minute hole", runs.map((r) => r.length), [3, 2]);
-  expect("one dashed join, from the last point before the hole to the first after it", gaps.map(([a, b]) => [a.t - T0, b.t - T0]), [[10 * M, 35 * M]]);
-  expect("exactly 10 minutes apart stays solid", splitAtGaps([xp(T0, 0), xp(T0 + GAP_DASH_MS, 1)]).gaps.length, 0);
-  expect("10 minutes and a second is dashed", splitAtGaps([xp(T0, 0), xp(T0 + GAP_DASH_MS + 1000, 1)]).gaps.length, 1);
-  expect("a single point is one run, no gap", [splitAtGaps([xp(T0, 1)]).runs.length, splitAtGaps([xp(T0, 1)]).gaps.length], [1, 0]);
+  const px = [
+    { x: 40, y: 50 },
+    { x: 140, y: 20 },
+    { x: 240, y: 80 },
+  ];
+  const d = monotonePath(px);
+  expect("a wide line: its curve closed down to the zero line", areaPath(px, d, 100), d + " L240.0 100.0 L40.0 100.0 Z");
+  const thin = [
+    { x: 300, y: 40 },
+    { x: 300 + MIN_FILL_PX - 0.5, y: 45 },
+  ];
+  expect("a line narrower than MIN_FILL_PX: no fill (it would draw as a stray vertical bar)", areaPath(thin, monotonePath(thin), 100), null);
+  expect("one point: no fill", areaPath([{ x: 5, y: 5 }], "M5 5", 100), null);
 }
+
+console.log("\n########## the Dec 6 shape: 15-minute history with holes, inactive ##########");
+{
+  // Before #632 snapshots were every 15 minutes, with holes. Around 2:30-3 PM ET a few points sat between two holes.
+  // 2026-12-06 12:00 ET = 17:00Z.
+  const noon = Date.parse("2026-12-06T17:00:00Z");
+  const q = 15 * M;
+  const ts: number[] = [];
+  for (let t = noon; t <= noon + 2 * 60 * M; t += q) ts.push(t); // 12:00 - 2:00
+  ts.push(noon + 150 * M, noon + 165 * M); // 2:30, 2:45 (between two holes)
+  for (let t = noon + 210 * M; t <= noon + 11 * 60 * M; t += q) ts.push(t); // 3:30 - 11:00
+  const pts = ts.map((t, i) => ({ t, v: Math.round(Math.sin(i / 4) * 800 + i * 40) / 100 }));
+  const m = buildTodayModel({ points: pts, now: noon + 12 * 60 * M, current: 17.04, from: null, live: false, tz: "America/New_York" })!;
+  expect("one grey line through every snapshot (no runs, no dashed joins)", [m.lines.length, m.lines[0].tone, m.lines[0].pts.length], [1, "grey", ts.length]);
+  // The card's own pixel mapping at a phone-ish and a desktop width.
+  for (const w of [320, 900]) {
+    const L = 40;
+    const pw = w - L - 14;
+    const sx = (x: number) => L + ((x - m.xMin) / (m.xMax - m.xMin)) * pw;
+    const px = m.lines[0].pts.map((p) => ({ x: sx(p.x), y: 100 - p.v }));
+    const area = areaPath(px, monotonePath(px), 100)!;
+    check(w + "px: the fill spans the whole line, from its first point to its last (no fill pieces)", area !== null && area.endsWith(" L" + px[px.length - 1].x.toFixed(1) + " 100.0 L" + px[0].x.toFixed(1) + " 100.0 Z"));
+    expect(w + "px: one closed fill shape", (area.match(/Z/g) ?? []).length, 1);
+  }
+}
+
+console.log("\n########## the inactive number's caption ##########");
+expect("Sun Dec 6 final", slateFinalLabel("2026-12-06"), "Sun Dec 6 final");
+expect("Sat Nov 28 final", slateFinalLabel("2026-11-28"), "Sat Nov 28 final");
 
 console.log("\n########## the smooth curve never overshoots ##########");
 {
@@ -82,7 +116,7 @@ console.log("\n########## Today ##########");
   const live = buildTodayModel({ points: pts, now: T0 + 40 * M, current: 1.5, from: null, live: true, tz: CT })!;
   expect("live: the current net is appended at now (the only point added)", live.lines[0].pts.map((p) => [p.t - T0, p.v]), [[0, 0], [5 * M, 0.4], [30 * M, 1.2], [40 * M, 1.5]]);
   expect("live: main tone with the end dot", [live.lines[0].tone, live.lines[0].dot], ["main", true]);
-  expect("...the 25-minute hole is the one dashed join", splitAtGaps(live.lines[0].pts).gaps.length, 1);
+  expect("...one line across the 25-minute hole", live.lines.length, 1);
   check("x axis in the viewer's zone (6PM CT on the 2-hour step)", live.xTicks.some((k) => k.label === "6PM" && k.x === T0));
   const idle = buildTodayModel({ points: pts, now: T0 + 40 * M, current: 1.5, from: null, live: false, tz: CT })!;
   expect("inactive: grey, nothing appended", [idle.lines[0].tone, idle.lines[0].pts.length], ["grey", 3]);

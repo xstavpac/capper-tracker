@@ -247,6 +247,38 @@ export const ClockIcon = ({ className }: P) => (
   </svg>
 );
 
+// An X in a circle: losing (Picks Pulse status tiles).
+export const CircleXIcon = ({ className }: P) => (
+  <svg {...svgProps(className)}>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M15 9l-6 6M9 9l6 6" />
+  </svg>
+);
+
+// A check in a circle: graded.
+export const CheckCircleIcon = ({ className }: P) => (
+  <svg {...svgProps(className)}>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M8.5 12l2.5 2.5 4.5-5" />
+  </svg>
+);
+
+// An hourglass: awaiting grade.
+export const HourglassIcon = ({ className }: P) => (
+  <svg {...svgProps(className)}>
+    <path d="M6 3h12M6 21h12" />
+    <path d="M7 3v2.5a5 5 0 0 0 2.5 4.3L12 11.5l2.5-1.7A5 5 0 0 0 17 5.5V3" />
+    <path d="M7 21v-2.5a5 5 0 0 1 2.5-4.3l2.5-1.7 2.5 1.7a5 5 0 0 1 2.5 4.3V21" />
+  </svg>
+);
+
+// An equals sign: tied.
+export const EqualsIcon = ({ className }: P) => (
+  <svg {...svgProps(className)}>
+    <path d="M5 9h14M5 15h14" />
+  </svg>
+);
+
 // Same glyph as the sidebar's Dashboard item.
 export const DashboardIcon = ({ className }: P) => (
   <svg {...svgProps(className)}>
