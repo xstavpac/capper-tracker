@@ -11,8 +11,8 @@
 //     tagged SGP.
 //   - Combined odds only for a parlay with no same-game legs: legs on one game
 //     aren't independent, and FanDuel prices them itself.
-//   - Each leg has one action, Swap: a modal with Primary / Hedge / Contrarian /
-//     Other games tabs (legSwapOptions, generator.ts) that replaces that one leg.
+//   - Each leg has one action, Swap: a modal with Primary / Hedge / Over/Under /
+//     Props / Other games tabs (legSwapOptions, generator.ts) that replaces that one leg.
 //   - Generate / Regenerate build the card pick by pick (use-build-reveal.ts):
 //     an analyzing step, then the legs one at a time, strongest first, with the
 //     combined price of the legs shown so far. Presentation only - every leg and
@@ -273,17 +273,20 @@ function SwapOverlay() {
   );
 }
 
-// The tab colours: Primary blue, Hedge green, Contrarian orange, Other games violet.
+// The tab colours: Primary blue, Hedge orange (the old Contrarian's, whose picks it now holds), Over/Under green,
+// Props sky, Other games violet.
 const TAB_ON: Record<SwapTabKey, string> = {
   PRIMARY: "border-brand-600 bg-brand-600 text-white dark:border-brand-500 dark:bg-brand-500",
-  HEDGE: "border-emerald-600 bg-emerald-600 text-white",
-  CONTRARIAN: "border-orange-500 bg-orange-500 text-white",
+  HEDGE: "border-orange-500 bg-orange-500 text-white",
+  OVER_UNDER: "border-emerald-600 bg-emerald-600 text-white",
+  PROPS: "border-sky-600 bg-sky-600 text-white",
   OTHER_GAMES: "border-violet-600 bg-violet-600 text-white",
 };
 const TAB_COUNT_OFF: Record<SwapTabKey, string> = {
   PRIMARY: "bg-brand-600/10 text-brand-700 dark:bg-brand-400/15 dark:text-brand-300",
-  HEDGE: "bg-emerald-600/10 text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300",
-  CONTRARIAN: "bg-orange-500/10 text-orange-700 dark:bg-orange-400/15 dark:text-orange-300",
+  HEDGE: "bg-orange-500/10 text-orange-700 dark:bg-orange-400/15 dark:text-orange-300",
+  OVER_UNDER: "bg-emerald-600/10 text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300",
+  PROPS: "bg-sky-600/10 text-sky-700 dark:bg-sky-400/15 dark:text-sky-300",
   OTHER_GAMES: "bg-violet-600/10 text-violet-700 dark:bg-violet-400/15 dark:text-violet-300",
 };
 const MODAL_BUTTON = "inline-flex min-h-[40px] items-center justify-center rounded-full px-4 text-[13px] font-semibold transition disabled:cursor-not-allowed disabled:opacity-45";
@@ -440,7 +443,13 @@ export function SwapModal({
 
         {/* Tabs */}
         <div className="px-5 pt-3.5">
-          <div role="tablist" aria-label={`Swap leg ${n} from`} className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+          {/* One row, never wrapped: on a phone it scrolls sideways; from sm up the five share the width. */}
+          <div
+            role="tablist"
+            aria-label={`Swap leg ${n} from`}
+            data-swap-tablist
+            className="-mx-1 flex flex-nowrap gap-1.5 overflow-x-auto px-1 pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          >
             {SWAP_TAB_KEYS.map((key) => {
               const on = key === tab;
               const count = options ? options[key].length : 0;
@@ -451,12 +460,13 @@ export function SwapModal({
                   role="tab"
                   data-swap-tab={key}
                   aria-selected={on}
-                  onClick={() => {
+                  onClick={(e) => {
                     setTab(key);
                     setLeague(null);
+                    e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" });
                   }}
                   className={
-                    "flex h-10 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border px-2 text-[13px] font-semibold transition " +
+                    "flex h-10 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border px-3 text-[13px] font-semibold transition sm:flex-1 sm:px-2 " +
                     (on ? TAB_ON[key] : "border-[#DADDE5] bg-white text-foreground hover:bg-[#0F1420]/[0.03] dark:border-border dark:bg-card")
                   }
                 >
@@ -825,7 +835,7 @@ const BUILDING_TITLE = "Building your parlay";
 export const READY_TITLE = "Your parlay is ready";
 const scrollNearest = (el: HTMLElement | null) => el?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
 export const LEGS_HEADING = "Legs · strongest first";
-export const LEGS_HINT = "Swap any leg for Primary, Hedge, Contrarian or Other-game picks";
+export const LEGS_HINT = "Swap any leg for Primary, Hedge, Over/Under, Props or Other-game picks";
 
 export function GeneratorResult({
   parlay,

@@ -165,7 +165,7 @@ check("no category: no record", scorePickByRecord(pick({ pickId: "c", capperId: 
   check("its score is the combined win % in points", Math.round(p.legs[0].score ?? 0), 59);
   const o = legSwapOptions(snap, s, p.legs, 0, NOW);
   check("Swap: This Girl BETZ (57%) clears, in Primary (the same bet)", o.PRIMARY.filter((r) => !r.current).map((r) => [r.pick.pickId, Boolean(r.belowGate)]), [["tgb-phi", false]]);
-  check("Swap: KIMS (54%) is Contrarian, below your gate, 54% vs 55%", o.CONTRARIAN.map((r) => [r.pick.pickId, r.belowGate ? Math.round(r.belowGate.combinedWinPct) : null, r.belowGate?.gate]), [["kims-orl", 54, 55]]);
+  check("Swap: KIMS (54%) is Hedge (the other side), below your gate, 54% vs 55%", o.HEDGE.map((r) => [r.pick.pickId, r.belowGate ? Math.round(r.belowGate.combinedWinPct) : null, r.belowGate?.gate]), [["kims-orl", 54, 55]]);
   check("the edge model still runs on request (scoreModel EDGE)", buildGeneratedParlay(snap, { ...s, scoreModel: "EDGE" }, null, NOW).legs.length <= 1, true);
 }
 

@@ -1,6 +1,7 @@
-// The Swap modal's tabs for one same-game candidate (generator.ts legSwapOptions):
-// which of Primary / Hedge / Contrarian it belongs in, measured against the leg it
-// would replace. Pure and client-safe. Read by the Swap modal only: parlay
+// The Swap modal's tabs for one same-game candidate (generator.ts legSwapOptions).
+// classifySwapCandidate: the relationship as Primary / Hedge / Contrarian, measured
+// against the leg it would replace; swapTabOf (below) turns that into the modal's
+// tabs, Primary / Hedge / Over/Under / Props. Pure and client-safe. Read by the Swap modal only: parlay
 // generation, Hedge / Contrarian as built (buildSwap) and the same-game rules are
 // not changed by anything here.
 //
@@ -100,15 +101,17 @@ function candFavDog(cand: ParlayCandidate, fav: FavDogInfo | undefined): FavDog 
   return side === "HOME" ? fav.home : side === "AWAY" ? fav.away : null;
 }
 
+// opposite: the other side of the leg's own market (contrarianMatch, or the other side past its tolerance where
+// the candidate could still be placed). swapTabOf keeps every one of them in Hedge.
 export type SwapClass =
-  | { tab: SameGameTab; note?: string }
+  | { tab: SameGameTab; note?: string; opposite?: true }
   | { tab: null; why: "OPPOSITE_PAST_TOLERANCE" | "NESTED_OPPOSITE" | "UNCLASSIFIED" | "UNDERIVABLE" | "UNVERIFIED_PROP" };
 
 const isProp = (c: ParlayCandidate) => c.pick.betType === "PLAYER_PROP";
 
 // `leg` is the leg being swapped, `cand` a pick on its game.
 export function classifySwapCandidate(leg: ParlayCandidate, cand: ParlayCandidate, fav?: FavDogInfo): SwapClass {
-  if (contrarianMatch(leg, cand).match) return { tab: "CONTRARIAN" };
+  if (contrarianMatch(leg, cand).match) return { tab: "CONTRARIAN", opposite: true };
 
   const legProp = isProp(leg);
   const candProp = isProp(cand);
@@ -144,7 +147,39 @@ export function classifySwapCandidate(leg: ParlayCandidate, cand: ParlayCandidat
 // status when that is known, otherwise left unplaced as before.
 function oppositePastTolerance(leg: ParlayCandidate, cand: ParlayCandidate, fav: FavDogInfo | undefined): SwapClass {
   const known = (teamOf(leg) !== null && teamOf(cand) !== null) || candFavDog(cand, fav) !== null;
-  return known ? hedgeOrContrarian(leg, cand, fav) : { tab: null, why: "OPPOSITE_PAST_TOLERANCE" };
+  if (!known) return { tab: null, why: "OPPOSITE_PAST_TOLERANCE" };
+  const c = hedgeOrContrarian(leg, cand, fav);
+  return c.tab !== null && leg.pick.betType === cand.pick.betType ? { ...c, opposite: true } : c;
+}
+
+// ---- The Swap modal's same-game tabs -------------------------------------------------------
+// Primary | Hedge | Over/Under | Props (then Other games, generator.ts). Read from classifySwapCandidate above,
+// which is unchanged:
+//   PRIMARY     what it calls Primary (alternate lines, the same bet from another capper); and, for a side leg
+//               (ML / spread), a same-game side it calls Hedge - the same team in another market or period
+//               (Cubs ML or Cubs F5 ML for a Cubs -1.5 leg).
+//   HEDGE       the other side of the leg's own market at any line (the exact opposite, a middle); and every other
+//               side (ML / spread) it calls Contrarian, plus, for a total or prop leg, every side at all.
+//   OVER_UNDER  any other total: game, team or period totals, NRFI.
+//   PROPS       any other player prop.
+//   null        what it can't place.
+export type SwapTab = "PRIMARY" | "HEDGE" | "OVER_UNDER" | "PROPS";
+const SIDE_TYPES: ReadonlySet<string> = new Set(["MONEYLINE", "SPREAD"]);
+const TOTAL_TYPES: ReadonlySet<string> = new Set(["TOTAL", "TEAM_TOTAL", "NRFI"]);
+
+export type SwapTabClass = { tab: SwapTab; note?: string } | { tab: null; why: Extract<SwapClass, { tab: null }>["why"] };
+
+export function swapTabOf(leg: ParlayCandidate, cand: ParlayCandidate, fav?: FavDogInfo): SwapTabClass {
+  const c = classifySwapCandidate(leg, cand, fav);
+  if (c.tab === null) return c;
+  const to = (tab: SwapTab): SwapTabClass => (c.note ? { tab, note: c.note } : { tab });
+  if (c.tab === "PRIMARY") return to("PRIMARY");
+  if (c.opposite) return to("HEDGE");
+  const bt = cand.pick.betType;
+  if (bt === "PLAYER_PROP") return to("PROPS");
+  if (TOTAL_TYPES.has(bt)) return to("OVER_UNDER");
+  if (SIDE_TYPES.has(leg.pick.betType)) return to(c.tab === "HEDGE" ? "PRIMARY" : "HEDGE");
+  return to("HEDGE");
 }
 
 function propVsProp(leg: ParlayCandidate, cand: ParlayCandidate, fav: FavDogInfo | undefined): SwapClass {

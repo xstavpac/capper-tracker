@@ -381,7 +381,10 @@ const hedgeLines = (e: ReturnType<typeof computeExposure>) =>
   const exact = legTags(e, cand("Bears -3.5", "SPREAD", -3.5));
   check("Bears -3.5 vs Packers +3.5: the exact opposite, Hedged", [exact.hedgedOn, exact.hedgeTicketIds, exact.partialOn, exact.oppositionKinds], [1, ["t5"], 0, ["NONE"]]);
   const fresh = legTags(e, cand("Over 44.5", "TOTAL", 44.5));
-  check("an unrelated market: New, not hedged, its side on no parlay", [fresh.count, fresh.isNew, fresh.hedgedOn, fresh.partialOn, fresh.hedgeGameId, fresh.side?.short, fresh.side?.count], [0, true, 0, 0, null, "Over", 0]);
+  // Every open parlay holds a side on this game: a game total against a side is a partial hedge (no opposition kind).
+  check("a game total against the game's sides: New, partial on every parlay, its side on no parlay", [fresh.count, fresh.isNew, fresh.hedgedOn, fresh.partialOn, fresh.partialTicketIds.sort(), fresh.hedgeGameId, fresh.oppositionKinds, fresh.side?.short, fresh.side?.count], [0, true, 0, 3, ["t1", "t2", "t5"], "nfl1", [], "Over", 0]);
+  const team = legTags(e, cand("Bears team total over 24.5", "TEAM_TOTAL", 24.5));
+  check("a team total is not a game total: no partial hedge", [team.partialOn, team.hedgeGameId], [0, null]);
   const own = legTags(e, cand("Packers +3.5", "SPREAD", 3.5), "t5");
   check("a parlay's own leg: #2's Bears -3.5 hedges it, #1's Bears ML is partial; N excludes its own parlay", [own.hedgedOn, own.hedgeTicketIds, own.partialOn, own.partialTicketIds, own.others], [1, ["t2"], 1, ["t1"], 2]);
   check("a parlay's own leg: its own parlay never counts toward its side", legTags(e, cand("Bears ML", "MONEYLINE", null), "t1").side?.ticketNumbers, [2]);
@@ -411,6 +414,21 @@ const hedgeLines = (e: ReturnType<typeof computeExposure>) =>
   check("another period (1H Packers vs full-game Bears): Partial", tags(leg({ betType: "MONEYLINE", betDetail: "Packers 1H ML", period: "FIRST_HALF" }), bearsML()), [0, 1]);
   check("a contrarian prop (same player and stat, the other way): Partial, never Hedged", tags(prop("Caleb Williams under 59.5 rushing yards", 59.5), prop("Caleb Williams over 59.5 rushing yards", 59.5)), [0, 1]);
   check("the same team's other market: neither", tags(spread("Bears -3.5", -3.5), bearsML()), [0, 0]);
+  // A game total against a side, either way round: Partial.
+  check("Bears ML leg, an Over in another parlay: Partial", tags(total("Over 44.5", 44.5), bearsML()), [0, 1]);
+  check("Over leg, Bears ML in another parlay: Partial", tags(bearsML(), total("Over 44.5", 44.5)), [0, 1]);
+  check("Under leg, a Packers spread in another parlay: Partial", tags(spread("Packers +3.5", 3.5), total("Under 44.5", 44.5)), [0, 1]);
+  check("a 1H total against a full-game side: Partial", tags(leg({ betType: "TOTAL", betDetail: "1H Over 21.5", line: 21.5, period: "FIRST_HALF" }), bearsML()), [0, 1]);
+  check("a total on ANOTHER game: neither", tags(leg({ betType: "TOTAL", betDetail: "Over 40.5", line: 40.5 }, G2), bearsML()), [0, 0]);
+  check("Cubs ML + Cubs -1.5 style (same team, two markets) stays neither", tags(spread("Bears -1.5", -1.5), bearsML()), [0, 0]);
+  check("a prop against a side: still neither", tags(prop("Caleb Williams over 59.5 rushing yards", 59.5), bearsML()), [0, 0]);
+  // One count per parlay, Hedged wins: #1 holds the exact opposite (Packers ML) AND an Over.
+  const both = legTags(computeExposure([ticket(1, [leg({ betType: "MONEYLINE", betDetail: "Packers ML" }), total("Over 44.5", 44.5)]), ticket(2, [total("Under 44.5", 44.5)])]), betOf(bearsML()));
+  check("exact opposite + a total in one parlay: Hedged only; another parlay's Under: Partial", [both.hedgedOn, both.hedgeTicketIds, both.partialOn, both.partialTicketIds], [1, ["t1"], 1, ["t2"]]);
+  const overFirst = legTags(computeExposure([ticket(1, [total("Over 44.5", 44.5), leg({ betType: "MONEYLINE", betDetail: "Packers ML" })])]), betOf(bearsML()));
+  check("... in either leg order", [overFirst.hedgedOn, overFirst.partialOn], [1, 0]);
+  const overExact = legTags(computeExposure([ticket(1, [total("Under 44.5", 44.5), bearsML()])]), betOf(total("Over 44.5", 44.5)));
+  check("Over leg: the Under (exact) and a Bears ML in one parlay: Hedged only", [overExact.hedgedOn, overExact.partialOn], [1, 0]);
 }
 
 // --- sides: a team in one game across every market; one total's Over or Under at any line ---

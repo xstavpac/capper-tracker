@@ -755,7 +755,7 @@ export function GeneratorCard({ leagues, hasFavorites = true, onSummary }: { lea
           ticketMode={traceModeOf(inputs, settings)}
           // Swap one leg by hand: on the session's snapshot, never a request.
           legSwap={{
-            options: (i) => (parlay ? session.current.swapOptions(parlay, i, settings) : { PRIMARY: [], HEDGE: [], CONTRARIAN: [], OTHER_GAMES: [] }),
+            options: (i) => (parlay ? session.current.swapOptions(parlay, i, settings) : { PRIMARY: [], HEDGE: [], OVER_UNDER: [], PROPS: [], OTHER_GAMES: [] }),
             apply: (i, pickId) => {
               const next = parlay && session.current.swapLeg(parlay, i, pickId, settings);
               if (!next) return false;

@@ -234,9 +234,9 @@ export function createGeneratorSession(deps: { generate: GenerateCall; now?: () 
       return { parlay, fetched };
     },
 
-    // Leg `legIndex`'s Swap modal: Primary / Hedge / Contrarian / Other games, best first. Empty with no snapshot.
+    // Leg `legIndex`'s Swap modal: Primary / Hedge / Over/Under / Props / Other games, best first. Empty with no snapshot.
     swapOptions(parlay: GeneratedParlay, legIndex: number, settings: GeneratorSettings): LegSwapOptions {
-      if (!snapshot) return { PRIMARY: [], HEDGE: [], CONTRARIAN: [], OTHER_GAMES: [] };
+      if (!snapshot) return { PRIMARY: [], HEDGE: [], OVER_UNDER: [], PROPS: [], OTHER_GAMES: [] };
       return legSwapOptions(snapshot, settings, parlay.legs, legIndex, now());
     },
 

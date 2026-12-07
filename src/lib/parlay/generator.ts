@@ -156,7 +156,7 @@ import { keepsLiveGame, LIVE_TARGET_NOTE, normalizeIncludeLive } from "@/lib/par
 import { filterSlipPicks, skippedByFilterNote, skippedPickNote } from "@/lib/parlay/pick-filters";
 import type { LivePricing } from "@/lib/parlay/live-price";
 import type { Rule } from "@/lib/parlay/relationship-classifier";
-import { categoryFavDog, classifySwapCandidate, teamFavDog } from "@/lib/parlay/swap-classify";
+import { categoryFavDog, swapTabOf, teamFavDog } from "@/lib/parlay/swap-classify";
 import { clampManualSlots, defaultManualSlots, nextRotationUsed, rotationOrder, type CombinedRotation } from "@/lib/parlay/combined-fill";
 import type { SwapLegTrace, TraceCollector } from "@/lib/parlay/run-trace";
 import { conflictSub, noRecordReason, pickRef, traceScoring, traceSelection, traceSlip, traceSwapLeg } from "@/lib/parlay/generator-trace";
@@ -1287,7 +1287,7 @@ function rotationAfter(build: number, slipIds: readonly string[], used: Readonly
 // doesn't shape a hand swap. Live games follow the build's rule with no
 // refetch: a game that has kicked off since the snapshot is only offered when
 // it's targeted or holds a slip pick. Runs on the held snapshot: no request.
-// legSwapOptions sorts them into the modal's four tabs (swap-classify.ts).
+// legSwapOptions sorts them into the modal's five tabs (swap-classify.ts).
 //
 // Below the gate: the swapped leg's own game also lists every pick that passes Include
 // Picks, the star, a record and the same-game rules but not the gate, marked belowGate,
@@ -1398,14 +1398,15 @@ export function legAlternatives(
   return out;
 }
 
-// The Swap modal's four tabs for one leg. Every alternative above lands in at most
-// one tab: its game's picks by classifySwapCandidate against the leg (a same-game
-// pick it can't place - the other side past contrarian's tolerance, R6, an
-// unreadable description - is in none), and every Other-games pick in Other
-// games. The leg itself leads Primary, marked `current`. Each tab keeps the
-// build's ranking order. A Hedge row may carry a both-can-win note.
-export type SwapTabKey = "PRIMARY" | "HEDGE" | "CONTRARIAN" | "OTHER_GAMES";
-export const SWAP_TAB_KEYS: readonly SwapTabKey[] = ["PRIMARY", "HEDGE", "CONTRARIAN", "OTHER_GAMES"];
+// The Swap modal's five tabs for one leg. Every alternative above lands in at most
+// one tab: its game's picks by swapTabOf against the leg (Primary / Hedge /
+// Over/Under / Props; a same-game pick it can't place - the other side past
+// contrarian's tolerance, R6, an unreadable description - is in none), and every
+// Other-games pick in Other games. The leg itself leads Primary, marked `current`.
+// Each tab keeps the build's ranking order. A Hedge row may carry a both-can-win note.
+export type SwapTabKey = "PRIMARY" | "HEDGE" | "OVER_UNDER" | "PROPS" | "OTHER_GAMES";
+export const SWAP_TAB_KEYS: readonly SwapTabKey[] = ["PRIMARY", "HEDGE", "OVER_UNDER", "PROPS", "OTHER_GAMES"];
+export const emptySwapOptions = (): LegSwapOptions => ({ PRIMARY: [], HEDGE: [], OVER_UNDER: [], PROPS: [], OTHER_GAMES: [] });
 // combinedWinPct: the row's combined win % in points (record-score.ts), on every row with a
 // record. belowGate: a same-game row under the user's gate (swappable; the modal lists it
 // in a collapsed "Below your gate" group after the rows that clear).
@@ -1415,7 +1416,7 @@ export type SwapOption = EngineLeg & { current?: true; note?: string; combinedWi
 export type LegSwapOptions = Record<SwapTabKey, SwapOption[]> & { gameStarted?: true };
 
 export function legSwapOptions(snapshot: GeneratorSnapshot, settings: GeneratorSettings, legs: readonly EngineLeg[], legIndex: number, now: Date): LegSwapOptions {
-  const out: LegSwapOptions = { PRIMARY: [], HEDGE: [], CONTRARIAN: [], OTHER_GAMES: [] };
+  const out = emptySwapOptions();
   const leg = legs[legIndex];
   if (!leg) return out;
   const own = scorerFor(snapshot, effectiveGate(settings), settings.scoreModel)(leg.pick);
@@ -1428,7 +1429,7 @@ export function legSwapOptions(snapshot: GeneratorSnapshot, settings: GeneratorS
   for (const p of [...(snapshot.games.find((g) => g.gameId === leg.gameId)?.picks ?? []), leg.pick, ...alts.thisGame.map((a) => a.pick)]) gamePicks.set(p.pickId, p);
   const teams = teamFavDog(Array.from(gamePicks.values()));
   for (const a of alts.thisGame) {
-    const cls = classifySwapCandidate(legC, asCandidate(a.pick), { own: categoryFavDog(a.pick.category), ...teams });
+    const cls = swapTabOf(legC, asCandidate(a.pick), { own: categoryFavDog(a.pick.category), ...teams });
     if (cls.tab === null) continue;
     out[cls.tab].push(cls.note ? { ...a, note: cls.note } : a);
   }
