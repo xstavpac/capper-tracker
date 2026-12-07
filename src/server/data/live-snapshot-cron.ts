@@ -148,16 +148,21 @@ const PARAM_KEY = betKeySql({
 
 export type GateSport = { sportId: string; name: string; live: boolean; graded: boolean };
 
+// An instant as the UTC `timestamp` every DateTime column here stores. A bare Date parameter is a
+// timestamptz, and comparing it with a timestamp column casts through the session's TimeZone: right
+// only when that is UTC (Supabase's default), 6 hours off on a server set to America/Chicago.
+const utc = (d: Date) => Prisma.sql`(${d.toISOString()}::timestamptz AT TIME ZONE 'UTC')`;
+
 export async function readGate(now: Date, slateStart: Date, slateEnd: Date): Promise<GateSport[]> {
-  const liveLo = new Date(Math.max(slateStart.getTime(), now.getTime() - LIVE_WINDOW_MS));
-  const gradedSince = new Date(now.getTime() - FINAL_LOOKBACK_MS);
+  const liveLo = utc(new Date(Math.max(slateStart.getTime(), now.getTime() - LIVE_WINDOW_MS)));
+  const gradedSince = utc(new Date(now.getTime() - FINAL_LOOKBACK_MS));
   return prisma.$queryRaw<GateSport[]>`
     SELECT g."sportId", g.name, g.live, g.graded FROM (
       SELECT s.id AS "sportId", s.name,
         EXISTS (SELECT 1 FROM picks p WHERE p."sportId" = s.id AND p.status = 'PENDING' AND p."betType" <> 'MLP'
-                  AND p."gameTime" >= ${liveLo} AND p."gameTime" <= ${now}) AS live,
+                  AND p."gameTime" >= ${liveLo} AND p."gameTime" <= ${utc(now)}) AS live,
         EXISTS (SELECT 1 FROM picks p WHERE p."sportId" = s.id AND p.status IN ('WIN', 'LOSS', 'PUSH')
-                  AND p."gameTime" >= ${slateStart} AND p."gameTime" < ${slateEnd} AND p."gradedAt" > ${gradedSince}) AS graded
+                  AND p."gameTime" >= ${utc(slateStart)} AND p."gameTime" < ${utc(slateEnd)} AND p."gradedAt" > ${gradedSince}) AS graded
       FROM sports s WHERE s.name = ANY(${FEED_SPORT_NAMES}::text[])) g
     WHERE g.live OR g.graded`;
 }
@@ -276,8 +281,11 @@ export type WriteParams = {
 };
 
 export async function writeSnapshots(w: WriteParams): Promise<WriteResult> {
-  const liveLo = new Date(Math.max(w.slateStart.getTime(), w.now.getTime() - LIVE_WINDOW_MS));
-  const gradedSince = new Date(w.now.getTime() - FINAL_LOOKBACK_MS);
+  const liveLo = utc(new Date(Math.max(w.slateStart.getTime(), w.now.getTime() - LIVE_WINDOW_MS)));
+  const gradedSince = utc(new Date(w.now.getTime() - FINAL_LOOKBACK_MS));
+  const now = utc(w.now);
+  const slateStart = utc(w.slateStart);
+  const slateEnd = utc(w.slateEnd);
   const col = <K extends keyof BetKeyColumns>(k: K) => w.keys.map((x) => x[k]);
   const [r] = await prisma.$queryRaw<{ users: number; liveRows: number; finalRows: number }[]>`
     WITH o AS (
@@ -290,22 +298,22 @@ export async function writeSnapshots(w: WriteParams): Promise<WriteResult> {
     cand AS (
       SELECT p."userId" FROM picks p
       WHERE p."sportId" = ANY(${w.liveSportIds}::text[]) AND p.status = 'PENDING' AND p."betType" <> 'MLP'
-        AND p."gameTime" >= ${liveLo} AND p."gameTime" <= ${w.now}
+        AND p."gameTime" >= ${liveLo} AND p."gameTime" <= ${now}
       UNION
       SELECT p."userId" FROM picks p
       WHERE p."sportId" = ANY(${w.gradedSportIds}::text[]) AND p.status IN ('WIN', 'LOSS', 'PUSH')
-        AND p."gameTime" >= ${w.slateStart} AND p."gameTime" < ${w.slateEnd} AND p."gradedAt" > ${gradedSince}
+        AND p."gameTime" >= ${slateStart} AND p."gameTime" < ${slateEnd} AND p."gradedAt" > ${gradedSince}
     ),
     sp AS (
       SELECT p."userId", s.name AS sport, p.units, p.odds,
-        (p."gameTime" <= ${w.now} AND p."betType" <> 'MLP' AND s.name = ANY(${FEED_SPORT_NAMES}::text[])) AS started,
+        (p."gameTime" <= ${now} AND p."betType" <> 'MLP' AND s.name = ANY(${FEED_SPORT_NAMES}::text[])) AS started,
         CASE
           WHEN p.status <> 'PENDING' THEN 'G' || p.status::text
           WHEN p."betType" = 'MLP' OR NOT (s.name = ANY(${FEED_SPORT_NAMES}::text[])) THEN 'U'
-          ELSE COALESCE(o.code, CASE WHEN p."gameTime" > ${w.now} THEN 'P' ELSE 'X' END)
+          ELSE COALESCE(o.code, CASE WHEN p."gameTime" > ${now} THEN 'P' ELSE 'X' END)
         END AS code
       FROM cand c
-      JOIN picks p ON p."userId" = c."userId" AND p."gameTime" >= ${w.slateStart} AND p."gameTime" < ${w.slateEnd} AND p.status <> 'CANCELLED'
+      JOIN picks p ON p."userId" = c."userId" AND p."gameTime" >= ${slateStart} AND p."gameTime" < ${slateEnd} AND p.status <> 'CANCELLED'
       JOIN sports s ON s.id = p."sportId"
       LEFT JOIN o ON p.status = 'PENDING' AND o.k = ${PICK_KEY}
     ),

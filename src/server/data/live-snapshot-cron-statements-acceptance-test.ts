@@ -74,7 +74,7 @@ async function main() {
 
   const now = new Date();
   const slate = easternDefaultDayKey(now);
-  const { end: slateEnd } = easternDateRange(slate, slate);
+  const { start: slateStart, end: slateEnd } = easternDateRange(slate, slate);
   // Started games inside today's slate (the default day runs to 4 AM ET, past the slate's midnight end).
   const anchor = Math.min(now.getTime() - 0.5 * H, slateEnd.getTime() - 0.5 * H);
   const LIVE = ["Los Angeles Lakers", "Boston Celtics"] as const;
@@ -147,8 +147,9 @@ async function main() {
   const ownRows = (userId: string) =>
     logged.liveSnapshot.findMany({ where: { userId }, select: { id: true, netCents: true, winning: true, losing: true, tied: true, pending: true, awaitingGrade: true, graded: true, source: true, bySport: true, ts: true, slateDate: true }, orderBy: { id: "asc" } });
   const pageValue = async (userId: string, sportFilter?: string) => {
+    // Today's slate only, as the page loads it.
     const all = await logged.pick.findMany({
-      where: { userId, ...(sportFilter ? { sportId: sportFilter } : {}) },
+      where: { userId, gameTime: { gte: slateStart, lt: slateEnd }, ...(sportFilter ? { sportId: sportFilter } : {}) },
       select: { id: true, units: true, odds: true, betType: true, betDetail: true, line: true, period: true, pickedSide: true, homeTeam: true, awayTeam: true, gameTime: true, gameNumber: true, status: true, sport: { select: { name: true } } },
     });
     const p = computeLivePortfolio(toLivePortfolioRows(all), scores, now);
