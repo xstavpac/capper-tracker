@@ -190,6 +190,12 @@ live cron; the backstop for scripts and hand-run SQL):
 | At a glance (`getDayWinnersAndLosers`) | `picksGlance(userId, startKey, endKey)` | Reads capper names and isTest too. |
 | Day consensus (`getDayConsensus`) | `picksConsensus(userId, startKey, endKey)` | Cached as pairs. |
 
+**The board window and the /picks list are OFF by default** (`dataCacheBigPickReads()`, env
+`DATA_CACHE_BIG_PICK_READS=1` turns them on): at ~83 KB and ~185 KB an entry, each Data Cache miss costs about 6x
+the Supabase egress of the same bytes and a hit about 0.6x, so they only pay above ~94% hits. Off, they read Postgres
+directly (the board deduped per request with React `cache()`); their keys, tags, busts and tests stay so they can be
+turned on without rework. The other four are always on.
+
 The Data Cache stores JSON: each read turns its Date columns back into Dates (`reviveDates`). Not cached:
 `getMostBacked` (filters on `gameTime > now`), `getParlaysForUser`, `getFinalScoresForPicks` (shared game rows),
 MLP legs, and every write path's own reads (the import roster scan, capper-name decisions, the entitlement

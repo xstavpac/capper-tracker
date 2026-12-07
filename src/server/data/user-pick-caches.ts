@@ -19,6 +19,17 @@ import { cachedByTag } from "@/server/data/cached";
 
 export const USER_PICK_CACHE_TTL_SECONDS = 300;
 
+// OFF: the board window (~83 KB a load on prod, 11 billing units) and the /picks list (~185 KB, 23 units) read
+// Postgres directly, deduped within a request. In the Data Cache each miss is a write at ~$4-6.40 per million 8 KB
+// units, about 6x the Supabase egress of the same bytes, and a hit still costs ~0.6x of it: caching them only pays
+// above ~94% hits, which a 300 s TTL with 15-minute grading busts won't reach (2026-12-07 estimate at 10k users:
+// ~$560-900/month of Data Cache against ~$54/month of egress saved). The cached paths, keys, tags, busts and tests
+// all stay; DATA_CACHE_BIG_PICK_READS=1 in the environment re-enables both (read per call, so tests cover both
+// paths). The four small per-user caches (~1 unit each) are always on.
+export function dataCacheBigPickReads(): boolean {
+  return process.env.DATA_CACHE_BIG_PICK_READS === "1";
+}
+
 export function cachedUserPickRead<T>(userId: string, key: string, fn: () => Promise<T>): Promise<T> {
   if (!userId || !key.includes(`:${userId}`)) throw new Error("A per-user pick cache key must hold its userId: " + key);
   return cachedByTag(key, USER_PICK_CACHE_TTL_SECONDS, fn, userPickReadTags(userId));

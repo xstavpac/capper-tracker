@@ -152,6 +152,15 @@ async function main() {
     const game = { homeTeam: home, awayTeam: away, commenceTime: start };
 
     // ---- A. board window ----
+    // Default (switch off): a direct read of the exact window, nothing written to the Data Cache.
+    delete process.env.DATA_CACHE_BIG_PICK_READS;
+    store.clear();
+    loads = 0;
+    const directBoard = await getPicksForGames(u1, "NHL", [game]);
+    const directList = await getFilteredPicksForUser(u1, { startDateKey: easternDateKey(start), endDateKey: easternDateKey(start) });
+    check("A0: with the switch off the board and list write no board/list entry", !Array.from(store.keys()).some((k) => k.includes("board-window") || k.includes("picks-list")), Array.from(store.keys()).join(","));
+    // The cached paths below run with the switch on, so they keep working for a later re-enable.
+    process.env.DATA_CACHE_BIG_PICK_READS = "1";
     store.clear();
     loads = 0;
     const exact = await loadBoardWindowRows(u1, sport.id, start.getTime() - MAX_GAME_TIME_DRIFT_MS, start.getTime() + MAX_GAME_TIME_DRIFT_MS);
@@ -162,6 +171,7 @@ async function main() {
     same("A: the exact read has the center and both drift edges, not the bucket-only picks", exact.map((r) => r.id.split("-").pop()), ["earlyEdge", "center", "lateEdge"]);
     same("A: a miss returns exactly the exact read's rows (ids, order, columns)", strip(miss[0]), exact);
     same("A: a hit (from the JSON cache) is identical, Dates and all", hit, miss);
+    same("A0: the direct (switch-off) board equals the cached one", directBoard, miss);
     check("A: the hit's dates are real Dates", hit[0].every((r) => r.gameTime instanceof Date && r.datePosted instanceof Date) && hit[0].some((r) => r.evCheckedAt instanceof Date));
     check("A: the second call is served from the cache (no new load)", loads === loadsAfterMiss && loadsAfterMiss > 0, `loads=${loads}, after miss=${loadsAfterMiss}`);
     check("A: the row columns are BOARD_PICK_SELECT's (plus the capper)", Object.keys(hit[0][0]).sort().join() === [...Object.keys(BOARD_PICK_SELECT), "capper"].sort().join());
@@ -178,6 +188,7 @@ async function main() {
     const lMiss = await getFilteredPicksForUser(u1, filters);
     const lHit = await getFilteredPicksForUser(u1, filters);
     same("B: list miss == direct", lMiss, direct);
+    same("A0/B: the switch-off list for the game's day == the direct read", directList, await loadFilteredPicksForUser(u1, { startDateKey: day, endDateKey: day }));
     same("B: list hit == direct (Dates revived)", lHit, direct);
     check("B: list columns are FILTERED_PICK_SELECT's", Object.keys(lHit[0]).sort().join() === Object.keys(FILTERED_PICK_SELECT).sort().join());
     const byStatus = { ...filters, status: "WIN" as const };
@@ -203,6 +214,7 @@ async function main() {
     check("D: ...and so does the board window", board[0].find((r) => r.id.endsWith("lateEdge"))?.status === "WIN");
     same("D: user 2's entry is untouched", await getFilteredPicksForUser(u2, filters), u2Before);
   } finally {
+    delete process.env.DATA_CACHE_BIG_PICK_READS;
     await cleanup();
     await prisma.$disconnect();
   }

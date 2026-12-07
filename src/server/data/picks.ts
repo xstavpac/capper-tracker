@@ -28,7 +28,7 @@ import { clearGradeFailures } from "@/server/data/grading-failures";
 import { getCapperRoster } from "@/server/data/capper-roster";
 import { getSportIdByNameInsensitive } from "@/server/data/sport-ids";
 import { cacheKeys } from "@/lib/cache-keys";
-import { boardWindowBounds, cachedUserPickRead, perRequest, reviveDates } from "@/server/data/user-pick-caches";
+import { boardWindowBounds, cachedUserPickRead, dataCacheBigPickReads, perRequest, reviveDates } from "@/server/data/user-pick-caches";
 import type { GameCardStreak } from "@/lib/game-card-record-line";
 import { easternDateRange } from "@/lib/dates";
 import { categoryRecordKey, leagueRecordKey, propMarketRecordKey } from "@/lib/record-keys";
@@ -361,8 +361,9 @@ export const FILTERED_PICK_SELECT = {
   ...EV_BADGE_SELECT,
 } as const satisfies Prisma.PickSelect;
 
-// Cached per user + filter set (user-pick-caches.ts, tag picks:<userId>, 300 s). Every filter is in the key, and the
-// dates are Eastern day keys - never a timestamp - so two loads of the same view share one entry.
+// Read directly while dataCacheBigPickReads() is off (user-pick-caches.ts: the Data Cache costs more than the
+// egress it saves for an entry this size). When on: cached per user + filter set (tag picks:<userId>, 300 s). Every
+// filter is in the key, and the dates are Eastern day keys - never a timestamp - so two loads share one entry.
 type FilteredPickRow = Prisma.PickGetPayload<{ select: typeof FILTERED_PICK_SELECT }>;
 export const FILTERED_PICK_DATE_FIELDS = ["gameTime", "gradedAt", "evCheckedAt"] as const satisfies readonly (keyof FilteredPickRow)[];
 
@@ -371,6 +372,7 @@ export function pickFiltersKey(filters: PickFilters): string {
 }
 
 export async function getFilteredPicksForUser(userId: string, filters: PickFilters): Promise<FilteredPickRow[]> {
+  if (!dataCacheBigPickReads()) return loadFilteredPicksForUser(userId, filters);
   const rows = await cachedUserPickRead(userId, cacheKeys.picksList(userId, pickFiltersKey(filters)), () => loadFilteredPicksForUser(userId, filters));
   return reviveDates(rows, FILTERED_PICK_DATE_FIELDS);
 }
@@ -589,10 +591,11 @@ const BOARD_PICK_ORDER: Prisma.PickOrderByWithRelationInput[] = [{ gameTime: "as
 // outside [earliest - drift, latest + drift] can never reach a card. This used
 // to read +-2 days, which fetched picks no card could use.
 //
-// Cached per user (user-pick-caches.ts, tag picks:<userId>, 300 s): the rows of the window widened to 5-min
-// boundaries (boardWindowBounds), so every load of the same board reads the same key; they are cut back to the exact
-// window here, which leaves the result identical to the exact read. Dates are revived from the Data Cache's JSON.
 // Repeat calls within one request (the board and the Parlay slip both reading a league) share one promise.
+// While dataCacheBigPickReads() is off (user-pick-caches.ts: cost) the exact window is read directly. When on:
+// cached per user (tag picks:<userId>, 300 s), the rows of the window widened to 5-min boundaries
+// (boardWindowBounds) so every load of the same board reads the same key, cut back to the exact window here, which
+// leaves the result identical to the exact read; Dates are revived from the Data Cache's JSON.
 type BoardWindowRawRow = Prisma.PickGetPayload<{ select: typeof BOARD_PICK_SELECT }>;
 export const BOARD_WINDOW_DATE_FIELDS = ["datePosted", "gameTime", "evCheckedAt"] as const satisfies readonly (keyof BoardWindowRawRow)[];
 
@@ -605,6 +608,7 @@ export function loadBoardWindowRows(userId: string, sportId: string, fromMs: num
 }
 
 const readBoardWindowRows = perRequest(async (userId: string, sportId: string, bucketFromMs: number, bucketToMs: number): Promise<BoardWindowRawRow[]> => {
+  if (!dataCacheBigPickReads()) return loadBoardWindowRows(userId, sportId, bucketFromMs, bucketToMs);
   const rows = await cachedUserPickRead(userId, cacheKeys.boardWindow(userId, sportId, bucketFromMs, bucketToMs), () =>
     loadBoardWindowRows(userId, sportId, bucketFromMs, bucketToMs)
   );
@@ -613,7 +617,10 @@ const readBoardWindowRows = perRequest(async (userId: string, sportId: string, b
 
 async function boardPicksInWindow(userId: string, sportId: string, commenceTimes: number[]): Promise<BoardPickRow[]> {
   const { fromMs, toMs, bucketFromMs, bucketToMs } = boardWindowBounds(commenceTimes, MAX_GAME_TIME_DRIFT_MS);
-  const rows = (await readBoardWindowRows(userId, sportId, bucketFromMs, bucketToMs)).filter((r) => {
+  // Direct reads take the exact window (no extra rows); cached reads take the 5-min bucket. The cut is a no-op on
+  // the former.
+  const [readFrom, readTo] = dataCacheBigPickReads() ? [bucketFromMs, bucketToMs] : [fromMs, toMs];
+  const rows = (await readBoardWindowRows(userId, sportId, readFrom, readTo)).filter((r) => {
     const t = r.gameTime.getTime();
     return t >= fromMs && t <= toMs;
   });

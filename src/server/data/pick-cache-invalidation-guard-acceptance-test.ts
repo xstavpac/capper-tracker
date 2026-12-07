@@ -81,6 +81,21 @@ const PICK_WRITE_BUST = /\brevalidateUserPickCaches\s*\(|\brevalidateTag\(\s*cac
   const board = functionBody(read("src/server/data/picks.ts"), "boardPicksInWindow") ?? "";
   check("A: the board window reads the bucketed key and cuts back to the exact window", /boardWindowBounds\(/.test(board) && /t >= fromMs && t <= toMs/.test(board), board);
   check("A: the roster TTL is 24 h", /CAPPER_ROSTER_REVALIDATE_SECONDS = 86_400/.test(read("src/server/data/capper-roster.ts")));
+  // The two big reads stay out of the Data Cache unless DATA_CACHE_BIG_PICK_READS=1 (cost, user-pick-caches.ts).
+  check(
+    "A: the big-read switch is on only for DATA_CACHE_BIG_PICK_READS === \"1\"",
+    /export function dataCacheBigPickReads\(\): boolean \{\s*return process\.env\.DATA_CACHE_BIG_PICK_READS === "1";\s*\}/.test(read("src/server/data/user-pick-caches.ts"))
+  );
+  const picksSrc = read("src/server/data/picks.ts");
+  check(
+    "A: the /picks list reads directly while the switch is off",
+    /getFilteredPicksForUser\(userId: string, filters: PickFilters\)[^{]*\{\s*if \(!dataCacheBigPickReads\(\)\) return loadFilteredPicksForUser\(userId, filters\);/.test(picksSrc)
+  );
+  check(
+    "A: the board window reads directly (exact window) while the switch is off",
+    /const readBoardWindowRows = perRequest\(async[^{]*\{\s*if \(!dataCacheBigPickReads\(\)\) return loadBoardWindowRows\(/.test(picksSrc) &&
+      /dataCacheBigPickReads\(\) \? \[bucketFromMs, bucketToMs\] : \[fromMs, toMs\]/.test(picksSrc)
+  );
 }
 
 // ---- B. every write path busts ----
