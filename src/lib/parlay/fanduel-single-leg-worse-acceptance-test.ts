@@ -1,5 +1,5 @@
 // "Send to FanDuel": the Worse line chip, its "harder to win" suffix and the banner are for a link carrying two or more
-// SENT legs. A one-leg bet (a 1-leg slip, a 2-leg slip that only sent one, or a slip whose other legs were removed)
+// SENT legs. A one-leg bet (a 1-leg slip, a 2- or 3-leg slip that only sent one, or a slip whose other legs were removed)
 // gets none of them; the neutral "Sent as X · pick Y" line stays, and so does a Better line chip.
 // Pure - no DB. Run with:
 //   node --require ./scripts/server-only-stub.cjs --import tsx src/lib/parlay/fanduel-single-leg-worse-acceptance-test.ts
@@ -98,6 +98,8 @@ async function main() {
   };
   const sendWith = async (res: FanDuelLinkResponse, legs: { pickId: string; betDetail: string }[]) => {
     response = res;
+    // An empty slip first: a new legs key clears the previous case's result and removals.
+    await act(() => root.render(h(SendToFanDuel, { legs: [] })));
     await act(() => root.render(h(SendToFanDuel, { legs })));
     await settle();
     await click(button((b) => b.textContent === "Send to FanDuel" || b.textContent === "Check FanDuel again"));
@@ -125,6 +127,24 @@ async function main() {
   check("removing B leaves a one-leg link: warning gone", warned(), NONE);
   await click(button((b) => b.textContent === "Undo"));
   check("Undo: two legs again, warning back", warned(), ALL);
+
+  // Three legs selected, one sent: the count is the legs actually sent, never the ones selected or listed.
+  const threeLegs = [...twoLegs, { pickId: "c", betDetail: "Leg C Under 3.5" }];
+  await sendWith({ url: buildFanDuelBetslipUrl([sel(1)]), legs: [worseLeg("a", 1), notFound("b"), notFound("c")] }, threeLegs);
+  check("3 selected, 1 sent (2 unavailable): no chip, suffix or banner", warned(), NONE);
+  check("...the header says 1 of 3", text().includes("On FanDuel · 1 of 3 legs"), true);
+
+  await sendWith({ url: buildFanDuelBetslipUrl([sel(1), sel(2), sel(3)]), legs: [worseLeg("a", 1), plainLeg("b", 2), plainLeg("c", 3)] }, threeLegs);
+  check("3 selected, 3 sent, one worse: chip, suffix and banner", warned(), ALL);
+  await click(button((b) => b.getAttribute("aria-label") === "Remove Leg B ML from this slip"));
+  check("...B removed, 2 sent: still warned", warned(), ALL);
+  await click(button((b) => b.getAttribute("aria-label") === "Remove Leg C Under 3.5 from this slip"));
+  check("...C removed too, 1 sent: no chip, suffix or banner", warned(), NONE);
+
+  await sendWith({ url: buildFanDuelBetslipUrl([sel(1), sel(2)]), legs: [worseLeg("a", 1), plainLeg("b", 2), notFound("c")] }, threeLegs);
+  check("3 selected, 2 sent (1 unavailable), one worse: warned", warned(), ALL);
+  await click(button((b) => b.getAttribute("aria-label") === "Remove Leg B ML from this slip"));
+  check("...B removed, 1 sent + 1 unavailable: no chip, suffix or banner", warned(), NONE);
 
   await act(() => root.unmount());
   if (failures > 0) {
