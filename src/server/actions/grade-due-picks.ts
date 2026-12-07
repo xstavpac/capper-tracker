@@ -5,6 +5,7 @@ import { requireUser } from "@/server/auth";
 import { cacheKeys } from "@/lib/cache-keys";
 import { RESOLVABLE_SPORT_KEYS } from "@/server/data/odds";
 import { gradeUserPagePicks } from "@/server/data/page-grading";
+import { revalidateLivePulse } from "@/server/data/live-pulse-invalidation";
 
 // On-view grading, called after paint by GradeDuePicks when the page it is on
 // loaded a pending pick whose game is over (see lib/gradeable-picks.ts). Runs
@@ -26,6 +27,10 @@ export async function gradeDuePicksAction(sportKeys?: string[]): Promise<{ grade
   if (requested.length === 0) return { graded: 0 };
 
   const graded = await gradeUserPagePicks(user.id, requested);
-  if (graded > 0) revalidateTag(cacheKeys.dashboard(user.id));
+  if (graded > 0) {
+    revalidateTag(cacheKeys.dashboard(user.id));
+    // The Live tab's Picks Pulse counts read the rows' stored status.
+    revalidateLivePulse(user.id);
+  }
   return { graded };
 }

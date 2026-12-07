@@ -1,0 +1,442 @@
+"use client";
+
+// Picks Pulse on the Live tab: the chart card between the sport chips and the record-by-category panel, all
+// sports (the chips do not filter it). Same card on desktop and phones; phones get a shorter chart with the
+// status panel stacked under it.
+//
+// Data: only what the page's LivePortfolioProvider (components/live/live-pulse.tsx) already holds - today's
+// valuation (portfolio), its score poll, and today's snapshot points (read on load and on tab-visible).
+// This card adds ONE read, and only in two cases, never polled: the 3-day range
+// (GET /api/live/snapshots?from&to) the first time 3D is chosen, or - with no game live and no line today -
+// the same range once, for the last slate's line. Either way it is read at most once per page view.
+//
+// States:
+//   live     - a pick's game is in progress: today's line in green / red, the card tinted to match, a Live pill.
+//   inactive - nothing live: the most recent slate's curve (today's, or the last one logged) in grey, an
+//              "Inactive" tag, and the subtitle "No games live · showing the last slate". Never an empty card.
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useLivePortfolio } from "@/components/picks/live-portfolio";
+import { PanelShell, TINTS, RED } from "@/components/dashboard/panel-shell";
+import { MUTED } from "@/components/dashboard/stat-card";
+import { ActivityIcon } from "@/components/dashboard/cappers-icons";
+import { addDaysToDateKey } from "@/lib/dates";
+import type { LivePoint } from "@/lib/live-points";
+import {
+  buildContinuousModel,
+  buildOverlayModel,
+  buildTodayModel,
+  daysLoggedNote,
+  lastSlateBefore,
+  monotonePath,
+  pulseStatus,
+  RANGE_SLATES,
+  slatesForRange,
+  splitAtGaps,
+  unitsLabel,
+  type ChartModel,
+  type PulseCounts,
+  type SlateRows,
+} from "@/lib/live-pulse-chart";
+
+const GREEN = "#16a34a";
+const RED_HEX = "#dc2626";
+const GREY = "#94A3B8";
+const NO_POINTS: LivePoint[] = [];
+
+type View = "today" | "3d";
+type Mode = "continuous" | "overlay";
+type RangeStatus = "idle" | "loading" | "done" | "error";
+
+// The Feed | Grid toggle's own skin (globals.css .live-seg*), at the card header's size.
+function Seg<K extends string>({ label, value, options, onChange }: { label: string; value: K; options: [K, string][]; onChange: (k: K) => void }) {
+  return (
+    <div role="group" aria-label={label} className="live-seg flex h-[34px] flex-none items-center gap-[2px] rounded-full border p-[2px]">
+      {options.map(([k, text]) => (
+        <button
+          key={k}
+          type="button"
+          aria-pressed={value === k}
+          onClick={() => onChange(k)}
+          className={"inline-flex h-7 items-center whitespace-nowrap rounded-full px-3 text-[12.5px] font-semibold leading-none transition " + (value === k ? "live-seg-on" : "live-seg-off")}
+        >
+          {text}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+// The 3-day range, read once per page view when first needed (3D, or the inactive fallback).
+async function fetchRange(dayKey: string): Promise<SlateRows[]> {
+  const from = addDaysToDateKey(dayKey, -(RANGE_SLATES - 1));
+  const res = await fetch("/api/live/snapshots?from=" + from + "&to=" + dayKey, { cache: "no-store" });
+  if (!res.ok) throw new Error("live snapshots range " + res.status);
+  const data = await res.json();
+  return Array.isArray(data?.slates) ? data.slates : [];
+}
+
+export function LivePulseCard() {
+  const lp = useLivePortfolio();
+  const [tz, setTz] = useState<string | null>(null);
+  useEffect(() => setTz(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"), []);
+  const [view, setView] = useState<View>("today");
+  const [mode, setMode] = useState<Mode>("continuous");
+  const [range, setRange] = useState<SlateRows[] | null>(null);
+  const [rangeStatus, setRangeStatus] = useState<RangeStatus>("idle");
+  const requested = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  const live = !!lp && lp.portfolio.inPlay > 0;
+  const todayPoints = lp?.points ?? NO_POINTS;
+  // Nothing live and no line today (once today's read has answered): show the last slate logged.
+  const needFallback = !!lp && !live && lp.snapshotsLoaded && todayPoints.length === 0;
+  const wantRange = view === "3d" || needFallback;
+  const dayKey = lp?.dayKey ?? "";
+  useEffect(() => {
+    if (!wantRange || requested.current || !dayKey) return;
+    requested.current = true;
+    setRangeStatus("loading");
+    fetchRange(dayKey).then(
+      (slates) => {
+        if (!mounted.current) return;
+        setRange(slates);
+        setRangeStatus("done");
+      },
+      () => {
+        if (mounted.current) setRangeStatus("error");
+      }
+    );
+  }, [wantRange, dayKey]);
+  const retry = () => {
+    requested.current = false;
+    setRangeStatus("idle");
+  };
+
+  const net = lp?.portfolio.netUnits ?? 0;
+  const now = lp?.now ?? 0;
+  const todayModel = useMemo(
+    () => (lp && tz ? buildTodayModel({ points: lp.points, now: lp.now, current: lp.portfolio.netUnits, from: lp.chartFrom, live, tz }) : null),
+    [lp, tz, live]
+  );
+  const fallback = useMemo(() => (needFallback && range ? lastSlateBefore(range, dayKey) : null), [needFallback, range, dayKey]);
+  const fallbackModel = useMemo(
+    () => (fallback && tz ? buildTodayModel({ points: fallback.points, now, current: fallback.settled, from: null, live: false, tz }) : null),
+    [fallback, tz, now]
+  );
+  const slates = useMemo(() => (range ? slatesForRange(range, dayKey, todayPoints, todayPoints.length > 0 ? net : null) : null), [range, dayKey, todayPoints, net]);
+  const continuous = useMemo(() => (slates && tz ? buildContinuousModel({ slates, todayKey: dayKey, now, current: net, live, tz }) : null), [slates, tz, dayKey, now, net, live]);
+  const overlay = useMemo(() => (slates && tz ? buildOverlayModel({ slates, todayKey: dayKey, now, current: net, live, tz }) : null), [slates, tz, dayKey, now, net, live]);
+
+  if (!lp) return null;
+
+  // The header number: the live net; with no play today and the last slate shown, that slate's result.
+  const shownNet = !lp.visible && fallback ? fallback.settled : net;
+  const tone = live && net > 0.005 ? "up" : live && net < -0.005 ? "down" : "neutral";
+  const subtitle =
+    view === "3d" && mode === "continuous" && continuous
+      ? "Running total, last " + slates!.length + (slates!.length === 1 ? " day" : " days") + ": " + unitsLabel(continuous.total) + " · All sports"
+      : !live && view === "today"
+        ? "No games live · showing the last slate"
+        : "If every game ended at the current score · All sports";
+
+  let body: ReactNode;
+  let note: string | null = null;
+  if (!tz) body = <PlotMessage text="Loading…" />;
+  else if (view === "today") {
+    const model = todayModel ?? fallbackModel;
+    if (model) body = <Plot model={model} live={live} />;
+    else if (live) body = <PlotMessage text="Waiting for the first score…" />;
+    else if (needFallback && rangeStatus === "error") body = <PlotMessage text="Couldn't load the last slate" onRetry={retry} />;
+    else if (!lp.snapshotsLoaded || (needFallback && rangeStatus !== "done")) body = <PlotMessage text="Loading…" />;
+    else body = <PlotMessage text="No slates logged yet" flat />;
+  } else {
+    const model = mode === "continuous" ? continuous : overlay;
+    if (rangeStatus === "error") body = <PlotMessage text="Couldn't load the last 3 days" onRetry={retry} />;
+    else if (rangeStatus !== "done") body = <PlotMessage text="Loading…" />;
+    else if (!model) body = <PlotMessage text="No slates logged in the last 3 days" flat />;
+    else body = <Plot model={model} live={live} />;
+    if (slates && rangeStatus === "done") note = daysLoggedNote(slates.length);
+  }
+
+  const controls = (
+    <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+      {view === "3d" && (
+        <Seg
+          label="3-day layout"
+          value={mode}
+          options={[
+            ["continuous", "Continuous"],
+            ["overlay", "Overlay"],
+          ]}
+          onChange={setMode}
+        />
+      )}
+      <Seg
+        label="Chart range"
+        value={view}
+        options={[
+          ["today", "Today"],
+          ["3d", "3D"],
+        ]}
+        onChange={setView}
+      />
+      {live && (
+        <span className="lv-live inline-flex h-[26px] flex-none items-center gap-1.5 rounded-full bg-red-100 px-2.5 text-[11.5px] font-semibold leading-none text-red-700 dark:bg-red-500/15 dark:text-red-400">
+          <span className={"h-1.5 w-1.5 rounded-full " + (lp.stale ? "bg-slate-400" : "animate-pulse bg-[#dc2626]")} aria-hidden="true" />
+          Live
+        </span>
+      )}
+    </div>
+  );
+
+  return (
+    <div data-pulse-card="" data-state={live ? "live" : "inactive"} data-view={view} data-mode={view === "3d" ? mode : undefined} data-tone={tone}>
+      <PanelShell
+        theme={{
+          ...TINTS.neutral,
+          card: "live-panel lv-gpanel" + (tone === "up" ? " lv-pp-up" : tone === "down" ? " lv-pp-down" : ""),
+          iconWrap: TINTS.neutral.iconWrap + " lv-ico",
+          title: "Picks Pulse",
+          subtitle: (
+            <>
+              {subtitle}
+              {live && lp.stale && <span className="ml-1.5 font-semibold text-amber-700 dark:text-amber-400">· Scores delayed</span>}
+            </>
+          ),
+          icon: <ActivityIcon className="h-[17px] w-[17px] stroke-[2.2]" />,
+        }}
+        titleBadge={
+          !live ? (
+            <span data-inactive="" className="ml-2 inline-flex h-[18px] items-center rounded-full bg-[#EEF0F4] px-2 align-middle text-[10.5px] font-semibold leading-none text-[#64748B] dark:bg-white/10 dark:text-muted-foreground">
+              Inactive
+            </span>
+          ) : undefined
+        }
+        control={controls}
+        footer={null}
+        wrapSubtitle
+        wrapControl
+      >
+        <p
+          data-net=""
+          className={
+            "pl-[38px] text-[30px] font-bold leading-[1.1] tracking-[-0.02em] tabular-nums " +
+            (!live ? "text-[#64748B] dark:text-muted-foreground" : shownNet < -0.005 ? "text-[#B91C1C] dark:text-red-400" : "text-[#15803D] dark:text-emerald-400")
+          }
+        >
+          {unitsLabel(shownNet)}
+        </p>
+        <div className="mt-2.5 grid gap-3 md:grid-cols-[minmax(0,250px)_minmax(0,1fr)]">
+          <div className="order-1 min-w-0 rounded-[14px] border border-[#E6E8EF] bg-white px-2 pb-1.5 pt-2 dark:border-border dark:bg-card md:order-2">
+            <div className={"relative h-[170px] md:h-[220px] " + (live && lp.stale ? "opacity-60 grayscale" : "")}>
+              {body}
+              {view === "today" && todayModel?.earlier != null && (
+                // The quiet early part of the day is folded (lib/live-chart-window.ts): the net when the line starts.
+                <p data-earlier="" className="pointer-events-none absolute left-[46px] top-1 text-[11px] font-medium tabular-nums text-muted-foreground">
+                  {"Earlier: " + unitsLabel(todayModel.earlier)}
+                </p>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-x-3 px-1 pt-1 text-[11px] font-medium text-muted-foreground">
+              <span>Dashed line = missed snapshots</span>
+              {note && <span data-days-note="">{note}</span>}
+            </div>
+          </div>
+          <div className="order-2 min-w-0 md:order-1">
+            <StatusPanel counts={lp.portfolio.counts} />
+          </div>
+        </div>
+      </PanelShell>
+    </div>
+  );
+}
+
+function PlotMessage({ text, onRetry, flat }: { text: string; onRetry?: () => void; flat?: boolean }) {
+  return (
+    <div className="absolute inset-0 flex items-center justify-center">
+      {flat && <span className="absolute inset-x-[40px] top-1/2 border-t-[1.5px] border-[#CBD5E1] dark:border-white/20" aria-hidden="true" />}
+      <span className="relative flex items-center gap-2 bg-white px-2 text-[13px] font-medium text-muted-foreground dark:bg-card">
+        {text}
+        {onRetry && (
+          <button type="button" onClick={onRetry} className="rounded-[9px] border border-[#E6E8EF] bg-white px-2.5 py-1 text-xs font-semibold text-foreground hover:bg-[#F4F6FA] dark:border-border dark:bg-card">
+            Retry
+          </button>
+        )}
+      </span>
+    </div>
+  );
+}
+
+// The box's size in CSS px (ResizeObserver); a fixed fallback where there is none (tests).
+function useBoxSize<T extends HTMLElement>(): [RefObject<T>,{ w: number; h: number }] {
+  const ref = useRef<T>(null);
+  const [size, setSize] = useState({ w: 600, h: 200 });
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      const w = el.clientWidth;
+      const h = el.clientHeight;
+      if (w > 0 && h > 0) setSize((s) => (s.w === w && s.h === h ? s : { w, h }));
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  return [ref, size];
+}
+
+const tickU = (v: number) => (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v) + "u";
+
+// The chart itself: an SVG in CSS px. Smooth (monotone) curves per run of snapshots; a gap of more than
+// 10 minutes between two points is a dashed straight line, never a solid interpolation.
+function Plot({ model: m, live }: { model: ChartModel; live: boolean }) {
+  const uid = useId().replace(/:/g, "");
+  const [ref, { w, h }] = useBoxSize<HTMLDivElement>();
+  const hasLabels = m.lines.some((l) => l.endLabel);
+  const L = 40;
+  const R = hasLabels ? 64 : 14;
+  const T = m.dayLabels.length > 0 ? 18 : 10;
+  const B = 20;
+  const pw = Math.max(1, w - L - R);
+  const ph = Math.max(1, h - T - B);
+  const sx = (x: number) => L + ((x - m.xMin) / Math.max(1e-9, m.xMax - m.xMin)) * pw;
+  const sy = (v: number) => T + ((m.yMax - v) / Math.max(1e-9, m.yMax - m.yMin)) * ph;
+  const y0 = sy(0);
+  const split = Math.min(1, Math.max(0, (y0 - T) / ph));
+  const grad = "pg" + uid;
+  const above = "pa" + uid;
+  const below = "pb" + uid;
+  const last = m.lines[m.lines.length - 1]?.pts.slice(-1)[0];
+
+  return (
+    <div ref={ref} className="absolute inset-0">
+      <svg width={w} height={h} className="block overflow-visible" role="img" aria-label={"Picks Pulse chart" + (last ? ", now " + unitsLabel(last.v) : "")}>
+        <defs>
+          <linearGradient id={grad} gradientUnits="userSpaceOnUse" x1="0" y1={T} x2="0" y2={T + ph}>
+            <stop offset={split} stopColor={GREEN} />
+            <stop offset={split} stopColor={RED_HEX} />
+          </linearGradient>
+          <clipPath id={above}>
+            <rect x={0} y={0} width={w} height={Math.max(0, y0)} />
+          </clipPath>
+          <clipPath id={below}>
+            <rect x={0} y={y0} width={w} height={Math.max(0, h - y0)} />
+          </clipPath>
+        </defs>
+        {m.yTicks.map((v) => (
+          <g key={v}>
+            {v !== 0 && <line x1={L} x2={L + pw} y1={sy(v)} y2={sy(v)} stroke="#E8EDF4" strokeWidth={1} className="dark:stroke-white/10" />}
+            <text x={L - 6} y={sy(v)} dy="0.32em" textAnchor="end" fontSize={11} fill="currentColor" className="text-slate-500 dark:text-slate-400">
+              {tickU(v)}
+            </text>
+          </g>
+        ))}
+        {m.dividers.map((x) => (
+          <line key={x} data-divider="" x1={sx(x)} x2={sx(x)} y1={T - 14} y2={T + ph} stroke="#B8C3D3" strokeWidth={1} strokeDasharray="3 4" />
+        ))}
+        {m.dayLabels.map((d) => (
+          <text key={d.label} x={sx(d.x)} y={T - 6} textAnchor="middle" fontSize={11} fontWeight={600} fill="currentColor" className="text-slate-500 dark:text-slate-400">
+            {d.label}
+          </text>
+        ))}
+        {m.xTicks.map((k) => (
+          <text key={k.x} x={sx(k.x)} y={T + ph + 15} textAnchor="middle" fontSize={11} fill="currentColor" className="text-slate-500 dark:text-slate-400">
+            {k.label}
+          </text>
+        ))}
+        {/* The zero line, emphasized. */}
+        <line x1={L} x2={L + pw} y1={y0} y2={y0} stroke="#94A3B8" strokeWidth={1.5} />
+        {m.lines.map((line) => {
+          const { runs, gaps } = splitAtGaps(line.pts);
+          const ghost = line.tone === "ghost";
+          const grey = line.tone === "grey";
+          const stroke = ghost || grey ? GREY : "url(#" + grad + ")";
+          const end = line.pts[line.pts.length - 1];
+          return (
+            <g key={line.key} data-line={line.tone} opacity={ghost ? 0.85 : 1}>
+              {runs.map((run, i) => {
+                const px = run.map((p) => ({ x: sx(p.x), y: sy(p.v) }));
+                const d = monotonePath(px);
+                const area = run.length > 1 ? d + " L" + px[px.length - 1].x.toFixed(1) + " " + y0.toFixed(1) + " L" + px[0].x.toFixed(1) + " " + y0.toFixed(1) + " Z" : null;
+                return (
+                  <g key={i}>
+                    {area && !ghost && grey && <path d={area} fill="#E9EDF3" fillOpacity={0.8} className="dark:fill-white/10" />}
+                    {area && !ghost && !grey && (
+                      <>
+                        <path d={area} fill={GREEN} fillOpacity={0.14} clipPath={"url(#" + above + ")"} />
+                        <path d={area} fill={RED_HEX} fillOpacity={0.12} clipPath={"url(#" + below + ")"} />
+                      </>
+                    )}
+                    <path data-run="" d={d} fill="none" stroke={stroke} strokeWidth={ghost ? 1.25 : 2.5} strokeLinecap="round" strokeLinejoin="round" />
+                  </g>
+                );
+              })}
+              {gaps.map(([a, b], i) => (
+                <line key={"g" + i} data-gap="" x1={sx(a.x)} y1={sy(a.v)} x2={sx(b.x)} y2={sy(b.v)} stroke={stroke} strokeWidth={ghost ? 1.25 : 2} strokeDasharray="4 4" strokeLinecap="round" />
+              ))}
+              {line.dot && end && (
+                <circle data-dot="" cx={sx(end.x)} cy={sy(end.v)} r={4.5} fill={grey ? GREY : end.v < 0 ? RED_HEX : GREEN} stroke="#fff" strokeWidth={2} className={live && !grey ? undefined : "dark:stroke-transparent"} />
+              )}
+              {line.endLabel && end && (
+                <text x={sx(end.x) + 5} y={sy(end.v)} dy="0.32em" fontSize={10.5} fontWeight={600} fill="currentColor" className="text-slate-500 dark:text-slate-400">
+                  {line.endLabel}
+                </text>
+              )}
+            </g>
+          );
+        })}
+      </svg>
+    </div>
+  );
+}
+
+// Left of the chart (under it on phones). No ROI, no At Risk.
+function StatusPanel({ counts: c }: { counts: PulseCounts }) {
+  const s = pulseStatus(c);
+  const tiles: [string, number, string, string][] = [
+    ["Winning", c.winning, "lv-g ct-g", "text-[#14773A] dark:text-emerald-400"],
+    ["Losing", c.losing, "lv-r ct-r", RED],
+    ["Pending", c.pending, "lv-pp-n", MUTED],
+    ["Awaiting grade", c.awaitingGrade, "lv-pp-b", "text-brand-700 dark:text-brand-300"],
+  ];
+  return (
+    <div data-status="" className="flex h-full flex-col gap-2.5">
+      <div className="rounded-[14px] border border-[#E6E8EF] bg-white px-3.5 py-3 dark:border-border dark:bg-card">
+        <div className="flex items-baseline justify-between gap-2">
+          <span className={"text-[10.5px] font-semibold uppercase tracking-[0.07em] " + MUTED}>Live picks</span>
+          <span data-live-count="" className="text-lg font-semibold leading-none tabular-nums text-foreground">
+            {s.live}
+          </span>
+        </div>
+        <div className="mt-2.5 flex h-2 overflow-hidden rounded-full bg-[#EEF0F4] dark:bg-white/10" aria-hidden="true">
+          <span data-bar="winning" className="h-full bg-[#16a34a]" style={{ width: s.bar.winning + "%" }} />
+          <span data-bar="losing" className="h-full bg-[#dc2626]" style={{ width: s.bar.losing + "%" }} />
+          <span data-bar="pending" className="h-full bg-[#CBD5E1] dark:bg-slate-500" style={{ width: s.bar.pending + "%" }} />
+        </div>
+        <p data-decided="" className={"mt-2 text-xs font-medium tabular-nums " + MUTED}>
+          {s.winPct === null ? "Of decided: none yet" : "Of decided: " + s.winPct + "% winning · " + s.losePct + "% losing"}
+        </p>
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        {tiles.map(([label, n, cls, toneCls]) => (
+          <div key={label} className="lv-cell">
+            <div data-tile={label} className={"lv-tile lv-static rounded-2xl border px-3.5 py-2.5 " + cls}>
+              <p className={"lv-lab truncate text-[10.5px] font-semibold uppercase tracking-[0.07em] " + toneCls}>{label}</p>
+              <p className="lv-rec text-lg font-semibold leading-[1.3] tracking-[-0.02em] tabular-nums text-foreground">{n}</p>
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className={"flex items-center justify-between gap-2 px-0.5 text-xs font-medium tabular-nums " + MUTED}>
+        <span data-tied="">{"+ " + c.tied + " tied"}</span>
+        <span data-graded="">{c.settled + " graded today"}</span>
+      </div>
+    </div>
+  );
+}

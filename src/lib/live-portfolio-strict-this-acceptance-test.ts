@@ -11,8 +11,8 @@
 //   2. FinalRefreshGate on its DEFAULT timers: a live -> final transition schedules and fires one refresh, and
 //      dispose cancels a pending one - no throw;
 //   3. the real components through a live -> final transition: /picks' LivePortfolioProvider with the Momentum
-//      card on its Live view (Recharts' ResponsiveContainer observes its box), and /live's LivePulseProvider with
-//      Picks Pulse. Nothing throws, the page stays mounted, /picks refreshes once, /live never.
+//      card (Recharts' ResponsiveContainer observes its box), and /live's LivePulseProvider with the Picks Pulse
+//      chart card (its own ResizeObserver). Nothing throws, the page stays mounted, /picks refreshes once, /live never.
 //
 // Run: npx tsx src/lib/live-portfolio-strict-this-acceptance-test.ts
 import { JSDOM } from "jsdom";
@@ -212,14 +212,15 @@ async function main() {
   const { AppRouterContext } = await import("next/dist/shared/lib/app-router-context.shared-runtime");
   const { LivePortfolioProvider } = await import("@/components/picks/live-portfolio");
   const { MomentumCard } = await import("@/components/picks/momentum-card");
-  const { LivePulseProvider, PicksPulse } = await import("@/components/live/live-pulse");
+  const { LivePulseProvider } = await import("@/components/live/live-pulse");
+  const { LivePulseCard } = await import("@/components/live/live-pulse-chart");
   const flush = () => new Promise<void>((r) => setImmediate(r));
   const settle = () =>
     React.act(async () => {
       for (let i = 0; i < 6; i++) await flush();
     });
 
-  // /picks: the provider polls the sport itself; Momentum on its Live view.
+  // /picks: the provider polls the sport itself (the ledger chips); the settled Momentum card.
   {
     let refreshes = 0;
     const router = { push() {}, replace() {}, prefetch() {}, refresh: () => void refreshes++, back() {}, forward() {} };
@@ -230,7 +231,7 @@ async function main() {
     const card = h(MomentumCard, { key: "m", events: [], unstamped: 0, uniqueEvents: [], uniqueUnstamped: 0, tileNet: 0, isToday: true, todayKey: "2026-12-02", rangeFilters: {} });
     await React.act(async () => {
       root.render(
-        h(AppRouterContext.Provider, { value: router as never }, h(LivePortfolioProvider, { rows: ROWS, dayKey: "2026-12-02", unfiltered: true, serverNowMs: Date.now(), available: true, initialLive: true, children: [card] }))
+        h(AppRouterContext.Provider, { value: router as never }, h(LivePortfolioProvider, { rows: ROWS, dayKey: "2026-12-02", serverNowMs: Date.now(), available: true, children: [card] }))
       );
     });
     await settle();
@@ -257,7 +258,7 @@ async function main() {
     container.remove();
   }
 
-  // /live: the board's poll feeds the provider (feed prop); Picks Pulse draws.
+  // /live: the board's poll feeds the provider (feed prop); the Picks Pulse chart card draws.
   {
     let refreshes = 0;
     const router = { push() {}, replace() {}, prefetch() {}, refresh: () => void refreshes++, back() {}, forward() {} };
@@ -270,7 +271,7 @@ async function main() {
           h(
             AppRouterContext.Provider,
             { value: router as never },
-            h(LivePulseProvider, { rows: ROWS, dayKey: "2026-12-02", serverNowMs: Date.now(), activeSport: NBA, boardMounted: true, initialScores: slate(a, b), children: h(PicksPulse) })
+            h(LivePulseProvider, { rows: ROWS, dayKey: "2026-12-02", serverNowMs: Date.now(), activeSport: NBA, boardMounted: true, initialScores: slate(a, b), children: h(LivePulseCard) })
           )
         );
       });
@@ -285,7 +286,7 @@ async function main() {
     });
     await settle();
     check("/live: no exception through games going final", errors, []);
-    check("/live: Picks Pulse still mounted", container.querySelector(".bnr-pcard") !== null, true);
+    check("/live: the Picks Pulse card still mounted", container.querySelector("[data-pulse-card]") !== null, true);
     check("/live: a final never refreshes the page here", refreshes, 0);
     await React.act(async () => root.unmount());
     container.remove();

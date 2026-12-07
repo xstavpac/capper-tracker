@@ -15,6 +15,7 @@ import {
 import { revalidateReviewQueue } from "@/server/data/ingest-review-queue";
 import { LIVE_SPORTS, RESOLVABLE_SPORT_KEYS } from "@/server/data/odds";
 import { gradeUserPagePicks } from "@/server/data/page-grading";
+import { revalidateLivePulse } from "@/server/data/live-pulse-invalidation";
 
 // The review queue's answers. The session user is the only identity used: the data layer filters every query by
 // (itemId, userId), so another user's item answers "not found" exactly like a missing one.
@@ -33,7 +34,10 @@ async function gradeIfStarted(userId: string, pickId: string): Promise<string | 
   if (sportKey && RESOLVABLE_SPORT_KEYS.includes(sportKey) && pick.gameTime.getTime() <= Date.now()) {
     try {
       const graded = await gradeUserPagePicks(userId, [sportKey]);
-      if (graded > 0) revalidateTag(cacheKeys.dashboard(userId));
+      if (graded > 0) {
+        revalidateTag(cacheKeys.dashboard(userId));
+        revalidateLivePulse(userId);
+      }
     } catch {
       // Best effort: the grading cron picks it up.
     }

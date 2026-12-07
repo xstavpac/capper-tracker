@@ -1,4 +1,6 @@
+import { redirect } from "next/navigation";
 import { requireUser } from "@/server/auth";
+import { picksRedirectTarget } from "@/lib/picks-redirects";
 import { getFilteredPicksForUser, getSportsWithLeagues, withCapperAndSportNames } from "@/server/data/picks";
 import {
   getPicksSummary,
@@ -101,6 +103,9 @@ export default async function PicksPage({
     endDate?: string;
   };
 }) {
+  // /picks?momentum=live (the old Live view of the Momentum card) is the Live tab's Picks Pulse now: no reads here.
+  const moved = picksRedirectTarget(searchParams);
+  if (moved) redirect(moved);
   const user = await requireUser();
 
   const now = new Date();
@@ -272,12 +277,10 @@ export default async function PicksPage({
   };
   const livePicks = ledgerPicks.filter((p) => p.phase === "live").length;
   // The live portfolio: today's slate only (the same Eastern day the sections use), from rows already
-  // loaded - the Momentum card's Live mode and the ledger's chips share one score poll, run in both
-  // card modes (components/picks/live-portfolio.tsx).
+  // loaded - the ledger's Winning / Losing chips, one score poll (components/picks/live-portfolio.tsx).
+  // No live line here (that is the Live tab's Picks Pulse), so no snapshot rows are read.
   const liveToday = !isRange && startDateKey === todayKey;
   const liveRows = liveToday ? toLivePortfolioRows(picks) : [];
-  // The live line's server snapshots are the whole slate's net, so only the unfiltered view reads or writes them.
-  const liveUnfiltered = !filters.capperId && !sportIdFilter && !filters.status && !betTypeFilter;
   const laterPicks = ledgerPicks.filter((p) => p.phase === "pending").length;
 
   // The Settled header's own record and net units (same units math as each row's Won / Lost pill).
@@ -325,7 +328,7 @@ export default async function PicksPage({
             countText={picks.length + " pick" + (picks.length === 1 ? "" : "s")}
           />
 
-          <LivePortfolioProvider rows={liveRows} dayKey={todayKey} unfiltered={liveUnfiltered} serverNowMs={now.getTime()} available={liveToday} initialLive={searchParams.momentum === "live"}>
+          <LivePortfolioProvider rows={liveRows} dayKey={todayKey} serverNowMs={now.getTime()} available={liveToday}>
 
           <PicksSummaryStrip
             summary={summary}

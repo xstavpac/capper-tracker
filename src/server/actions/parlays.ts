@@ -4,6 +4,7 @@ import { revalidatePath, revalidateTag } from "next/cache";
 import { cacheKeys } from "@/lib/cache-keys";
 import { requireUser } from "@/server/auth";
 import { updateLegStatus, deleteParlayBet } from "@/server/data/parlays";
+import { revalidateLivePulseAfterGrading } from "@/server/data/live-pulse-invalidation";
 import type { PickStatus } from "@prisma/client";
 
 export type ParlayActionResult = { success: true } | { success: false; error: string };
@@ -28,6 +29,8 @@ export async function updateLegStatusAction(legId: string, status: PickStatus): 
 
   // An MLP leg re-settles a pick (and maybe recipient copies): their dashboard stats change.
   for (const id of changedUserIds) revalidateTag(cacheKeys.dashboard(id));
+  // ...and the Live tab's Picks Pulse counts, which read the pick's stored status.
+  revalidateLivePulseAfterGrading(changedUserIds);
   revalidatePath("/picks");
   revalidatePath("/dashboard");
   if (changedUserIds.length > 0) {

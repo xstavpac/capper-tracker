@@ -287,8 +287,8 @@ async function main() {
       true
     );
     expect(
-      "gradeDuePicksAction: busts the dashboard tag only when a status changed",
-      /if \(graded > 0\) revalidateTag\(cacheKeys\.dashboard\(user\.id\)\)/.test(action),
+      "gradeDuePicksAction: busts the dashboard tag (and the Picks Pulse rows) only when a status changed",
+      /if \(graded > 0\) \{\s*revalidateTag\(cacheKeys\.dashboard\(user\.id\)\);[\s\S]*?revalidateLivePulse\(user\.id\);\s*\}/.test(action),
       true
     );
   }

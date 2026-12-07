@@ -1,18 +1,30 @@
-// Picks Pulse on the Live tab (live-pulse.tsx + the shared LivePortfolioProvider): the banner link, the
-// empty state, and the network rule - the board's own poll covers the active sport, so the provider's
-// /api/live/scores?sports= request never names it (no sport polled twice), while another sport's started pick
-// is still polled. A tab with no board polls the active sport itself. A final never refreshes the page here.
-// The card is permanent: no heartbeat exists any more (the banner's art is empty), and the card renders in every
-// state - loading (no provider), live, finished, before the first game, no picks - with "Full chart" in each.
+// Picks Pulse on the Live tab: the chart card (live-pulse-chart.tsx) under the shared LivePortfolioProvider
+// (live-pulse.tsx), and the banner it moved out of.
+//   - placement: the card is the first thing in the Live page's body (after the sport chips row, before the
+//     record by category), in the loading skeleton too; the banner has no Picks Pulse, no overlay, no link to
+//     /picks?momentum=live, and its Pulse CSS and phone padding are gone;
+//   - network: the board's own poll covers the active sport (the provider asks only for the others); today's
+//     snapshot rows are read once on load and again (newer only) when the tab is shown; the 3-day range is read
+//     ONCE, only when 3D is chosen (or, with nothing live and no line today, once for the last slate);
+//     Continuous / Overlay / Today toggles never read again;
+//   - states: live (green / red tint, Live pill, today's line), inactive with today's line (grey, Inactive tag),
+//     inactive with no line today (the last slate, grey), inactive with no slate at all (still a card);
+//   - 3D: Continuous (dividers between days) and Overlay (earlier days as labelled thin grey lines), and the
+//     "2 of 3 days logged" note with partial history;
+//   - the status panel: LIVE PICKS, the split bar, "Of decided" percentages without pending, the 4 tiles, tied
+//     and graded today.
 //
 // Real components on a jsdom document; global fetch is replaced and counted. No database.
 // Run: npx tsx src/components/live/live-pulse-acceptance-test.ts
+import { readFileSync, readdirSync, statSync } from "node:fs";
+import { join, relative } from "node:path";
 import { JSDOM } from "jsdom";
 import type { LivePortfolioRow } from "@/lib/live-portfolio";
+import { slateWeekday } from "@/lib/live-pulse-chart";
 
 let failures = 0;
 function check(label: string, pass: boolean, detail = "") {
-  console.log(`${pass ? "PASS" : "FAIL"}: ${label}${detail ? "  " + detail : ""}`);
+  console.log(`${pass ? "PASS" : "FAIL"}: ${label}${!pass && detail ? "  " + detail : ""}`);
   if (!pass) failures++;
 }
 function expect(label: string, actual: unknown, expected: unknown) {
@@ -21,10 +33,17 @@ function expect(label: string, actual: unknown, expected: unknown) {
   check(label, a === e, a === e ? "" : `got ${a}, expected ${e}`);
 }
 
+const repoRoot = process.cwd();
+const strip = (s: string) => s.replace(/\r\n/g, "\n").replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:\w"'`])\/\/.*$/gm, (_m, pre) => pre);
+const source = (rel: string) => strip(readFileSync(join(repoRoot, rel), "utf8"));
+
 const NBA = "basketball_nba";
 const MLB = "baseball_mlb";
+const DAY = "2026-12-07";
+const PREV1 = "2026-12-06";
+const PREV2 = "2026-12-05";
 const STARTED = new Date(Date.now() - 20 * 60_000).toISOString();
-function row(id: string, sportKey: string, home: string, away: string): LivePortfolioRow {
+function row(id: string, sportKey: string, home: string, away: string, side: "HOME" | "AWAY" = "HOME"): LivePortfolioRow {
   return {
     id,
     units: 1,
@@ -38,7 +57,7 @@ function row(id: string, sportKey: string, home: string, away: string): LivePort
     gameNumber: null,
     status: "PENDING",
     netUnits: null,
-    spec: { betType: "MONEYLINE", period: "FULL_GAME", line: null, side: "HOME", totalSide: null, nrfi: null },
+    spec: { betType: "MONEYLINE", period: "FULL_GAME", line: null, side, totalSide: null, nrfi: null },
   };
 }
 function game(id: string, home: string, away: string) {
@@ -61,11 +80,52 @@ function game(id: string, home: string, away: string) {
 const NBA_GAME = game("n1", "Los Angeles Lakers", "Boston Celtics");
 const MLB_GAME = game("m1", "New York Yankees", "Boston Red Sox");
 
+// Every 5 minutes from `startMs`, values in cents.
+function series(startMs: number, cents: number[]): [number, number][] {
+  return cents.map((c, i) => [startMs + i * 5 * 60_000, c]);
+}
+const H = 3_600_000;
+const NOW = Date.now();
+
 type Call = { url: string; method: string };
 const calls: Call[] = [];
+let todayRows: [number, number][] = [];
+let rangeSlates: { day: string; finalAt: number | null; rows: [number, number][] }[] = [];
 const scoreUrls = () => calls.filter((c) => c.url.startsWith("/api/live/scores")).map((c) => c.url);
+const snapUrls = () => calls.filter((c) => c.url.startsWith("/api/live/snapshots")).map((c) => c.url);
+const rangeUrls = () => snapUrls().filter((u) => u.includes("from="));
 
 async function main() {
+  console.log("\n########## placement: the page, the banner, the skeleton ##########");
+  const page = source("src/app/(app)/live/(board)/page.tsx");
+  const body = page.slice(page.indexOf("<ThemedPage frost>"));
+  const iCard = body.indexOf("<LivePulseCard />");
+  check("the Live page renders the card inside the themed body", iCard > 0);
+  check("...before the status-filter row and the record by category (both board and no-board branches)", iCard < body.indexOf("{statusFilter &&") && iCard < body.indexOf("{categoryPanel}"));
+  check("...once, outside the Feed / Grid branches (shown on both views)", body.split("<LivePulseCard />").length === 2 && iCard < body.indexOf("showGrid || showFeed ?"));
+  const banner = source("src/components/live/live-banner.tsx");
+  check("the banner has no Picks Pulse and no overlay", !/PicksPulse|overlay=/.test(banner));
+  check("...the banner keeps its title and motto", banner.includes('title="Live" motto="EVERY GAME · EVERY SCORE"'));
+  const css = readFileSync(join(repoRoot, "src/components/banners/banner-shared.css"), "utf8") + readFileSync(join(repoRoot, "src/components/banners/live.css"), "utf8");
+  check("the Pulse CSS is gone (.pp-*, .bnr-pcard*, .bnr-pm*)", !/\.pp-|\.bnr-pcard|\.bnr-pm|pp-dot|pp-shimmer/.test(css));
+  check("...and the phone banner padding that only existed for it", !/data-banner="live"\]\s*\.bnr-body\{padding-bottom:33px\}/.test(css));
+  const skel = source("src/components/skeletons/page-skeletons.tsx");
+  const live = skel.slice(skel.indexOf("export function LiveSkeleton"));
+  check("the loading skeleton draws no Pulse in the banner", !/PicksPulse|overlay=/.test(live));
+  check("...and holds the card's slot first in the body, before the record-by-category tiles", live.indexOf("data-pulse-skeleton") > live.indexOf("<ThemedPage frost>") && live.indexOf("data-pulse-skeleton") < live.indexOf("CATEGORY_GRID"));
+  {
+    const users: string[] = [];
+    const walk = (dir: string) => {
+      for (const e of readdirSync(dir)) {
+        const p = join(dir, e);
+        if (statSync(p).isDirectory()) walk(p);
+        else if (/\.(ts|tsx)$/.test(e) && !/-test\.ts$/.test(e) && /\bPicksPulse(Wide|Narrow)?\b|lib\/picks-pulse/.test(strip(readFileSync(p, "utf8")))) users.push(relative(repoRoot, p).replace(/\\/g, "/"));
+      }
+    };
+    walk(join(repoRoot, "src"));
+    expect("nothing uses PicksPulse / lib/picks-pulse any more", users, []);
+  }
+
   const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/live", pretendToBeVisual: true });
   const win = dom.window;
   const g = globalThis as Record<string, unknown>;
@@ -78,7 +138,8 @@ async function main() {
     const method = init?.method ?? "GET";
     const u = String(url);
     calls.push({ url: u, method });
-    if (u.startsWith("/api/live/snapshots")) return Promise.resolve({ ok: true, status: method === "POST" ? 204 : 200, json: async () => ({ rows: [] }) });
+    if (u.startsWith("/api/live/snapshots?from=")) return Promise.resolve({ ok: true, status: 200, json: async () => ({ slates: rangeSlates }) });
+    if (u.startsWith("/api/live/snapshots")) return Promise.resolve({ ok: true, status: 200, json: async () => ({ rows: u.includes("since=") ? [] : todayRows }) });
     if (u.includes("sports=")) return Promise.resolve({ ok: true, status: 200, json: async () => ({ scoresBySport: { [MLB]: [MLB_GAME], [NBA]: [NBA_GAME] } }) });
     return Promise.resolve({ ok: true, status: 200, json: async () => ({ scores: [NBA_GAME] }) });
   };
@@ -90,13 +151,16 @@ async function main() {
   const h = React.createElement;
   const { createRoot } = await import("react-dom/client");
   const { AppRouterContext } = await import("next/dist/shared/lib/app-router-context.shared-runtime");
-  const { LivePulseProvider, PulseScoresFeed, PicksPulse } = await import("./live-pulse");
+  const { LivePulseProvider, PulseScoresFeed } = await import("./live-pulse");
+  const { LivePulseCard } = await import("./live-pulse-chart");
   const { LiveScoresProvider } = await import("./use-live-scores");
-  const { LIVE_BANNER } = await import("@/components/banners/live");
-  check("the Live banner draws no art on the right (the heartbeat is gone)", LIVE_BANNER.art("t") === null);
   const tick = () => new Promise((r) => setTimeout(r, 0));
   let refreshes = 0;
   const router = { push() {}, replace() {}, prefetch() {}, refresh: () => void refreshes++, back() {}, forward() {} };
+  const settle = () =>
+    React.act(async () => {
+      for (let i = 0; i < 8; i++) await tick();
+    });
 
   async function mount(rows: LivePortfolioRow[], boardMounted: boolean) {
     const container = win.document.createElement("div");
@@ -105,12 +169,12 @@ async function main() {
     const board = boardMounted ? h(LiveScoresProvider, { activeSport: NBA, initialScores: [NBA_GAME as never], children: h(PulseScoresFeed, { sportKey: NBA }) }) : null;
     const tree = h(LivePulseProvider, {
       rows,
-      dayKey: "2026-12-01",
-      serverNowMs: Date.now(),
+      dayKey: DAY,
+      serverNowMs: NOW,
       activeSport: NBA,
       boardMounted,
       initialScores: [NBA_GAME as never],
-      children: [h(PicksPulse, { key: "p" }), board && h("div", { key: "b" }, board)],
+      children: [h(LivePulseCard, { key: "p" }), board && h("div", { key: "b" }, board)],
     });
     await React.act(async () => {
       root.render(h(AppRouterContext.Provider, { value: router as never }, tree));
@@ -121,28 +185,77 @@ async function main() {
       await new Promise((r) => setTimeout(r, 1_300));
       for (let i = 0; i < 6; i++) await tick();
     });
+    await settle();
     return { container, root };
   }
+  const card = (c: Element) => c.querySelector("[data-pulse-card]");
+  const text = (el: Element | null | undefined) => (el?.textContent ?? "").replace(/\s+/g, " ").trim();
+  const button = (c: Element, t: string) => Array.from(c.querySelectorAll("button")).find((b) => text(b) === t);
+  const click = async (el: Element | undefined) => {
+    await React.act(async () => {
+      (el as HTMLElement | undefined)?.click();
+      await tick();
+    });
+    await settle();
+  };
+  const showTab = async () => {
+    Object.defineProperty(win.document, "visibilityState", { value: "visible", configurable: true });
+    await React.act(async () => {
+      win.document.dispatchEvent(new win.Event("visibilitychange"));
+      await tick();
+    });
+    await settle();
+  };
 
-  console.log("\n########## NBA (active, board mounted) + MLB picks started ##########");
+  console.log("\n########## live: NBA (board mounted) + MLB picks in progress ##########");
   calls.length = 0;
+  todayRows = series(NOW - 2 * H, [0, 40, 91, 120]);
+  rangeSlates = [
+    { day: PREV1, finalAt: null, rows: series(NOW - 26 * H, [0, 150, 300]) },
+    { day: DAY, finalAt: null, rows: todayRows },
+  ];
   const a = await mount([row("n", NBA, "Los Angeles Lakers", "Boston Celtics"), row("m", MLB, "New York Yankees", "Boston Red Sox")], true);
   const urls = scoreUrls();
   check("the board polls the active sport once (?sport=)", urls.filter((u) => u.includes("?sport=")).length === 1, JSON.stringify(urls));
   expect("the provider requests only the other sport (?sports=MLB)", urls.filter((u) => u.includes("sports=")), ["/api/live/scores?sports=" + MLB]);
-  const link = a.container.querySelector("a");
-  expect("one link, \"Full chart\", to /picks on the Live view", link?.getAttribute("href"), "/picks?momentum=live");
-  expect("...with its aria-label", link?.getAttribute("aria-label"), "Picks Pulse: open live chart");
-  const card = a.container.querySelector(".bnr-pcard");
-  expect("games in progress: the live state", card?.getAttribute("data-state"), "live");
-  check("...a pulsing dot, no Inactive pill", !!card?.querySelector(".bnr-pcard-dot.pp-live") && !card?.querySelector(".bnr-pcard-idle"));
-  check("no heartbeat parts anywhere", a.container.querySelector(".bnr-lv-heart, .bnr-lv-wavehl, .bnr-lv-wball") === null);
-  check("...a card: one link, labelled Full chart", a.container.querySelectorAll("a").length === 1 && (link?.textContent ?? "").includes("Full chart"), link?.textContent ?? "");
-  check("...a line and a count row (2 winning)", !!card?.querySelector("svg path") && (card?.textContent ?? "").includes("2 winning"), card?.textContent ?? "");
-  check("...titled Picks Pulse, no units or ROI", (card?.textContent ?? "").includes("Picks Pulse") && !/u|units|ROI|%/.test(card?.textContent ?? ""), card?.textContent ?? "");
+  expect("load: one snapshot read, today's whole slate", snapUrls(), ["/api/live/snapshots?day=" + DAY]);
+  const ac = card(a.container);
+  expect("the live state, tinted green (net up)", [ac?.getAttribute("data-state"), ac?.getAttribute("data-tone")], ["live", "up"]);
+  check("...the panel carries the green tint class", !!ac?.querySelector("section.lv-pp-up"));
+  check("...titled Picks Pulse, with the live subtitle", text(ac).includes("Picks Pulse") && text(ac).includes("If every game ended at the current score · All sports"));
+  check("...a red Live pill, no Inactive tag", !!ac?.querySelector(".lv-live") && !ac?.querySelector("[data-inactive]"));
+  expect("...the big number is the live net (two home MLs up at -110)", text(ac?.querySelector("[data-net]")), "+1.82u");
+  check("...today's line in green / red, ending in a dot at the current value", ac?.querySelectorAll('[data-line="main"]').length === 1 && !!ac?.querySelector("[data-dot]"));
+  check("...no 3-day controls yet: Today | 3D only", !!button(a.container, "Today") && !!button(a.container, "3D") && !button(a.container, "Continuous"));
+  check("...no link to /picks", a.container.querySelectorAll("a").length === 0);
+  expect("...status: LIVE PICKS 2", text(ac?.querySelector("[data-live-count]")), "2");
+  expect("...Of decided: 100% winning · 0% losing", text(ac?.querySelector("[data-decided]")), "Of decided: 100% winning · 0% losing");
+  expect("...tiles", ["Winning", "Losing", "Pending", "Awaiting grade"].map((t) => text(ac?.querySelector('[data-tile="' + t + '"]'))), ["Winning2", "Losing0", "Pending0", "Awaiting grade0"]);
+  expect("...footer", [text(ac?.querySelector("[data-tied]")), text(ac?.querySelector("[data-graded]"))], ["+ 0 tied", "0 graded today"]);
+  check("...no ROI, no At Risk", !/ROI|At Risk/.test(text(ac)));
+  expect("live, Today: no range read", rangeUrls().length, 0);
+  await showTab();
+  expect("tab shown again: one more read, only newer rows", snapUrls(), ["/api/live/snapshots?day=" + DAY, "/api/live/snapshots?day=" + DAY + "&since=" + todayRows[todayRows.length - 1][0]]);
+
+  console.log("\n########## 3D: one range read; Continuous / Overlay ##########");
+  calls.length = 0;
+  await click(button(a.container, "3D"));
+  expect("choosing 3D reads the range once (today and the 2 slates before it)", rangeUrls(), ["/api/live/snapshots?from=" + PREV2 + "&to=" + DAY]);
+  const c3 = card(a.container);
+  expect("...Continuous by default", c3?.getAttribute("data-mode"), "continuous");
+  check("...a dashed divider between the two days, a date label per day", c3?.querySelectorAll("[data-divider]").length === 1 && text(c3).includes(slateWeekday(PREV1)));
+  expect("...partial history: the note", text(c3?.querySelector("[data-days-note]")), "2 of 3 days logged");
+  check("...running-total subtitle (yesterday's +3.00 + today's live +1.82)", text(c3).includes("Running total, last 2 days: +4.82u"), text(c3));
+  await click(button(a.container, "Overlay"));
+  const co = card(a.container);
+  expect("Overlay", co?.getAttribute("data-mode"), "overlay");
+  check("...yesterday as a thin grey line labelled at its end", co?.querySelectorAll('[data-line="ghost"]').length === 1 && text(co).includes(slateWeekday(PREV1) + " +3.0u"), text(co));
+  check("...today in the green / red style", co?.querySelectorAll('[data-line="main"]').length === 1);
+  await click(button(a.container, "Continuous"));
+  await click(button(a.container, "Today"));
+  await click(button(a.container, "3D"));
+  expect("toggling Continuous / Overlay / Today / 3D again reads nothing more", rangeUrls().length, 1);
   expect("no page refresh on this tab", refreshes, 0);
-  const posts = calls.filter((c) => c.method === "POST");
-  check("at most one timed snapshot write from this tab (the server enforces the gap)", posts.length <= 1, String(posts.length));
   await React.act(async () => a.root.unmount());
   a.container.remove();
 
@@ -153,62 +266,66 @@ async function main() {
   await React.act(async () => b.root.unmount());
   b.container.remove();
 
-  const cardOf = (c: Element) => c.querySelector(".bnr-pcard");
-  const pillText = (c: Element) => Array.from(c.querySelectorAll(".bnr-pcard-counts > span")).map((e) => e.textContent);
-
-  console.log("\n########## picks today, none started: before the first game ##########");
+  console.log("\n########## status percentages leave pending out ##########");
   calls.length = 0;
-  const at = new Date(Date.now() + 3 * 3_600_000);
-  const later = (id: string) => ({ ...row(id, NBA, "Los Angeles Lakers", "Boston Celtics"), gameTimeIso: at.toISOString() });
-  const d = await mount([later("n1"), later("n2")], true);
-  const dc = cardOf(d.container);
-  expect("the before state", dc?.getAttribute("data-state"), "before");
-  check("...grey dot and the Inactive pill", !!dc?.querySelector(".bnr-pcard-dot.is-grey") && dc?.querySelector(".bnr-pcard-idle")?.textContent === "Inactive");
-  const time = at.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
-  expect("...First game starts <earliest game time, local>", dc?.querySelector(".bnr-pcard-note")?.textContent, "First game starts " + time);
-  expect("...one chip: N picks waiting", pillText(d.container), ["2 picks waiting"]);
-  check("...no line drawn, only the dashed zero line", dc?.querySelectorAll("svg path").length === 1 && !dc?.querySelector(".bnr-pcard-end"));
-  check("...Full chart still there", d.container.querySelector("a")?.getAttribute("href") === "/picks?momentum=live");
-  await React.act(async () => d.root.unmount());
-  d.container.remove();
+  const later = new Date(NOW + 3 * H).toISOString();
+  const pend = (id: string) => ({ ...row(id, NBA, "Chicago Bulls", "Detroit Pistons"), gameTimeIso: later });
+  const s = await mount([row("w", NBA, "Los Angeles Lakers", "Boston Celtics"), row("l", NBA, "Los Angeles Lakers", "Boston Celtics", "AWAY"), pend("p1"), pend("p2")], true);
+  const sc = card(s.container);
+  expect("LIVE PICKS counts winning + losing + pending", text(sc?.querySelector("[data-live-count]")), "4");
+  expect("Of decided: 50% / 50% (the 2 pending are not in it)", text(sc?.querySelector("[data-decided]")), "Of decided: 50% winning · 50% losing");
+  expect("the split bar: 25 / 25 / 50", ["winning", "losing", "pending"].map((k) => (sc?.querySelector('[data-bar="' + k + '"]') as HTMLElement | null)?.style.width), ["25%", "25%", "50%"]);
+  await React.act(async () => s.root.unmount());
+  s.container.remove();
 
-  console.log("\n########## games finished, none in progress: inactive ##########");
+  console.log("\n########## inactive, today's line: games done for the day ##########");
   calls.length = 0;
-  const early = new Date(Date.now() - 10 * 3_600_000).toISOString();
+  const early = new Date(NOW - 10 * H).toISOString();
   const graded = (id: string, status: string, net: number) => ({ ...row(id, NBA, "Los Angeles Lakers", "Boston Celtics"), gameTimeIso: early, status, netUnits: net });
-  const f = await mount([graded("w1", "WIN", 0.91), graded("w2", "WIN", 0.91), graded("l1", "LOSS", -1), { ...later("p1"), homeTeam: "Chicago Bulls", awayTeam: "Detroit Pistons" }], true);
-  const fc = cardOf(f.container);
-  expect("the finished state", fc?.getAttribute("data-state"), "finished");
-  check("...greyer frame, grey dot, Inactive", !!fc?.classList.contains("is-idle") && !!fc?.querySelector(".bnr-pcard-dot.is-grey") && !!fc?.querySelector(".bnr-pcard-idle"));
-  expect("...chips: won / lost / pending", pillText(f.container), ["2 won", "1 lost", "1 pending"]);
-  check("...no First game note", !fc?.querySelector(".bnr-pcard-note"));
+  todayRows = series(NOW - 9 * H, [0, 91, 182, 82]);
+  const f = await mount([graded("w1", "WIN", 0.91), graded("w2", "WIN", 0.91), graded("l1", "LOSS", -1)], true);
+  const fc = card(f.container);
+  expect("inactive, neutral tint", [fc?.getAttribute("data-state"), fc?.getAttribute("data-tone")], ["inactive", "neutral"]);
+  check("...the Inactive tag and the last-slate subtitle", text(fc?.querySelector("[data-inactive]")) === "Inactive" && text(fc).includes("No games live · showing the last slate"));
+  check("...today's curve, greyed", fc?.querySelectorAll('[data-line="grey"]').length === 1 && fc?.querySelectorAll('[data-line="main"]').length === 0);
+  check("...no Live pill", !fc?.querySelector(".lv-live"));
+  expect("...graded today", text(fc?.querySelector("[data-graded]")), "3 graded today");
+  expect("...today has a line: no range read", rangeUrls().length, 0);
   await React.act(async () => f.root.unmount());
   f.container.remove();
 
-  console.log("\n########## no picks at all today ##########");
+  console.log("\n########## inactive, no line today: the last slate logged ##########");
   calls.length = 0;
-  const c = await mount([], true);
-  const cc = cardOf(c.container);
-  expect("the empty state, card still rendered", cc?.getAttribute("data-state"), "empty");
-  check("...dashed zero line only: no text, no chips, no Inactive pill", cc?.querySelectorAll("svg path").length === 1 && pillText(c.container).length === 0 && !cc?.querySelector(".bnr-pcard-note, .bnr-pcard-idle"));
-  check("...Full chart still there", c.container.querySelector("a")?.textContent?.includes("Full chart") === true);
-  check("no provider poll", !scoreUrls().some((u) => u.includes("sports=")), JSON.stringify(scoreUrls()));
-  await React.act(async () => c.root.unmount());
-  c.container.remove();
+  todayRows = [];
+  rangeSlates = [
+    { day: PREV2, finalAt: null, rows: series(NOW - 50 * H, [0, -100]) },
+    { day: PREV1, finalAt: NOW - 24 * H, rows: [...series(NOW - 30 * H, [0, 200, 350]), [NOW - 24 * H, 610]] },
+  ];
+  const before = (id: string) => ({ ...row(id, NBA, "Los Angeles Lakers", "Boston Celtics"), gameTimeIso: later });
+  const e = await mount([before("b1")], true);
+  const ec = card(e.container);
+  expect("one range read for the fallback (today's read came back empty)", rangeUrls(), ["/api/live/snapshots?from=" + PREV2 + "&to=" + DAY]);
+  expect("inactive", ec?.getAttribute("data-state"), "inactive");
+  check("...the last slate's curve, greyed (never an empty card)", ec?.querySelectorAll('[data-line="grey"]').length === 1);
+  expect("...the number is that slate's settled result (its final row)", text(ec?.querySelector("[data-net]")), "+6.10u");
+  check("...subtitle", text(ec).includes("No games live · showing the last slate"));
+  calls.length = 0;
+  await click(button(e.container, "3D"));
+  expect("3D after the fallback: the range is already held, no second read", rangeUrls().length, 0);
+  check("...Continuous starts day 2 from day 1's settled result (−1.00 + 6.10)", text(card(e.container)).includes("Running total, last 2 days: +5.10u"), text(card(e.container)));
+  await React.act(async () => e.root.unmount());
+  e.container.remove();
 
-  console.log("\n########## no provider yet (the /live loading skeleton): loading ##########");
-  const lcont = win.document.createElement("div");
-  win.document.body.appendChild(lcont);
-  const lroot = createRoot(lcont);
-  await React.act(async () => {
-    lroot.render(h(AppRouterContext.Provider, { value: router as never }, h(PicksPulse)));
-    await tick();
-  });
-  const lc = cardOf(lcont);
-  expect("the loading state", lc?.getAttribute("data-state"), "loading");
-  check("...light grey static dot, three placeholder pills, dashed line only", !!lc?.querySelector(".bnr-pcard-dot.is-loading") && lc?.querySelectorAll(".bnr-pcard-ph").length === 3 && lc?.querySelectorAll("svg path").length === 1);
-  check("...Full chart still there", lcont.querySelector("a")?.getAttribute("href") === "/picks?momentum=live");
-  await React.act(async () => lroot.unmount());
+  console.log("\n########## inactive, nothing logged at all ##########");
+  calls.length = 0;
+  rangeSlates = [];
+  const n = await mount([], true);
+  const nc = card(n.container);
+  check("the card is still there, with a flat line and a note", !!nc && text(nc).includes("No slates logged yet"));
+  check("...and its status panel", !!nc?.querySelector("[data-status]"));
+  check("no provider poll", !scoreUrls().some((u) => u.includes("sports=")), JSON.stringify(scoreUrls()));
+  await React.act(async () => n.root.unmount());
+  n.container.remove();
 
   if (failures > 0) {
     console.log(`\n${failures} FAILED`);

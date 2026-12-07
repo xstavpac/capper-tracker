@@ -1,6 +1,6 @@
 // The Live tab's Picks Pulse rows: the viewer's picks on one slate day, all sports, as the
-// live-portfolio rows the /picks page builds (toLivePortfolioRows) - so the banner's line is the
-// Momentum card's Live series.
+// live-portfolio rows the /picks page builds (toLivePortfolioRows) - so the Live tab's chart card counts
+// match the /picks ledger's live chips.
 //
 // Egress: ONE statement (picks JOIN sports for the sport name), bounded by user + the slate day's gameTime
 // window, cancelled picks left out in SQL. A graded pick (WIN / LOSS / PUSH) counts at its official net, which
@@ -8,9 +8,8 @@
 // the row honest), so the nine columns only a PENDING pick uses - the settle spec's inputs (betType, betDetail,
 // line, period, pickedSide), the feed match's (homeTeam, awayTeam, gameNumber) and the sport - come back NULL for
 // it. It runs only on a cache miss: the result is held in the Data Cache under livePulseRows(userId, dayKey),
-// TAGGED with livePulseTag(userId, dayKey) - busted only when the day's pick set changes
-// (live-pulse-invalidation.ts), never by grading - with a 15 min TTL as the backstop (it also brings in grades
-// for markets the browser cannot settle, e.g. player props, and pickedSide backfills run outside Next).
+// TAGGED with livePulseTag(userId, dayKey) - busted when the day's pick set changes or the user's picks are
+// graded (live-pulse-invalidation.ts) - with a 15 min TTL as the backstop (pickedSide backfills run outside Next).
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { cacheKeys } from "@/lib/cache-keys";

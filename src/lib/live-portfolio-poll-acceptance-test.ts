@@ -193,17 +193,18 @@ function game(status: ScoreGame["status"], g: Partial<ScoreGame> = {}): ScoreGam
   check("live-portfolio.tsx never touches localStorage", /localStorage|sessionStorage/.test(src), false);
   check("...reads snapshots only on load and on visibilitychange (no timer around the fetch)", /addEventListener\("visibilitychange"/.test(src) && !/set(Interval|Timeout)\([^)]*fetchSnapshotRows/.test(src), true);
   check("...fetchSnapshotRows: defined once, called from one place (the load)", (src.match(/fetchSnapshotRows\(/g) ?? []).length, 2);
-  check("...reads only when the view is unfiltered and today", /const snapshots = available && unfiltered;/.test(src), true);
+  check("...reads only on today's page that draws the line (the Live tab's chart; /picks reads none)", /const snapshots = available && chart;/.test(src), true);
   check("...never writes a snapshot: no POST, no postSnapshot, no write request state", /method:\s*"POST"|postSnapshot|setWriteReq|SNAPSHOT_SOURCE/.test(src), false);
   check("...the only /api/live/snapshots call is the GET in fetchSnapshotRows", (src.match(/\/api\/live\/snapshots/g) ?? []).length, 1);
   check("...a game going final still goes through FinalRefreshGate (the page refresh the chips depend on)", /gateRef\.current\?\.observe\(gameStatusesForRows\(rowsRef\.current, data\)\)/.test(src), true);
   check("...and the portfolio the /picks chips read is still computed every tick", /computeLivePortfolio\(rows, scores \?\? \{\}, new Date\(now\)\)/.test(src), true);
   const card = readFileSync(join(__dirname, "..", "components", "picks", "momentum-card.tsx"), "utf8");
-  check("momentum-card: the Area's curve comes from the prop", /type=\{curve\}/.test(card), true);
-  check("...defaulting to monotone (Settled / 7D / 30D)", /curve = "monotone"/.test(card), true);
-  check("...and only the Live chart passes linear", (card.match(/curve="linear"/g) ?? []).length === 1 && /<Chart m=\{liveM\}[^>]*curve="linear"/.test(card), true);
-  check("...the Live chart gets the current live net for its dotted tail, and the start window", /buildLiveMomentum\(lp\.points, \{ now: lp\.now, tz, current: lp\.portfolio\.netUnits, from: lp\.chartFrom \}\)/.test(card), true);
-  check("...and draws the tail only when buildLiveMomentum returns one (dotted)", /\{m\.tail && last && \(/.test(card) && /strokeDasharray="2 6"/.test(card), true);
+  // The live line moved to the Live tab's Picks Pulse card (live-pulse-chart.tsx): the Momentum card is settled only.
+  check("momentum-card: the settled curve is monotone", /type="monotone"/.test(card), true);
+  check("...and it has no live line, tail or linear curve any more", /buildLiveMomentum|curve="linear"|m\.tail/.test(card), false);
+  const pulse = readFileSync(join(__dirname, "..", "components", "live", "live-pulse-chart.tsx"), "utf8");
+  check("the Live tab's card draws today's line from the provider's points, the live net and the start window", /buildTodayModel\(\{ points: lp\.points, now: lp\.now, current: lp\.portfolio\.netUnits, from: lp\.chartFrom, live, tz \}\)/.test(pulse), true);
+  check("...and polls nothing itself (no interval or timer around a fetch)", /set(Interval|Timeout)\(/.test(pulse), false);
 }
 
 if (failures > 0) {

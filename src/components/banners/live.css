@@ -14,9 +14,3 @@
   .bnr-lv-shock{animation:none;opacity:.25}
   .bnr-lv-dot,.bnr-lv-dotglow,.bnr-lv-disc{animation:none}
 }
-
-/* Picks Pulse (components/live/live-pulse.tsx): the card on the Live banner's right side, always rendered. The header
-   dot's ring pulses gently while any pick is live; the loading placeholders shimmer softly. */
-@keyframes pp-dot{0%,100%{transform:scale(1);opacity:.45}50%{transform:scale(2.2);opacity:0}}
-@keyframes pp-shimmer{0%{background-position:100% 0}100%{background-position:-100% 0}}
-@media (prefers-reduced-motion:reduce){.bnr-pcard-dot.pp-live::after{animation:none;opacity:0}.bnr-pcard-ph{animation:none}}

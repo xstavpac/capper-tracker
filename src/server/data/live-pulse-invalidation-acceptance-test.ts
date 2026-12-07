@@ -1,17 +1,18 @@
 // The Picks Pulse rows' own cache tag (live-pulse-invalidation.ts, docs/cache-invalidation-contract.md):
-//   A. grading never clears it - the grade-picks cron, page-view grading (gradeDuePicksAction) and the grading
-//      module itself contain no Pulse bust, and the cached read is not tagged with the dashboard tag that grading
-//      clears;
+//   A. grading clears it, so the Live tab chart's counts match /picks - the grade-picks cron, page-view grading
+//      (gradeDuePicksAction, ingest-review's grade-if-started), a manual status change and a manual MLP leg grade
+//      each bust it; the grading data modules themselves don't (their callers do), and the cached read is not tagged
+//      with the dashboard tag;
 //   B. every pick-SET change does - each runtime function that creates, cancels / un-cancels or deletes a user's
 //      picks calls revalidateLivePulse;
-//   C. the pure rules: which slate day a write clears, and which manual status changes count as a set change.
+//   C. the pure rules: which slate day a write clears, and which manual status changes count.
 //
 // A and B are a text scan of the named functions (a tripwire for the ordinary way of writing the code, like
 // capper-roster-guard-acceptance-test.ts), C calls the functions. Pure: no database, no network. Run with:
 //   npx tsx src/server/data/live-pulse-invalidation-acceptance-test.ts
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
-import { livePulseDayToBust, statusChangeAltersPulseSet } from "@/server/data/live-pulse-invalidation";
+import { livePulseDayToBust, statusChangeAltersPulse } from "@/server/data/live-pulse-invalidation";
 
 const repoRoot = process.cwd();
 let failures = 0;
@@ -46,34 +47,34 @@ function functionBody(src: string, name: string): string | null {
   return null;
 }
 
-const BUST = /\brevalidateLivePulse\s*\(|\blivePulseTag\s*\(/;
+const BUST = /\brevalidateLivePulse(AfterGrading)?\s*\(|\blivePulseTag\s*\(/;
 
-// ---- A. grading never clears the Pulse tag
-const GRADING_FILES = [
-  "src/app/api/cron/grade-picks/route.ts",
-  "src/server/actions/grade-due-picks.ts",
-  "src/server/data/grading.ts",
-  "src/server/data/page-grading.ts",
-  // an MLP pick settled from its legs (recomputeMlpPick)
-  "src/server/data/parlay-grading.ts",
-];
-for (const f of GRADING_FILES) check(`A: ${f} (grading) does not bust the Pulse tag`, !BUST.test(read(f)));
+// ---- A. grading clears the Pulse tag (in the callers that may revalidate: route handlers and actions)
+{
+  const cron = read("src/app/api/cron/grade-picks/route.ts");
+  check("A: the grade-picks cron busts every changed user's Pulse entry", /revalidateLivePulseAfterGrading\(\s*changedUserIds\s*\)/.test(cron));
+  // (Its return type is an object literal, so the whole file is the body here: the action is all it holds.)
+  const due = read("src/server/actions/grade-due-picks.ts");
+  check("A: gradeDuePicksAction (page-view grading) busts the viewer's Pulse entry when it graded", /if \(graded > 0\) \{[\s\S]*revalidateLivePulse\(user\.id\)/.test(due), due);
+  const started = functionBody(read("src/server/actions/ingest-review.ts"), "gradeIfStarted") ?? "";
+  check("A: ingest-review's gradeIfStarted busts the Pulse entry when it graded", /if \(graded > 0\) \{[\s\S]*revalidateLivePulse\(userId\)/.test(started), started);
+  const leg = functionBody(read("src/server/actions/parlays.ts"), "updateLegStatusAction") ?? "";
+  check("A: updateLegStatusAction (an MLP leg re-settles its pick) busts the changed users", /revalidateLivePulseAfterGrading\(\s*changedUserIds\s*\)/.test(leg), leg);
+}
+// The grading data modules never bust themselves: they can run where revalidateTag is not allowed; callers do it.
+for (const f of ["src/server/data/grading.ts", "src/server/data/page-grading.ts", "src/server/data/parlay-grading.ts"])
+  check(`A: ${f} (grading data module) leaves the bust to its callers`, !BUST.test(read(f)));
 {
   const rows = read("src/server/data/live-pulse-rows.ts");
   const body = functionBody(rows, "getLivePulseRows") ?? "";
   check("A: getLivePulseRows is tagged livePulseTag(userId, dayKey)", /\[\s*cacheKeys\.livePulseTag\(userId,\s*dayKey\)\s*\]/.test(body), body);
   check("A: getLivePulseRows is NOT tagged with the dashboard tag (busted by every grading pass)", !/cacheKeys\.dashboard\(/.test(body));
 }
-// Manual grade: updatePickStatusAction busts only behind the set-change rule, never unconditionally.
+// Manual grade / cancel: updatePickStatusAction busts on any real status change, and for every copy it carried to.
 {
   const body = functionBody(read("src/server/actions/picks.ts"), "updatePickStatusAction") ?? "";
-  const lines = body.split("\n").filter((l) => BUST.test(l));
-  check("A: updatePickStatusAction busts the Pulse (cancel / un-cancel)", lines.length > 0);
-  check(
-    "A: every Pulse bust in updatePickStatusAction is conditional (statusChangeAltersPulseSet, or the CANCELLED carry to copies)",
-    lines.length > 0 && lines.every((l) => /if \(statusChangeAltersPulseSet\(previousStatus, status\)\)|if \(status === "CANCELLED"\)/.test(l)),
-    lines.join(" | ")
-  );
+  check("A: updatePickStatusAction busts the viewer on a real status change", /if \(statusChangeAltersPulse\(previousStatus, status\)\) revalidateLivePulse\(user\.id, \[gameTime\]\)/.test(body), body);
+  check("A: updatePickStatusAction busts every recipient whose copy it carried to", /for \(const id of copyUserIds\) revalidateLivePulse\(id, \[gameTime\]\)/.test(body), body);
 }
 // Only the invalidation module and the cached read may name the tag.
 {
@@ -111,9 +112,9 @@ for (const s of SET_CHANGES) {
 {
   const PICK_WRITE = /\.pick\.(create|createMany|createManyAndReturn|update|updateMany|delete|deleteMany|upsert)\s*\(|\b(INSERT INTO|UPDATE|DELETE FROM)\s+"?picks"?\b/;
   const KNOWN = new Set([
-    // grading (no bust, A)
+    // grading (its callers bust, A)
     "src/server/data/grading.ts",
-    // grading an MLP pick from its legs (recomputeMlpPick; no bust, A)
+    // grading an MLP pick from its legs (recomputeMlpPick; its callers bust, A)
     "src/server/data/parlay-grading.ts",
     // manual status + delete: data layer under updatePickStatusAction / deletePickAction (B)
     "src/server/data/picks.ts",
@@ -163,11 +164,9 @@ for (const s of SET_CHANGES) {
   check("C: before the 4 AM rollover the slate is still yesterday's", livePulseDayToBust(null, lateNight) === "2026-11-30");
   check("C: before the rollover, a pick on the new calendar day busts nothing", livePulseDayToBust([new Date("2026-12-01T18:00:00Z")], lateNight) === null);
 
-  check("C: PENDING -> CANCELLED changes the set", statusChangeAltersPulseSet("PENDING", "CANCELLED"));
-  check("C: WIN -> CANCELLED changes the set", statusChangeAltersPulseSet("WIN", "CANCELLED"));
-  check("C: CANCELLED -> PENDING changes the set", statusChangeAltersPulseSet("CANCELLED", "PENDING"));
-  for (const [a, b] of [["PENDING", "WIN"], ["PENDING", "LOSS"], ["PENDING", "PUSH"], ["WIN", "LOSS"], ["LOSS", "PENDING"], ["CANCELLED", "CANCELLED"]] as const)
-    check(`C: ${a} -> ${b} (grading) does not change the set`, !statusChangeAltersPulseSet(a, b));
+  for (const [a, b] of [["PENDING", "CANCELLED"], ["WIN", "CANCELLED"], ["CANCELLED", "PENDING"], ["PENDING", "WIN"], ["PENDING", "LOSS"], ["PENDING", "PUSH"], ["WIN", "LOSS"], ["LOSS", "PENDING"]] as const)
+    check(`C: ${a} -> ${b} busts (set or grade changed)`, statusChangeAltersPulse(a, b));
+  for (const s of ["PENDING", "WIN", "CANCELLED"] as const) check(`C: ${s} -> ${s} (no change) does not bust`, !statusChangeAltersPulse(s, s));
 }
 
 if (failures > 0) {

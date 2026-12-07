@@ -1,13 +1,11 @@
 "use client";
 
-// The /picks live portfolio: one score poll for today's started, ungraded picks,
-// shared by the Momentum card's Live mode (momentum-card.tsx) and the ledger's
-// per-row chips. The math is lib/live-portfolio.ts; this file is the poll and
-// the clock.
+// The live portfolio: one score poll for today's started, ungraded picks. On /picks it feeds the
+// ledger's per-row Winning / Losing chips; on the Live tab (components/live/live-pulse.tsx) it feeds
+// the Picks Pulse chart (components/live/live-pulse-chart.tsx). The math is lib/live-portfolio.ts;
+// this file is the poll and the clock.
 //
-// Network: on today's page only, in both of the card's modes (Settled | Live
-// only changes what the card draws; switching never starts or stops a poll).
-// One useSafePoll (25 s, paused while the tab is hidden) asking only for the
+// Network: on today's page only. One useSafePoll (25 s, paused while the tab is hidden) asking only for the
 // sports that have a started, ungraded pick today. Before the first game starts
 // nothing polls - a local timer wakes the page at the start time. The poll
 // stops once every matched game is over, and leaving the page (unmount) aborts
@@ -20,8 +18,8 @@
 // load and again when the tab comes back into view (only rows newer than the
 // newest held) - never polled. The browser never writes a row: the
 // live-snapshots cron (server/data/live-snapshot-cron.ts) writes every user's
-// rows every 5 minutes. A filtered view has its own net, so it doesn't read the
-// rows: its line starts at load.
+// rows every 5 minutes. Only a page that draws the line (`chart`: the Live tab)
+// reads the rows; /picks reads none.
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
@@ -57,11 +55,12 @@ import { liveWindowCutoff } from "@/lib/live-chart-window";
 export type FeedScores = { sportKey: string; games: ScoreGame[] };
 
 export type LivePortfolioCtx = {
-  // The selected day is today, so the Momentum card offers its Live mode.
+  // The selected day is today (the ledger's live chips; the Live tab's Picks Pulse chart).
   available: boolean;
-  // The card shows its Live view. Display only: polling and chart points don't depend on it.
-  live: boolean;
-  setLive: (on: boolean) => void;
+  // The slate day the rows and snapshot points belong to (YYYY-MM-DD, easternDefaultDayKey).
+  dayKey: string;
+  // The first read of today's snapshot rows has answered (rows or none, or failed); always true when no rows are read.
+  snapshotsLoaded: boolean;
   portfolio: LivePortfolio;
   // At least one of today's picks has started or settled (else "No games in progress yet").
   visible: boolean;
@@ -77,7 +76,7 @@ export type LivePortfolioCtx = {
 
 const LivePortfolioContext = createContext<LivePortfolioCtx | null>(null);
 
-// A ledger row's live chip (either card mode), or null when the row isn't one
+// A ledger row's live chip, or null when the row isn't one
 // of today's picks or the page has no live portfolio.
 export function useLivePickView(id: string): LivePickView | null {
   return useContext(LivePortfolioContext)?.portfolio.perPick.get(id) ?? null;
@@ -125,35 +124,27 @@ const MAX_TIMER_MS = 30 * 60 * 1000;
 export function LivePortfolioProvider({
   rows,
   dayKey,
-  unfiltered,
+  chart = false,
   serverNowMs,
   available,
   feed = null,
   refreshOnFinal = true,
-  initialLive = false,
   children,
 }: {
   rows: LivePortfolioRow[];
   dayKey: string;
-  // No capper / sport / result / bet-type chip: the view whose net is the user's whole slate.
-  unfiltered: boolean;
+  // The page draws the live line (the Live tab's Picks Pulse chart, the user's whole slate): read today's
+  // snapshot rows and keep this tab's own points. /picks only shows the ledger chips, so it reads none.
+  chart?: boolean;
   serverNowMs: number;
   available: boolean;
   // The Live tab: the board's own score poll covers this sport, so this provider never requests it.
   feed?: FeedScores | null;
   // false on the Live tab: a final is still noted, but the page is not refreshed.
   refreshOnFinal?: boolean;
-  // /picks?momentum=live: the Momentum card opens on its Live view.
-  initialLive?: boolean;
   children: ReactNode;
 }) {
   const router = useRouter();
-  // Not persisted: every load, and every move off today, starts on Settled.
-  const [liveOn, setLiveOn] = useState(initialLive);
-  useEffect(() => {
-    if (!available) setLiveOn(false);
-  }, [available]);
-  const live = liveOn && available;
   const [now, setNow] = useState(serverNowMs);
   const [polled, setScores] = useState<ScoresBySport | null>(null);
   const rowsRef = useRef(rows);
@@ -192,8 +183,8 @@ export function LivePortfolioProvider({
     });
   useEffect(() => () => gateRef.current?.dispose(), []);
 
-  // Server rows are read only for today's slate, unfiltered (never written here).
-  const snapshots = available && unfiltered;
+  // Server rows are read only for today's slate, on a page that draws the line (never written here).
+  const snapshots = available && chart;
 
   // One score set seen (a poll tick, or the feed's own tick): a game going final earns its one refresh.
   const observe = useCallback((data: ScoresBySport) => {
@@ -223,12 +214,11 @@ export function LivePortfolioProvider({
   const visible = hasLiveOrSettled(rows, new Date(now));
   const stale = scores !== null && scoresAreStale(oldestLiveFetchedAt(rows, scores), now);
 
-  // This tab's points, in memory only, recorded whenever today's page is open
-  // (either card mode, so the Live line has no gap for time spent on Settled): a
+  // This tab's points, in memory only, recorded while a page that draws the line is open: a
   // point whenever the net moves. Held back until the first scores land while
   // games are in play, so a load doesn't plot a false drop to the settled-only net.
   const [localPoints, setLocalPoints] = useState<LivePoint[]>([]);
-  const ready = available && visible && (!polling || polled !== null);
+  const ready = snapshots && visible && (!polling || polled !== null);
   useEffect(() => {
     if (!ready) return;
     setLocalPoints((prev) => appendLivePoint(prev, Date.now(), portfolio.netUnits));
@@ -237,6 +227,7 @@ export function LivePortfolioProvider({
   // The server's rows: on load, then only newer ones each time the tab is shown again.
   const [serverPoints, setServerPoints] = useState<LivePoint[]>([]);
   const serverRef = useRef<LivePoint[]>([]);
+  const [snapshotsAnswered, setSnapshotsAnswered] = useState(false);
   useEffect(() => {
     if (!snapshots) return;
     let ctrl: AbortController | null = null;
@@ -246,11 +237,15 @@ export function LivePortfolioProvider({
       ctrl = mine;
       fetchSnapshotRows(dayKey, newestT(serverRef.current), mine.signal).then(
         (rows) => {
-          if (mine.signal.aborted || rows.length === 0) return;
+          if (mine.signal.aborted) return;
+          setSnapshotsAnswered(true);
+          if (rows.length === 0) return;
           serverRef.current = mergeLivePoints(serverRef.current, pointsFromSnapshotRows(rows));
           setServerPoints(serverRef.current);
         },
-        () => {}
+        () => {
+          if (!mine.signal.aborted) setSnapshotsAnswered(true);
+        }
       );
     };
     load();
@@ -273,8 +268,8 @@ export function LivePortfolioProvider({
   }, [rows]);
 
   const value = useMemo<LivePortfolioCtx>(
-    () => ({ available, live, setLive: setLiveOn, portfolio, visible, stale, points, now, chartFrom, slate }),
-    [available, live, portfolio, visible, stale, points, now, chartFrom, slate]
+    () => ({ available, dayKey, snapshotsLoaded: !snapshots || snapshotsAnswered, portfolio, visible, stale, points, now, chartFrom, slate }),
+    [available, dayKey, snapshots, snapshotsAnswered, portfolio, visible, stale, points, now, chartFrom, slate]
   );
 
   return (

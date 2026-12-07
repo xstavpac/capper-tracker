@@ -16,6 +16,7 @@ import { LiveCategoryPanel } from "@/components/live/live-category-panel";
 import { easternDateKey, easternDefaultDayKey } from "@/lib/dates";
 import { getLivePulseRows } from "@/server/data/live-pulse-rows";
 import { LivePulseProvider, PulseScoresFeed } from "@/components/live/live-pulse";
+import { LivePulseCard } from "@/components/live/live-pulse-chart";
 import { ThemedPage } from "@/components/dashboard/themed-page";
 import { LiveBanner } from "@/components/live/live-banner";
 import { LiveScoresProvider } from "@/components/live/use-live-scores";
@@ -46,8 +47,9 @@ export default async function LivePage({
   // The Heavy Consensus hit rate is the viewer's own, cached per viewer (24 h TTL,
   // cleared by refresh-scores); each game's consensus itself is worked out from the
   // picks below, client-side, so it costs no query of its own.
-  // Picks Pulse (the banner's line): the viewer's picks on today's slate, every sport, from a per-user cached read
-  // (live-pulse-rows.ts: Data Cache, its own tag busted only when the day's pick set changes - never by grading - 15 min backstop).
+  // Picks Pulse (the chart card under the sport chips): the viewer's picks on today's slate, every sport, from a per-user
+  // cached read (live-pulse-rows.ts: Data Cache under its own tag, busted when the day's picks or their grades change,
+  // 15 min backstop).
   const pulseNow = new Date();
   const pulseDayKey = easternDefaultDayKey(pulseNow);
   const [{ odds, scores, expanderPicksByGame }, sportCategoryPanel, heavyRate, pulseRows] = await Promise.all([
@@ -176,6 +178,8 @@ export default async function LivePage({
         Feed/Grid toggle and the Parlay slip control. */}
     <LiveBanner activeSport={activeSport} isGrid={isGrid} />
     <ThemedPage frost>
+      {/* Picks Pulse: between the sport chips and the record by category, all sports, on every view. */}
+      <LivePulseCard />
       {statusFilter && (
         <div className="mb-3 flex items-center justify-between gap-3 live-panel rounded-xl border px-3 py-2 text-[13px] font-semibold text-foreground">
           <span>{statusFilter === "live" ? "Showing live games only" : "Showing games that have not started"}</span>
