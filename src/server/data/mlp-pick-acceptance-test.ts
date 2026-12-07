@@ -17,7 +17,7 @@ import { insertPicksInTransaction, type MlpLegInsert } from "@/server/data/subsc
 import { mlpPickRow } from "@/server/data/mlp-import";
 import { legOutcome, recomputeMlpPick } from "@/server/data/parlay-grading";
 import { updateLegStatus } from "@/server/data/parlays";
-import { gradeCandidateWhere } from "@/server/data/grading";
+import { dueCandidateSql } from "@/server/data/grading";
 import { getOwnedSlipPickRows } from "@/server/data/parlay-slip-picks";
 import { windowTotalsSelect } from "@/server/data/capper-list-aggregates";
 import { ALL_CATEGORY_KEYS, chipSetForLeague, pickCategory } from "@/server/data/stats";
@@ -300,7 +300,7 @@ async function main() {
   }
 
   console.log("---- 7. exclusions ----");
-  expect("singles pass skips MLP", gradeCandidateWhere(T1).betType, { not: "MLP" });
+  expect("singles pass skips MLP", dueCandidateSql(T1).strings.join("?").includes(`p."betType" <> 'MLP'`), true);
   let slipWhere: unknown = null;
   patch("pick.findMany", async (args: { where: unknown }) => ((slipWhere = args.where), []));
   await getOwnedSlipPickRows("u1", ["p1"]);

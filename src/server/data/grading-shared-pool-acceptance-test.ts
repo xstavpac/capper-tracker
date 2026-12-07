@@ -29,6 +29,7 @@ import type { GameResult, Leg, Pick } from "@prisma/client";
 import { candidatePoolWhere, findMatchingGameResult, gradePickPool, matchGameResult, MAX_GAME_TIME_DRIFT_MS } from "@/server/data/grading";
 import { gradeSportRun } from "@/server/data/grading-run";
 import { fakeGameResultFindMany, matchesWhere, type GameResultRead } from "@/server/data/__fixtures__/fake-game-result-reads";
+import { parseDueRead } from "@/server/data/__fixtures__/fake-due-pick-reads";
 
 let failures = 0;
 function expect(label: string, actual: unknown, expected: unknown) {
@@ -152,9 +153,12 @@ async function main() {
     const fuzzyPick = pick("p-fuzzy", "2026-11-25T01:00:00Z", "Denver Nuggets", "Utah Jazz", { status: "LOSS", gradedViaFuzzyMatch: true });
     const pendingLeg = leg("l-pend", "2026-11-27T00:00:00Z", "Phoenix Suns", "Dallas Mavericks");
     const fuzzyLeg = leg("l-fuzzy", "2026-11-22T02:00:00Z", "Golden State Warriors", "Sacramento Kings", { status: "WIN", gradedViaFuzzyMatch: true });
-    patch("pick.findMany", async ({ where, take }: { where: { status?: unknown; gradedViaFuzzyMatch?: boolean }; take: number }) =>
-      (where.gradedViaFuzzyMatch ? [fuzzyPick] : [pendingPick]).slice(0, take)
-    );
+    patch("pick.findMany", async ({ take }: { take: number }) => [fuzzyPick].slice(0, take));
+    // The due-pending read (SQL): this pick, whatever the clock says.
+    patch("$queryRaw", async (sql: Parameters<typeof parseDueRead>[0]) => {
+      const q = parseDueRead(sql);
+      return q.kind === "count" ? [{ n: 1 }] : [pendingPick].slice(0, q.limit);
+    });
     patch("sentParlayLeg.findMany", async () => []);
     patch("leg.findMany", async ({ where, take }: { where: { status?: unknown; gradedViaFuzzyMatch?: boolean; parlayBetId?: string }; take?: number }) => {
       if (where.parlayBetId) return [{ status: "WIN" }];
@@ -189,6 +193,7 @@ async function main() {
     // Nothing to grade in a sport: no game_results read at all.
     reads.length = 0;
     patch("pick.findMany", async () => []);
+    patch("$queryRaw", async () => []);
     patch("sentParlayLeg.findMany", async () => []);
     patch("leg.findMany", async () => []);
     const idle = await gradeSportRun(NBA, "NBA");

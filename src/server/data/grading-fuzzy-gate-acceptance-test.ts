@@ -112,7 +112,6 @@ function fakePicks(rows: () => FuzzyRow[], log: PickRead[]) {
   return async (args: PickRead) => {
     log.push(args);
     const w = args.where;
-    if (w.status === "PENDING") return []; // no pending picks in these cases
     const hits = rows()
       .filter((r) => (w.sportId === undefined || r.sportId === w.sportId) && (w.gradedViaFuzzyMatch === undefined || r.gradedViaFuzzyMatch === w.gradedViaFuzzyMatch))
       .filter((r) => (typeof w.status === "object" ? w.status.in.includes(r.status) : true))
@@ -137,6 +136,8 @@ function stubTheRest(writes: { id: string; status: unknown }[], rows: () => Fuzz
     return { count: 1 };
   });
   patch("$executeRaw", async () => 0);
+  // The due-pending read (SQL): no pending picks in these cases.
+  patch("$queryRaw", async () => []);
 }
 
 async function main() {

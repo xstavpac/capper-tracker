@@ -2,9 +2,11 @@
 //   1. The backoff table: 7 immediate retries, hourly through the 19th, daily
 //      through the 29th, stop at the 30th - and the SQL in recordGradeFailures
 //      computes the same table as gradeRetryDelaySeconds.
-//   2. The candidate query (gradeCandidateWhere) leaves out a pick inside its
-//      backoff, a stopped pick, a game days away and a pick past the lookback,
-//      and keeps a pick with no row, a due row and a legacy row (NULL).
+//   2. The candidate query (readDueCandidatePicks) leaves out a pick inside its
+//      backoff, a stopped pick, a game days away, a pick past the lookback and
+//      an MLP, and keeps a pick with no row, a due row (nextAttemptAt now or
+//      earlier) and a legacy row (NULL) - the same rows, values included, as
+//      the Prisma relation filter it replaced.
 //   3. The real per-user pass (gradePendingPicks): a "no final matched" pick
 //      whose game started under 8h ago is not written up as a failure; one
 //      older is, and its row is pushed out; a pick in backoff is not touched.
@@ -13,8 +15,10 @@
 //
 // DB-backed (seeded throwaway rows, every one deleted by id). Run with:
 //   npx tsx src/server/data/grading-failures-backoff-acceptance-test.ts
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { gradePendingPicks, gradeCandidateWhere, GRADING_PICK_SELECT } from "@/server/data/grading";
+import { gradePendingPicks, readDueCandidatePicks, regradeLookbackCutoff, GRADING_PICK_SELECT } from "@/server/data/grading";
+import { MAX_GAME_TIME_DRIFT_MS } from "@/lib/game-time-drift";
 import {
   recordGradeFailures,
   resetGradeFailuresForGames,
@@ -62,6 +66,8 @@ async function main() {
     resetGame: id("reset-game"),
     resetNoMatch: id("reset-nomatch"),
     resetFar: id("reset-far"),
+    dueEdge: id("due-edge"),
+    mlp: id("mlp"),
   };
   const gameResultIds = [id("gr-win"), id("gr-reset")];
   let createdSportId: string | null = null;
@@ -108,6 +114,8 @@ async function main() {
         pick(ids.resetGame, "ResetGame", ago(10)),
         pick(ids.resetNoMatch, "ResetNoMatch", ago(30)),
         pick(ids.resetFar, "ResetFar", ago(24 * 6)),
+        pick(ids.dueEdge, "DueEdge", ago(10)),
+        { ...pick(ids.mlp, "Mlp", ago(10)), betType: "MLP" as const },
       ] as never,
     });
     const row = (pickId: string, over: Record<string, unknown>) => ({
@@ -125,6 +133,8 @@ async function main() {
         row(ids.legacy, { attempts: 5, nextAttemptAt: null }),
         row(ids.stopped, { attempts: 30, nextAttemptAt: GRADE_RETRY_STOPPED_AT }),
         row(ids.old, { nextAttemptAt: null }),
+        // nextAttemptAt exactly `now`: due (only a time still ahead holds a pick back).
+        row(ids.dueEdge, { attempts: 8, nextAttemptAt: now }),
       ],
     });
 
@@ -144,17 +154,34 @@ async function main() {
 
     // ---- 2. The candidate query ----
     const inScope = Object.values(ids);
-    const candidates = await prisma.pick.findMany({
-      where: { id: { in: inScope }, status: "PENDING", ...gradeCandidateWhere(now) },
-      select: GRADING_PICK_SELECT,
-    });
+    const candidates = await readDueCandidatePicks(Prisma.sql`p.id = ANY(${inScope}::text[])`, now);
     const candidateIds = candidates.map((p) => p.id).sort();
     expect(
       "candidates: no row / due row / legacy NULL row / a game within the 6h gate; not a game days away, a pick in backoff, a stopped one, or one past the lookback",
       candidateIds.filter((p) => [ids.future, ids.soon, ids.nofail, ids.backoff, ids.due, ids.legacy, ids.stopped, ids.old].includes(p)),
       [ids.due, ids.legacy, ids.nofail, ids.soon].sort()
     );
+    expect("candidates: nextAttemptAt exactly now is due; an MLP is never a candidate", [candidateIds.includes(ids.dueEdge), candidateIds.includes(ids.mlp)], [true, false]);
     expect("the candidate read returns only the grading columns", Object.keys(candidates[0] ?? {}).sort(), Object.keys(GRADING_PICK_SELECT).sort());
+
+    // The SQL read (one NOT EXISTS probe) picks exactly the rows the Prisma relation filter it
+    // replaced did (two LEFT JOINs of pick_grade_failures), column for column, over every seeded case.
+    const viaRelationFilter = await prisma.pick.findMany({
+      where: {
+        id: { in: inScope },
+        status: "PENDING",
+        gameTime: { gte: regradeLookbackCutoff(now), lte: new Date(now.getTime() + MAX_GAME_TIME_DRIFT_MS) },
+        betType: { not: "MLP" },
+        OR: [{ gradeFailure: { is: null } }, { gradeFailure: { is: { OR: [{ nextAttemptAt: null }, { nextAttemptAt: { lte: now } }] } } }],
+      },
+      select: GRADING_PICK_SELECT,
+      orderBy: { id: "asc" },
+    });
+    expect(
+      "parity: the SQL read returns the same picks, with identical values, as the old relation filter",
+      [...candidates].sort((a, b) => a.id.localeCompare(b.id)),
+      viaRelationFilter
+    );
 
     // ---- 3 + 4. The real per-user pass ----
     await prisma.gameResult.create({

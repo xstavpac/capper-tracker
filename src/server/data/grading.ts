@@ -1631,16 +1631,42 @@ export type GradingPick = Prisma.PickGetPayload<{ select: typeof GRADING_PICK_SE
 //     before the column existed).
 // betType not MLP: an MLP pick (lib/mlp.ts) has no game of its own - its legs are graded by the leg pass
 // (parlay-grading.ts gradeLegPool), which settles the pick.
-export function gradeCandidateWhere(now: Date = new Date()): {
-  gameTime: { gte: Date; lte: Date };
-  betType: { not: "MLP" };
-  OR: Prisma.PickWhereInput[];
-} {
-  return {
-    gameTime: { gte: regradeLookbackCutoff(now), lte: new Date(now.getTime() + MAX_GAME_TIME_DRIFT_MS) },
-    betType: { not: "MLP" },
-    OR: [{ gradeFailure: { is: null } }, { gradeFailure: { is: { OR: [{ nextAttemptAt: null }, { nextAttemptAt: { lte: now } }] } } }],
-  };
+//
+// SQL over `picks p`, not a Prisma where: Prisma expands the relation filter
+// "no failure row OR a due one" into two LEFT JOINs of pick_grade_failures.
+// Here the backoff is one NOT EXISTS probe on its primary key, with the same
+// meaning - a pick is left out only when its failure row has a nextAttemptAt
+// still ahead (a NULL nextAttemptAt is never > now, so it stays due).
+// Timestamps go in as UTC wall time (the columns are timestamp without zone).
+const utc = (d: Date) => Prisma.sql`${d.toISOString()}::timestamp`;
+export function dueCandidateSql(now: Date = new Date()): Prisma.Sql {
+  return Prisma.sql`p.status = 'PENDING'
+      AND p."gameTime" >= ${utc(regradeLookbackCutoff(now))}
+      AND p."gameTime" <= ${utc(new Date(now.getTime() + MAX_GAME_TIME_DRIFT_MS))}
+      AND p."betType" <> 'MLP'
+      AND NOT EXISTS (SELECT 1 FROM pick_grade_failures f WHERE f."pickId" = p.id AND f."nextAttemptAt" > ${utc(now)})`;
+}
+
+// The due PENDING picks matching `scope` (a condition on `p`), with exactly the
+// GRADING_PICK_SELECT columns (enums as text, as Prisma returns them).
+// limit set: oldest gameTime first, at most `limit` rows. The statements are
+// exported for db-monitor-fixtures.ts; the read for
+// grading-failures-backoff-acceptance-test.ts.
+export function dueCandidateReadSql(scope: Prisma.Sql, now: Date, limit?: number): Prisma.Sql {
+  return Prisma.sql`
+    SELECT p.id, p."userId", p."gameTime", p."homeTeam", p."awayTeam", p."betDetail", p."betType"::text AS "betType",
+           p.period::text AS period, p.line, p."pickedSide"::text AS "pickedSide", p."gameNumber",
+           p."propMarket"::text AS "propMarket", p."playerName"
+    FROM picks p
+    WHERE ${scope} AND ${dueCandidateSql(now)}
+    ${limit === undefined ? Prisma.empty : Prisma.sql`ORDER BY p."gameTime" ASC LIMIT ${limit}`}
+  `;
+}
+export function dueCandidateCountSql(scope: Prisma.Sql, now: Date): Prisma.Sql {
+  return Prisma.sql`SELECT count(*)::int AS n FROM picks p WHERE ${scope} AND ${dueCandidateSql(now)}`;
+}
+export async function readDueCandidatePicks(scope: Prisma.Sql, now: Date, limit?: number): Promise<GradingPick[]> {
+  return prisma.$queryRaw<GradingPick[]>(dueCandidateReadSql(scope, now, limit));
 }
 
 // Per-user counterpart of gradeAllPendingPicks, run opportunistically when a
@@ -1651,16 +1677,9 @@ export async function gradePendingPicks(
   sportName: string,
   sportKey: string
 ): Promise<{ graded: number; notMatched: number }> {
-  const now = new Date();
-  const pendingPicks = await prisma.pick.findMany({
-    where: {
-      userId,
-      status: "PENDING",
-      sport: { name: sportName },
-      ...gradeCandidateWhere(now),
-    },
-    select: GRADING_PICK_SELECT,
-  });
+  const sportId = await getSportIdByName(sportName);
+  if (!sportId) return { graded: 0, notMatched: 0 };
+  const pendingPicks = await readDueCandidatePicks(Prisma.sql`p."userId" = ${userId} AND p."sportId" = ${sportId}`, new Date());
   const { graded, notMatched } = await gradePickPool(pendingPicks, sportKey, sportName);
   return { graded, notMatched };
 }
@@ -2038,7 +2057,7 @@ export async function readDuePendingPicks(sportId: string, maxPicks: number): Pr
   // unmatchable one (bad import: no game, gameTime = import time) can no
   // longer take a queue slot or stretch fetchCandidatePool's window back to
   // its own date on every run.
-  // Only picks due a grading attempt this run (gradeCandidateWhere): a game
+  // Only picks due a grading attempt this run (dueCandidateSql): a game
   // that has started, outside any retry backoff - so `remaining` counts the
   // due backlog, not picks waiting on a later game or a backoff.
   //
@@ -2046,16 +2065,15 @@ export async function readDuePendingPicks(sportId: string, maxPicks: number): Pr
   // (remaining = 0, exact), so the count runs only when the backlog overflows.
   // It used to run unconditionally, once per sport per 15-minute run, only to
   // feed `remaining` (DB Monitor 2026-11-30: 22.8k calls, the top exec time).
-  const gradeable = { sportId, status: "PENDING" as const, ...gradeCandidateWhere() };
-  const fetched = await prisma.pick.findMany({
-    where: gradeable,
-    select: GRADING_PICK_SELECT,
-    orderBy: { gameTime: "asc" },
-    take: maxPicks + 1,
-  });
+  const now = new Date();
+  const scope = Prisma.sql`p."sportId" = ${sportId}`;
+  const fetched = await readDueCandidatePicks(scope, now, maxPicks + 1);
   if (fetched.length === 0) return { toProcess: [], remaining: 0 };
   const toProcess = fetched.slice(0, maxPicks);
-  const remaining = await remainingAfterBatch(fetched.length, maxPicks, () => prisma.pick.count({ where: gradeable }));
+  const remaining = await remainingAfterBatch(fetched.length, maxPicks, async () => {
+    const [{ n }] = await prisma.$queryRaw<{ n: number }[]>(dueCandidateCountSql(scope, now));
+    return n;
+  });
   return { toProcess, remaining };
 }
 

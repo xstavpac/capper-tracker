@@ -559,6 +559,27 @@ export const STATEMENT_FIXTURES: StatementFixture[] = [
     "expectFlags": []
   },
   {
+    "name": "grading pending SQL read (due candidates, one NOT EXISTS backoff probe)",
+    "run": "egress/grading-pending-slim (Prisma.Sql text, 2026-12-07)",
+    "sql": "\n    SELECT p.id, p.\"userId\", p.\"gameTime\", p.\"homeTeam\", p.\"awayTeam\", p.\"betDetail\", p.\"betType\"::text AS \"betType\",\n           p.period::text AS period, p.line, p.\"pickedSide\"::text AS \"pickedSide\", p.\"gameNumber\",\n           p.\"propMarket\"::text AS \"propMarket\", p.\"playerName\"\n    FROM picks p\n    WHERE p.\"sportId\" = $1 AND p.status = 'PENDING'\n      AND p.\"gameTime\" >= $2::timestamp\n      AND p.\"gameTime\" <= $3::timestamp\n      AND p.\"betType\" <> 'MLP'\n      AND NOT EXISTS (SELECT 1 FROM pick_grade_failures f WHERE f.\"pickId\" = p.id AND f.\"nextAttemptAt\" > $4::timestamp)\n    ORDER BY p.\"gameTime\" ASC LIMIT $5\n  ",
+    "expectLabel": "Grading pending",
+    "expectFlags": []
+  },
+  {
+    "name": "grading pending SQL count (overflow only)",
+    "run": "egress/grading-pending-slim (Prisma.Sql text, 2026-12-07)",
+    "sql": "SELECT count(*)::int AS n FROM picks p WHERE p.\"sportId\" = $1 AND p.status = 'PENDING'\n      AND p.\"gameTime\" >= $2::timestamp\n      AND p.\"gameTime\" <= $3::timestamp\n      AND p.\"betType\" <> 'MLP'\n      AND NOT EXISTS (SELECT 1 FROM pick_grade_failures f WHERE f.\"pickId\" = p.id AND f.\"nextAttemptAt\" > $4::timestamp)",
+    "expectLabel": "Grading pending",
+    "expectFlags": []
+  },
+  {
+    "name": "grading pending SQL read, page-load (one user's sport)",
+    "run": "egress/grading-pending-slim (Prisma.Sql text, 2026-12-07)",
+    "sql": "\n    SELECT p.id, p.\"userId\", p.\"gameTime\", p.\"homeTeam\", p.\"awayTeam\", p.\"betDetail\", p.\"betType\"::text AS \"betType\",\n           p.period::text AS period, p.line, p.\"pickedSide\"::text AS \"pickedSide\", p.\"gameNumber\",\n           p.\"propMarket\"::text AS \"propMarket\", p.\"playerName\"\n    FROM picks p\n    WHERE p.\"userId\" = $1 AND p.\"sportId\" = $2 AND p.status = 'PENDING'\n      AND p.\"gameTime\" >= $3::timestamp\n      AND p.\"gameTime\" <= $4::timestamp\n      AND p.\"betType\" <> 'MLP'\n      AND NOT EXISTS (SELECT 1 FROM pick_grade_failures f WHERE f.\"pickId\" = p.id AND f.\"nextAttemptAt\" > $5::timestamp)\n    \n  ",
+    "expectLabel": "Grading pending (page)",
+    "expectFlags": []
+  },
+  {
     "name": "grade-failure write (SQL, backoff)",
     "run": "egress/grade-failure-backoff (local capture 2026-10-26)",
     "sql": "\n      INSERT INTO pick_grade_failures (\"pickId\", reason, \"gameResultId\", \"finalSeenAt\", \"firstSeenAt\", \"lastSeenAt\", attempts, \"nextAttemptAt\")\n      SELECT t.pick_id, t.reason, t.game_result_id, t.final_seen_at::timestamp(3), now() AT TIME ZONE 'UTC', now() AT TIME ZONE 'UTC', 1, now() AT TIME ZONE 'UTC'\n      FROM unnest(\n        $1::text[],\n        $2::text[],\n        $3::text[],\n        $4::text[]\n      ) AS t(pick_id, reason, game_result_id, final_seen_at)\n      JOIN picks p ON p.id = t.pick_id\n      ON CONFLICT (\"pickId\") DO UPDATE SET\n        reason = EXCLUDED.reason,\n        \"gameResultId\" = EXCLUDED.\"gameResultId\",\n        \"finalSeenAt\" = EXCLUDED.\"finalSeenAt\",\n        \"lastSeenAt\" = EXCLUDED.\"lastSeenAt\",\n        attempts = pick_grade_failures.attempts + 1,\n        \"nextAttemptAt\" = CASE\n          WHEN pick_grade_failures.attempts + 1 >= $5::int THEN $6::timestamp\n          ELSE (now() AT TIME ZONE 'UTC') + make_interval(secs => (CASE\n            WHEN pick_grade_failures.attempts + 1 < $7::int THEN 0\n            WHEN pick_grade_failures.attempts + 1 < $8::int THEN $9::int\n            ELSE $10::int\n          END)::float8)\n        END\n    ",
