@@ -171,27 +171,84 @@ export function scoreLabel(g: ScoreGame, sportKey: string, full: SegmentScore | 
 const isFinalStatus = (s: ScoreGame["status"]) => s === "final";
 const isOverStatus = (s: ScoreGame["status"]) => s === "final" || s === "postponed" || s === "cancelled";
 
-// Picks the caller has already reduced to totals instead of rows: the grade-picks
-// cron's live snapshot (server/data/live-snapshot-cron.ts) passes the slate's
-// graded picks as one SQL aggregate, and picks that can only read Pending (games
-// more than 6 h out, leagues the score feed doesn't carry) as a count.
-export type LivePortfolioBase = {
-  // Official net units of the graded picks (each WIN rounded to the cent, as toLivePortfolioRows does).
-  net: number;
-  // Units of the graded picks (W / L / P), for unitsAtRisk.
-  risk: number;
-  settled: number;
-  pending: number;
+// ---------------------------------------------------------------------------
+// One bet key, valued once
+
+// Everything a PENDING pick's live state depends on - not its id, stake or price, which only scale
+// the result. Every pick of the same market (same game, bet type, period, line, side, detail) has
+// the same key, so the live-snapshots cron (server/data/live-snapshot-cron.ts) values each market
+// once for every user who holds it. A LivePortfolioRow is a BetKey.
+export type BetKey = Pick<LivePortfolioRow, "sportKey" | "homeTeam" | "awayTeam" | "gameTimeIso" | "gameNumber" | "spec">;
+
+export type BetKeyValue = {
+  state: Exclude<LivePickState, "SETTLED">;
+  // AWAITING_GRADE only: the outcome on the final score (settleOutcome), or null when it doesn't settle.
+  settle: "WIN" | "LOSS" | "PUSH" | null;
+  // The pick can still change value: a spec the score can settle (specSettles - not a player prop)
+  // on a game in play, or not started yet (a scheduled feed game, or no feed game yet and a start
+  // time still ahead). False for a final, postponed or cancelled game, no spec or an unsettleable
+  // one, a started pick the feed can't match, and a league the feed doesn't carry.
+  movable: boolean;
+  // computeLivePortfolio's inPlay: active (isActiveRow) and not on a game that is over.
+  inPlay: boolean;
+  scoreLabel: string | null;
 };
+
+// The state of one PENDING pick with this key: exactly the per-row valuation computeLivePortfolio
+// has always done (it calls this for every PENDING row).
+export function valueBetKey(key: BetKey, scoresBySport: ScoresBySport, now: Date): BetKeyValue {
+  const g = feedGameForPick(key as LivePortfolioRow, scoresBySport);
+  const startMs = new Date(key.gameTimeIso).getTime();
+  const active = key.sportKey !== null && now.getTime() - startMs >= 0 && now.getTime() - startMs <= LIVE_WINDOW_MS;
+  const inPlay = active && !(g && isOverStatus(g.status));
+  const full = g ? fullScore(g) : null;
+  const scoreLabelText = g && key.sportKey ? scoreLabel(g, key.sportKey, full) : null;
+  const out = (state: BetKeyValue["state"], movable: boolean, settle: BetKeyValue["settle"] = null): BetKeyValue => ({
+    state,
+    settle,
+    movable,
+    inPlay,
+    scoreLabel: scoreLabelText,
+  });
+
+  // Only a spec the score can settle ever leaves Pending (a player prop never does).
+  const valuable = key.spec !== null && specSettles(key.spec);
+  if (!g || !key.sportKey) return out("PENDING", key.sportKey !== null && valuable && startMs > now.getTime());
+
+  if (isFinalStatus(g.status)) {
+    // Final, not graded yet: provisional on the final score.
+    const slice = key.spec && full ? sliceScore(key.spec, key.sportKey, g, full) : null;
+    return out("AWAITING_GRADE", false, key.spec && slice ? settleOutcome(key.spec, slice.home, slice.away) : null);
+  }
+
+  if (g.status !== "live" || !key.spec) return out("PENDING", g.status === "preview" && valuable);
+
+  const segment = full ? sliceScore(key.spec, key.sportKey, g, full) : null;
+  const state = provisionalOutcome(key.spec, segment, {
+    status: g.status,
+    sportKey: key.sportKey,
+    currentPeriod: currentPeriod(g),
+    score: full,
+    clock: g.clock ?? null,
+    inningHalf: g.inningHalf ?? null,
+  });
+  return out(state, valuable);
+}
+
+// Whether settleOutcome settles this spec at some score: its result depends on the spec alone
+// being complete (a side, a line, a total side), never on which score, so one score pair answers.
+function specSettles(spec: SettleSpec): boolean {
+  return settleOutcome(spec, 1, 0) !== null;
+}
 
 // The feed's own status, not the clock, decides winning / losing (a delayed start reads Pending, not
 // Winning); `now` only decides inPlay for a started pick the feed has not matched yet.
-// `base` starts the totals from picks given as totals (see LivePortfolioBase);
-// the browser never passes one.
-export function computeLivePortfolio(rows: LivePortfolioRow[], scoresBySport: ScoresBySport, now: Date, base?: LivePortfolioBase): LivePortfolio {
-  let net = base?.net ?? 0;
-  let risk = base?.risk ?? 0;
-  const counts = { winning: 0, losing: 0, tied: 0, pending: base?.pending ?? 0, awaitingGrade: 0, settled: base?.settled ?? 0 };
+// The live-snapshots cron values the same keys with valueBetKey and does this sum in SQL
+// (server/data/live-snapshot-cron.ts, writeSnapshots).
+export function computeLivePortfolio(rows: LivePortfolioRow[], scoresBySport: ScoresBySport, now: Date): LivePortfolio {
+  let net = 0;
+  let risk = 0;
+  const counts = { winning: 0, losing: 0, tied: 0, pending: 0, awaitingGrade: 0, settled: 0 };
   const perPick = new Map<string, LivePickView>();
   let inPlay = 0;
   const record = { won: 0, lost: 0 };
@@ -208,54 +265,29 @@ export function computeLivePortfolio(rows: LivePortfolioRow[], scoresBySport: Sc
     }
     if (row.status !== "PENDING") continue;
 
-    const g = feedGameForPick(row, scoresBySport);
-    if (isActiveRow(row, now) && !(g && isOverStatus(g.status))) inPlay++;
-    const full = g ? fullScore(g) : null;
-    const label = g && row.sportKey ? scoreLabel(g, row.sportKey, full) : null;
-    const pending = () => {
+    const { state, settle, inPlay: playing, scoreLabel: label } = valueBetKey(row, scoresBySport, now);
+    if (playing) inPlay++;
+    if (state === "PENDING") {
       counts.pending++;
       perPick.set(row.id, { state: "PENDING", scoreLabel: label });
-    };
-    if (!g || !row.sportKey) {
-      pending();
       continue;
     }
 
-    if (isFinalStatus(g.status)) {
+    if (state === "AWAITING_GRADE") {
       // Final, not graded yet: provisional on the final score.
       counts.awaitingGrade++;
       perPick.set(row.id, { state: "AWAITING_GRADE", scoreLabel: label });
-      const slice = row.spec && full ? sliceScore(row.spec, row.sportKey, g, full) : null;
-      const outcome = row.spec && slice ? settleOutcome(row.spec, slice.home, slice.away) : null;
-      if (outcome === "WIN") {
+      if (settle === "WIN") {
         net += winUnits(row.units, row.odds);
         record.won++;
-      } else if (outcome === "LOSS") {
+      } else if (settle === "LOSS") {
         net -= row.units;
         record.lost++;
       }
-      if (outcome) risk += row.units;
+      if (settle) risk += row.units;
       continue;
     }
 
-    if (g.status !== "live" || !row.spec) {
-      pending();
-      continue;
-    }
-
-    const segment = full ? sliceScore(row.spec, row.sportKey, g, full) : null;
-    const state = provisionalOutcome(row.spec, segment, {
-      status: g.status,
-      sportKey: row.sportKey,
-      currentPeriod: currentPeriod(g),
-      score: full,
-      clock: g.clock ?? null,
-      inningHalf: g.inningHalf ?? null,
-    });
-    if (state === "PENDING") {
-      pending();
-      continue;
-    }
     if (state === "WINNING") {
       counts.winning++;
       net += winUnits(row.units, row.odds);

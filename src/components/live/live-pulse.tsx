@@ -8,8 +8,7 @@
 // No double polling: the board's LiveScoresProvider already polls the active sport, so PulseScoresFeed hands
 // those scores to the provider (feed) and the provider's own poll skips that sport. With no board mounted
 // nothing else polls the sport, and the provider requests it like any other. The page is never refreshed on a
-// final here (refreshOnFinal false); snapshot writes follow the same rules as /picks (finals 30 s, timed 5 min,
-// enforced by the server's insert, unfiltered view).
+// final here (refreshOnFinal false). Nothing here writes snapshots: the live-snapshots cron is the only writer.
 import { createContext, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import Link from "next/link";
 import { LivePortfolioProvider, useLivePortfolio, type FeedScores } from "@/components/picks/live-portfolio";

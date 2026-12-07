@@ -2135,10 +2135,11 @@ model PickRecipient {
 }
 
 // The /picks Momentum card's Live line ("if every game ended at the current score"), one row per moment, per
-// user. 30-day retention: the grade-picks cron, at its first run at or after 6:00 AM America/Chicago, deletes
-// every row whose slateDate is more than 30 days before easternDefaultDayKey (RETENTION_DAYS). Rows come from the
-// cron (source 1, every run while the user has live picks) and from an open /picks tab (source 2 every 5 min,
-// source 3 on a game going final). Never read back with RETURNING; read by (userId, slateDate, ts > since).
+// user. Written only by the live-snapshots cron (server/data/live-snapshot-cron.ts): source 1 every 5 minutes
+// while the user has a pick that can still move, source 4 once when the slate is fully graded. Sources 2 / 3
+// (an open /picks tab's own writes) were retired 2026-12-07. In the first run of the 6 AM America/Chicago hour
+// the cron keeps the last row per 15 minutes on slates 3+ days old, then deletes slates more than 30 days old
+// (RETENTION_DAYS). Read by (userId, slateDate, ts).
 model LiveSnapshot {
   id            BigInt   @id @default(autoincrement())
   userId        String
@@ -2152,9 +2153,11 @@ model LiveSnapshot {
   pending       Int      @db.SmallInt
   awaitingGrade Int      @db.SmallInt
   graded        Int      @db.SmallInt
-  source        Int      @db.SmallInt // 1 cron, 2 client every 5 min, 3 client on a final
+  source        Int      @db.SmallInt // 1 cron live, 4 cron final; 2 / 3 (retired) client timed / on a final
+  bySport       Json? // {"v":1,"s":{sport:[netCents,winning,losing,tied,pending,awaitingGrade,graded]}} (lib/live-snapshot-by-sport.ts)
 
   @@index([userId, slateDate, ts])
+  @@index([slateDate], type: Brin)
   @@map("live_snapshots")
 }
 

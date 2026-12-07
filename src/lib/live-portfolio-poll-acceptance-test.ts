@@ -15,7 +15,7 @@ import {
   STALE_SCORES_MS,
   type LivePortfolioRow,
 } from "@/lib/live-portfolio";
-import { appendLivePoint, MAX_LIVE_POINTS, mergeLivePoints, newestT, pointsFromSnapshotRows, SNAPSHOT_SOURCE, TIMED_SNAPSHOT_GAP_MS, timedSnapshotDue } from "@/lib/live-points";
+import { appendLivePoint, MAX_LIVE_POINTS, mergeLivePoints, newestT, pointsFromSnapshotRows, SNAPSHOT_SOURCE } from "@/lib/live-points";
 import type { ScoreGame } from "@/server/data/odds";
 
 let failures = 0;
@@ -184,11 +184,7 @@ function game(status: ScoreGame["status"], g: Partial<ScoreGame> = {}): ScoreGam
   check("merge: sorted by time, one per ts, second set wins a tie", mergeLivePoints(local, server), [{ t: 10, v: 1 }, { t: 20, v: 2 }, { t: 30, v: 3 }, { t: 40, v: 4 }]);
   check("merge of a refetch's newer rows onto held rows", mergeLivePoints(server, [{ t: 50, v: 5 }]), [...server, { t: 50, v: 5 }]);
   check("newest ts held, or null", [newestT(server), newestT([])], [30, null]);
-  check("timed write: due with nothing saved", timedSnapshotDue(null, 1_000), true);
-  check("timed write: not due 4:59 after the last", timedSnapshotDue(0, TIMED_SNAPSHOT_GAP_MS - 1_000), false);
-  check("timed write: due at 5:00", timedSnapshotDue(0, TIMED_SNAPSHOT_GAP_MS), true);
-  check("the gap is 5 minutes", TIMED_SNAPSHOT_GAP_MS, 300_000);
-  check("sources: 1 cron, 2 client timed, 3 client final", SNAPSHOT_SOURCE, { cron: 1, clientTimed: 2, clientFinal: 3 });
+  check("sources: 1 cron live, 4 cron final (2 / 3, the browser's writes, retired)", SNAPSHOT_SOURCE, { live: 1, final: 4 });
 }
 
 // --- nothing on the device; snapshots read on load / tab shown only; Live alone draws straight segments
@@ -197,7 +193,11 @@ function game(status: ScoreGame["status"], g: Partial<ScoreGame> = {}): ScoreGam
   check("live-portfolio.tsx never touches localStorage", /localStorage|sessionStorage/.test(src), false);
   check("...reads snapshots only on load and on visibilitychange (no timer around the fetch)", /addEventListener\("visibilitychange"/.test(src) && !/set(Interval|Timeout)\([^)]*fetchSnapshotRows/.test(src), true);
   check("...fetchSnapshotRows: defined once, called from one place (the load)", (src.match(/fetchSnapshotRows\(/g) ?? []).length, 2);
-  check("...writes only when the view is unfiltered and today", /const snapshots = available && unfiltered;/.test(src), true);
+  check("...reads only when the view is unfiltered and today", /const snapshots = available && unfiltered;/.test(src), true);
+  check("...never writes a snapshot: no POST, no postSnapshot, no write request state", /method:\s*"POST"|postSnapshot|setWriteReq|SNAPSHOT_SOURCE/.test(src), false);
+  check("...the only /api/live/snapshots call is the GET in fetchSnapshotRows", (src.match(/\/api\/live\/snapshots/g) ?? []).length, 1);
+  check("...a game going final still goes through FinalRefreshGate (the page refresh the chips depend on)", /gateRef\.current\?\.observe\(gameStatusesForRows\(rowsRef\.current, data\)\)/.test(src), true);
+  check("...and the portfolio the /picks chips read is still computed every tick", /computeLivePortfolio\(rows, scores \?\? \{\}, new Date\(now\)\)/.test(src), true);
   const card = readFileSync(join(__dirname, "..", "components", "picks", "momentum-card.tsx"), "utf8");
   check("momentum-card: the Area's curve comes from the prop", /type=\{curve\}/.test(card), true);
   check("...defaulting to monotone (Settled / 7D / 30D)", /curve = "monotone"/.test(card), true);
