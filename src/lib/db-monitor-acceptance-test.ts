@@ -140,6 +140,8 @@ expect(
     "NFL situational rates read",
     "NFL team stat upsert",
     "Odds API usage count",
+    "Odds events batch read",
+    "Odds events fallback read",
     "Odds for tendencies",
     "Odds seed check (refresh-odds, batched)",
     "Odds snapshot createdAt check (fresh-odds, batched)",

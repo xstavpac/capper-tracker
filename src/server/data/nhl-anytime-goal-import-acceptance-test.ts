@@ -21,6 +21,7 @@ import { prisma } from "@/lib/prisma";
 import { resolvePickPrice } from "@/lib/odds-source";
 import { parseWithCodedRosterPass } from "@/lib/coded-prop-fixture";
 import type { OddsGame } from "./odds";
+import { installOddsSnapshotSqlFake } from "./__fixtures__/fake-odds-snapshot-sql";
 
 const env = process.env as Record<string, string | undefined>;
 env.NODE_ENV = "development";
@@ -116,6 +117,8 @@ const SNAPSHOTS: Record<string, OddsGame[]> = {
   const data = SNAPSHOTS[sportKey];
   return data ? { id: "snap-" + sportKey, sportKey, fetchDate, data, createdAt: new Date(base), updatedAt: new Date(base) } : null;
 };
+// The import's request loader: board projection + matched games (raw SQL), from the same rows.
+installOddsSnapshotSqlFake(prisma, (sportKey) => SNAPSHOTS[sportKey] ?? null);
 (prisma.user as unknown as { findUnique: (args: unknown) => Promise<unknown> }).findUnique = async () => ({
   id: "user-nhl-goal-test",
   supabaseId: "dev-local-bypass",

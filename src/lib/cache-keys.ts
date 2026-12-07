@@ -87,6 +87,10 @@ export const cacheKeys = {
   // Today's projected board (getBoardOddsForSport, odds.ts) - same projection as
   // yesterdayOdds, its own key, TAGGED with odds(sportKey, fetchDate).
   boardOdds: (sportKey: string, fetchDate: string) => `board-odds:${sportKey}:${fetchDate}`,
+  // ONE game of the (sportKey, fetchDate) snapshot, in full (every book, every market, props included) - what an
+  // import prices a matched game against (odds.ts createRequestOddsLoader / readOddsEvents). Keyed by the odds event
+  // id, TAGGED with odds(sportKey, fetchDate) so every snapshot write path's revalidateTag drops it.
+  oddsEvent: (sportKey: string, fetchDate: string, eventId: string) => `odds-event:${sportKey}:${fetchDate}:${eventId}`,
   // The "who fetches from the Odds API when today's row is missing" claim (see
   // odds-seed-claim.ts) - with a time bucket appended, the claim entry itself.
   oddsSeedClaim: (sportKey: string, fetchDate: string) => `odds-seed-claim:${sportKey}:${fetchDate}`,

@@ -19,7 +19,7 @@ import { isInvalidOdds } from "@/lib/pick-validation";
 import { MLP_AWAY_TEAM, MLP_BET_TYPE, MLP_DEFAULTED_ODDS, mlpHomeTeam, mlpLegOdds, mlpPrice } from "@/lib/mlp";
 import { createRequestOddsLoader } from "@/server/data/odds";
 import { createPricingOddsLoader } from "@/server/data/fresh-odds";
-import { resolveGameAndOdds, type ResolvableItem } from "@/server/data/bulk-import-core";
+import { declareImportItems, resolveGameAndOdds, type ResolvableItem } from "@/server/data/bulk-import-core";
 import { insertPicksDeduped, type DedupPickRow } from "@/server/data/pick-dedup";
 import { fanOutImportedPicks } from "@/server/data/pick-recipients";
 import { revalidateLivePulse } from "@/server/data/live-pulse-invalidation";
@@ -108,6 +108,8 @@ export async function importMlpsForUser(userId: string, items: MlpImportItem[]):
   if (capError) return { success: false, error: capError };
 
   const getOdds = createRequestOddsLoader();
+  // Every leg of every MLP, named before the first resolves: one odds read per sport-day for the whole import.
+  declareImportItems(getOdds, items.flatMap((item) => item.legs));
   const pricing = createPricingOddsLoader(getOdds);
   const unmatched: string[] = [];
   const errors: string[] = [];

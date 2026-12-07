@@ -102,6 +102,14 @@ export function addDaysToDateKey(dateKey: string, days: number): string {
   return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
 }
 
+// Whole seconds from `now` to the next Eastern midnight (the end of now's ET day), never below `floorSeconds`.
+// A cache entry keyed by an ET day and invalidated by its writers' tags can live this long: the next day reads a
+// new key anyway.
+export function secondsUntilEasternMidnight(now: Date, floorSeconds = 60): number {
+  const next = easternDayStart(addDaysToDateKey(easternDateKey(now), 1));
+  return Math.max(floorSeconds, Math.ceil((next.getTime() - now.getTime()) / 1000));
+}
+
 // Do `a` and `b` fall within `maxDays` Eastern calendar days of each other?
 // Compares the two Eastern midnights (not raw timestamps), so it counts
 // whole calendar days regardless of time-of-day - "2 days" means up to the

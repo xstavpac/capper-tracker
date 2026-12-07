@@ -28,6 +28,7 @@
 import { writeFileSync } from "node:fs";
 import { prisma } from "@/lib/prisma";
 import type { OddsGame } from "./odds";
+import { countOddsSqlReads, installOddsSnapshotSqlFake } from "./__fixtures__/fake-odds-snapshot-sql";
 
 const env = process.env as Record<string, string | undefined>;
 env.NODE_ENV = "development";
@@ -138,6 +139,9 @@ delegate.findUnique = async (args: unknown) => {
   const data = FIXTURE[sportKey];
   return data ? { id: "snap-" + sportKey, sportKey, fetchDate, data, createdAt: new Date(base), updatedAt: new Date(base) } : null;
 };
+// The import's request loader reads the board projection and the matched games (raw SQL, odds-projections.ts),
+// never the row through findUnique: same fixture rows, same 25 ms.
+const sql = installOddsSnapshotSqlFake(prisma, (sportKey) => FIXTURE[sportKey] ?? null, { delayMs: 25 });
 (prisma.user as unknown as { findUnique: (args: unknown) => Promise<unknown> }).findUnique = async () => ({
   id: "user-import-odds-test",
   supabaseId: "dev-local-bypass",
@@ -203,6 +207,7 @@ const total = () => Object.values(reads).reduce((a, b) => a + b, 0);
 const reset = () => {
   for (const k of Object.keys(reads)) delete reads[k];
   for (const k of Object.keys(timeReads)) delete timeReads[k];
+  sql.reads.length = 0;
 };
 
 async function main() {
@@ -221,7 +226,8 @@ async function main() {
   const previewReads = { ...reads };
   const previewTimeReads = { ...timeReads };
   const previewTotal = total();
-  console.log(`preview: ${items.length} lines, ${SPORTS_IN_PASTE} sports -> ${previewTotal} snapshot reads`, JSON.stringify(previewReads));
+  const previewSql = countOddsSqlReads(sql.reads);
+  console.log(`preview: ${items.length} lines, ${SPORTS_IN_PASTE} sports -> ${previewTotal} full-row reads`, JSON.stringify(previewReads), JSON.stringify(previewSql));
 
   // ---- 2. a second action in a separate request ----
   reset();
@@ -229,19 +235,25 @@ async function main() {
   const missingTotals = await previewMissingTotalLines(noNumber as never);
   const missingReads = { ...reads };
   const missingTotal = total();
-  console.log(`missing-total preview: ${noNumber.length} lines -> ${missingTotal} snapshot reads`, JSON.stringify(missingReads));
+  const missingSql = countOddsSqlReads(sql.reads);
+  console.log(`missing-total preview: ${noNumber.length} lines -> ${missingTotal} full-row reads`, JSON.stringify(missingReads), JSON.stringify(missingSql));
 
   check("the paste resolved real games", Object.keys(preview.games).length > 60, `(${Object.keys(preview.games).length} matched)`);
   check("market prices were looked up", Object.keys(preview.odds).length > 30, `(${Object.keys(preview.odds).length} enriched)`);
   check("the Odds API was never called", oddsApiCalls === 0, `(${oddsApiCalls} calls)`);
 
   if (!BASELINE) {
+    // The row's blob is never read whole: the board comes from the projection, priced games from ONE batch read.
+    check("preview never reads a full row (findUnique with data)", previewTotal === 0, `(${previewTotal})`);
+    check("missing-total preview never reads a full row", missingTotal === 0, `(${missingTotal})`);
     for (const sportKey of Object.keys(FIXTURE)) {
-      check(`preview reads ${sportKey} at most once`, (previewReads[sportKey] ?? 0) <= 1, `(${previewReads[sportKey] ?? 0})`);
-    check(`preview reads ${sportKey}'s snapshot time at most once`, (previewTimeReads[sportKey] ?? 0) <= 1, `(${previewTimeReads[sportKey] ?? 0})`);
-      check(`missing-total preview reads ${sportKey} at most once`, (missingReads[sportKey] ?? 0) <= 1, `(${missingReads[sportKey] ?? 0})`);
+      check(`preview reads ${sportKey}'s board projection at most once`, (previewSql.projection[sportKey] ?? 0) <= 1, `(${previewSql.projection[sportKey] ?? 0})`);
+      check(`preview reads ${sportKey}'s matched games in at most one batch`, (previewSql.batch[sportKey] ?? 0) <= 1, `(${previewSql.batch[sportKey] ?? 0})`);
+      check(`preview: no fallback read for ${sportKey} (every line declared up front)`, (previewSql.fallback[sportKey] ?? 0) === 0, `(${previewSql.fallback[sportKey] ?? 0})`);
+      check(`preview reads ${sportKey}'s snapshot time at most once`, (previewTimeReads[sportKey] ?? 0) <= 1, `(${previewTimeReads[sportKey] ?? 0})`);
+      check(`missing-total preview reads ${sportKey}'s projection at most once`, (missingSql.projection[sportKey] ?? 0) <= 1, `(${missingSql.projection[sportKey] ?? 0})`);
+      check(`missing-total preview: at most one batch, no fallback for ${sportKey}`, (missingSql.batch[sportKey] ?? 0) <= 1 && (missingSql.fallback[sportKey] ?? 0) === 0, JSON.stringify([missingSql.batch[sportKey], missingSql.fallback[sportKey]]));
     }
-    check("preview reads <= distinct sports in the paste", previewTotal <= SPORTS_IN_PASTE, `(${previewTotal} <= ${SPORTS_IN_PASTE})`);
   }
 
   // ---- 3. every odds-backed resolver, called directly (resolution output) ----

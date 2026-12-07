@@ -663,13 +663,33 @@ export const STATEMENT_LABELS: StatementLabel[] = [
     // update times ~50.
     rowBytes: 150,
   },
+  // ---- Import pricing: matched games only (readOddsEvents, odds-projections.ts) ----
+  {
+    // Full games of one (sportKey, fetchDate) row, only the ids asked for; the rest of the board stays in Postgres.
+    // An import's one read per sport-day: every candidate game its declared lines can match, minus the ones the
+    // per-game cache (cacheKeys.oddsEvent) already holds. pg_stat_statements stores the 'id' literal as $n.
+    label: "Odds events batch read",
+    source: "readOddsEvents 'batch' (odds-projections.ts), via createRequestOddsLoader's hydration (odds.ts) in every import entry point",
+    matches: (s) => /^SELECT g\.ord::int AS ord, g\.elem AS game FROM odds_snapshots s\b/.test(s.text) && /g\.elem->>(?:'id'|\$\d+) = ANY\(/.test(s.text),
+    // One whole game: ~13 KB for an NFL game with props, ~5 KB for a college game.
+    rowBytes: 13000,
+  },
+  {
+    // The same read for ONE game the batch did not carry: a match the declared lines' candidates missed, a game a
+    // review chip forces, or a stale per-game entry's background refresh. Logged as "[odds-events] fallback read".
+    // Should stay rare next to the batch read; a climbing count means the candidate filter misses real matches.
+    label: "Odds events fallback read",
+    source: "readOddsEvents 'fallback' (odds-projections.ts), via createRequestOddsLoader's hydration (odds.ts)",
+    matches: (s) => /^SELECT g\.ord::int AS ord, g\.elem AS game FROM odds_snapshots s\b/.test(s.text) && /g\.elem->>(?:'id'|\$\d+) IN \(SELECT unnest\(/.test(s.text),
+    rowBytes: 13000,
+  },
   // ---- Labelled from the 2026-12-01 admin audit (prod pg_stat_statements texts) ----
   {
     // A whole snapshot row, `data` (the day's odds board, ~281 KB as text) included: Prisma's
     // findUnique with no select. One row per call, but the widest row the app reads.
     label: "Odds snapshot full row",
     source:
-      "prisma.oddsSnapshot.findUnique, no select: getOddsForSportUncached (odds.ts), the nfl-prop-odds / nhl-goal-scorer-odds seeds, grade-picks' ledger read",
+      "prisma.oddsSnapshot.findUnique: readSnapshotData (odds-projections.ts) for getOddsForSportUncached / getPastDayOddsForSport (odds.ts) - no longer the import's read, which hydrates matched games only - and the nfl-prop-odds / nhl-goal-scorer-odds seeds",
     matches: (s) =>
       reads(s, "odds_snapshots") &&
       has(s, /"odds_snapshots"\."data"/) &&

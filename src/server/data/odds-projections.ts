@@ -159,6 +159,45 @@ export async function getLatestPregameSnapshot(sportKey: string): Promise<{ fetc
   return { fetchDate: latest[0].fetchDate, games: await getPregameSnapshotGames(sportKey, latest[0].fetchDate) };
 }
 
+// The ONLY places the app reads odds_snapshots.data whole (odds-snapshot-data-reads-acceptance-test.ts holds every
+// other file to that): the day's full games, for the readers that genuinely need every game with every book and
+// market (getOddsForSport's today read, getPastDayOddsForSport). null when the row doesn't exist.
+export async function readSnapshotData(sportKey: string, fetchDate: string): Promise<OddsGame[] | null> {
+  const row = await prisma.oddsSnapshot.findUnique({
+    where: { sportKey_fetchDate: { sportKey, fetchDate } },
+    select: { data: true },
+  });
+  return row ? (row.data as unknown as OddsGame[]) : null;
+}
+
+// Full games of the (sportKey, fetchDate) row, only those whose `id` is in `eventIds`, each with its 1-based position
+// in the row (`ord`). The rest of the board never leaves Postgres. An import prices its matched games from these
+// (odds.ts createRequestOddsLoader).
+//
+// kind "batch": the invocation's one read for this (sport, day) - every candidate game its items can match.
+// kind "fallback": a game that read did not carry (a match the candidates missed, a stale entry's background
+// refresh). A different statement shape (IN (SELECT unnest ...) vs = ANY), so pg_stat_statements - and the DB
+// Monitor's "Odds events fallback read" label - count it apart from the batch read.
+export type OddsEventRow = { ord: number; game: OddsGame };
+export async function readOddsEvents(sportKey: string, fetchDate: string, eventIds: string[], kind: "batch" | "fallback"): Promise<OddsEventRow[]> {
+  if (eventIds.length === 0) return [];
+  const rows =
+    kind === "batch"
+      ? await prisma.$queryRaw<OddsEventRow[]>(Prisma.sql`
+    SELECT /* odds-events:batch */ g.ord::int AS ord, g.elem AS game
+    FROM odds_snapshots s
+    CROSS JOIN LATERAL jsonb_array_elements(${Prisma.raw(arr("s.data"))}) WITH ORDINALITY AS g(elem, ord)
+    WHERE s."sportKey" = ${sportKey} AND s."fetchDate" = ${fetchDate} AND g.elem->>'id' = ANY(${eventIds}::text[])
+    ORDER BY g.ord`)
+      : await prisma.$queryRaw<OddsEventRow[]>(Prisma.sql`
+    SELECT /* odds-events:fallback */ g.ord::int AS ord, g.elem AS game
+    FROM odds_snapshots s
+    CROSS JOIN LATERAL jsonb_array_elements(${Prisma.raw(arr("s.data"))}) WITH ORDINALITY AS g(elem, ord)
+    WHERE s."sportKey" = ${sportKey} AND s."fetchDate" = ${fetchDate} AND g.elem->>'id' IN (SELECT unnest(${eventIds}::text[]))
+    ORDER BY g.ord`);
+  return rows.map((r) => ({ ord: Number(r.ord), game: r.game }));
+}
+
 // /live's carried-over-from-yesterday games (getYesterdayOddsForSport, odds.ts).
 // The whole board is merged into the page's odds list, but every reader of a
 // yesterday game uses only its top-level fields (id, teams, commenceTime - dedup,

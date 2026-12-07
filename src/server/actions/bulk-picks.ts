@@ -14,6 +14,7 @@ import {
   type MissingTotalLineResult,
   type DuplicateCheckItem,
   resolveGameAndOdds,
+  declareImportItems,
 } from "@/server/data/bulk-import-core";
 import { revalidatePath, revalidateTag } from "next/cache";
 import { prisma } from "@/lib/prisma";
@@ -163,6 +164,8 @@ async function resolveLegAndOdds(item: ResolvableItem, getOdds: OddsLoader, line
 export async function bulkImportParlaysAction(items: BulkImportParlayItem[]): Promise<BulkImportParlaysResult> {
   const user = await requireUser();
   const getOdds = createRequestOddsLoader();
+  // Every leg of every parlay, named before the first resolves: one odds read per sport-day for the whole import.
+  declareImportItems(getOdds, items.flatMap((item) => item.legs));
 
   // Only id and name: resolveOrCreateCapperId matches on the name (CapperRef).
   const existingCappers = await prisma.capper.findMany({ where: { userId: user.id }, select: { id: true, name: true } });

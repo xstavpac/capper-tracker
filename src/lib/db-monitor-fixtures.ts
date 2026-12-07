@@ -769,6 +769,20 @@ export const STATEMENT_FIXTURES: StatementFixture[] = [
     "expectFlags": []
   },
   {
+    "name": "odds events batch read (import hydration, matched games only)",
+    "run": "hand-built from readOddsEvents' Prisma.sql text (odds-projections.ts), kind 'batch'",
+    "sql": "SELECT /* odds-events:batch */ g.ord::int AS ord, g.elem AS game\n      FROM odds_snapshots s\n      CROSS JOIN LATERAL jsonb_array_elements((CASE WHEN jsonb_typeof(s.data) = 'array' THEN s.data ELSE '[]'::jsonb END)) WITH ORDINALITY AS g(elem, ord)\n      WHERE s.\"sportKey\" = $1 AND s.\"fetchDate\" = $2 AND g.elem->>'id' = ANY($3::text[])\n      ORDER BY g.ord",
+    "expectLabel": "Odds events batch read",
+    "expectFlags": []
+  },
+  {
+    "name": "odds events fallback read (one game the batch did not carry)",
+    "run": "hand-built from readOddsEvents' Prisma.sql text (odds-projections.ts), kind 'fallback'",
+    "sql": "SELECT /* odds-events:fallback */ g.ord::int AS ord, g.elem AS game\n      FROM odds_snapshots s\n      CROSS JOIN LATERAL jsonb_array_elements((CASE WHEN jsonb_typeof(s.data) = 'array' THEN s.data ELSE '[]'::jsonb END)) WITH ORDINALITY AS g(elem, ord)\n      WHERE s.\"sportKey\" = $1 AND s.\"fetchDate\" = $2 AND g.elem->>'id' IN (SELECT unnest($3::text[]))\n      ORDER BY g.ord",
+    "expectLabel": "Odds events fallback read",
+    "expectFlags": []
+  },
+  {
     "name": "odds seed check, batched full rows (refresh-odds before 2026-12-03)",
     "run": "prod pg_stat_statements 2026-12-03 (queryid 1508539469114665068)",
     "sql": "SELECT \"public\".\"odds_snapshots\".\"id\", \"public\".\"odds_snapshots\".\"sportKey\", \"public\".\"odds_snapshots\".\"fetchDate\", \"public\".\"odds_snapshots\".\"data\", \"public\".\"odds_snapshots\".\"createdAt\" FROM \"public\".\"odds_snapshots\" WHERE ((\"public\".\"odds_snapshots\".\"sportKey\" = $1 AND \"public\".\"odds_snapshots\".\"fetchDate\" = $2) OR (\"public\".\"odds_snapshots\".\"sportKey\" = $3 AND \"public\".\"odds_snapshots\".\"fetchDate\" = $4)) OFFSET $5",
