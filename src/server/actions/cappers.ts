@@ -1,6 +1,6 @@
 ﻿"use server";
 
-import { revalidatePath, revalidateTag } from "next/cache";
+import { revalidatePath } from "next/cache";
 import { requireUser } from "@/server/auth";
 import {
   createCapper,
@@ -11,7 +11,7 @@ import {
   toggleFavoriteCapper,
   type MergeCappersResult,
 } from "@/server/data/cappers";
-import { cacheKeys } from "@/lib/cache-keys";
+import { revalidateUserPickCaches } from "@/server/data/pick-cache-invalidation";
 import { revalidateCapperRoster } from "@/server/data/capper-roster";
 import { revalidateLivePulse } from "@/server/data/live-pulse-invalidation";
 import type { Source } from "@prisma/client";
@@ -21,9 +21,10 @@ import type { Source } from "@prisma/client";
 // capper must bust it by tag (revalidatePath does not evict unstable_cache).
 //
 // The capper roster (id, name, colorTag, isFavorite) is cached per user under its own tag;
-// every one of these changes (create, merge, rename, delete, favorite) changes it.
+// every one of these changes (create, merge, rename, delete, favorite) changes it. The per-user pick reads (tag
+// picks:<userId>) join capper names, colours and isTest on, so they are cleared too.
 function revalidatePickStats(userId: string) {
-  revalidateTag(cacheKeys.dashboard(userId));
+  revalidateUserPickCaches(userId);
   revalidateCapperRoster(userId);
 }
 

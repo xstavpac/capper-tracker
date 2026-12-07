@@ -66,6 +66,15 @@ export function dueSentLegsWhere(sportName: string, now: Date = new Date()) {
   };
 }
 
+// The leagues that have at least one due leg, in ONE grouped read for the whole cron run: the run then reads legs only
+// for those leagues (readDueSentLegs) and skips the rest, instead of one empty read per league per run (prod
+// 2026-12-07: ~650 reads a day averaging 0.7 rows). Same filter as dueSentLegsWhere, without the league.
+export async function readLeaguesWithDueSentLegs(now: Date = new Date()): Promise<Set<string>> {
+  const { leagueName: _league, ...where } = dueSentLegsWhere("", now);
+  const rows = await prisma.sentParlayLeg.groupBy({ by: ["leagueName"], where });
+  return new Set(rows.map((r) => r.leagueName));
+}
+
 export async function readDueSentLegs(sportName: string, max = MAX_SENT_LEGS_PER_RUN, now: Date = new Date()): Promise<{ toProcess: DueSentLeg[]; remaining: number }> {
   const rows = (await prisma.sentParlayLeg.findMany({
     where: dueSentLegsWhere(sportName, now),

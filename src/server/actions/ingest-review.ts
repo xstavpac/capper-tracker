@@ -1,9 +1,8 @@
 "use server";
 
-import { revalidateTag } from "next/cache";
 import { requireUser } from "@/server/auth";
 import { prisma } from "@/lib/prisma";
-import { cacheKeys } from "@/lib/cache-keys";
+import { revalidateUserPickCaches } from "@/server/data/pick-cache-invalidation";
 import {
   dismissReviewItem,
   ensureGameChoices,
@@ -35,7 +34,7 @@ async function gradeIfStarted(userId: string, pickId: string): Promise<string | 
     try {
       const graded = await gradeUserPagePicks(userId, [sportKey]);
       if (graded > 0) {
-        revalidateTag(cacheKeys.dashboard(userId));
+        revalidateUserPickCaches(userId);
         revalidateLivePulse(userId);
       }
     } catch {

@@ -11,7 +11,7 @@ import { cachedByTag } from "@/server/data/cached";
 // user, 190 rows each. It changes only when the user's cappers do, so it is held
 // in the Data Cache per user and busted by revalidateCapperRoster from every
 // capper write. The TTL is only the backstop for a write that does not go
-// through one of those (a manual SQL edit); every runtime writer is listed in
+// through one of those (a manual SQL edit; 24 h since every runtime writer busts); every runtime writer is listed in
 // capper-roster-guard-acceptance-test.ts.
 //
 // Four columns, the union of what the callers read: id and name everywhere,
@@ -23,7 +23,7 @@ import { cachedByTag } from "@/server/data/cached";
 // stale by a few seconds there would create a duplicate capper.
 export type CapperRosterEntry = { id: string; name: string; colorTag: string | null; isFavorite: boolean };
 
-export const CAPPER_ROSTER_REVALIDATE_SECONDS = 3600;
+export const CAPPER_ROSTER_REVALIDATE_SECONDS = 86_400;
 
 export function loadCapperRoster(userId: string): Promise<CapperRosterEntry[]> {
   return prisma.capper.findMany({

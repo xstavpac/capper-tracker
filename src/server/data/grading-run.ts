@@ -112,7 +112,9 @@ export async function gradeSportRun(
   sportName: string,
   // The route passes the run's fuzzy gate and this sport's score-refresh
   // changes. Without a gate every fuzzy pick is re-checked.
-  opts: { fuzzyGate?: FuzzyRecheckGate; changes?: GameResultChange[] } = {}
+  // `sentLegLeagues`: the leagues with a due My Parlays leg, read once for the whole run
+  // (readLeaguesWithDueSentLegs); a sport not in it skips its sent-leg read. Without it every sport reads.
+  opts: { fuzzyGate?: FuzzyRecheckGate; changes?: GameResultChange[]; sentLegLeagues?: Set<string> } = {}
 ): Promise<SportGradingRun> {
   let t = Date.now();
   const lap = () => {
@@ -138,7 +140,7 @@ export async function gradeSportRun(
   const fuzzy = await readFuzzyGradedPicks(sportId, await fuzzyRecheckTimes(sportKey, opts.fuzzyGate, opts.changes ?? []));
   const pendingLegs = await readDuePendingLegs(sportId, MAX_LEGS_PER_RUN);
   const fuzzyLegs = await readFuzzyGradedLegs(sportId);
-  const sentLegs = await readDueSentLegs(sportName);
+  const sentLegs = !opts.sentLegLeagues || opts.sentLegLeagues.has(sportName) ? await readDueSentLegs(sportName) : { toProcess: [], remaining: 0 };
   const times = [...pending.toProcess, ...fuzzy, ...pendingLegs.toProcess, ...fuzzyLegs, ...sentLegs.toProcess].map((r) => r.gameTime.getTime());
   // One read for every pass; none when the sport has nothing to grade.
   const pool = await loadCandidatePool(sportKey, times);

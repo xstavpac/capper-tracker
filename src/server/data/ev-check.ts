@@ -35,6 +35,8 @@ import {
 } from "@/lib/ev-recheck";
 import { LIVE_SPORTS, ODDS_API_BASE_URL, readOddsApiCredits, resolveOddsGame, type OddsGame, type OddsLoader } from "@/server/data/odds";
 import { getLatestCreditUsageLevel, persistOddsApiUsage } from "@/server/data/odds-api-usage";
+import { evBadgeVisiblyChanged, evUpdateChangesStoredValue, type EvPriorColumns } from "@/lib/ev-badge-change";
+import { revalidatePicksTagOnly } from "@/server/data/pick-cache-invalidation";
 
 // ---------------------------------------------------------------------------
 // Import
@@ -109,14 +111,21 @@ export async function readDueSlots(now: Date): Promise<DueSlot[]> {
   `;
 }
 
-type ClaimRow = Omit<ClaimedPick, "kind">;
+// A claimed pick plus its owner and its EV columns as they were before this run (the claim stamps only evT20DoneAt /
+// evT2DoneAt): what lets the write-back skip a write that changes nothing and bust the owner's picks:<userId> cache
+// tag only when the visible badge changes (lib/ev-badge-change.ts). ~60 bytes a claimed pick on the claim's own
+// RETURNING - no extra statement.
+export type ClaimedPickWithPrior = ClaimedPick & { userId: string; prior: EvPriorColumns };
+type ClaimRow = Omit<ClaimedPick, "kind"> & { userId: string } & Omit<EvPriorColumns, "evStatus">;
 
 const CLAIM_RETURNING = Prisma.sql`
   RETURNING p."id", s."name" AS "sportName", p."homeTeam", p."awayTeam", p."gameTime", p."betType"::text AS "betType",
-    p."period"::text AS "period", p."pickedSide"::text AS "pickedSide", p."betDetail", p."line", p."odds", p."evStatus"`;
+    p."period"::text AS "period", p."pickedSide"::text AS "pickedSide", p."betDetail", p."line", p."odds", p."evStatus",
+    p."userId", p."evImportPct", p."evCurrentPct", p."evFairProb", p."evSource", p."evCheckedAt", p."evSharpLine",
+    p."evSharpOdds", p."evClosePct", p."evUnavailableReason"`;
 
 // Stamps the check as done BEFORE any request, and returns exactly the picks this run stamped.
-export async function claimDuePicks(now: Date): Promise<ClaimedPick[]> {
+export async function claimDuePicks(now: Date): Promise<ClaimedPickWithPrior[]> {
   const t20Rows = await prisma.$queryRaw<ClaimRow[]>`
     UPDATE "picks" p SET "evT20DoneAt" = ${now}
     FROM "sports" s
@@ -133,7 +142,24 @@ export async function claimDuePicks(now: Date): Promise<ClaimedPick[]> {
       AND p."gameTime" >= ${minutes(now, EV_T2_WINDOW_MIN.from)} AND p."gameTime" <= ${minutes(now, EV_T2_WINDOW_MIN.to)}
     ${CLAIM_RETURNING}
   `;
-  const tag = (kind: EvCheckKind) => (r: ClaimRow): ClaimedPick => ({ ...r, kind });
+  const tag =
+    (kind: EvCheckKind) =>
+    (r: ClaimRow): ClaimedPickWithPrior => ({
+      ...r,
+      kind,
+      prior: {
+        evStatus: r.evStatus,
+        evImportPct: r.evImportPct,
+        evCurrentPct: r.evCurrentPct,
+        evFairProb: r.evFairProb,
+        evSource: r.evSource,
+        evCheckedAt: r.evCheckedAt,
+        evSharpLine: r.evSharpLine,
+        evSharpOdds: r.evSharpOdds,
+        evClosePct: r.evClosePct,
+        evUnavailableReason: r.evUnavailableReason,
+      },
+    });
   return [...t20Rows.map(tag("t20")), ...t2Rows.map(tag("t2"))];
 }
 
@@ -217,6 +243,16 @@ async function writeEvUpdate(id: string, update: Partial<EvUpdate>): Promise<num
   return prisma.$executeRaw`UPDATE "picks" SET ${Prisma.join(sets, ", ")} WHERE "id" = ${id} AND "gameTime" > now()`;
 }
 
+// The write-back for one claimed pick: skipped when it would change no stored value, and the owner noted in
+// `badgeChanged` only when the badge the user SEES changed (evBadgeVisiblyChanged; the checked-at time alone does not
+// count). The run busts each noted user's picks:<userId> tag once at the end.
+async function writeBack(p: ClaimedPickWithPrior, update: Partial<EvUpdate>, badgeChanged: Set<string>): Promise<number> {
+  if (!evUpdateChangesStoredValue(p.prior, update)) return 0;
+  const n = await writeEvUpdate(p.id, update);
+  if (n > 0 && evBadgeVisiblyChanged(p.prior, update, p)) badgeChanged.add(p.userId);
+  return n;
+}
+
 // One sport's outcome in a run: what the cron logs, one line per sport.
 export type EvSportSummary = {
   sportKey: string;
@@ -235,6 +271,8 @@ export type EvRunSummary = {
   claimed: number;
   written: number;
   sports: EvSportSummary[];
+  // Users whose visible +EV badge changed this run: each got ONE picks:<userId> bust at the end of the run.
+  badgeChangedUsers: number;
 };
 
 type AltFetch = { ok: true; event: EvEvent } | { ok: false };
@@ -273,14 +311,15 @@ async function fetchAltLines(sportKey: string, req: AltRequest<OddsGame>, apiKey
 // `altBudget`: the most alternate-line requests this run may make, all sports together.
 export async function runEvChecks(now: Date, altBudget: number = EV_ALT_MAX_CALLS_PER_RUN): Promise<EvRunSummary> {
   const claimed = await claimDuePicks(now);
-  const bySport = new Map<string, ClaimedPick[]>();
+  const bySport = new Map<string, ClaimedPickWithPrior[]>();
+  const badgeChanged = new Set<string>();
   for (const p of claimed) {
     const sportKey = LIVE_SPORTS.find((s) => s.label.toUpperCase() === p.sportName.toUpperCase())?.key;
     if (!sportKey) continue; // the insert never gives EV to a sport with no odds feed; nothing to do
     bySport.set(sportKey, [...(bySport.get(sportKey) ?? []), p]);
   }
 
-  const summary: EvRunSummary = { claimed: claimed.length, written: 0, sports: [] };
+  const summary: EvRunSummary = { claimed: claimed.length, written: 0, sports: [], badgeChangedUsers: 0 };
   let altLeft = altBudget;
   let altGate: Promise<boolean> | null = null; // credit gate: read once per run, only when an alt call is wanted
   for (const [sportKey, picks] of bySport) {
@@ -288,7 +327,7 @@ export async function runEvChecks(now: Date, altBudget: number = EV_ALT_MAX_CALL
       const fetched = await fetchSportOdds(sportKey, picks, now);
       if (!fetched.ok) {
         if (fetched.retry) await releaseClaims(picks, now);
-        else for (const p of picks) summary.written += await writeEvUpdate(p.id, { evUnavailableReason: "request_failed" });
+        else for (const p of picks) summary.written += await writeBack(p, { evUnavailableReason: "request_failed" }, badgeChanged);
         summary.sports.push({
           sportKey,
           picks: picks.length,
@@ -346,12 +385,15 @@ export async function runEvChecks(now: Date, altBudget: number = EV_ALT_MAX_CALL
         const update = updates.get(p.id)!;
         if (update.evUnavailableReason) unpriced[update.evUnavailableReason] = (unpriced[update.evUnavailableReason] ?? 0) + 1;
         else priced++;
-        summary.written += await writeEvUpdate(p.id, update);
+        summary.written += await writeBack(p, update, badgeChanged);
       }
       summary.sports.push({ sportKey, picks: picks.length, result: "ok", games: fetched.games.length, priced, unpriced, ...(alt ? { alt } : {}) });
     } catch (err) {
       summary.sports.push({ sportKey, picks: picks.length, result: "error: " + (err instanceof Error ? err.message : String(err)).slice(0, 200) });
     }
   }
+  // One bust per user per run, only for users whose visible badge changed (never per pick; never the dashboard tag).
+  summary.badgeChangedUsers = badgeChanged.size;
+  revalidatePicksTagOnly(badgeChanged);
   return summary;
 }

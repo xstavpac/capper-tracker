@@ -141,4 +141,22 @@ export const cacheKeys = {
   // How many PENDING Telegram-ingest review items a user has (the sidebar badge): one entry per user, revalidated by
   // exactly the writes that change the PENDING set (ingest creates items, resolve, dismiss). TTL is a backstop.
   ingestReviewCount: (userId: string) => `ingest-review-count:${userId}`,
+  // Per-user page reads built from the user's pick rows (server/data/user-pick-caches.ts): the /live board window,
+  // the /picks list, summary, at-a-glance cards, Day consensus pills and capper all-time records. Every entry carries
+  // BOTH picksTag(userId) and dashboard(userId): every pick write, capper write (names and isTest are joined on) and
+  // grading pass already busts dashboard(userId) (revalidateUserPickCaches busts both), and the ev-check cron busts
+  // picksTag(userId) ALONE when a pick's visible +EV badge changes (the badge columns are in the board and /picks
+  // rows, not in any dashboard entry). See docs/cache-invalidation-contract.md, "Per-user pick reads".
+  // Every key holds the userId: no entry is ever shared between users.
+  picksTag: (userId: string) => `picks:${userId}`,
+  // The board window is read for [fromMs, toMs] already widened to BOARD_WINDOW_BUCKET_MS boundaries, so the key is
+  // the same for every request on the same board (the bounds come from the cards' start times, never from now).
+  boardWindow: (userId: string, sportId: string, fromMs: number, toMs: number) => `board-window:v1:${userId}:${sportId}:${fromMs}:${toMs}`,
+  // `params` is every filter the read takes, serialized by the caller (Eastern day keys, never a timestamp).
+  picksList: (userId: string, params: string) => `picks-list:v1:${userId}:${params}`,
+  picksSummary: (userId: string, params: string) => `picks-summary:v1:${userId}:${params}`,
+  picksGlance: (userId: string, startDateKey: string, endDateKey: string) => `picks-glance:v1:${userId}:${startDateKey}:${endDateKey}`,
+  picksConsensus: (userId: string, startDateKey: string, endDateKey: string) => `picks-consensus:v1:${userId}:${startDateKey}:${endDateKey}`,
+  // `capperSet` is a digest of the sorted capper ids (the list can be hundreds of ids long).
+  capperAllTimeRecords: (userId: string, capperSet: string) => `capper-records:v1:${userId}:${capperSet}`,
 } as const;

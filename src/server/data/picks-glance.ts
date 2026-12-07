@@ -10,6 +10,8 @@ import { round2HalfUpSql } from "@/server/data/page-aggregate-fragments";
 import { LIVE_SPORTS, getTickerOddsForSport } from "@/server/data/odds";
 import { liveGameHref, type PickGame } from "@/lib/pick-game-link";
 import { sideGroupKey } from "@/lib/pick-display";
+import { cacheKeys } from "@/lib/cache-keys";
+import { cachedUserPickRead } from "@/server/data/user-pick-caches";
 
 // gameTime is a timestamp WITHOUT time zone holding UTC. A bare Date parameter is sent as timestamptz
 // and converted in the session's zone, so each bound is written as UTC text instead (as
@@ -32,7 +34,14 @@ export type GlanceCapper = { capperId: string; name: string; sports: string[]; w
 //   losers:  net units < 0, ranked net units asc (most negative first), then losses desc, then name.
 // The name order is byte order of the lowercased name, then the name, then the id, so equal rows
 // never swap between loads.
-export async function getDayWinnersAndLosers(userId: string, startDateKey: string, endDateKey: string): Promise<{ winners: GlanceCapper[]; losers: GlanceCapper[] }> {
+//
+// Cached per user + day range (user-pick-caches.ts, tag picks:<userId>, 300 s). Plain JSON: nothing to revive. The
+// tag is also busted by capper writes - the names and isTest come from the cappers table.
+export function getDayWinnersAndLosers(userId: string, startDateKey: string, endDateKey: string): Promise<{ winners: GlanceCapper[]; losers: GlanceCapper[] }> {
+  return cachedUserPickRead(userId, cacheKeys.picksGlance(userId, startDateKey, endDateKey), () => loadDayWinnersAndLosers(userId, startDateKey, endDateKey));
+}
+
+export async function loadDayWinnersAndLosers(userId: string, startDateKey: string, endDateKey: string): Promise<{ winners: GlanceCapper[]; losers: GlanceCapper[] }> {
   const { start, end } = easternDateRange(startDateKey, endDateKey);
   const byName = Prisma.sql`lower(n.name) COLLATE "C", n.name COLLATE "C", n.cid COLLATE "C"`;
   const cols = Prisma.sql`n.cid AS "capperId", n.name, n.sports, n.wins, n.losses, n.pushes, n.net AS "netUnits"`;
@@ -106,7 +115,17 @@ END`;
 // bet type, period, side) over ALL of the day's picks, whatever their status and whatever the page
 // is filtered to - so a pill reads the same number under any filter. One small row per group; no
 // pick leaves the database.
+//
+// Cached per user + day range (user-pick-caches.ts, tag picks:<userId>, 300 s) as [key, count] pairs - the Data Cache
+// holds JSON - and a NEW Map is built on every call. The keys are already strings (sideGroupKey), so nothing to revive.
 export async function getDayConsensus(userId: string, startDateKey: string, endDateKey: string): Promise<Map<string, number>> {
+  const pairs = await cachedUserPickRead(userId, cacheKeys.picksConsensus(userId, startDateKey, endDateKey), async () =>
+    Array.from((await loadDayConsensus(userId, startDateKey, endDateKey)).entries())
+  );
+  return new Map(pairs);
+}
+
+export async function loadDayConsensus(userId: string, startDateKey: string, endDateKey: string): Promise<Map<string, number>> {
   const { start, end } = easternDateRange(startDateKey, endDateKey);
   const rows = await prisma.$queryRaw<{ homeTeam: string; awayTeam: string; gameTime: Date; bt: string; period: string; side: string; n: number }[]>(Prisma.sql`
     SELECT b."homeTeam", b."awayTeam", b."gameTime", b.bt, b.period, b.side, count(DISTINCT b."capperId")::int AS n

@@ -1,7 +1,7 @@
 "use server";
 
-import { revalidatePath, revalidateTag } from "next/cache";
-import { cacheKeys } from "@/lib/cache-keys";
+import { revalidatePath } from "next/cache";
+import { revalidateUserPickCaches } from "@/server/data/pick-cache-invalidation";
 import { requireUser } from "@/server/auth";
 import { updateLegStatus, deleteParlayBet } from "@/server/data/parlays";
 import { revalidateLivePulseAfterGrading } from "@/server/data/live-pulse-invalidation";
@@ -28,7 +28,7 @@ export async function updateLegStatusAction(legId: string, status: PickStatus): 
   }
 
   // An MLP leg re-settles a pick (and maybe recipient copies): their dashboard stats change.
-  for (const id of changedUserIds) revalidateTag(cacheKeys.dashboard(id));
+  revalidateUserPickCaches(changedUserIds);
   // ...and the Live tab's Picks Pulse counts, which read the pick's stored status.
   revalidateLivePulseAfterGrading(changedUserIds);
   revalidatePath("/picks");
