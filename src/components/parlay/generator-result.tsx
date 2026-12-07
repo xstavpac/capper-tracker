@@ -35,8 +35,8 @@ import { StartedLine } from "@/components/parlay/started-line";
 import { SWAP_TAB_KEYS, type BelowGate, type EngineLeg, type GeneratedParlay, type LeagueSlice, type LegRecord, type LegSwapOptions, type SwapOption, type SwapTabKey } from "@/lib/parlay/generator";
 import type { PropMarketKey } from "@/lib/prop-market-key";
 import { SELECTION_MODES, type SelectionMode } from "@/lib/parlay/selection";
-import { boardBet } from "@/lib/parlay/exposure";
-import { ExposureTags, HeavyIfSentNotice } from "@/components/parlay/exposure-tags";
+import { boardBet, type ExposureBet } from "@/lib/parlay/exposure";
+import { BadgeLegend, ExposureTags, HeavyIfSentNotice, ParlaySummary } from "@/components/parlay/exposure-tags";
 import { noAlternativeText, pickSummary, regenerateState, unusedLine, unusedPicks, type NoAlternativeReason } from "@/lib/parlay/subset-ui";
 import {
   BELOW_GATE_GROUP,
@@ -154,7 +154,8 @@ const LEG_CARD =
 const MANUAL_LEG = "!border-[#c9d9f8] shadow-[inset_3px_0_0_#2f6bff] dark:!border-[#2a3a63] dark:shadow-[inset_3px_0_0_#6f9bff]";
 
 // `combined`: the parlay was built under Fill from = Combined, so a slip leg is marked as one of your picks (pin, blue).
-function LegCard({ n, leg, arrive, action, overlay, combined = false }: { n: number; leg: EngineLeg; arrive?: boolean; action?: ReactNode; overlay?: ReactNode; combined?: boolean }) {
+// `siblings`: the parlay's other shown legs, for the Heavy on one side badge.
+function LegCard({ n, leg, arrive, action, overlay, combined = false, siblings }: { n: number; leg: EngineLeg; arrive?: boolean; action?: ReactNode; overlay?: ReactNode; combined?: boolean; siblings?: readonly ExposureBet[] }) {
   const { pick } = leg;
   const live = isGameLive(pick, new Date());
   // Lit from the moment it lands; the highlight starts fading once the slide-in is done.
@@ -212,7 +213,7 @@ function LegCard({ n, leg, arrive, action, overlay, combined = false }: { n: num
         </GameLine>
         <StartedLine game={pick} className="mt-0.5" />
         <p className="mt-0.5 text-[15px] font-bold leading-snug text-foreground [overflow-wrap:anywhere]">{pick.betDetail}</p>
-        <ExposureTags bet={boardBet(pick)} className="mt-1" />
+        <ExposureTags bet={boardBet(pick)} siblings={siblings} className="mt-1" />
         <p className="text-xs font-medium text-muted-foreground">
           <Link href={"/cappers/" + pick.capperId} className="text-foreground hover:underline">
             {pick.capperName}
@@ -338,6 +339,8 @@ export function SwapModal({
   const [showBelow, setShowBelow] = useState(false);
   // The leg's game has started: a disabled "Game started" row in place of an empty tab.
   const startedRow = Boolean(options?.gameStarted) && tab !== "OTHER_GAMES";
+  // The parlay an option would join: every leg but the one it replaces (Heavy on one side).
+  const siblings = legs.filter((_, i) => i !== index).map((l) => boardBet(l.pick));
   const row = (o: SwapOption) => {
     const id = o.pick.pickId;
     const on = selected === id;
@@ -369,7 +372,7 @@ export function SwapModal({
               {o.pick.capperName}
               {capperLine(o.pick)}
             </p>
-            <ExposureTags bet={boardBet(o.pick)} className="mt-1" />
+            <ExposureTags bet={boardBet(o.pick)} siblings={siblings} className="mt-1" />
             {o.note && <p className="text-[11.5px] font-semibold text-[#15803D] dark:text-[#4ADE80]">{o.note}</p>}
             <WinRate leg={o} className="mt-1" />
             {o.combinedWinPct !== undefined && (
@@ -1092,8 +1095,15 @@ export function GeneratorResult({
 
       {done && <HeavyIfSentNotice className="mt-2.5" legs={legs.map((l) => ({ bet: boardBet(l.pick), label: l.pick.betDetail }))} />}
 
-      <div className="mt-3.5 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
-        <p className={LABEL}>{LEGS_HEADING}</p>
+      {/* The summary: only with 2+ open parlays (ParlaySummary decides), directly over the legs header. */}
+      {done && <ParlaySummary className="mt-3.5 block" legs={shownLegs.map((l) => ({ bet: boardBet(l.pick), label: l.pick.betDetail }))} />}
+
+      {/* relative: the Legend's panel drops below this row. */}
+      <div className="relative mt-3.5 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+        <div className="flex items-center gap-2">
+          <p className={LABEL}>{LEGS_HEADING}</p>
+          <BadgeLegend />
+        </div>
         {legSwap && <p className="text-[11.5px] font-medium text-muted-foreground">{LEGS_HINT}</p>}
       </div>
       <ol className="mt-2 space-y-2">
@@ -1105,6 +1115,7 @@ export function GeneratorResult({
               n={pos + 1}
               leg={l}
               combined={Boolean(done?.combined ?? parlay?.combined)}
+              siblings={shownOrder.filter((i) => i !== engineIndex).map((i) => boardBet(legs[i].pick))}
               arrive={(changedPickIds ? changedPickIds.has(l.pick.pickId) : arrive) || landed === engineIndex}
               action={canSwap ? <SwapButton n={pos + 1} onClick={() => setModal(engineIndex)} /> : undefined}
               overlay={swapping === engineIndex ? <SwapOverlay /> : undefined}
