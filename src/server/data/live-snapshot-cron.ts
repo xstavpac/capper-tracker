@@ -391,7 +391,7 @@ export type LiveSnapshotRunSummary = {
   liveRows: number;
   finalRows: number;
   ms: { gate: number; feeds: number; keys: number; value: number; insert: number; total: number };
-  maintenance: { rolledUp: number; cleanedUp: number } | null;
+  maintenance: MaintenanceResult | null;
 };
 
 export type LiveSnapshotDeps = {
@@ -489,7 +489,8 @@ export async function runLiveSnapshots(now: Date, deps: LiveSnapshotDeps = defau
     summary.ms.insert = split();
   }
 
-  if (maintenanceDue(now)) summary.maintenance = await maintainLiveSnapshots(now);
+  const step = maintenanceStep(now);
+  if (step !== null) summary.maintenance = await maintainLiveSnapshots(now, step);
   summary.ms.total = Date.now() - t0;
   return summary;
 }
@@ -497,7 +498,7 @@ export async function runLiveSnapshots(now: Date, deps: LiveSnapshotDeps = defau
 // ---------------------------------------------------------------------------
 // Rollup + cleanup
 //
-// In the first run of the 6 AM America/Chicago hour (the 6:02 CT run: the cron fires at :02, :07, ...).
+// In the first four runs of the 6 AM America/Chicago hour (6:02, 6:07, 6:12, 6:17 CT), one step each.
 // By then the default /picks day has rolled over (4 AM ET); every cut is counted from that day, so a
 // slate is never touched while its late West Coast and overtime games can still be running.
 export const CLEANUP_HOUR_CHICAGO = 6;
@@ -513,9 +514,18 @@ export function cleanupDue(now: Date): boolean {
   return chicagoHour(now) === CLEANUP_HOUR_CHICAGO;
 }
 
-// The first 5-minute run of that hour only (Chicago's offset is whole hours, so its minutes are UTC's).
+// One maintenance step per 5-minute run of that hour, so no single run carries all of it (10k-user
+// benchmark, 2026-12-07: one unreduced slate ~19 s, all three at once ~57 s against the 60 s limit).
+// Step i runs in minutes [5i, 5i + 5) (Chicago's offset is whole hours, so its minutes are UTC's):
+// 0..ROLLUP_CATCH_UP_SLATES-1 roll up slate today-(FULL_RESOLUTION_SLATES + i), then one 30-day cleanup.
+export function maintenanceStep(now: Date): number | null {
+  if (!cleanupDue(now)) return null;
+  const step = Math.floor(now.getUTCMinutes() / 5);
+  return step < MAINTENANCE_STEPS ? step : null;
+}
+
 export function maintenanceDue(now: Date): boolean {
-  return cleanupDue(now) && now.getUTCMinutes() < 5;
+  return maintenanceStep(now) !== null;
 }
 
 // Snapshot history is kept for this many slates before today's (2026-12-07: 30-day retention).
@@ -526,23 +536,24 @@ export const FULL_RESOLUTION_SLATES = 3;
 export const ROLLUP_BUCKET_SECONDS = 15 * 60;
 // The rollup re-checks this many of the newest rolled-up slates each day, so a missed day catches up.
 export const ROLLUP_CATCH_UP_SLATES = 3;
+// The rollup steps, then the cleanup step.
+export const MAINTENANCE_STEPS = ROLLUP_CATCH_UP_SLATES + 1;
 
 // The oldest slate kept: today's default /picks day minus RETENTION_DAYS. Rows of an earlier slate are deleted.
 export function cleanupCutoffDayKey(now: Date): string {
   return addDaysToDateKey(easternDefaultDayKey(now), -RETENTION_DAYS);
 }
 
-// The slates the rollup reduces: [today - (FULL_RESOLUTION_SLATES + ROLLUP_CATCH_UP_SLATES - 1), today - FULL_RESOLUTION_SLATES].
-export function rollupRange(now: Date): { from: string; to: string } {
-  const today = easternDefaultDayKey(now);
-  return { from: addDaysToDateKey(today, -(FULL_RESOLUTION_SLATES + ROLLUP_CATCH_UP_SLATES - 1)), to: addDaysToDateKey(today, -FULL_RESOLUTION_SLATES) };
+// The one slate rollup step `step` reduces: today - (FULL_RESOLUTION_SLATES + step). Steps 0..2 cover
+// today-3 (the slate that just left the 3-day chart), then today-4 and today-5 (catch-up for a missed day).
+export function rollupSlate(now: Date, step: number): string {
+  return addDaysToDateKey(easternDefaultDayKey(now), -(FULL_RESOLUTION_SLATES + step));
 }
 
 // APPROVED EXCEPTION to the project's delete-by-id rule (2026-12-01, extended to the rollup 2026-12-07):
 // live_snapshots is a throwaway, per-slate table, and reading every id first would cost a read per row.
 // These date-scoped DELETEs are allowed for THIS TABLE ONLY. Never copy them to another table.
-export async function rollupLiveSnapshots(now: Date): Promise<number> {
-  const { from, to } = rollupRange(now);
+export async function rollupLiveSnapshots(slate: string): Promise<number> {
   return prisma.$executeRaw`
     DELETE FROM live_snapshots d USING (
       SELECT r.id FROM (
@@ -550,7 +561,7 @@ export async function rollupLiveSnapshots(now: Date): Promise<number> {
           PARTITION BY s."userId", s."slateDate", floor(extract(epoch FROM s.ts) / ${ROLLUP_BUCKET_SECONDS})
           ORDER BY s.ts DESC, s.id DESC) AS rn
         FROM live_snapshots s
-        WHERE s."slateDate" >= ${from}::date AND s."slateDate" <= ${to}::date
+        WHERE s."slateDate" = ${slate}::date
       ) r
       WHERE r.rn > 1 AND r.source <> ${FINAL_SOURCE}
     ) x
@@ -561,8 +572,13 @@ export async function cleanupLiveSnapshots(now: Date): Promise<number> {
   return prisma.$executeRaw(Prisma.sql`DELETE FROM live_snapshots WHERE "slateDate" < ${cleanupCutoffDayKey(now)}::date`);
 }
 
-export async function maintainLiveSnapshots(now: Date): Promise<{ rolledUp: number; cleanedUp: number }> {
-  const rolledUp = await rollupLiveSnapshots(now);
-  const cleanedUp = await cleanupLiveSnapshots(now);
-  return { rolledUp, cleanedUp };
+export type MaintenanceResult = { step: number; slate: string | null; rolledUp: number; cleanedUp: number };
+
+// One statement per step: a rollup of one slate, or the 30-day cleanup.
+export async function maintainLiveSnapshots(now: Date, step: number): Promise<MaintenanceResult> {
+  if (step < ROLLUP_CATCH_UP_SLATES) {
+    const slate = rollupSlate(now, step);
+    return { step, slate, rolledUp: await rollupLiveSnapshots(slate), cleanedUp: 0 };
+  }
+  return { step, slate: null, rolledUp: 0, cleanedUp: await cleanupLiveSnapshots(now) };
 }

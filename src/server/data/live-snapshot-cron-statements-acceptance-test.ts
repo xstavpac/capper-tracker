@@ -70,7 +70,7 @@ async function main() {
   const { decodeBySport } = await import("@/lib/live-snapshot-by-sport");
   const { toLivePortfolioRows } = await import("@/server/data/live-portfolio-rows");
   const { toClientScores } = await import("@/server/data/odds");
-  const { runLiveSnapshots, maintainLiveSnapshots, FINAL_SOURCE, LIVE_SOURCE } = await import("@/server/data/live-snapshot-cron");
+  const { runLiveSnapshots, maintainLiveSnapshots, MAINTENANCE_STEPS, FINAL_SOURCE, LIVE_SOURCE } = await import("@/server/data/live-snapshot-cron");
 
   const now = new Date();
   const slate = easternDefaultDayKey(now);
@@ -263,8 +263,11 @@ async function main() {
     const mk = (day: string, ms: number, source: number) => ({ userId: A, slateDate: new Date(day + "T00:00:00.000Z"), ts: new Date(ms), netCents: Math.round(ms / 1000) % 1000, winning: 0, losing: 0, tied: 0, pending: 0, awaitingGrade: 0, graded: 0, source });
     const five = (day: string) => Array.from({ length: 12 }, (_, i) => mk(day, base + i * 5 * 60_000, LIVE_SOURCE)); // 00:00 .. 00:55
     await logged.liveSnapshot.createMany({ data: [...five(d3), mk(d3, base + 56 * 60_000, FINAL_SOURCE), ...five(d2), mk(d30, base, LIVE_SOURCE), mk(d31, base, LIVE_SOURCE)] });
-    const { value, statements } = await counted(() => maintainLiveSnapshots(now));
-    check("maintenance: 2 statements, both DELETE (rollup, 30-day cleanup)", [statements.length, statements.every((s) => /^\s*DELETE FROM live_snapshots/.test(s))], [2, true]);
+    const steps = [];
+    for (let step = 0; step < MAINTENANCE_STEPS; step++) steps.push(await counted(() => maintainLiveSnapshots(now, step)));
+    check("maintenance: 4 steps, one DELETE each (rollup today-3, -4, -5, then the 30-day cleanup)", steps.map((s) => [s.statements.length, s.statements.every((q) => /^\s*DELETE FROM live_snapshots/.test(q))]), [[1, true], [1, true], [1, true], [1, true]]);
+    check("...step slates", steps.map((s) => s.value.slate), [d3, addDaysToDateKey(today, -4), addDaysToDateKey(today, -5), null]);
+    const value = { rolledUp: steps[0].value.rolledUp };
     const left = await logged.liveSnapshot.findMany({ where: { userId: A, slateDate: { in: [d3, d2, d30, d31].map((d) => new Date(d + "T00:00:00.000Z")) } }, select: { slateDate: true, ts: true, source: true }, orderBy: { ts: "asc" } });
     const on = (d: string) => left.filter((r) => r.slateDate.toISOString().slice(0, 10) === d).map((r) => [new Date(r.ts).toISOString().slice(11, 16), r.source]);
     check("today-3: the last row of each 15-minute bucket, plus the final row", on(d3), [["00:10", 1], ["00:25", 1], ["00:40", 1], ["00:56", 4]]);

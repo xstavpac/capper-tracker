@@ -36,7 +36,7 @@ const zipf = (n: number) => Math.min(n - 1, Math.floor(Math.pow(rand(), 2.2) * n
 
 async function main() {
   const { easternDateRange, easternDefaultDayKey, addDaysToDateKey } = await import("@/lib/dates");
-  const { runLiveSnapshots, maintainLiveSnapshots, rollupLiveSnapshots } = await import("@/server/data/live-snapshot-cron");
+  const { runLiveSnapshots, maintainLiveSnapshots, rollupLiveSnapshots, MAINTENANCE_STEPS } = await import("@/server/data/live-snapshot-cron");
   const { readLiveSnapshotRange } = await import("@/server/data/live-snapshots");
 
   const slate = easternDefaultDayKey(new Date());
@@ -227,33 +227,41 @@ async function main() {
     const r = await readBetKeys(windows);
     console.log("KEY_WIRE", JSON.stringify({ rows: rows[0].n, wireBytes: rows[0].bytes, keys: r.keys.length, bytesPerKey: Math.round(rows[0].bytes / Math.max(1, r.keys.length)) }));
   }
-  const snapRows = await prisma.liveSnapshot.count();
-  console.log("rows after 5 live runs", snapRows);
+  const sizeOf = async () => (await prisma.$queryRawUnsafe<{ rows: number; total: string; totalBytes: number; heap: string; idx: string }[]>(`SELECT (SELECT count(*) FROM live_snapshots)::int AS rows, pg_size_pretty(pg_total_relation_size('live_snapshots')) AS total, pg_total_relation_size('live_snapshots')::float8 AS "totalBytes", pg_size_pretty(pg_relation_size('live_snapshots')) AS heap, pg_size_pretty(pg_indexes_size('live_snapshots')) AS idx`))[0];
+  await prisma.$executeRawUnsafe("VACUUM ANALYZE live_snapshots");
+  console.log("AFTER 5 LIVE RUNS (full scale)", JSON.stringify(await sizeOf()));
 
-  // ---- 3. 30 days of history at 72 rows per active user per day (+ a final row), then size + rollup
+  // ---- 3. 30 days of history at 72 rows per user per day (+ a final row), for HISTORY_USERS users -
+  // 1/10 of the 4,000 active users (the full 8.8M-row insert ran the benchmark machine out of memory).
+  // Sizes and rollup times scale linearly with rows: the report multiplies them by ACTIVE / HISTORY_USERS.
+  // One INSERT per slate, not one giant one.
+  const HISTORY_USERS = 400;
   t0 = Date.now();
-  await prisma.$executeRawUnsafe(`
-    INSERT INTO live_snapshots ("userId", "slateDate", ts, "netCents", winning, losing, tied, pending, "awaitingGrade", graded, "bySport", source)
-    SELECT u.id, d::date, d + interval '17 hours' + make_interval(mins => 5 * i), (random() * 2000 - 1000)::int, 2, 1, 0, 3, 1, 4,
-      jsonb_build_object('v', 1, 's', jsonb_build_object('NBA', jsonb_build_array(-125, 1, 1, 0, 2, 1, 3), 'NHL', jsonb_build_array(80, 1, 0, 0, 1, 0, 1))),
-      CASE WHEN i = 72 THEN 4 ELSE 1 END
-    FROM (SELECT id FROM users WHERE id LIKE 'bench-u%' ORDER BY id LIMIT ${ACTIVE}) u,
-      generate_series('${addDaysToDateKey(slate, -30)}'::date, '${addDaysToDateKey(slate, -1)}'::date, interval '1 day') d,
-      generate_series(0, 72) i`);
+  for (let k = 30; k >= 1; k--) {
+    const day = addDaysToDateKey(slate, -k);
+    await prisma.$executeRawUnsafe(`
+      INSERT INTO live_snapshots ("userId", "slateDate", ts, "netCents", winning, losing, tied, pending, "awaitingGrade", graded, "bySport", source)
+      SELECT u.id, '${day}'::date, '${day}'::timestamp + interval '17 hours' + make_interval(mins => 5 * i), (random() * 2000 - 1000)::int, 2, 1, 0, 3, 1, 4,
+        jsonb_build_object('v', 1, 's', jsonb_build_object('NBA', jsonb_build_array(-125, 1, 1, 0, 2, 1, 3), 'NHL', jsonb_build_array(80, 1, 0, 0, 1, 0, 1))),
+        CASE WHEN i = 72 THEN 4 ELSE 1 END
+      FROM (SELECT id FROM users WHERE id LIKE 'bench-u%' ORDER BY id LIMIT ${HISTORY_USERS}) u, generate_series(0, 72) i`);
+  }
   await prisma.$executeRawUnsafe("ANALYZE live_snapshots");
-  const sizeOf = async () => (await prisma.$queryRawUnsafe<{ rows: number; total: string; heap: string; idx: string }[]>(`SELECT (SELECT count(*) FROM live_snapshots)::int AS rows, pg_size_pretty(pg_total_relation_size('live_snapshots')) AS total, pg_size_pretty(pg_relation_size('live_snapshots')) AS heap, pg_size_pretty(pg_indexes_size('live_snapshots')) AS idx`))[0];
+  console.log("HISTORY scale factor (x to 10k users)", ACTIVE / HISTORY_USERS);
   console.log("HISTORY seeded", Date.now() - t0, "ms", JSON.stringify(await sizeOf()));
 
   // The daily job as it runs in steady state: rollup of today-5..today-3 (one new slate to reduce) + the 30-day delete.
   // Here all three slates of the window are unreduced, so this is the catch-up worst case.
-  t0 = Date.now();
-  const m1 = await maintainLiveSnapshots(NOW);
-  console.log("DAILY maintenance (3 unreduced slates: worst case)", Date.now() - t0, "ms", JSON.stringify(m1));
+  // One step per cron run: each step's time is that run's maintenance cost (all three slates unreduced: worst case).
+  for (let step = 0; step < MAINTENANCE_STEPS; step++) {
+    t0 = Date.now();
+    const m = await maintainLiveSnapshots(NOW, step);
+    console.log("MAINTENANCE step", step, Date.now() - t0, "ms", JSON.stringify(m));
+  }
   // Steady state: every slate past the 3-day window reduced.
-  const fake = (k: number) => new Date(NOW.getTime() - k * 24 * H);
   t0 = Date.now();
   let more = 0;
-  for (let k = 3; k <= 27; k += 3) more += await rollupLiveSnapshots(fake(k));
+  for (let k = 6; k <= 30; k++) more += await rollupLiveSnapshots(addDaysToDateKey(slate, -k));
   console.log("rolled up the rest", more, Date.now() - t0, "ms");
   await prisma.$executeRawUnsafe("VACUUM FULL live_snapshots");
   console.log("STEADY (after rollup, VACUUM FULL)", JSON.stringify(await sizeOf()));

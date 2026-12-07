@@ -43,8 +43,10 @@ import {
   cleanupDue,
   codeOf,
   keyWindow,
+  MAINTENANCE_STEPS,
   maintenanceDue,
-  rollupRange,
+  maintenanceStep,
+  rollupSlate,
   valueKeys,
   type BetKeyColumns,
   type KeyCode,
@@ -545,10 +547,13 @@ const stateOfCode: Record<KeyCode, string> = { W: "WINNING", L: "LOSING", T: "TI
   check("decode refuses another version, a short array, a non-integer", [decodeBySport({ v: 2, s: {} }), decodeBySport({ v: 1, s: { NBA: [1, 2] } }), decodeBySport({ v: 1, s: { NBA: [1.5, 0, 0, 0, 0, 0, 0] } }), decodeBySport(null)], [null, null, null, null]);
 
   const sixCT = new Date("2026-12-07T12:02:00Z");
-  check("rollup slates: today-5 .. today-3 (today + 2 prior stay at 5 min)", rollupRange(sixCT), { from: "2026-12-02", to: "2026-12-04" });
+  check("rollup steps 0..2: today-3, today-4, today-5 (today + 2 prior stay at 5 min)", [0, 1, 2].map((s) => rollupSlate(sixCT, s)), ["2026-12-04", "2026-12-03", "2026-12-02"]);
   check("cleanup: slates before today-30 go", cleanupCutoffDayKey(sixCT), "2026-11-07");
-  check("6:02 CST (12:02Z, Dec): maintenance runs", [chicagoHour(sixCT), maintenanceDue(sixCT)], [6, true]);
-  check("6:07 CST: the hour's later runs don't repeat it", [cleanupDue(new Date("2026-12-07T12:07:00Z")), maintenanceDue(new Date("2026-12-07T12:07:00Z"))], [true, false]);
+  check("6:02 CST (12:02Z, Dec): maintenance step 0", [chicagoHour(sixCT), maintenanceDue(sixCT), maintenanceStep(sixCT)], [6, true, 0]);
+  const at = (m: string) => maintenanceStep(new Date(`2026-12-07T12:${m}:00Z`));
+  check("6:07 / 6:12 / 6:17 CST: steps 1, 2, 3 (one step per run)", [at("07"), at("12"), at("17")], [1, 2, 3]);
+  check("6:22 CST on: no more steps that hour", [cleanupDue(new Date("2026-12-07T12:22:00Z")), at("22"), at("57")], [true, null, null]);
+  check("4 steps: 3 rollups + the cleanup", MAINTENANCE_STEPS, 4);
   check("6:02 CDT (11:02Z, July): maintenance runs", maintenanceDue(new Date("2026-07-01T11:02:00Z")), true);
   check("5:57 CST / 7:02 CST: not due", [maintenanceDue(new Date("2026-12-07T11:57:00Z")), maintenanceDue(new Date("2026-12-07T13:02:00Z"))], [false, false]);
   check("at the maintenance hour the default day has already rolled over (4 AM ET)", easternDefaultDayKey(sixCT), "2026-12-07");
