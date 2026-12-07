@@ -35,10 +35,12 @@
 .lv-gpanel.lv-late{animation-delay:.5s}
 .lv-gpanel .lv-ico{background:radial-gradient(circle,#fff 0,#e3ecff 72%);box-shadow:0 0 0 1px #cadbfb}
 
-/* Picks Pulse card (live-pulse-chart.tsx): the record panel's surface, its border and a very faint wash tinted green
-   while the live net is up, red while it is down (neutral when nothing is live). */
-.lv-gpanel.lv-gpanel.lv-pp-up{border-color:rgba(22,163,74,.34);background:linear-gradient(rgba(22,163,74,.035),rgba(22,163,74,.035)),rgba(255,255,255,.74)}
-.lv-gpanel.lv-gpanel.lv-pp-down{border-color:rgba(220,38,38,.3);background:linear-gradient(rgba(220,38,38,.03),rgba(220,38,38,.03)),rgba(255,255,255,.74)}
+/* Picks Pulse card (live-pulse-chart.tsx): frosted glass, the same recipe as .parlay-glass / .glass-card (globals.css):
+   the ice-blue gradient made translucent under the tiles' white sheen, a translucent white border, the glass shadow and
+   blur. No green / red wash (the net pill carries the mood). Dark: the record panel's navy glass, unchanged. */
+.lv-gpanel.lv-gpanel.lv-pp-frost{background:linear-gradient(225deg,rgba(255,255,255,.75) 0,rgba(255,255,255,0) 30%),linear-gradient(160deg,rgba(207,228,251,.72) 0%,rgba(227,237,251,.66) 45%,rgba(246,249,253,.6) 100%);border-color:rgba(255,255,255,.75);box-shadow:0 10px 30px rgba(20,40,80,.10),inset 0 1px 0 rgba(255,255,255,.6);-webkit-backdrop-filter:blur(24px) saturate(1.8);backdrop-filter:blur(24px) saturate(1.8)}
+/* Its Today | 3D and Continuous | Overlay toggles: the active segment is the banner's filled blue (--bv-active) pill. */
+.lv-pp-seg .live-seg-on.live-seg-on{background:#2563eb;color:#fff;box-shadow:0 1px 2px rgba(17,26,46,.06),inset 0 1px 0 rgba(255,255,255,.25)}
 /* Its status tiles: the record tiles' skin (.lv-tile) in grey (pending) and blue (awaiting grade); green / red use ct-g / ct-r.
    They are not buttons, so no hover lift or sheen. */
 .lv-pp-n.lv-pp-n{--c:#b4bdcb;--ct-fill:#f7f8fb;--ct-border:#e2e6ee}
@@ -71,8 +73,8 @@
 .dark .lv-tile::after{background:linear-gradient(105deg,transparent 35%,rgba(255,255,255,.12) 50%,transparent 65%)}
 .dark .lv-tile .lv-bar,.dark .lv-pbar.lv-pbar{background:rgba(255,255,255,.1);box-shadow:none}
 .dark .lv-gpanel.lv-gpanel{background:rgba(20,32,58,.55);border-color:rgba(140,170,220,.18);box-shadow:0 1px 2px rgba(0,0,0,.25)}
-.dark .lv-gpanel.lv-gpanel.lv-pp-up{border-color:rgba(52,211,153,.35);background:linear-gradient(rgba(52,211,153,.05),rgba(52,211,153,.05)),rgba(20,32,58,.55)}
-.dark .lv-gpanel.lv-gpanel.lv-pp-down{border-color:rgba(248,113,113,.35);background:linear-gradient(rgba(248,113,113,.05),rgba(248,113,113,.05)),rgba(20,32,58,.55)}
+.dark .lv-gpanel.lv-gpanel.lv-pp-frost{background:rgba(20,32,58,.55);border-color:rgba(140,170,220,.18);box-shadow:0 1px 2px rgba(0,0,0,.25);-webkit-backdrop-filter:none;backdrop-filter:none}
+.dark .lv-pp-seg .live-seg-on.live-seg-on{box-shadow:none}
 .dark .lv-pp-n.lv-pp-n{--c:rgba(148,163,184,.6);--ct-fill:rgba(148,163,184,.06);--ct-border:rgba(148,163,184,.25)}
 .dark .lv-pp-b.lv-pp-b{--c:rgba(96,165,250,.6);--ct-fill:rgba(96,165,250,.06);--ct-border:rgba(96,165,250,.28)}
 .dark .lv-tile.lv-pp-n,.dark .lv-tile.lv-pp-b{box-shadow:none}

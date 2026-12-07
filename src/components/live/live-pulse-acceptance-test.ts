@@ -7,8 +7,11 @@
 //     snapshot rows are read once on load and again (newer only) when the tab is shown; the 3-day range is read
 //     ONCE, only when 3D is chosen (or, with nothing live and no line today, once for the last slate);
 //     Continuous / Overlay / Today toggles never read again;
-//   - states: live (green / red tint, Live pill, today's line), inactive with today's line (grey, Inactive tag),
-//     inactive with no line today (the last slate, grey), inactive with no slate at all (still a card);
+//   - skin: frosted card (no green / red tint), the net in a green / red / grey pill, frosted panels, blue active
+//     toggle segment, tile and footer icons, Performance title and legend, no dashed lines or dashed caption;
+//   - states: live (green / red pill, Live pill, today's line), inactive with today's line (grey, Inactive tag),
+//     inactive with no line today (the last slate, grey, "<day> final" caption, "Today · N upcoming" panel with
+//     no split bar or Of decided), inactive with no slate at all (still a card);
 //   - 3D: Continuous (dividers between days) and Overlay (earlier days as labelled thin grey lines), and the
 //     "2 of 3 days logged" note with partial history;
 //   - the status panel: LIVE PICKS, the split bar, "Of decided" percentages without pending, the 4 tiles, tied
@@ -20,7 +23,7 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { JSDOM } from "jsdom";
 import type { LivePortfolioRow } from "@/lib/live-portfolio";
-import { slateWeekday } from "@/lib/live-pulse-chart";
+import { slateFinalLabel, slateWeekday } from "@/lib/live-pulse-chart";
 
 let failures = 0;
 function check(label: string, pass: boolean, detail = "") {
@@ -220,8 +223,15 @@ async function main() {
   expect("the provider requests only the other sport (?sports=MLB)", urls.filter((u) => u.includes("sports=")), ["/api/live/scores?sports=" + MLB]);
   expect("load: one snapshot read, today's whole slate", snapUrls(), ["/api/live/snapshots?day=" + DAY]);
   const ac = card(a.container);
-  expect("the live state, tinted green (net up)", [ac?.getAttribute("data-state"), ac?.getAttribute("data-tone")], ["live", "up"]);
-  check("...the panel carries the green tint class", !!ac?.querySelector("section.lv-pp-up"));
+  expect("the live state, net up", [ac?.getAttribute("data-state"), ac?.getAttribute("data-tone")], ["live", "up"]);
+  check("...a frosted card with no whole-card green / red tint", !!ac?.querySelector("section.lv-pp-frost") && !ac?.querySelector(".lv-pp-up, .lv-pp-down"));
+  expect("...the number sits in a green pill", ac?.querySelector("[data-net-pill]")?.getAttribute("data-net-pill"), "up");
+  check("...status and chart panels are frosted (.glass-card)", !!ac?.querySelector("[data-chart-panel].glass-card") && !!ac?.querySelector("[data-status] .glass-card"));
+  check("...the chart panel: Performance title, Cumulative units legend, no Area item", text(ac?.querySelector("[data-chart-panel]")).startsWith("Performance") && text(ac?.querySelector("[data-legend]")) === "Cumulative units" && !/\bArea\b/.test(text(ac)));
+  check("...no dashed caption and no dashed gap lines", !/Dashed line|missed snapshots/.test(text(ac)) && !ac?.querySelector("[data-gap]") && !ac?.querySelector('[data-line] [stroke-dasharray]'));
+  check("...the toggle's active segment is the blue pill (live-seg-on inside lv-pp-seg)", button(a.container, "Today")?.className.includes("live-seg-on") === true && !!button(a.container, "Today")?.closest(".lv-pp-seg"));
+  check("...tile icons and footer icons", ["Winning", "Losing", "Pending", "Awaiting grade"].every((t) => !!ac?.querySelector('[data-tile="' + t + '"] svg')) && !!ac?.querySelector("[data-tied] svg") && !!ac?.querySelector("[data-graded] svg"));
+  check("...no upcoming heading once games have started", !ac?.querySelector("[data-upcoming]"));
   check("...titled Picks Pulse, with the live subtitle", text(ac).includes("Picks Pulse") && text(ac).includes("If every game ended at the current score · All sports"));
   check("...a red Live pill, no Inactive tag", !!ac?.querySelector(".lv-live") && !ac?.querySelector("[data-inactive]"));
   expect("...the big number is the live net (two home MLs up at -110)", text(ac?.querySelector("[data-net]")), "+1.82u");
@@ -285,7 +295,9 @@ async function main() {
   todayRows = series(NOW - 9 * H, [0, 91, 182, 82]);
   const f = await mount([graded("w1", "WIN", 0.91), graded("w2", "WIN", 0.91), graded("l1", "LOSS", -1)], true);
   const fc = card(f.container);
-  expect("inactive, neutral tint", [fc?.getAttribute("data-state"), fc?.getAttribute("data-tone")], ["inactive", "neutral"]);
+  expect("inactive, neutral tone", [fc?.getAttribute("data-state"), fc?.getAttribute("data-tone")], ["inactive", "neutral"]);
+  expect("...a neutral grey pill", fc?.querySelector("[data-net-pill]")?.getAttribute("data-net-pill"), "neutral");
+  check("...today's games have run: live labels (LIVE PICKS), no last-slate caption", !!fc?.querySelector("[data-live-count]") && !fc?.querySelector("[data-upcoming]") && !fc?.querySelector("[data-net-caption]"));
   check("...the Inactive tag and the last-slate subtitle", text(fc?.querySelector("[data-inactive]")) === "Inactive" && text(fc).includes("No games live · showing the last slate"));
   check("...today's curve, greyed", fc?.querySelectorAll('[data-line="grey"]').length === 1 && fc?.querySelectorAll('[data-line="main"]').length === 0);
   check("...no Live pill", !fc?.querySelector(".lv-live"));
@@ -308,7 +320,12 @@ async function main() {
   expect("inactive", ec?.getAttribute("data-state"), "inactive");
   check("...the last slate's curve, greyed (never an empty card)", ec?.querySelectorAll('[data-line="grey"]').length === 1);
   expect("...the number is that slate's settled result (its final row)", text(ec?.querySelector("[data-net]")), "+6.10u");
+  expect("...captioned with that slate's date", text(ec?.querySelector("[data-net-caption]")), slateFinalLabel(PREV1));
+  expect("...in the neutral grey pill", ec?.querySelector("[data-net-pill]")?.getAttribute("data-net-pill"), "neutral");
   check("...subtitle", text(ec).includes("No games live · showing the last slate"));
+  expect("...the status panel: TODAY · 1 upcoming", text(ec?.querySelector("[data-upcoming]")), "Today · 1 upcoming");
+  check("...no LIVE PICKS, no split bar, no Of decided until something starts", !ec?.querySelector("[data-live-count]") && !ec?.querySelector("[data-bar]") && !ec?.querySelector("[data-decided]") && !/Live picks/i.test(text(ec)));
+  check("...the grey line has its fill and no stray slivers (one fill shape at most)", (ec?.querySelectorAll("[data-area]").length ?? 0) <= 1);
   calls.length = 0;
   await click(button(e.container, "3D"));
   expect("3D after the fallback: the range is already held, no second read", rangeUrls().length, 0);
