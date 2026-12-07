@@ -2,7 +2,7 @@ import { unstable_cache, revalidateTag } from "next/cache";
 import { matchScoreEitherWay, teamOrientation } from "@/lib/score-orientation";
 import { prisma } from "@/lib/prisma";
 import { Prisma } from "@prisma/client";
-import { sameEasternDay, easternDateKey, addDaysToDateKey, closestByTime, withinDateDriftDays, APP_TIME_ZONE } from "@/lib/dates";
+import { sameEasternDay, easternDateKey, addDaysToDateKey, closestByTime, withinDateDriftDays, APP_TIME_ZONE, secondsUntilEasternMidnight } from "@/lib/dates";
 import { isSportInSeason, oddsApiRequestKeys } from "@/lib/sport-seasons";
 import type { OddsFetchStatus, BackfillStatus } from "@/lib/odds-cron-status";
 import { findSameDayDuplicateEvents, warnSameDayDuplicateEvents } from "@/lib/odds-duplicate-events";
@@ -14,7 +14,7 @@ import { cachedByTag } from "@/server/data/cached";
 import { persistOddsApiUsage } from "@/server/data/odds-api-usage";
 import { mlbLogoUrl, normalizeEspnLogoUrl } from "@/lib/team-logo";
 import { espnCompetitorRecord, mlbLeagueRecord } from "@/lib/feed-team-record";
-import { getBoardGamesProjection, getYesterdayBoardGames } from "@/server/data/odds-projections";
+import { getBoardGamesProjection, getYesterdayBoardGames, readOddsEvents, readSnapshotData, type OddsEventRow } from "@/server/data/odds-projections";
 import { OddsSnapshotMissingError, readSnapshotOrSeed, type OddsSeedDeps } from "@/server/data/odds-seed-claim";
 import { getStoredSchedule, getUpcomingScheduleGames } from "@/server/data/schedule-store";
 import { scheduleWindowKeys } from "@/lib/schedule-store";
@@ -266,27 +266,38 @@ export async function getOddsForSport(sportKey: string, pastFetchDate?: string):
 // bookmakers cut to what those readers reach - bookmakers[0] (its title) and the
 // first book carrying each of h2h / spreads / totals (findMarketAcrossBooks), with
 // only those three markets (getBoardGamesProjection, odds-projections.ts). The
-// full blob is ~400KB for a Saturday NCAAF board; this is ~130KB. Anything that
-// prices a pick against a specific book, line or prop (the catalog import,
-// grading, recovery) keeps reading getOddsForSport.
+// full blob is ~400KB for a Saturday NCAAF board; this is ~130KB. It is also the
+// import's list of the day's games (createRequestOddsLoader): the import matches
+// teams off it, then reads each game it prices in FULL (readOddsEvents) - it never
+// prices off this trimmed board.
 //
 // Its own cache entry, tagged with cacheKeys.odds(sportKey, fetchDate) so every
-// snapshot write path's revalidateTag invalidates it too, on the same 1h
-// backstop TTL. Off-season reads [] like getOddsForSportUncached. A missing row
+// snapshot write path's revalidateTag invalidates it too. Off-season reads [] like getOddsForSportUncached. A missing row
 // goes through the same fleet-wide seed claim as getOddsForSport (the cached read
 // throws OddsSnapshotMissingError, never stored); the request that seeds gets the
 // freshly fetched full games for that one render, which carry the same
 // reader-visible fields.
+//
+// Lives until the end of the ET day (the key is dated, so the next day reads a new entry): every write path
+// revalidates the odds(sportKey, fetchDate) tag it carries, so the TTL is only the backstop for a failed
+// invalidation.
 export async function getBoardOddsForSport(sportKey: string): Promise<OddsGame[]> {
+  return (await getBoardOddsWithSource(sportKey)).games;
+}
+
+// getBoardOddsForSport, saying where the games came from: "projection" (the cached projected board - every top-level
+// field, bookmakers trimmed) or "seeded" (this request's own on-demand seed: the freshly fetched FULL games). The
+// import's request loader prices only full games, so it must know which it holds.
+export async function getBoardOddsWithSource(sportKey: string): Promise<{ games: OddsGame[]; source: "projection" | "seeded" }> {
   const fetchDate = easternDateKey(new Date());
-  if (!isSportInSeason(sportKey)) return [];
-  return readSnapshotOrSeed<OddsGame, OddsGame[]>({
+  if (!isSportInSeason(sportKey)) return { games: [], source: "projection" };
+  return readSnapshotOrSeed<OddsGame, { games: OddsGame[]; source: "projection" | "seeded" }>({
     sportKey,
     fetchDate,
-    read: () =>
-      cachedByTag(
+    read: async () => ({
+      games: await cachedByTag(
         cacheKeys.boardOdds(sportKey, fetchDate),
-        ODDS_CACHE_TTL_SECONDS,
+        secondsUntilEasternMidnight(new Date()),
         async () => {
           const games = await getBoardGamesProjection(sportKey, fetchDate);
           if (games === null) throw new OddsSnapshotMissingError(sportKey, fetchDate);
@@ -294,8 +305,10 @@ export async function getBoardOddsForSport(sportKey: string): Promise<OddsGame[]
         },
         [cacheKeys.odds(sportKey, fetchDate)]
       ),
-    fromSeeded: (games) => games,
-    empty: [],
+      source: "projection" as const,
+    }),
+    fromSeeded: (games) => ({ games, source: "seeded" as const }),
+    empty: { games: [], source: "projection" },
     deps: oddsSeedDeps,
   });
 }
@@ -348,15 +361,11 @@ export type PastDayOddsDeps = {
 
 const pastDayOddsDeps: PastDayOddsDeps = {
   readRow: async (sportKey, fetchDate) => {
-    const row = await prisma.oddsSnapshot.findUnique({
-      where: { sportKey_fetchDate: { sportKey, fetchDate } },
-      select: { data: true },
-    });
-    if (!row) return null;
-    const games = row.data as unknown as OddsGame[];
+    const games = await readSnapshotData(sportKey, fetchDate);
+    if (!games) return null;
     console.log(
       "[getOddsForSport] past-day snapshot read from db",
-      JSON.stringify({ sportKey, fetchDate, gameCount: games.length, bytes: Buffer.byteLength(JSON.stringify(row.data)) })
+      JSON.stringify({ sportKey, fetchDate, gameCount: games.length, bytes: Buffer.byteLength(JSON.stringify(games)) })
     );
     return games;
   },
@@ -399,7 +408,259 @@ export async function getPastDayOddsForSport(
 // rejected read is dropped so the next line retries, as each line used to.
 // The games are shared between every caller - read-only. Held per (sport, day):
 // a past day's snapshot is its own read, and today's is still read at most once.
-export function createRequestOddsLoader(load: OddsLoader = getOddsForSport): OddsLoader {
+//
+// With no `load` (every production caller) the games are read in two layers, so an import never pulls a whole
+// day's board into the app:
+//   1. the list: the day's projected board (getBoardOddsWithSource / getBoardGamesProjection - every top-level field
+//      exactly as stored, cached until the end of the ET day). Matching reads only top-level fields, so it picks
+//      the same game it did off the full board. Each listed game is a STUB: its `bookmakers` is [] - nothing is ever
+//      priced off the trimmed projection.
+//   2. the game: resolveOddsGame hydrates the stub it picked (hydrateOddsGame) to that game's full object (every
+//      book, every market, props). The first hydration for a (sport, day) reads, in ONE statement, every candidate
+//      game the invocation's declared items can match (declareOddsNicknames; readOddsEvents "batch"); each game is
+//      cached on its own (cacheKeys.oddsEvent, until the end of the ET day, tagged odds(sportKey, fetchDate)), so
+//      only the games no earlier invocation cached are read. A game that read did not carry is read alone, as a
+//      labelled fallback (readOddsEvents "fallback", "[odds-events] fallback read").
+// A request that seeds today's row itself gets the freshly fetched full games, which need no hydration.
+//
+// A `load` (tests, and anything that wants whole games) keeps the old single layer: its games are handed back as-is.
+export type RequestOddsDeps = {
+  // The day's listed games and the fetchDate they were read for. full: the games are complete (a fresh seed), not
+  // projection stubs. pastFetchDate undefined = today.
+  readList: (sportKey: string, pastFetchDate?: string) => Promise<{ games: OddsGame[]; fetchDate: string; full: boolean }>;
+  readEvents: (sportKey: string, fetchDate: string, eventIds: string[], kind: "batch" | "fallback") => Promise<OddsEventRow[]>;
+  cached: <T>(key: string, ttlSeconds: number, fn: () => Promise<T>, tags: string[]) => Promise<T>;
+  now: () => Date;
+};
+
+// A past day's projected board, cached like today's (its own dated key, tagged odds(sportKey, fetchDate)). A missing
+// row is [] and not cached, as getPastDayOddsForSport.
+async function readPastDayList(sportKey: string, fetchDate: string): Promise<OddsGame[]> {
+  try {
+    return await cachedByTag(
+      cacheKeys.boardOdds(sportKey, fetchDate),
+      secondsUntilEasternMidnight(new Date()),
+      async () => {
+        const games = await getBoardGamesProjection(sportKey, fetchDate);
+        if (games === null) throw new PastDaySnapshotMissing();
+        return games;
+      },
+      [cacheKeys.odds(sportKey, fetchDate)]
+    );
+  } catch (err) {
+    if (err instanceof PastDaySnapshotMissing) return [];
+    throw err;
+  }
+}
+
+export const requestOddsDeps: RequestOddsDeps = {
+  readList: async (sportKey, pastFetchDate) => {
+    if (pastFetchDate !== undefined) return { games: await readPastDayList(sportKey, pastFetchDate), fetchDate: pastFetchDate, full: false };
+    const fetchDate = easternDateKey(new Date());
+    const { games, source } = await getBoardOddsWithSource(sportKey);
+    return { games, fetchDate, full: source === "seeded" };
+  },
+  readEvents: readOddsEvents,
+  cached: (key, ttlSeconds, fn, tags) => cachedByTag(key, ttlSeconds, fn, tags),
+  now: () => new Date(),
+};
+
+// Stub -> how to get its full game. Stubs are this module's own objects (never a cached value), so a WeakMap ties
+// each to its request without touching what callers see.
+const stubHydrators = new WeakMap<object, () => Promise<OddsGame | null>>();
+
+// The full game behind `g`: g itself when it is already full, else its hydrated object (null when the row no longer
+// has it - the row was rewritten between the list and this read).
+export async function hydrateOddsGame(g: OddsGame): Promise<OddsGame | null> {
+  const hydrate = stubHydrators.get(g);
+  return hydrate ? hydrate() : g;
+}
+
+// Tells the request's loader which teams its items name, before any of them resolves, so the one batch read per
+// (sport, day) carries every game they can match. nicknameSets: one entry per item, its team nicknames as matching
+// uses them (canonicalNicknames). A loader that is not a request loader ignores it.
+export function declareOddsNicknames(loader: OddsLoader, sportKey: string, nicknameSets: string[][]): void {
+  const declare = (loader as Partial<{ declare: (sportKey: string, sets: string[][]) => void }>).declare;
+  if (typeof declare === "function") declare(sportKey, nicknameSets);
+}
+
+// Lower-case, accents and punctuation folded, single spaces: the form the candidate filter compares.
+function foldTeamText(s: string): string {
+  return s
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/[.'’]/g, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+// The listed games an item naming these nicknames could match - a deliberate SUPERSET of what matching will pick:
+// a game is a candidate when, for some item, the last word of each of its nicknames (the mascot - "tigers" for
+// "lsu tigers") appears in the game's home or away name. A game it misses is still priced, through the fallback read.
+export function candidateEventIds(games: OddsGame[], nicknameSets: string[][]): string[] {
+  const words = nicknameSets
+    .map((set) => set.map((n) => foldTeamText(n).split(" ").pop() ?? "").filter((w) => w.length > 0))
+    .filter((set) => set.length > 0);
+  if (words.length === 0) return [];
+  const ids: string[] = [];
+  for (const g of games) {
+    const teams = ` ${foldTeamText(g.homeTeam)} | ${foldTeamText(g.awayTeam)} `;
+    if (words.some((set) => set.every((w) => teams.includes(` ${w} `)))) ids.push(g.id);
+  }
+  return ids;
+}
+
+class OddsEventMissing extends Error {}
+
+function createLayeredRequestOddsLoader(deps: RequestOddsDeps): OddsLoader & { declare: (sportKey: string, sets: string[][]) => void } {
+  const declared = new Map<string, string[][]>();
+  // Bumped on every declare: a (sport, day) whose last batch predates it may batch again for the NEW candidates.
+  let declaredVersion = 0;
+  const lists = new Map<string, Promise<OddsGame[]>>();
+  // batchedAt: declaredVersion at this (sport, day)'s last batch, -1 before its first.
+  type SportDay = { list: OddsGame[]; batchedAt: number; events: Map<string, Promise<OddsEventRow[] | null>> };
+  const sportDays = new Map<string, SportDay>();
+
+  // Reads `ids` of one (sport, day), each through its own cache entry, the ones no entry holds in ONE statement.
+  // Entries are looked up concurrently; the statement goes out once every id has either come back from its entry or
+  // asked to be read. A callback that runs after that (a stale entry's background refresh) reads alone, as a fallback.
+  const fetchEvents = (sportKey: string, fetchDate: string, ids: string[], kind: "batch" | "fallback"): Map<string, Promise<OddsEventRow[] | null>> => {
+    const out = new Map<string, Promise<OddsEventRow[] | null>>();
+    const need: string[] = [];
+    const asked = new Set<string>();
+    let hits = 0;
+    let fired = false;
+    let release!: (rows: Promise<Map<string, OddsEventRow[]>>) => void;
+    const read = new Promise<Map<string, OddsEventRow[]>>((resolve) => {
+      release = (rows) => resolve(rows);
+    });
+    const group = (rows: OddsEventRow[]) => {
+      const byId = new Map<string, OddsEventRow[]>();
+      for (const r of rows) byId.set(r.game.id, [...(byId.get(r.game.id) ?? []), r]);
+      return byId;
+    };
+    const runRead = (eventIds: string[], k: "batch" | "fallback") => {
+      const log = { sportKey, fetchDate, events: eventIds.length };
+      if (k === "fallback") console.warn("[odds-events] fallback read", JSON.stringify(log));
+      else console.log("[odds-events] batch read", JSON.stringify({ ...log, cachedHits: hits }));
+      return deps.readEvents(sportKey, fetchDate, eventIds, k).then(group);
+    };
+    const maybeFire = () => {
+      if (fired || need.length + hits < ids.length) return;
+      fired = true;
+      release(need.length === 0 ? Promise.resolve(new Map()) : runRead(need, kind));
+    };
+    const ttl = secondsUntilEasternMidnight(deps.now());
+    for (const id of ids) {
+      const p = deps
+        .cached(
+          cacheKeys.oddsEvent(sportKey, fetchDate, id),
+          ttl,
+          async () => {
+            asked.add(id);
+            const rows = fired ? (await runRead([id], "fallback")).get(id) : (need.push(id), maybeFire(), (await read).get(id));
+            if (!rows || rows.length === 0) throw new OddsEventMissing();
+            return rows;
+          },
+          [cacheKeys.odds(sportKey, fetchDate)]
+        )
+        .then(
+          (rows) => rows,
+          (err: unknown) => {
+            if (err instanceof OddsEventMissing) return null;
+            throw err;
+          }
+        );
+      // An entry that answered without asking (a cache hit, or another caller's in-flight read) counts toward the
+      // statement going out; one that asked already did.
+      p.then(
+        () => {
+          if (!asked.has(id)) {
+            hits++;
+            maybeFire();
+          }
+        },
+        () => {
+          if (!asked.has(id)) {
+            hits++;
+            maybeFire();
+          }
+        }
+      );
+      out.set(id, p);
+    }
+    return out;
+  };
+
+  const hydrate = async (sportKey: string, fetchDate: string, day: SportDay, id: string, ord: number): Promise<OddsGame | null> => {
+    let pending = day.events.get(id);
+    if (!pending) {
+      // The batch: this game plus every candidate the declared items can match that this request has not read yet.
+      // Once per (sport, day), and again only after a later declare (a later step of the same import naming teams
+      // the first batch could not know) - never for a game the declarations did not foresee: that one is a fallback.
+      const fresh =
+        day.batchedAt < 0 || day.batchedAt < declaredVersion
+          ? candidateEventIds(day.list, declared.get(sportKey) ?? []).filter((c) => !day.events.has(c))
+          : [];
+      if (day.batchedAt < 0 || fresh.length > 0) {
+        day.batchedAt = declaredVersion;
+        const ids = [...new Set([id, ...fresh])];
+        for (const [k, v] of fetchEvents(sportKey, fetchDate, ids, "batch")) day.events.set(k, v);
+      } else {
+        day.batchedAt = declaredVersion;
+        for (const [k, v] of fetchEvents(sportKey, fetchDate, [id], "fallback")) day.events.set(k, v);
+      }
+      pending = day.events.get(id)!;
+      // A failed read is not kept: the next pick that needs the game tries again.
+      pending.catch(() => {
+        if (day.events.get(id) === pending) day.events.delete(id);
+      });
+    }
+    const rows = await pending;
+    if (!rows || rows.length === 0) {
+      console.error("[odds-events] listed game missing from its row", JSON.stringify({ sportKey, fetchDate, eventId: id }));
+      return null;
+    }
+    return (rows.find((r) => r.ord === ord) ?? rows[0]).game;
+  };
+
+  const loader = (sportKey: string, pastFetchDate?: string): Promise<OddsGame[]> => {
+    const key = pastFetchDate === undefined ? sportKey : `${sportKey}|${pastFetchDate}`;
+    const held = lists.get(key);
+    if (held) return held;
+    const pending = (pastFetchDate === undefined ? deps.readList(sportKey) : deps.readList(sportKey, pastFetchDate)).then(({ games, fetchDate, full }) => {
+      if (full) return games;
+      const dayKey = `${sportKey}|${fetchDate}`;
+      let day = sportDays.get(dayKey);
+      if (!day) {
+        day = { list: games, batchedAt: -1, events: new Map() };
+        sportDays.set(dayKey, day);
+      }
+      const sportDay = day;
+      return games.map((g, i) => {
+        const stub: OddsGame = { ...g, bookmakers: [] };
+        stubHydrators.set(stub, () => hydrate(sportKey, fetchDate, sportDay, g.id, i + 1));
+        return stub;
+      });
+    });
+    lists.set(key, pending);
+    pending.catch(() => {
+      if (lists.get(key) === pending) lists.delete(key);
+    });
+    return pending;
+  };
+  return Object.assign(loader, {
+    declare: (sportKey: string, sets: string[][]) => {
+      if (sets.length === 0) return;
+      declared.set(sportKey, [...(declared.get(sportKey) ?? []), ...sets]);
+      declaredVersion++;
+    },
+  });
+}
+
+export function createRequestOddsLoader(load?: OddsLoader, deps: RequestOddsDeps = requestOddsDeps): OddsLoader {
+  if (load === undefined) return createLayeredRequestOddsLoader(deps);
   const bySportDay = new Map<string, Promise<OddsGame[]>>();
   return (sportKey, pastFetchDate) => {
     const key = pastFetchDate === undefined ? sportKey : `${sportKey}|${pastFetchDate}`;
@@ -844,13 +1105,10 @@ async function getOddsForSportUncached(
 
   // existenceOnly: the probe above already found no row, so it is not read again -
   // straight to the fetch, as a miss here always went.
-  const existing = existenceOnly
-    ? null
-    : await prisma.oddsSnapshot.findUnique({
-        where: { sportKey_fetchDate: { sportKey, fetchDate } },
-      });
-  if (existing) {
-    const cachedGames = existing.data as unknown as OddsGame[];
+  // Only `data`: nothing below reads the row's other columns.
+  const existingGames = existenceOnly ? null : await readSnapshotData(sportKey, fetchDate);
+  if (existingGames) {
+    const cachedGames = existingGames;
     // Logged on every real Postgres read of the day's row, i.e. whenever the
     // shared cache in front of this function missed. (It used to be labelled
     // "cache hit" - the row existed - which read as the opposite.) gameCount
@@ -865,7 +1123,7 @@ async function getOddsForSportUncached(
         sportKey,
         fetchDate,
         gameCount: cachedGames.length,
-        bytes: Buffer.byteLength(JSON.stringify(existing.data)),
+        bytes: Buffer.byteLength(JSON.stringify(cachedGames)),
       })
     );
     return { games: cachedGames, status: "cached", credits: null, fetchDate };
@@ -2899,18 +3157,20 @@ export async function resolveOddsGame(
 ): Promise<OddsGame | null> {
   const pastFetchDate = pastSnapshotDateFor(game.commenceTime);
   const oddsGames = pastFetchDate === undefined ? await getOdds(sportKey) : await getOdds(sportKey, pastFetchDate);
-  return pickOddsGameEitherWay(oddsGames, game, sportKey);
+  const picked = pickOddsCandidate(oddsGames, game, sportKey);
+  if (!picked) return null;
+  // A request loader lists stubs (no bookmakers): the picked game is read in full before anyone prices it, and only
+  // then mirrored - the same object pickOddsGameEitherWay would have returned off the full board.
+  const full = await hydrateOddsGame(picked.game);
+  if (!full) return null;
+  return picked.sameOrientation ? full : mirrorOddsGame(full);
 }
 
-// The pure body of resolveOddsGame: the odds game for this team pair in either
-// orientation, nearest start wins, returned in the caller's orientation. On a tie
-// in start time the same-orientation listing is kept (closestByTime keeps the
-// first, and same-orientation candidates are listed first).
-export function pickOddsGameEitherWay(
+function pickOddsCandidate(
   oddsGames: OddsGame[],
   game: { homeTeam: string; awayTeam: string; commenceTime: string },
   sportKey: string
-): OddsGame | null {
+): { game: OddsGame; sameOrientation: boolean } | null {
   const same: OddsGame[] = [];
   const reversed: OddsGame[] = [];
   for (const g of oddsGames) {
@@ -2923,7 +3183,21 @@ export function pickOddsGameEitherWay(
 
   const gameStart = new Date(game.commenceTime).getTime();
   const best = closestByTime(candidates, (g) => new Date(g.commenceTime).getTime(), gameStart);
-  return same.includes(best) ? best : mirrorOddsGame(best);
+  return { game: best, sameOrientation: same.includes(best) };
+}
+
+// The pure body of resolveOddsGame: the odds game for this team pair in either
+// orientation, nearest start wins, returned in the caller's orientation. On a tie
+// in start time the same-orientation listing is kept (closestByTime keeps the
+// first, and same-orientation candidates are listed first).
+export function pickOddsGameEitherWay(
+  oddsGames: OddsGame[],
+  game: { homeTeam: string; awayTeam: string; commenceTime: string },
+  sportKey: string
+): OddsGame | null {
+  const picked = pickOddsCandidate(oddsGames, game, sportKey);
+  if (!picked) return null;
+  return picked.sameOrientation ? picked.game : mirrorOddsGame(picked.game);
 }
 
 // An odds game with home and away swapped. Only the two team fields move: every

@@ -83,6 +83,8 @@ export async function parkScreenshotQuestionsForUser(userId: string, input: Park
     if (await alreadyParked()) return { ok: true, queued: questions.map((_, i) => i), notQueued: [] };
 
     const resolve = createPickRowResolver();
+    // The rows the loop below resolves, named up front (one odds read per sport-day for all of them).
+    resolve.declare(questions.filter((q) => q.type !== "AMBIGUOUS" && q.type !== "MISSING_TOTAL_LINE").map((q) => toItem(q.pick, q.pick.capperName)));
     const asked: CatalogQuestion[] = [];
     const queued: number[] = [];
     const notQueued: { index: number; reason: string }[] = [];

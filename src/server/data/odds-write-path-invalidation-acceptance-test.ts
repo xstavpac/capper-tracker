@@ -27,6 +27,7 @@
 import { prisma } from "@/lib/prisma";
 import { seedOddsSnapshot, backfillOddsForSport } from "@/server/data/odds";
 import { seedNflPropOddsForToday, resolvePropOdds } from "@/server/data/nfl-prop-odds";
+import { seedNhlGoalScorerOddsForToday } from "@/server/data/nhl-goal-scorer-odds";
 import { easternDateKey } from "@/lib/dates";
 import type { OddsGame } from "@/server/data/odds";
 
@@ -275,6 +276,72 @@ async function main() {
     invalidationAttempts(lines, "backfillOddsForSport", nflOddsKey),
     1
   );
+
+  // =====================================================================
+  // 3b. seedNhlGoalScorerOddsForToday - the fifth write path (refresh-odds
+  //     and the 16:30 ET nhl-goal-scorer-odds cron). With per-game odds
+  //     entries cached to the end of the ET day, a missed invalidation here
+  //     would price goal-scorer picks off the pre-enrichment game all day.
+  // =====================================================================
+  const NHL = "icehockey_nhl";
+  const nhlOddsKey = `odds:${NHL}:${fetchDate}`;
+  const nhlGame: OddsGame = {
+    id: "n1",
+    sportKey: NHL,
+    homeTeam: "Boston Bruins",
+    awayTeam: "Toronto Maple Leafs",
+    commenceTime: laterToday,
+    bookmakers: [{ key: "draftkings", title: "DraftKings", markets: [{ key: "h2h", outcomes: [{ name: "Boston Bruins", price: -130 }] }] }],
+  };
+  patch("oddsSnapshot.findUnique", async () => ({ data: [nhlGame] }));
+  patch("oddsApiUsageLog.findFirst", async () => ({ creditsUsed: 1000, creditsRemaining: 19000 }));
+  patch("oddsApiUsageLog.count", async () => 0);
+  patch("oddsApiUsageLog.create", async () => ({}));
+  let nhlWrite: OddsGame[] | null = null;
+  patch("oddsSnapshot.update", async ({ data }: { data: { data: OddsGame[] } }) => {
+    nhlWrite = data.data;
+    return {};
+  });
+  stubFetch({
+    events: {
+      n1: {
+        id: "n1",
+        bookmakers: [
+          {
+            key: "draftkings",
+            title: "DraftKings",
+            markets: [
+              { key: "player_goal_scorer_anytime", outcomes: [{ name: "Yes", description: "David Pastrnak", price: 120 }] },
+              { key: "h2h_3_way", outcomes: [{ name: "Boston Bruins", price: 150 }, { name: "Toronto Maple Leafs", price: 170 }, { name: "Draw", price: 300 }] },
+            ],
+          },
+        ],
+      },
+    },
+  });
+  lines = captureConsoleError();
+  const nhlResult = await seedNhlGoalScorerOddsForToday();
+  restoreConsoleError();
+  restoreFetch();
+  restorePrisma();
+  expect("seedNhlGoalScorerOddsForToday reports 'seeded' (a real write happened)", nhlResult.status, "seeded");
+  expect(
+    "seedNhlGoalScorerOddsForToday attempted invalidation exactly once, for today's NHL key",
+    invalidationAttempts(lines, "seedNhlGoalScorerOddsForToday", nhlOddsKey),
+    1
+  );
+  ok(
+    "seedNhlGoalScorerOddsForToday: the goal-scorer market landed in the persisted data",
+    !!(nhlWrite as OddsGame[] | null)?.[0]?.bookmakers.some((b) => b.markets.some((m) => m.key === "player_goal_scorer_anytime"))
+  );
+  // Nothing to fetch (the game already carries both markets) -> no write, no invalidation.
+  patch("oddsSnapshot.findUnique", async () => ({ data: nhlWrite }));
+  lines = captureConsoleError();
+  const nhlNoop = await seedNhlGoalScorerOddsForToday();
+  restoreConsoleError();
+  restorePrisma();
+  expect("No-op: seedNhlGoalScorerOddsForToday with complete games reports 'no_games_to_fetch'", nhlNoop.status, "no_games_to_fetch");
+  expect("No-op: seedNhlGoalScorerOddsForToday attempts ZERO invalidations", invalidationAttempts(lines, "seedNhlGoalScorerOddsForToday", nhlOddsKey), 0);
 
   // =====================================================================
   // 4. Test B - a consumer reading AFTER all writes have settled sees the

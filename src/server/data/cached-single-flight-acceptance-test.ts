@@ -48,6 +48,7 @@ import { dropPhantomCards } from "@/lib/live-board-dedup";
 import { hasGameWithinActivityWindow } from "@/lib/ambiguous-hierarchy";
 import { slateCutoffKey } from "@/components/live/live-scoreboard-ordering";
 import { easternDateKey } from "@/lib/dates";
+import { countOddsSqlReads, installOddsSnapshotSqlFake } from "./__fixtures__/fake-odds-snapshot-sql";
 
 let failures = 0;
 function check(label: string, pass: boolean, detail = "") {
@@ -146,6 +147,9 @@ db.mlbRosterPlayer.findMany = async () => (counts.mlbRoster++, await sleep(10), 
 // persistFinalScores: no existing rows; capture what it would write.
 const upserts: { create: Record<string, unknown> }[] = [];
 db.$queryRaw = async () => [];
+// The board projection and the import's matched-game reads (raw SQL, odds-projections.ts) answer from the same rows,
+// counted with the findUnique reads; every other raw read is still [].
+const oddsSql = installOddsSnapshotSqlFake(prisma, (sportKey) => SNAPSHOTS[sportKey] ?? null, { delayMs: 20 });
 // persistFinalScores also resolves the sport id by name (sport-ids.ts, memoized);
 // a fixed row keeps that lookup off the database.
 db.sport.findUnique = async (args: unknown) => ({ id: "sport-" + (args as { where: { name: string } }).where.name });
@@ -227,13 +231,21 @@ async function main() {
 
   // ---- 3. createRequestOddsLoader ----
   {
+    // The request loader lists the day's board from its projection (never the full row): one projection read per
+    // sport for the loader's life, and no findUnique of the row at all.
     counts.oddsSnapshot = {};
+    oddsSql.reads.length = 0;
     const getOdds = createRequestOddsLoader();
     await Promise.all(Array.from({ length: N }, () => getOdds(NFL)));
     await getOdds(NFL);
     await sleep(30);
     await Promise.all([getOdds(NFL), getOdds(MLB), getOdds(MLB)]);
-    check("one read per sport for the loader's life, concurrent or spaced out", counts.oddsSnapshot[NFL] === 1 && counts.oddsSnapshot[MLB] === 1, JSON.stringify(counts.oddsSnapshot));
+    const listReads = countOddsSqlReads(oddsSql.reads).projection;
+    check(
+      "one read per sport for the loader's life, concurrent or spaced out",
+      listReads[NFL] === 1 && listReads[MLB] === 1 && Object.keys(counts.oddsSnapshot).length === 0,
+      JSON.stringify({ projection: listReads, fullRow: counts.oddsSnapshot })
+    );
 
     let attempts = 0;
     const flaky = createRequestOddsLoader(async () => {

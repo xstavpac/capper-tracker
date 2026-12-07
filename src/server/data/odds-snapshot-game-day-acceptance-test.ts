@@ -286,7 +286,9 @@ async function main() {
   expect("found both source blocks", pastStart > 0 && depsStart > 0 && pastBody.length > 100 && depsBody.length > 100, true);
   const forbidden = ["readSnapshotOrSeed", "getOddsForSportUncached", "oddsSeedDeps", "fetchMergedOddsListing", "fetch(", ".create(", ".upsert(", ".update(", "$executeRaw"];
   expect("getPastDayOddsForSport body: no seed / fetch / write", forbidden.filter((f) => pastBody.includes(f)), []);
-  expect("its default deps: one findUnique, no seed / fetch / write", { findUnique: depsBody.includes("oddsSnapshot.findUnique("), bad: forbidden.filter((f) => depsBody.includes(f)) }, { findUnique: true, bad: [] });
+  // The one row read is readSnapshotData (odds-projections.ts: findUnique, select { data }), the only module that
+  // may select odds_snapshots.data (odds-snapshot-data-reads-acceptance-test.ts).
+  expect("its default deps: one row read (readSnapshotData), no seed / fetch / write", { findUnique: depsBody.includes("readSnapshotData("), bad: forbidden.filter((f) => depsBody.includes(f)) }, { findUnique: true, bad: [] });
   const getOdds = src.slice(src.indexOf("export async function getOddsForSport("));
   expect(
     "getOddsForSport hands a past date to the read-only path before the seed-capable read",

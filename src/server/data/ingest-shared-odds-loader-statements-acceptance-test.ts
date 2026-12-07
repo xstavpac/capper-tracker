@@ -2,8 +2,9 @@
 // times each sport's odds snapshot row is read in ONE import that goes through recovery (an unreadable line), the
 // ambiguous-team checks (a nickname two leagues share) and pricing (a priced pick).
 //
-//   default (one request-wide odds loader)       -> exactly 1 full-row odds_snapshots read per sport
-//   the old behavior (every step reads for itself) -> more than 1 for at least one sport
+//   default (one request-wide odds loader)       -> NO full-row read: 1 board projection read per sport, at most
+//                                                   1 batch read of the matched games per sport, no fallback read
+//   the old behavior (every step reads for itself) -> more than 1 full-row read for at least one sport
 //
 // and the import's output is identical either way: what was imported (teams, bet, line, odds, game time), the
 // questions raised, the unresolved lines.
@@ -102,15 +103,29 @@ const BOARDS: Record<string, unknown[]> = {
 };
 const TEXT = ["Shared Odds Capper", "Lakers -3.5", "Kings ML", "zqxv blorp wump 7.5"].join("\n");
 
-// Full-row snapshot reads only (getOddsForSport's own read): id, sportKey, fetchDate, data, createdAt.
-const isFullRowSnapshotRead = (q: string) => /"odds_snapshots"\."data"/.test(q) && /"odds_snapshots"\."createdAt"/.test(q) && /^SELECT/.test(q.trim());
-function readsBySport(window: Logged[]): Record<string, number> {
-  const out: Record<string, number> = {};
+// The four ways an import can read a snapshot row:
+//   full     - the whole row's `data` through Prisma (readSnapshotData: getOddsForSport's read; the old import path);
+//   board    - the board projection (getBoardGamesProjection: every top-level field, bookmakers trimmed);
+//   batch    - matched games only, one statement per sport-day (readOddsEvents "batch");
+//   fallback - one game the batch did not carry (readOddsEvents "fallback", logged "[odds-events] fallback read").
+type ReadKind = "full" | "board" | "batch" | "fallback";
+function kindOf(q: string): ReadKind | null {
+  const s = q.trim();
+  if (/^SELECT/.test(s) && /"odds_snapshots"\."data"/.test(s)) return "full";
+  if (/AS games\s+FROM odds_snapshots s\b/.test(s)) return "board";
+  if (/FROM odds_snapshots s\b/.test(s) && /= ANY\(/.test(s) && /g\.elem AS game\b/.test(s)) return "batch";
+  if (/FROM odds_snapshots s\b/.test(s) && /IN \(SELECT unnest\(/.test(s) && /g\.elem AS game\b/.test(s)) return "fallback";
+  return null;
+}
+type Reads = Record<ReadKind, Record<string, number>>;
+function readsBySport(window: Logged[]): Reads {
+  const out: Reads = { full: {}, board: {}, batch: {}, fallback: {} };
   for (const q of window) {
-    if (!isFullRowSnapshotRead(q.query)) continue;
+    const kind = kindOf(q.query);
+    if (!kind) continue;
     // Prisma batches concurrent findUniques into one `IN (...)` statement: count every sport key it carries.
     const sports = [...q.params.matchAll(/"([a-z]+_[a-z_]+)"/g)].map((m) => m[1]);
-    for (const sport of sports.length ? sports : ["?"]) out[sport] = (out[sport] ?? 0) + 1;
+    for (const sport of sports.length ? sports : ["?"]) out[kind][sport] = (out[kind][sport] ?? 0) + 1;
   }
   return out;
 }
@@ -189,13 +204,18 @@ async function main() {
   check("the scenario priced and imported the Lakers pick", shared.out.imported.some((p) => p.homeTeam === "Los Angeles Lakers"), true);
   check("recovery ran (the unreadable line stayed unresolved)", shared.out.unresolved.includes("zqxv blorp wump 7.5"), true);
 
-  const sharedCounts = Object.values(shared.reads);
-  check("shared: at least NBA's row was read", (shared.reads.basketball_nba ?? 0) > 0, true);
-  check("shared: every in-season sport's row was read", Object.keys(shared.reads).sort(), [...sports].sort());
-  check("shared: exactly one full-row odds_snapshots read per sport", sharedCounts.every((n) => n === 1), true);
-  check("unshared: the same import read NBA's row more than once", (unshared.reads.basketball_nba ?? 0) > 1, true);
   const total = (r: Record<string, number>) => Object.values(r).reduce((a, b) => a + b, 0);
-  check("shared reads fewer rows in all", total(shared.reads) < total(unshared.reads), true);
+  // Default: the row's blob never leaves Postgres whole. Each sport's board comes from its projection, once; the
+  // games the import prices come in at most one batch per sport-day; nothing falls back to a one-game read.
+  check("shared: no full-row odds_snapshots read at all", shared.reads.full, {});
+  check("shared: every in-season sport's board was listed", Object.keys(shared.reads.board).sort(), [...sports].sort());
+  check("shared: exactly one board projection read per sport", Object.values(shared.reads.board).every((n) => n === 1), true);
+  check("shared: NBA's priced game was read in a batch", (shared.reads.batch.basketball_nba ?? 0) === 1, true);
+  check("shared: at most one batch read per sport", Object.values(shared.reads.batch).every((n) => n === 1), true);
+  check("shared: no fallback read (every line was declared before pricing)", shared.reads.fallback, {});
+  // The old behavior for contrast: every step reads the whole row for itself.
+  check("unshared: the same import read NBA's whole row more than once", (unshared.reads.full.basketball_nba ?? 0) > 1, true);
+  check("unshared reads more statements than shared in all", total(shared.reads.board) + total(shared.reads.batch) < total(unshared.reads.full), true);
 
   if (net.unexpected.length) console.log("  (network requests refused by the mock, tolerated by the feeds):", net.unexpected.length);
 }

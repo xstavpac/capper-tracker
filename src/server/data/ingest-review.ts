@@ -61,6 +61,14 @@ export async function buildReviewDrafts(
   const resolve = createPickRowResolver({ realTimeIngest }, dayRule);
   // The game chips beside a held game: priced from what is cached, no paid alt-line / prop purchase per chip.
   const resolveChip = createPickRowResolver({ paidLookups: false }, dayRule);
+  // Every row the loop below resolves, named up front: each sport-day's odds games are read once for all of them.
+  resolve.declare(
+    questions.flatMap((q) =>
+      q.type === "AMBIGUOUS_TEAM" || q.type === "PLAYER_AMBIGUITY"
+        ? q.options.map((option) => resolveAmbiguousPick(q.pick, option)).filter((p) => !p.unresolvedReason).map((p) => toItem(p, q.pick.capperName))
+        : [toItem(q.pick, q.pick.capperName)]
+    )
+  );
   const heldAt = Date.now();
   const drafts: ReviewItemDraft[] = [];
   for (const q of questions) {
@@ -349,6 +357,13 @@ export async function ensureGameChoices(userId: string, itemIds: string[]): Prom
     select: { id: true, options: true, lineText: true, createdAt: true },
   });
   const resolveChip = createPickRowResolver({ paidLookups: false });
+  // Every row's team, up front: their chips' games come in one batch read per sport-day, not one read each.
+  resolveChip.declare(
+    rows.flatMap((row) => {
+      const stored = isReviewOptions(row.options) && !row.options.game ? row.options.choices.find((c) => c.pick)?.pick : undefined;
+      return stored ? [itemFromStoredPick(stored, row.lineText)] : [];
+    })
+  );
   const filled: string[] = [];
   for (const row of rows) {
     if (!isReviewOptions(row.options) || row.options.game) continue;

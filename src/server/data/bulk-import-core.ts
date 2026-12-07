@@ -16,6 +16,7 @@ import {
   findMarketTotalLine,
   findFavoredSide,
   createRequestOddsLoader,
+  declareOddsNicknames,
   pastSnapshotDateFor,
   isInProgressAt,
   type OddsLoader,
@@ -168,6 +169,19 @@ export type ResolvableItem = {
   // "Thu" or "11/27", which the description may have dropped); ignored everywhere else.
   raw?: string;
 };
+
+// Tells the request's odds loader every team these items name, per sport, before any of them resolves - so its one
+// read per (sport, day) carries every game they can match (odds.ts createRequestOddsLoader). Call it as soon as the
+// items are known; a game it misses is still priced, through a labelled fallback read.
+export function declareImportItems(getOdds: OddsLoader, items: Pick<ResolvableItem, "sportName" | "teamNicknames">[]): void {
+  const bySport = new Map<string, string[][]>();
+  for (const item of items) {
+    const sportKey = LIVE_SPORTS.find((s) => s.label.toUpperCase() === item.sportName.toUpperCase())?.key;
+    if (!sportKey) continue;
+    bySport.set(sportKey, [...(bySport.get(sportKey) ?? []), canonicalNicknames(item)]);
+  }
+  for (const [sportKey, sets] of bySport) declareOddsNicknames(getOdds, sportKey, sets);
+}
 
 // How long a line with no matching game waits before its one second look.
 export const UNMATCHED_RETRY_DELAY_MS = 1000;
@@ -715,6 +729,7 @@ export async function previewBulkImportMatchesCore(
   items: ResolvableItem[]
 ): Promise<{ odds: Record<number, number>; games: Record<number, PreviewMatchedGame> }> {
   const getOdds = createRequestOddsLoader();
+  declareImportItems(getOdds, items);
   // The same pricing the import will use, so the price shown is the price stored.
   const pricing = createPricingOddsLoader(getOdds);
 
@@ -756,6 +771,11 @@ export async function previewMissingTotalLinesCore(
   dayRule?: TokenDayRule,
   getOdds: OddsLoader = createRequestOddsLoader()
 ): Promise<Record<number, MissingTotalLineResult>> {
+  // Only the lines this preview looks a total up for read a game in full.
+  declareImportItems(
+    getOdds,
+    items.filter((item) => item.betType === "TOTAL" && item.totalSide && extractLine("TOTAL", item.description) === null)
+  );
 
   const results: Record<number, MissingTotalLineResult> = {};
   await Promise.all(
@@ -822,6 +842,7 @@ export async function checkDuplicatePicksForUser(
   getOdds: OddsLoader = createRequestOddsLoader()
 ): Promise<Record<number, DuplicateFlag>> {
   const user = { id: userId };
+  declareImportItems(getOdds, items);
 
   // The review screen's read-only preview: the cached roster is enough (any capper write busts it).
   const existingCappers = await getCapperRoster(user.id);
@@ -1000,7 +1021,7 @@ export async function importPicksForUser(
     skipRecipientFanOut?: boolean;
     onItemOutcome?: (itemIndex: number, outcome: ImportItemOutcome) => void;
     // The caller's request-wide odds loader (the catalog ingest shares one across every step); a fresh one otherwise.
-    // The unmatched-line retry below still takes a fresh loader of its own, as before.
+    // The unmatched-line retry below reuses it.
     getOdds?: OddsLoader;
   } = {}
 ): Promise<BulkImportResult> {
@@ -1021,8 +1042,10 @@ export async function importPicksForUser(
   // other - and neither do their retries: a line with no matching game used to
   // sleep 1 s and look again, serially, so a paste of N unmatched lines (a day-
   // old card) took N seconds before anything else happened. Now every miss gets
-  // ONE shared wait and one more look, with a fresh odds loader so a failed
-  // odds read is not just replayed.
+  // ONE shared wait and one more look, on the SAME odds loader: it already
+  // drops a failed read, so a retry re-reads only what failed - a fresh loader
+  // re-read whole snapshots this request had already read (prod 2026-12-05: the
+  // same NCAAB row twice, 0.2 s apart, in one Telegram request).
   type Resolution = Awaited<ReturnType<typeof resolveGameAndOdds>>;
   type Outcome = { ok: true; resolved: Resolution } | { ok: false; err: unknown };
   const resolveOne = (item: BulkImportItem, loader: OddsLoader, pricing: PricingOddsLoader): Promise<Outcome> =>
@@ -1030,14 +1053,13 @@ export async function importPicksForUser(
       (resolved): Outcome => ({ ok: true, resolved }),
       (err: unknown): Outcome => ({ ok: false, err })
     );
+  declareImportItems(getOdds, items);
   const pricingOdds = createPricingOddsLoader(getOdds);
   const outcomes = await Promise.all(items.map((item) => resolveOne(item, getOdds, pricingOdds)));
   const missed = outcomes.flatMap((o, i) => (o.ok && o.resolved.resolvable && !o.resolved.matched ? [i] : []));
   if (missed.length > 0) {
     await new Promise((resolve) => setTimeout(resolve, UNMATCHED_RETRY_DELAY_MS));
-    const retryOdds = createRequestOddsLoader();
-    const retryPricing = createPricingOddsLoader(retryOdds);
-    const second = await Promise.all(missed.map((i) => resolveOne(items[i], retryOdds, retryPricing)));
+    const second = await Promise.all(missed.map((i) => resolveOne(items[i], getOdds, pricingOdds)));
     missed.forEach((i, k) => {
       outcomes[i] = second[k];
     });
@@ -1378,10 +1400,10 @@ export function canonicalNicknames(item: Pick<BulkImportItem, "teamNicknames">):
 export function createPickRowResolver(
   { realTimeIngest = false, paidLookups = true }: { realTimeIngest?: boolean; paidLookups?: boolean } = {},
   dayRule?: TokenDayRule
-): (item: BulkImportItem, forceGame?: ScoreGame) => Promise<PickRowResolution> {
+): PickRowResolver {
   const getOdds = createRequestOddsLoader();
   const pricing = createPricingOddsLoader(getOdds);
-  return async (item, forceGame) => {
+  const resolveRow = async (item: BulkImportItem, forceGame?: ScoreGame): Promise<PickRowResolution> => {
     try {
       if (!item.capperName.trim()) return { ok: false, reason: "Capper name is required." };
       const r = await resolveGameAndOdds(item, getOdds, {
@@ -1438,4 +1460,11 @@ export function createPickRowResolver(
       return { ok: false, reason: err instanceof Error ? err.message.slice(0, 200) : "failed" };
     }
   };
+  // declare: the rows this resolver will be asked for, before the first one (declareImportItems). A row it was not
+  // told about - or a chip's forced game - is priced through a fallback read.
+  return Object.assign(resolveRow, { declare: (items: Pick<ResolvableItem, "sportName" | "teamNicknames">[]) => declareImportItems(getOdds, items) });
 }
+
+export type PickRowResolver = ((item: BulkImportItem, forceGame?: ScoreGame) => Promise<PickRowResolution>) & {
+  declare: (items: Pick<ResolvableItem, "sportName" | "teamNicknames">[]) => void;
+};
