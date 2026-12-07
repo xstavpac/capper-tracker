@@ -62,8 +62,13 @@ async function run(): Promise<Response> {
     })
   );
 
+  // The games each sport's seed just wrote (null when it wrote nothing - the row was already there, off season, a
+  // failed fetch): handed to the prop steps below so they never read the row back. Without them a step reads the
+  // ~5 KB summary instead (nfl-prop-odds.ts gamesForPropSeed).
+  const written = (sportKey: string) => results.find((r) => r.sportKey === sportKey)?.written ?? undefined;
+
   // NFL player-prop odds - a follow-up step on the SAME cron run, not a
-  // separate poll cycle. Reads the NFL row the bulk seed above just wrote
+  // separate poll cycle. Uses the NFL games the bulk seed above just wrote
   // (no_snapshot/no_games_to_fetch if there's nothing to attach props to -
   // off-season, no API key, or the bulk fetch itself failed, all already
   // reflected in `results` above). Deliberately never affects `ok`/
@@ -71,7 +76,7 @@ async function run(): Promise<Response> {
   // 95% credit gate in nfl-prop-odds.ts) and its own failure/skip modes are
   // informational, not cron-health signals the way the core game-lines
   // fetch's are.
-  const nflProps = await seedNflPropOddsForToday();
+  const nflProps = await seedNflPropOddsForToday(written("americanfootball_nfl"));
   console.log(
     "[refresh-odds-run] nfl-props",
     JSON.stringify({
@@ -88,7 +93,7 @@ async function run(): Promise<Response> {
   // above has already succeeded or failed on its own.
   let nhlGoalScorer: { status: string; eventsFetched: number; eventsSkippedCreditGate: number; eventsFailed: number };
   try {
-    const seeded = await seedNhlGoalScorerOddsForToday();
+    const seeded = await seedNhlGoalScorerOddsForToday(written("icehockey_nhl"));
     nhlGoalScorer = {
       status: seeded.status,
       eventsFetched: seeded.eventsFetched,

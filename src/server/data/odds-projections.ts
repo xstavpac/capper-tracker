@@ -198,6 +198,100 @@ export async function readOddsEvents(sportKey: string, fetchDate: string, eventI
   return rows.map((r) => ({ ord: Number(r.ord), game: r.game }));
 }
 
+// What the event-level prop seeds (nfl-prop-odds.ts, nhl-goal-scorer-odds.ts) need to choose their games, when they
+// do not have them in memory (the 16:30 ET NHL cron, a refresh-odds re-run that found the row already there): each
+// game's identity and start, and which market keys any of its books already carries. ~200-400 B a game, ~5 KB a
+// board, instead of the 0.1-1 MB row. null when the row doesn't exist.
+export type OddsEventSummary = Pick<OddsGame, "id" | "sportKey" | "homeTeam" | "awayTeam" | "commenceTime"> & { marketKeys: string[] };
+export async function readOddsEventSummaries(sportKey: string, fetchDate: string): Promise<OddsEventSummary[] | null> {
+  const rows = await prisma.$queryRaw<{ games: OddsEventSummary[] }[]>(Prisma.sql`
+    SELECT /* odds-event-summaries */ COALESCE(
+             (SELECT jsonb_agg(
+                       jsonb_build_object(
+                         'id', g.elem->'id', 'sportKey', g.elem->'sportKey', 'homeTeam', g.elem->'homeTeam',
+                         'awayTeam', g.elem->'awayTeam', 'commenceTime', g.elem->'commenceTime',
+                         'marketKeys', (SELECT COALESCE(jsonb_agg(DISTINCT m.mk->>'key'), '[]'::jsonb)
+                                          FROM jsonb_array_elements(${Prisma.raw(arr("g.elem->'bookmakers'"))}) AS b(bk)
+                                          CROSS JOIN LATERAL jsonb_array_elements(${Prisma.raw(arr("b.bk->'markets'"))}) AS m(mk)))
+                       ORDER BY g.ord)
+                FROM jsonb_array_elements(${Prisma.raw(arr("s.data"))}) WITH ORDINALITY AS g(elem, ord)),
+             '[]'::jsonb) AS games
+    FROM odds_snapshots s
+    WHERE s."sportKey" = ${sportKey} AND s."fetchDate" = ${fetchDate}`);
+  return rows.length > 0 ? rows[0].games : null;
+}
+
+// The row's games with freshly fetched event-level bookmakers merged in, computed in Postgres: `upd` is a jsonb object
+// { eventId: [bookmaker, ...] }. Exactly mergePropBookmakersIntoGame (nfl-prop-odds.ts), per game named in `upd`:
+//   - a book the game already lists (its FIRST book with that key) gets each fetched market in place of its first
+//     market with the same key, and every other fetched market appended, in fetched order;
+//   - a fetched book the game does not list is appended whole, in fetched order;
+//   - every other game, book and market is left exactly as it was, in its place.
+// (The Odds API never returns one book twice for an event; for that impossible input the JS would fold the copies
+// together and this keeps the first.) Shared by the UPDATE below and its tests, which run it as a plain SELECT.
+export function mergedEventBookmakersSql(dataExpr: string, updExpr: string): string {
+  const em = arr("eb.bk->'markets'");
+  const pm = arr("pb.bk->'markets'");
+  const books = arr("g.elem->'bookmakers'");
+  const fetched = `${arr(`${updExpr} -> (g.elem->>'id')`)}`;
+  const mergedMarkets = `
+    (SELECT COALESCE(jsonb_agg(x.mk ORDER BY x.grp, x.o), '[]'::jsonb) FROM (
+       SELECT 0 AS grp, e.o,
+              CASE WHEN e.o = (SELECT min(e2.o) FROM jsonb_array_elements(${em}) WITH ORDINALITY AS e2(mk, o) WHERE e2.mk->>'key' = e.mk->>'key')
+                   THEN COALESCE((SELECT p.mk FROM jsonb_array_elements(${pm}) WITH ORDINALITY AS p(mk, o) WHERE p.mk->>'key' = e.mk->>'key' ORDER BY p.o DESC LIMIT 1), e.mk)
+                   ELSE e.mk END AS mk
+         FROM jsonb_array_elements(${em}) WITH ORDINALITY AS e(mk, o)
+       UNION ALL
+       SELECT 1, min(p.o), (array_agg(p.mk ORDER BY p.o DESC))[1]
+         FROM jsonb_array_elements(${pm}) WITH ORDINALITY AS p(mk, o)
+        WHERE NOT EXISTS (SELECT 1 FROM jsonb_array_elements(${em}) AS e3(mk) WHERE e3.mk->>'key' = p.mk->>'key')
+        GROUP BY p.mk->>'key'
+     ) x)`;
+  const mergedBooks = `
+    (SELECT COALESCE(jsonb_agg(y.bk ORDER BY y.grp, y.o), '[]'::jsonb) FROM (
+       SELECT 0 AS grp, eb.o,
+              CASE WHEN pb.bk IS NOT NULL
+                        AND eb.o = (SELECT min(b2.o) FROM jsonb_array_elements(${books}) WITH ORDINALITY AS b2(bk, o) WHERE b2.bk->>'key' = eb.bk->>'key')
+                   THEN eb.bk || jsonb_build_object('markets', ${mergedMarkets})
+                   ELSE eb.bk END AS bk
+         FROM jsonb_array_elements(${books}) WITH ORDINALITY AS eb(bk, o)
+         LEFT JOIN LATERAL (
+           SELECT f.bk FROM jsonb_array_elements(${fetched}) WITH ORDINALITY AS f(bk, o) WHERE f.bk->>'key' = eb.bk->>'key' ORDER BY f.o LIMIT 1
+         ) pb ON true
+       UNION ALL
+       SELECT 1, min(f.o), (array_agg(f.bk ORDER BY f.o))[1]
+         FROM jsonb_array_elements(${fetched}) WITH ORDINALITY AS f(bk, o)
+        WHERE NOT EXISTS (SELECT 1 FROM jsonb_array_elements(${books}) AS b3(bk) WHERE b3.bk->>'key' = f.bk->>'key')
+        GROUP BY f.bk->>'key'
+     ) y)`;
+  return `COALESCE(
+    (SELECT jsonb_agg(
+              CASE WHEN ${updExpr} -> (g.elem->>'id') IS NOT NULL THEN g.elem || jsonb_build_object('bookmakers', ${mergedBooks}) ELSE g.elem END
+              ORDER BY g.ord)
+       FROM jsonb_array_elements(${arr(dataExpr)}) WITH ORDINALITY AS g(elem, ord)),
+    '[]'::jsonb)`;
+}
+
+// Writes freshly fetched event-level bookmakers into today's row without reading it: one UPDATE merging them in
+// Postgres (mergedEventBookmakersSql), atomic against any other write to the row (a concurrent backfill's appended
+// games are kept - the old read-modify-write would have dropped them). Returns whether the row exists (and so was
+// written). Raw SQL: the CALLER must revalidateTag(cacheKeys.odds(sportKey, fetchDate)) after it, like every write.
+export async function mergeOddsEventBookmakers(
+  sportKey: string,
+  fetchDate: string,
+  updates: Map<string, OddsGame["bookmakers"]>
+): Promise<boolean> {
+  if (updates.size === 0) return false;
+  const upd = JSON.stringify(Object.fromEntries(updates));
+  const rows = await prisma.$queryRaw<{ id: string }[]>(Prisma.sql`
+    WITH u AS (SELECT ${upd}::jsonb AS upd)
+    UPDATE odds_snapshots s /* odds-event-merge */
+       SET data = ${Prisma.raw(mergedEventBookmakersSql("s.data", "(SELECT upd FROM u)"))}
+     WHERE s."sportKey" = ${sportKey} AND s."fetchDate" = ${fetchDate} AND jsonb_typeof(s.data) = 'array'
+    RETURNING s.id`);
+  return rows.length > 0;
+}
+
 // /live's carried-over-from-yesterday games (getYesterdayOddsForSport, odds.ts).
 // The whole board is merged into the page's odds list, but every reader of a
 // yesterday game uses only its top-level fields (id, teams, commenceTime - dedup,

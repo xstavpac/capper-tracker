@@ -15,6 +15,8 @@
 import { prisma } from "@/lib/prisma";
 import { mergePropBookmakersIntoGame, fetchAndMergeNflPropOdds, seedNflPropOddsForToday } from "@/server/data/nfl-prop-odds";
 import type { OddsGame } from "@/server/data/odds";
+import { installOddsSnapshotSqlFake } from "@/server/data/__fixtures__/fake-odds-snapshot-sql";
+import { easternDateKey } from "@/lib/dates";
 
 let failures = 0;
 function expect(label: string, actual: unknown, expected: unknown) {
@@ -177,11 +179,17 @@ async function main() {
   // 3a. No API key configured -> no_api_key, no DB read, no fetch.
   delete process.env.ODDS_API_KEY;
   stubEventOddsFetch({});
+  // Today's row is read only through the SQL statements (summary / merge, answered by the shared fake); a full-row
+  // findUnique must never happen again.
   patch("oddsSnapshot.findUnique", async () => {
+    throw new Error("the prop seed must never read the full row");
+  });
+  let sql = installOddsSnapshotSqlFake(prisma, () => {
     throw new Error("should not read the snapshot when there's no API key");
   });
   const noKey = await seedNflPropOddsForToday();
-  expect("seedNflPropOddsForToday: no ODDS_API_KEY -> no_api_key, no games touched", { status: noKey.status, fetched: noKey.eventsFetched }, { status: "no_api_key", fetched: 0 });
+  expect("seedNflPropOddsForToday: no ODDS_API_KEY -> no_api_key, no games touched", { status: noKey.status, fetched: noKey.eventsFetched, reads: sql.reads.length }, { status: "no_api_key", fetched: 0, reads: 0 });
+  sql.restore();
   restorePrisma();
   restoreFetch();
 
@@ -195,52 +203,71 @@ async function main() {
   process.env.ODDS_API_KEY = "test-key";
 
   // 3b. No snapshot row for today yet (bulk seed hasn't run / failed) -> no_snapshot.
-  patch("oddsSnapshot.findUnique", async () => null);
+  patch("oddsSnapshot.findUnique", async () => {
+    throw new Error("the prop seed must never read the full row");
+  });
+  sql = installOddsSnapshotSqlFake(prisma, () => null);
   stubEventOddsFetch({});
   const noSnap = await seedNflPropOddsForToday();
   expect("seedNflPropOddsForToday: no snapshot row today -> no_snapshot", noSnap.status, "no_snapshot");
+  sql.restore();
   restorePrisma();
   restoreFetch();
 
   // 3c. Snapshot exists but every game already started -> no_games_to_fetch.
   const pastGame = baseGame("pastEvt", "2020-01-01T00:00:00Z");
-  patch("oddsSnapshot.findUnique", async () => ({ data: [pastGame] }));
+  sql = installOddsSnapshotSqlFake(prisma, () => [pastGame]);
   stubEventOddsFetch({});
   const allStarted = await seedNflPropOddsForToday();
   expect("seedNflPropOddsForToday: all games already started -> no_games_to_fetch", allStarted.status, "no_games_to_fetch");
-  restorePrisma();
+  expect("seedNflPropOddsForToday: no_games_to_fetch reads only the summary, merges nothing", sql.reads.map((r) => r.read), ["summaries"]);
+  sql.restore();
   restoreFetch();
 
-  // 3d. Happy path: one not-started game gets props merged and re-persisted;
-  //     an already-started game in the same snapshot is left untouched.
+  // 3d. Happy path: one not-started game gets props merged in SQL; an
+  //     already-started game in the same snapshot is left untouched.
   const future = baseGame("futureEvt", "2099-01-01T00:00:00Z");
   const started = baseGame("startedEvt", "2020-01-01T00:00:00Z");
-  patch("oddsSnapshot.findUnique", async () => ({ data: [future, started] }));
+  const fetchDate = easternDateKey(new Date());
   patch("oddsApiUsageLog.findFirst", async () => ({ creditsUsed: 1000, creditsRemaining: 19000 }));
   patch("oddsApiUsageLog.count", async () => 0);
   patch("oddsApiUsageLog.create", async ({ data }: { data: any }) => ({ id: "row", ...data }));
-  let updatedData: OddsGame[] | null = null;
-  patch("oddsSnapshot.update", async ({ data }: { data: { data: OddsGame[] } }) => {
-    updatedData = data.data;
-    return {};
-  });
-  stubEventOddsFetch({
+  const tdRoute = {
     futureEvt: {
       ok: true,
       headers: { "x-requests-remaining": "18999", "x-requests-used": "1001" },
       body: { id: "futureEvt", bookmakers: [{ key: "draftkings", title: "DraftKings", markets: [{ key: "player_anytime_td", outcomes: [{ name: "Yes", description: "Patrick Mahomes", price: 700 }] }] }] },
     },
-  });
-  const happy = await seedNflPropOddsForToday();
-  expect("seedNflPropOddsForToday: happy path status", happy.status, "seeded");
-  expect("seedNflPropOddsForToday: only the not-started event was fetched", happy.eventsFetched, 1);
-  const persisted = updatedData as OddsGame[] | null;
-  ok("seedNflPropOddsForToday: re-persisted data includes both games", persisted !== null && persisted.length === 2, persisted);
-  const persistedFuture = (persisted as OddsGame[]).find((g) => g.id === "futureEvt");
-  const persistedStarted = (persisted as OddsGame[]).find((g) => g.id === "startedEvt");
-  ok("seedNflPropOddsForToday: the future game gained the prop market", !!persistedFuture?.bookmakers.find((b) => b.markets.some((m) => m.key === "player_anytime_td")));
-  expect("seedNflPropOddsForToday: the already-started game is byte-for-byte untouched", persistedStarted, started);
+  };
+  for (const source of ["summary", "memory"] as const) {
+    sql = installOddsSnapshotSqlFake(prisma, () => [future, started]);
+    stubEventOddsFetch(tdRoute);
+    const happy = await seedNflPropOddsForToday(source === "memory" ? { games: [future, started], fetchDate } : undefined);
+    expect(`[${source}] seedNflPropOddsForToday: happy path status`, happy.status, "seeded");
+    expect(`[${source}] seedNflPropOddsForToday: only the not-started event was fetched`, happy.eventsFetched, 1);
+    expect(
+      `[${source}] reads: ${source === "memory" ? "none" : "one summary"}, then one merge carrying only the fetched event`,
+      sql.reads.map((r) => (r.read === "merge" ? Object.keys(r.updates) : r.read)),
+      source === "memory" ? [["futureEvt"]] : ["summaries", ["futureEvt"]]
+    );
+    const persisted = sql.rowNow("americanfootball_nfl", fetchDate);
+    ok(`[${source}] the row still has both games`, persisted !== null && persisted.length === 2, persisted);
+    const persistedFuture = persisted?.find((g) => g.id === "futureEvt");
+    const persistedStarted = persisted?.find((g) => g.id === "startedEvt");
+    ok(`[${source}] the future game gained the prop market`, !!persistedFuture?.bookmakers.find((b) => b.markets.some((m) => m.key === "player_anytime_td")));
+    ok(`[${source}] the future game kept its stored markets`, JSON.stringify(persistedFuture?.bookmakers.flatMap((b) => b.markets.map((m) => m.key))).includes('"h2h"'), persistedFuture);
+    expect(`[${source}] the already-started game is byte-for-byte untouched`, persistedStarted, started);
+    expect(`[${source}] returned games: the merged day in memory, nothing for summary placeholders`, happy.games.length, source === "memory" ? 2 : 0);
+    sql.restore();
+    restoreFetch();
+  }
 
+  // 3e. The only call fails -> nothing_fetched, nothing written.
+  sql = installOddsSnapshotSqlFake(prisma, () => [future]);
+  stubEventOddsFetch({ futureEvt: { ok: false, status: 500 } });
+  const failed = await seedNflPropOddsForToday();
+  expect("seedNflPropOddsForToday: every call failed -> nothing_fetched, no merge", [failed.status, sql.reads.map((r) => r.read)], ["nothing_fetched", ["summaries"]]);
+  sql.restore();
   restorePrisma();
   restoreFetch();
   if (realApiKey === undefined) delete process.env.ODDS_API_KEY;

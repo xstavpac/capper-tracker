@@ -27,12 +27,16 @@ function check(label: string, pass: boolean, detail = "") {
   if (!pass) failures++;
 }
 
-type Rule = "self" | "via-callers";
+// "merge-callers": a raw-SQL write helper (no invalidation of its own); every function anywhere under src/ that calls
+// it must invalidate in its own body - the prop seeds' SQL jsonb merge (mergeOddsEventBookmakers), called only from
+// writeFetchedPropBookmakers (nfl-prop-odds.ts), which both seeds go through.
+// "statement-text": not code that runs - the DB Monitor's fixture list holds captured statement texts as strings.
+type Rule = "self" | "via-callers" | "merge-callers" | "statement-text";
 const WRITERS: Record<string, Rule> = {
+  "src/lib/db-monitor-fixtures.ts#STATEMENT_FIXTURES": "statement-text",
   "src/server/data/odds.ts#getOddsForSportUncached": "via-callers",
   "src/server/data/odds.ts#backfillOddsForSport": "self",
-  "src/server/data/nfl-prop-odds.ts#seedNflPropOddsForToday": "self",
-  "src/server/data/nhl-goal-scorer-odds.ts#seedNhlGoalScorerOddsForToday": "self",
+  "src/server/data/odds-projections.ts#mergeOddsEventBookmakers": "merge-callers",
 };
 // Callers of getOddsForSportUncached, by enclosing top-level declaration.
 const UNCACHED_CALLERS: Record<string, "revalidates" | "read-only" | "on-demand-seed"> = {
@@ -121,6 +125,28 @@ for (const file of files) {
 check("every odds_snapshots write site is a registered writer", unregistered.length === 0, "\n    " + unregistered.join("\n    "));
 check("every registered writer still exists (no stale entries)", Object.keys(WRITERS).every((k) => found.has(k)), Object.keys(WRITERS).filter((k) => !found.has(k)).join(", "));
 check("every 'self' writer calls revalidateTag(cacheKeys.odds(...)) in its own body", missingInvalidation.length === 0, missingInvalidation.join(", "));
+
+// "merge-callers" writers: every function that calls one must invalidate in its own body.
+const mergeProblems: string[] = [];
+let mergeCallers = 0;
+for (const [key, rule] of Object.entries(WRITERS)) {
+  if (rule !== "merge-callers") continue;
+  const name = key.split("#")[1]!;
+  const re = new RegExp(`\\b${name}\\s*\\(`, "g");
+  for (const file of files) {
+    const src = stripComments(readFileSync(file, "utf8"));
+    const decls = topLevelDecls(src);
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(src))) {
+      const decl = enclosing(decls, m.index);
+      if (!decl || decl.name === name) continue; // its own declaration
+      mergeCallers++;
+      if (!INVALIDATES.test(decl.body)) mergeProblems.push(`${rel(file)}#${decl.name} calls ${name} without revalidateTag(cacheKeys.odds(...))`);
+    }
+  }
+}
+check("the SQL merge write has callers (the scan sees them)", mergeCallers > 0, `(${mergeCallers})`);
+check("every caller of a raw-SQL merge write invalidates in its own body", mergeProblems.length === 0, "\n    " + mergeProblems.join("\n    "));
 
 // getOddsForSportUncached holds the shared upsert: check each caller.
 const oddsSrc = stripComments(readFileSync(join(repoRoot, "src/server/data/odds.ts"), "utf8"));

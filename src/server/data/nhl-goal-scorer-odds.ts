@@ -35,18 +35,18 @@
 // shape as player_anytime_td (see nfl-prop-odds.ts's header): no "No" outcome,
 // no `point`, and no team or "no scorer" entries. Trimmed capture saved at
 // __fixtures__/odds-api-event-nhl-goal-scorer-response.json.
-import { revalidateTag } from "next/cache";
 import type { OddsGame } from "@/server/data/odds";
 import { resolveOddsGame, type OddsLoader } from "@/server/data/odds";
 import {
   fetchAndMergeEventPropOdds,
+  gamesForPropSeed,
+  writeFetchedPropBookmakers,
   type EventPropFetchTarget,
   type NflPropFetchSummary,
   type NflPropSeedStatus,
+  type PropSeedInput,
 } from "@/server/data/nfl-prop-odds";
-import { prisma } from "@/lib/prisma";
 import { easternDateKey } from "@/lib/dates";
-import { cacheKeys } from "@/lib/cache-keys";
 import { isLikelyDuplicateName } from "@/lib/fuzzy-match";
 
 const NHL_SPORT_KEY = "icehockey_nhl";
@@ -152,11 +152,13 @@ export function nhlGamesNeedingGoalScorerOdds(games: OddsGame[], now: Date): Odd
 // every request failed) - the row is left as it was.
 export type NhlGoalScorerSeedStatus = NflPropSeedStatus | "nothing_fetched";
 
-// Called by the refresh-odds cron right after the NFL prop step, and again by
-// /api/cron/nhl-goal-scorer-odds in the afternoon. Reads today's NHL
-// OddsSnapshot row (written by the bulk seed) and adds the goal-scorer market
-// to the games that qualify.
-export async function seedNhlGoalScorerOddsForToday(): Promise<NflPropFetchSummary & { status: NhlGoalScorerSeedStatus }> {
+// Called by the refresh-odds cron right after the NFL prop step (handed the NHL
+// games that run just wrote), and again by /api/cron/nhl-goal-scorer-odds in the
+// afternoon (reads the ~5 KB summary: which games, which markets each already
+// carries - never the row's data). Adds the missing event-level markets to the
+// games that qualify, merged into the row in Postgres, then invalidates
+// (writeFetchedPropBookmakers).
+export async function seedNhlGoalScorerOddsForToday(input?: PropSeedInput): Promise<NflPropFetchSummary & { status: NhlGoalScorerSeedStatus }> {
   const none = { games: [] as OddsGame[], eventsFetched: 0, eventsSkippedCreditGate: 0, eventsFailed: 0 };
   const apiKey = process.env.ODDS_API_KEY;
   if (!apiKey) {
@@ -164,37 +166,26 @@ export async function seedNhlGoalScorerOddsForToday(): Promise<NflPropFetchSumma
     return { ...none, status: "no_api_key" };
   }
 
-  const fetchDate = easternDateKey(new Date());
-  const existing = await prisma.oddsSnapshot.findUnique({
-    where: { sportKey_fetchDate: { sportKey: NHL_SPORT_KEY, fetchDate } },
-  });
-  if (!existing) return { ...none, status: "no_snapshot" };
+  const fetchDate = input?.fetchDate ?? easternDateKey(new Date());
+  const day = await gamesForPropSeed(NHL_SPORT_KEY, fetchDate, input);
+  if (!day) return { ...none, status: "no_snapshot" };
 
-  const games = existing.data as unknown as OddsGame[];
+  // Summary games are placeholders: never handed back as if they were the day's games.
+  const games = day.games;
+  const shown = (list: OddsGame[]) => (day.source === "memory" ? list : []);
   const toFetch = nhlGamesNeedingGoalScorerOdds(games, new Date());
-  if (toFetch.length === 0) return { ...none, games, status: "no_games_to_fetch" };
+  if (toFetch.length === 0) return { ...none, games: shown(games), status: "no_games_to_fetch" };
 
-  const summary = await fetchAndMergeEventPropOdds(toFetch, apiKey, NHL_GOAL_SCORER_TARGET);
-  if (summary.eventsFetched === 0) return { ...summary, games, status: "nothing_fetched" };
+  const { fetched, ...summary } = await fetchAndMergeEventPropOdds(toFetch, apiKey, NHL_GOAL_SCORER_TARGET);
+  if (fetched.size === 0) return { ...summary, games: shown(games), status: "nothing_fetched" };
 
-  const enrichedById = new Map(summary.games.map((g) => [g.id, g]));
-  const merged = games.map((g) => enrichedById.get(g.id) ?? g);
-
-  await prisma.oddsSnapshot.update({
-    where: { sportKey_fetchDate: { sportKey: NHL_SPORT_KEY, fetchDate } },
-    data: { data: merged as any },
-  });
-
-  // Same reason as seedNflPropOddsForToday: a read between the bulk seed and
-  // this write would otherwise leave the pre-enrichment row cached.
-  try {
-    revalidateTag(cacheKeys.odds(NHL_SPORT_KEY, fetchDate));
-  } catch (err) {
-    console.error(
-      "[seedNhlGoalScorerOddsForToday] revalidateTag failed - odds write succeeded, cache invalidation did not; TTL backstop will catch up",
-      JSON.stringify({ sportKey: NHL_SPORT_KEY, error: err instanceof Error ? err.message : String(err) })
-    );
+  // Same reason as seedNflPropOddsForToday: a read between the bulk seed and this write would otherwise leave the
+  // pre-enrichment games cached - now until the end of the ET day.
+  if (!(await writeFetchedPropBookmakers(NHL_SPORT_KEY, fetchDate, fetched, "seedNhlGoalScorerOddsForToday"))) {
+    return { ...none, status: "no_snapshot" };
   }
+  const enrichedById = new Map(summary.games.map((g) => [g.id, g]));
+  const merged = shown(games.map((g) => enrichedById.get(g.id) ?? g));
 
   console.log(
     "[nhl-goal-scorer-odds] seeded",

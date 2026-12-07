@@ -783,6 +783,20 @@ export const STATEMENT_FIXTURES: StatementFixture[] = [
     "expectFlags": []
   },
   {
+    "name": "odds event summaries (prop seed without games in memory)",
+    "run": "hand-built from readOddsEventSummaries' Prisma.sql text (odds-projections.ts)",
+    "sql": "SELECT /* odds-event-summaries */ COALESCE(\n             (SELECT jsonb_agg(\n                       jsonb_build_object(\n                         'id', g.elem->'id', 'sportKey', g.elem->'sportKey', 'homeTeam', g.elem->'homeTeam',\n                         'awayTeam', g.elem->'awayTeam', 'commenceTime', g.elem->'commenceTime',\n                         'marketKeys', (SELECT COALESCE(jsonb_agg(DISTINCT m.mk->>'key'), '[]'::jsonb)\n                                          FROM jsonb_array_elements((CASE WHEN jsonb_typeof(g.elem->'bookmakers') = 'array' THEN g.elem->'bookmakers' ELSE '[]'::jsonb END)) AS b(bk)\n                                          CROSS JOIN LATERAL jsonb_array_elements((CASE WHEN jsonb_typeof(b.bk->'markets') = 'array' THEN b.bk->'markets' ELSE '[]'::jsonb END)) AS m(mk)))\n                       ORDER BY g.ord)\n                FROM jsonb_array_elements((CASE WHEN jsonb_typeof(s.data) = 'array' THEN s.data ELSE '[]'::jsonb END)) WITH ORDINALITY AS g(elem, ord)),\n             '[]'::jsonb) AS games\n    FROM odds_snapshots s\n    WHERE s.\"sportKey\" = $1 AND s.\"fetchDate\" = $2",
+    "expectLabel": "Odds event summaries (prop seeds)",
+    "expectFlags": []
+  },
+  {
+    "name": "odds prop merge (seed write-back, merged in Postgres)",
+    "run": "hand-built from mergeOddsEventBookmakers' Prisma.sql text (odds-projections.ts); the SET expression (mergedEventBookmakersSql, ~4 KB) shortened to its outer COALESCE",
+    "sql": "WITH u AS (SELECT $1::jsonb AS upd)\n    UPDATE odds_snapshots s /* odds-event-merge */\n       SET data = COALESCE(\n    (SELECT jsonb_agg(\n              CASE WHEN (SELECT upd FROM u) -> (g.elem->>'id') IS NOT NULL THEN g.elem ELSE g.elem END\n              ORDER BY g.ord)\n       FROM jsonb_array_elements((CASE WHEN jsonb_typeof(s.data) = 'array' THEN s.data ELSE '[]'::jsonb END)) WITH ORDINALITY AS g(elem, ord)),\n    '[]'::jsonb)\n     WHERE s.\"sportKey\" = $2 AND s.\"fetchDate\" = $3 AND jsonb_typeof(s.data) = 'array'\n    RETURNING s.id",
+    "expectLabel": "Odds prop merge (write)",
+    "expectFlags": []
+  },
+  {
     "name": "odds seed check, batched full rows (refresh-odds before 2026-12-03)",
     "run": "prod pg_stat_statements 2026-12-03 (queryid 1508539469114665068)",
     "sql": "SELECT \"public\".\"odds_snapshots\".\"id\", \"public\".\"odds_snapshots\".\"sportKey\", \"public\".\"odds_snapshots\".\"fetchDate\", \"public\".\"odds_snapshots\".\"data\", \"public\".\"odds_snapshots\".\"createdAt\" FROM \"public\".\"odds_snapshots\" WHERE ((\"public\".\"odds_snapshots\".\"sportKey\" = $1 AND \"public\".\"odds_snapshots\".\"fetchDate\" = $2) OR (\"public\".\"odds_snapshots\".\"sportKey\" = $3 AND \"public\".\"odds_snapshots\".\"fetchDate\" = $4)) OFFSET $5",

@@ -683,6 +683,25 @@ export const STATEMENT_LABELS: StatementLabel[] = [
     matches: (s) => /^SELECT g\.ord::int AS ord, g\.elem AS game FROM odds_snapshots s\b/.test(s.text) && /g\.elem->>(?:'id'|\$\d+) IN \(SELECT unnest\(/.test(s.text),
     rowBytes: 13000,
   },
+  // ---- Event-level prop seeds (nfl-prop-odds.ts, nhl-goal-scorer-odds.ts) ----
+  {
+    // Which games, and which market keys each already carries, for a prop seed that was not handed the games in
+    // memory (the 16:30 ET NHL goal-scorer cron, a refresh-odds re-run that found the row already there). One row.
+    label: "Odds event summaries (prop seeds)",
+    source: "readOddsEventSummaries (odds-projections.ts), via gamesForPropSeed (nfl-prop-odds.ts)",
+    matches: (s) => /FROM odds_snapshots s\b/.test(s.text) && /jsonb_agg\(DISTINCT m\.mk->>(?:'key'|\$\d+)\)/.test(s.text),
+    // ~1-9 KB measured on prod rows 2026-12-05..07 (NHL 1.1-3.2 KB, NFL 4.4-9.1 KB).
+    rowBytes: 5000,
+  },
+  {
+    // The seeds' write-back: fetched prop bookmakers merged into the row IN Postgres; returns the row id only.
+    // Followed by revalidateTag(odds(sport, day)) in writeFetchedPropBookmakers.
+    label: "Odds prop merge (write)",
+    source: "odds-projections.ts mergeOddsEventBookmakers, via nfl-prop-odds.ts writeFetchedPropBookmakers",
+    // (\s, not a space: keeps this matcher from reading as a write site to odds-snapshot-write-guard-acceptance-test.ts)
+    matches: (s) => /^WITH u AS \(SELECT \$\d+::jsonb AS upd\) UPDATE\sodds_snapshots s\b/.test(s.text),
+    rowBytes: 40,
+  },
   // ---- Labelled from the 2026-12-01 admin audit (prod pg_stat_statements texts) ----
   {
     // A whole snapshot row, `data` (the day's odds board, ~281 KB as text) included: Prisma's

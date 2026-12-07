@@ -837,9 +837,17 @@ export function oddsWriteInvalidatesCache(status: OddsFetchStatus): boolean {
 // loudly, swallow, move on" rule recordBulkUsage above already applies to a
 // failed usage-log write on this exact path. Worst case on a real miss here
 // is the ODDS_CACHE_TTL_SECONDS backstop, not a wrong result.
+// written: the games this call wrote, and the ET day it wrote them under - only when it wrote ("seeded"). The
+// refresh-odds run hands them to the event-level prop seeds, so those never read the row back.
 export async function seedOddsSnapshot(
   sportKey: string
-): Promise<{ sportKey: string; status: OddsFetchStatus; games: number | null; creditsRemaining: number | null }> {
+): Promise<{
+  sportKey: string;
+  status: OddsFetchStatus;
+  games: number | null;
+  creditsRemaining: number | null;
+  written: { games: OddsGame[]; fetchDate: string } | null;
+}> {
   // Existence check first (id only): on every run after today's row landed - a
   // manual re-run, a same-day redeploy's cron - the row's `data` is not read.
   // games is then null ("row already there, not re-read"); a row is never
@@ -855,7 +863,13 @@ export async function seedOddsSnapshot(
       );
     }
   }
-  return { sportKey, status, games: gamesRead === false ? null : games.length, creditsRemaining: credits?.remaining ?? null };
+  return {
+    sportKey,
+    status,
+    games: gamesRead === false ? null : games.length,
+    creditsRemaining: credits?.remaining ?? null,
+    written: status === "seeded" ? { games, fetchDate } : null,
+  };
 }
 
 const BULK_MARKET_KEYS = ["h2h", "spreads", "totals"];
@@ -1189,10 +1203,12 @@ async function getOddsForSportUncached(
   // the same ET date, e.g. the 2026-10-01 Phillies @ Braves phantom.
   warnSameDayDuplicateEvents("seed", sportKey, fetchDate, findSameDayDuplicateEvents(games));
 
+  // select { id }: without it Prisma returns the whole row it just wrote - the day's board sent straight back.
   await prisma.oddsSnapshot.upsert({
     where: { sportKey_fetchDate: { sportKey, fetchDate } },
     update: { data: games as any },
     create: { sportKey, fetchDate, data: games as any },
+    select: { id: true },
   });
 
   // Temporary diagnostic for the 2026-08-21 live-page-empty incident - a

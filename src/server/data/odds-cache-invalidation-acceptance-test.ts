@@ -55,10 +55,11 @@ for (const [status, expected] of Object.entries(BACKFILL_EXPECTED) as [BackfillS
 
 // --- seedNflPropOddsForToday's gate ---
 const NFL_PROP_EXPECTED: Record<NflPropSeedStatus, boolean> = {
-  seeded: true, // the only status where oddsSnapshot.update actually ran
+  seeded: true, // the only status where the write (mergeOddsEventBookmakers) actually ran
   no_api_key: false,
   no_snapshot: false,
   no_games_to_fetch: false,
+  nothing_fetched: false, // every call failed or was credit-gated: nothing to write
 };
 for (const [status, expected] of Object.entries(NFL_PROP_EXPECTED) as [NflPropSeedStatus, boolean][]) {
   check(`nflPropWriteInvalidatesCache("${status}")`, nflPropWriteInvalidatesCache(status), expected);

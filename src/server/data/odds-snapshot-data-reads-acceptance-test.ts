@@ -7,7 +7,6 @@
 //   3. raw SQL on odds_snapshots that touches `data` appears in a file not in RAW_SQL below. Each of those
 //      projects or aggregates in Postgres and returns a few KB; a new one must be registered with its reason.
 //      The list is a ratchet: an entry whose file no longer does it fails too, so it can only shrink.
-// DEFERRED lists the full-row reads PR B (the prop seeds) removes; it is a ratchet as well.
 // Pure (no database). Run with:
 //   npx tsx src/server/data/odds-snapshot-data-reads-acceptance-test.ts
 import { readdirSync, readFileSync, statSync } from "node:fs";
@@ -21,10 +20,6 @@ function check(label: string, pass: boolean, detail = "") {
 }
 
 const PROJECTIONS = "src/server/data/odds-projections.ts";
-
-// Full-row findUnique (no select) in the NFL / NHL prop seeds: they read today's row to merge props into it.
-// PR B hands them the games in memory (or a ~5 KB summary) and merges in SQL; then these entries go.
-const DEFERRED = new Set(["src/server/data/nfl-prop-odds.ts", "src/server/data/nhl-goal-scorer-odds.ts"]);
 
 const RAW_SQL: Record<string, string> = {
   "src/server/data/odds.ts":
@@ -66,7 +61,6 @@ const files = sourceFiles(join(repoRoot, "src")).map((f) => ({ rel: relative(rep
 
 const noSelect: string[] = [];
 const dataSelect: string[] = [];
-const deferredSeen = new Set<string>();
 const rawSeen = new Set<string>();
 const rawUnregistered: string[] = [];
 let findCalls = 0;
@@ -80,10 +74,8 @@ for (const { rel, src } of files) {
     const line = src.slice(0, m.index).split("\n").length;
     const where = `${rel}:${line} ${m[1]}`;
     const select = /\bselect\s*:\s*\{([^}]*)\}/.exec(args);
-    if (!select) {
-      if (DEFERRED.has(rel)) deferredSeen.add(rel);
-      else noSelect.push(where);
-    } else if (/\bdata\s*:/.test(select[1]!) && rel !== PROJECTIONS) dataSelect.push(where);
+    if (!select) noSelect.push(where);
+    else if (/\bdata\s*:/.test(select[1]!) && rel !== PROJECTIONS) dataSelect.push(where);
   }
   if (rel === PROJECTIONS) continue;
   for (const t of src.match(/`[^`]*`/g) ?? []) {
@@ -93,20 +85,23 @@ for (const { rel, src } of files) {
   }
 }
 
-check("the scan found the oddsSnapshot reads (sanity: the regex still matches the code)", findCalls >= 4, `found ${findCalls}`);
+check("the scan found the oddsSnapshot reads (sanity: the regex still matches the code)", findCalls >= 3, `found ${findCalls}`);
 check("every prisma.oddsSnapshot.find* has a select (no default full-row read)", noSelect.length === 0, noSelect.join("; "));
 check(`only ${PROJECTIONS} selects odds_snapshots.data`, dataSelect.length === 0, dataSelect.join("; "));
-check(
-  "DEFERRED is a ratchet: every entry still has its full-row read (drop the entry once PR B removes it)",
-  [...DEFERRED].every((f) => deferredSeen.has(f)),
-  [...DEFERRED].filter((f) => !deferredSeen.has(f)).join(", ")
-);
 check("raw SQL touching odds_snapshots.data only in registered files (odds-projections.ts or RAW_SQL)", rawUnregistered.length === 0, rawUnregistered.join("; "));
 check(
   "RAW_SQL is a ratchet: every registered file still does it (drop stale entries)",
   Object.keys(RAW_SQL).every((f) => rawSeen.has(f)),
   Object.keys(RAW_SQL).filter((f) => !rawSeen.has(f)).join(", ")
 );
+
+// The prop seeds read nothing back in refresh-odds: the run hands each the games its bulk seed just wrote.
+{
+  const route = stripComments(readFileSync(join(repoRoot, "src/app/api/cron/refresh-odds/route.ts"), "utf8"));
+  check("refresh-odds hands the NFL games it wrote to the NFL prop seed", /seedNflPropOddsForToday\(\s*written\(\s*"americanfootball_nfl"\s*\)\s*\)/.test(route));
+  check("refresh-odds hands the NHL games it wrote to the NHL goal-scorer seed", /seedNhlGoalScorerOddsForToday\(\s*written\(\s*"icehockey_nhl"\s*\)\s*\)/.test(route));
+  check("... taken from the bulk seed's results", /results\.find\(\s*\(r\)\s*=>\s*r\.sportKey === sportKey\s*\)\?\.written/.test(route));
+}
 
 // The detectors themselves, on synthetic input (so a regex slip can't turn the guard into a no-op).
 {
