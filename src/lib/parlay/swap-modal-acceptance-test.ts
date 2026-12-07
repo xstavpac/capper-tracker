@@ -1,5 +1,5 @@
-// Proof for the Swap modal's four tabs (legSwapOptions / applyLegSwap in generator.ts,
-// classifySwapCandidate in swap-classify.ts, the modal's helpers in swap-modal.ts).
+// Proof for the Swap modal's five tabs (legSwapOptions / applyLegSwap in generator.ts,
+// classifySwapCandidate + swapTabOf in swap-classify.ts, the modal's helpers in swap-modal.ts).
 // Fixture: an NCAAB leg "William & Mary +5.5" with, on its game, same-side alternate
 // lines, the same team's ML, the game total both ways, a player prop, the opposing
 // spread (in and past contrarian's tolerance) and the opposing ML; plus picks on
@@ -17,7 +17,7 @@
 //   node --require ./scripts/server-only-stub.cjs --import tsx src/lib/parlay/swap-modal-acceptance-test.ts
 import { applyLegSwap, buildGeneratedParlay, legAlternatives, legSwapOptions, SWAP_TAB_KEYS, type EngineLeg, type GeneratedParlay, type GeneratorSettings, type GeneratorSnapshot, type LegSwapOptions, type SwapTabKey } from "@/lib/parlay/generator";
 import type { GeneratorGame, GeneratorPick } from "@/lib/parlay/auto-generate";
-import { classifySwapCandidate } from "@/lib/parlay/swap-classify";
+import { classifySwapCandidate, swapTabOf } from "@/lib/parlay/swap-classify";
 import { leagueChips, priceView, strengthOrder, swapComparison, tabRows, winTier, isHot } from "@/lib/parlay/swap-modal";
 import { combineOdds, payoutOn } from "@/lib/parlay/combine-odds";
 import { sameGameConflict } from "@/lib/parlay/same-game-rules";
@@ -28,6 +28,7 @@ function check(label: string, pass: boolean, detail = "") {
   console.log(`${pass ? "PASS" : "FAIL"}: ${label}${!pass && detail ? "  " + detail : ""}`);
   if (!pass) failures++;
 }
+const eq = (label: string, actual: unknown, expected: unknown) => check(label, JSON.stringify(actual) === JSON.stringify(expected), `actual=${JSON.stringify(actual)} expected=${JSON.stringify(expected)}`);
 
 const NOW = new Date("2099-03-01T12:00:00.000Z");
 const LATER = "2099-03-01T23:00:00.000Z";
@@ -104,19 +105,23 @@ function main() {
   const where = (id: string) => tabOf(o, id).join("|") || "none";
   check("the leg leads Primary, marked current", o.PRIMARY[0]?.pick.pickId === "leg" && o.PRIMARY[0].current === true && o.PRIMARY.filter((r) => r.current).length === 1);
   check("Primary: same-side alternate lines (+4.5, +6.5)", where("wm45") === "PRIMARY" && where("wm65") === "PRIMARY", `${where("wm45")} ${where("wm65")}`);
-  check("Hedge: the same team's ML for a spread leg (R1 across markets: another market on the game)", where("wmml") === "HEDGE", where("wmml"));
-  check("Hedge: the game total, both ways", where("over") === "HEDGE" && where("under") === "HEDGE", `${where("over")} ${where("under")}`);
-  check("Hedge: a same-game player prop", where("prop") === "HEDGE", where("prop"));
-  check("Contrarian: the opposing team's ML (another side market), though it is the favorite", where("fauml") === "CONTRARIAN", where("fauml"));
-  check("Contrarian: the opposing team's spread, and the literal inverse (-5.5)", where("fau55") === "CONTRARIAN" && sorted(ids(o.CONTRARIAN)) === "fau125,fau55,fauml", ids(o.CONTRARIAN).join(","));
-  check("the opposing team's spread past contrarian's tolerance (-12.5) is placed by team: Contrarian", where("fau125") === "CONTRARIAN", where("fau125"));
+  check("Primary: the same team's ML for a spread leg (same side, another market)", where("wmml") === "PRIMARY", where("wmml"));
+  check("Over/Under: the game total, both ways", where("over") === "OVER_UNDER" && where("under") === "OVER_UNDER", `${where("over")} ${where("under")}`);
+  check("Props: a same-game player prop", where("prop") === "PROPS", where("prop"));
+  check("Hedge: the opposing team's ML (another side market), though it is the favorite", where("fauml") === "HEDGE", where("fauml"));
+  check("Hedge: the opposing team's spread, and the literal inverse (-5.5) - all of the old Contrarian, nothing else", where("fau55") === "HEDGE" && sorted(ids(o.HEDGE)) === "fau125,fau55,fauml", ids(o.HEDGE).join(","));
+  check("the opposing team's spread past contrarian's tolerance (-12.5, a different line): Hedge", where("fau125") === "HEDGE", where("fau125"));
   const low = o.PRIMARY.find((r) => r.pick.pickId === "wmlow");
   check("below the gate: the same-side alternate line is in Primary, marked, after every row that clears", where("wmlow") === "PRIMARY" && low?.belowGate?.gate === 55 && o.PRIMARY[o.PRIMARY.length - 1].pick.pickId === "wmlow", JSON.stringify(low?.belowGate));
-  check("every row carries its combined win %", (["PRIMARY", "HEDGE", "CONTRARIAN", "OTHER_GAMES"] as const).every((t) => o[t].every((r) => typeof r.combinedWinPct === "number")));
+  check("every row carries its combined win %", SWAP_TAB_KEYS.every((t) => o[t].every((r) => typeof r.combinedWinPct === "number")));
   check("each candidate is in at most one tab", PICKS.every((x) => tabOf(o, x.pickId).length <= 1));
-  const note = o.CONTRARIAN.find((r) => r.pick.pickId === "fauml")?.note;
+  check("tab order: Primary, Hedge, Over/Under, Props, Other games", SWAP_TAB_KEYS.join() === "PRIMARY,HEDGE,OVER_UNDER,PROPS,OTHER_GAMES");
+  const note = o.HEDGE.find((r) => r.pick.pickId === "fauml")?.note;
   check("Both-can-win note (on the opposing ML row): both hit if the favorite wins by 1–5 (+5.5)", note === "Can win with your pick: both hit if Florida Atlantic Owls wins by 1–5", String(note));
-  check("the note only where it can be worked out (none on the total or the prop)", [...o.HEDGE, ...o.CONTRARIAN].filter((r) => r.note).length === 1);
+  check("the note only where it can be worked out (none on the total or the prop)", SWAP_TAB_KEYS.flatMap((t) => o[t]).filter((r) => r.note).length === 1);
+  // Each same-game tab keeps the build's ranking (legAlternatives' thisGame order), clears before below-gate.
+  const order = ids(legAlternatives(snap, base, p.legs, 0, NOW).thisGame);
+  check("Hedge / Over/Under / Props keep the build's ranking order", (["HEDGE", "OVER_UNDER", "PROPS"] as const).every((t) => ids(o[t]).join() === order.filter((id) => tabOf(o, id)[0] === t).join()));
   check("Primary keeps the build's ranking after the current pick", ids(o.PRIMARY).slice(1).join() === ids(legAlternatives(snap, base, p.legs, 0, NOW).thisGame.filter((l) => tabOf(o, l.pick.pickId)[0] === "PRIMARY")).join());
 
   // ---- Other games ----------------------------------------------------------------
@@ -142,7 +147,7 @@ function main() {
   check("same game: the Over leg itself is not offered", !soAll.some((r) => r.pick.pickId === "over"));
   check("same game: every offer passes the same-game rules against the Over leg", soAll.filter((r) => r.gameId === "G0").every((r) => sameGameConflict(asC(r.pick), asC(byId.get("over")!)) === null));
   const one = legSwapOptions(snap, { ...base, maxLegsPerGame: 1 }, sgp.legs, 0, NOW);
-  check("max legs per game 1 with another leg on the game: Primary is only the current, Hedge / Contrarian empty", one.PRIMARY.length === 1 && one.HEDGE.length === 0 && one.CONTRARIAN.length === 0);
+  check("max legs per game 1 with another leg on the game: Primary is only the current, the other same-game tabs empty", one.PRIMARY.length === 1 && one.HEDGE.length === 0 && one.OVER_UNDER.length === 0 && one.PROPS.length === 0);
   check("max legs per game: the swapped leg doesn't count against its own game", o.HEDGE.length > 0 && legSwapOptions(snap, { ...base, maxLegsPerGame: 1 }, p.legs, 0, NOW).HEDGE.length > 0);
 
   // ---- applyLegSwap ------------------------------------------------------------------
@@ -206,8 +211,35 @@ function main() {
   // Through legSwapOptions: a favorite-ML leg sees the underdog-side picks of its game as Contrarian.
   const fo = legSwapOptions(snap, base, parlayOf(["fauml", "nyy"]).legs, 0, NOW);
   const fw = (id: string) => tabOf(fo, id).join("|") || "none";
-  check("favorite-ML leg: underdog spreads (+4.5, +6.5, +5.5) and the dog ML are Contrarian", ["wm45", "wm65", "leg", "wmml"].every((id) => fw(id) === "CONTRARIAN"), ["wm45", "wm65", "leg", "wmml"].map(fw).join(","));
-  check("favorite-ML leg: the totals stay Hedge", fw("over") === "HEDGE" && fw("under") === "HEDGE", `${fw("over")} ${fw("under")}`);
+  check("favorite-ML leg: underdog spreads (+4.5, +6.5, +5.5) and the dog ML are Hedge", ["wm45", "wm65", "leg", "wmml"].every((id) => fw(id) === "HEDGE"), ["wm45", "wm65", "leg", "wmml"].map(fw).join(","));
+  check("favorite-ML leg: the totals are Over/Under", fw("over") === "OVER_UNDER" && fw("under") === "OVER_UNDER", `${fw("over")} ${fw("under")}`);
+  check("favorite-ML leg: its own team's spreads (-5.5, -12.5) are Primary", fw("fau55") === "PRIMARY" && fw("fau125") === "PRIMARY", `${fw("fau55")} ${fw("fau125")}`);
+  // A total leg: the Under is Hedge, every side Hedge, the prop Props.
+  const to = legSwapOptions(snap, base, parlayOf(["over", "nyy"]).legs, 0, NOW);
+  const tw = (id: string) => tabOf(to, id).join("|") || "none";
+  eq("Over leg: the Under (the exact opposite) is Hedge", tw("under"), "HEDGE");
+  eq("Over leg: every side on the game is Hedge (either team)", ["leg", "wm45", "wmml", "fau55", "fauml"].map(tw).join(), "HEDGE,HEDGE,HEDGE,HEDGE,HEDGE");
+  eq("Over leg: the prop is Props, nothing in Over/Under but other totals", [tw("prop"), to.OVER_UNDER.length], ["PROPS", 0]);
+  // An empty tab is still a tab (the modal renders it with "No [tab] picks for this game").
+  check("an empty same-game tab is an empty list, never missing", Array.isArray(to.OVER_UNDER) && to.OVER_UNDER.length === 0);
+
+  // ---- swapTabOf: the tab for one same-game pick ------------------------------------------------
+  const tab = (leg: ReturnType<typeof nba>, c: ReturnType<typeof nba>, f?: Parameters<typeof swapTabOf>[2]) => swapTabOf(leg, c, f).tab;
+  eq("prop leg: the other side of the same prop -> Hedge", tab(lebron, nba("LeBron James Under 25.5 Points", "PLAYER_PROP", 25.5)), "HEDGE");
+  eq("prop leg: another player / another stat -> Props", [tab(lebron, nba("Anthony Davis Over 10.5 Rebounds", "PLAYER_PROP", 10.5)), tab(lebron, nba("LeBron James Over 7.5 Assists", "PLAYER_PROP", 7.5))], ["PROPS", "PROPS"]);
+  eq("prop leg: the same player's alternate line -> Primary", tab(lebron, nba("LeBron James Over 27.5 Points", "PLAYER_PROP", 27.5)), "PRIMARY");
+  eq("prop leg: a side (favorite or underdog) -> Hedge", [tab(giannis, nba("Los Angeles Lakers ML", "MONEYLINE"), FAV), tab(giannis, nba("Los Angeles Lakers ML", "MONEYLINE"), DOG)], ["HEDGE", "HEDGE"]);
+  eq("prop leg: a game total -> Over/Under", tab(giannis, nba("Over 228.5", "TOTAL", 228.5), DOG), "OVER_UNDER");
+  eq("side leg: the opposing team's prop -> Props (routed by market)", tab(lakersDog, nba("Celtics Jayson Tatum Over 27.5 Points", "PLAYER_PROP", 27.5)), "PROPS");
+  eq("side leg: the same team, another period -> Primary", tab(lakersDog, lakers1h, DOG), "PRIMARY");
+  eq("side leg: the opposing team (spread, ML) -> Hedge", [tab(lakersDog, nba("Boston Celtics -5.5", "SPREAD", -5.5), FAV), tab(lakersDog, nba("Boston Celtics ML", "MONEYLINE"), FAV)], ["HEDGE", "HEDGE"]);
+  const tt = (d: string, line: number) => nba(d, "TEAM_TOTAL", line);
+  eq("side leg: a team total (either team) -> Over/Under", [tab(lakersDog, tt("Lakers team total Over 110.5", 110.5)), tab(lakersDog, tt("Celtics team total Under 112.5", 112.5))], ["OVER_UNDER", "OVER_UNDER"]);
+  eq("total leg: the other direction of the same total -> Hedge; another period's total -> Over/Under", [
+    tab(nba("Over 228.5", "TOTAL", 228.5), nba("Under 228.5", "TOTAL", 228.5)),
+    tab(nba("Over 228.5", "TOTAL", 228.5), { ...nba("Over 112.5 1H", "TOTAL", 112.5), pick: { ...nba("Over 112.5 1H", "TOTAL", 112.5).pick, period: "FIRST_HALF" } }),
+  ], ["HEDGE", "OVER_UNDER"]);
+  eq("total leg: an alternate line, same direction -> Primary", tab(nba("Over 228.5", "TOTAL", 228.5), nba("Over 230.5", "TOTAL", 230.5)), "PRIMARY");
   check("prop: the same player the other way, past tolerance -> none", classifySwapCandidate(lebron, nba("LeBron James Under 31.5 Points", "PLAYER_PROP", 31.5)).tab === null);
 
   // ---- The modal's display helpers ---------------------------------------------------------

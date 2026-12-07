@@ -210,7 +210,8 @@ async function main() {
   check("open parlay order (newest first)", $$("[data-ticket]").map((t) => t.getAttribute("data-ticket")), ["3", "2", "1"]);
   check("open legs say Pending / Not graded yet (no pick)", $$("[data-ticket='1'] [data-leg-status]").map((s) => s.textContent), ["Not graded yet", "Not graded yet"]);
   // N = the OTHER open parlays (2): the Bears side is on #2 only; #3's Packers +3.5 is a middle, a partial hedge.
-  check("parlay #1's Bears ML: Bears 1/2 and Partial coverage 1/2, no old chips", [$$("[data-ticket='1'] [data-exposure-tag]").map((c) => c.textContent), $$("[data-ticket='1'] [data-exposure-tags]").some((t) => /×|Hedged on|Stacked/.test(t.textContent ?? ""))], [["Bears 1/2", "Partial coverage 1/2"], false]);
+  // #1's second leg, Lakers ML: #2's Over 220.5 on that game is a total against a side - partial coverage too.
+  check("parlay #1's Bears ML: Bears 1/2 and Partial coverage 1/2; its Lakers ML: Partial coverage 1/2; no old chips", [$$("[data-ticket='1'] [data-exposure-tag]").map((c) => c.textContent), $$("[data-ticket='1'] [data-exposure-tags]").some((t) => /×|Hedged on|Stacked/.test(t.textContent ?? ""))], [["Bears 1/2", "Partial coverage 1/2", "Partial coverage 1/2"], false]);
 
   // --- the hedge chip on a leg tile: opens the panel on that game's Hedges entry ---
   await click($("[aria-label='Close']"));
@@ -231,13 +232,20 @@ async function main() {
   await click($("[data-show-all]"));
   // A leg not yet sent: its game has no entry, so the parlays holding the other side light up.
   await click($("[aria-label='Close']"));
-  check("Under 220.5 tile: Hedged 1/3 (#2's Over 220.5, the exact opposite); no Under on any parlay, so no side badge; New", $$("[data-tile='under'] [data-exposure-tag]").map((c) => c.textContent), ["Hedged 1/3", "New"]);
+  check("Under 220.5 tile: Hedged 1/3 (#2's Over 220.5, the exact opposite); Partial coverage 1/3 (#1's Lakers ML, a side against this total); no Under on any parlay, so no side badge; New", $$("[data-tile='under'] [data-exposure-tag]").map((c) => c.textContent), ["Hedged 1/3", "Partial coverage 1/3", "New"]);
   scrolled.length = 0;
   await click($("[data-tile='under'] [data-exposure-tag='HEDGED']"));
   await settle();
   check("no entry for its game: parlay #2 lit, scrolled to, the others dimmed", [dimmed(), scrolled, $$("[data-hedge-entry][data-lit]").length], [["3", "1"], ["ticket:2"], 0]);
   await click($("[data-show-all]"));
   check("Show all parlays clears it", dimmed(), []);
+  // The side-vs-total Partial badge: no Hedges entry for that pair, so the parlay it counts (#1's Lakers ML) lights.
+  await click($("[aria-label='Close']"));
+  scrolled.length = 0;
+  await click($("[data-tile='under'] [data-exposure-tag='PARTIAL']"));
+  await settle();
+  check("side-vs-total Partial: parlay #1 lit, scrolled to, the others dimmed", [dimmed(), scrolled, $$("[data-hedge-entry][data-lit]").length], [["3", "2"], ["ticket:1"], 0]);
+  await click($("[data-show-all]"));
 
 
   // --- Settled ---

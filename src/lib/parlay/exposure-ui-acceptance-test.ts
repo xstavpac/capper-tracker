@@ -49,8 +49,16 @@ const cand = (betType: string, detail: string, line: number | null = null): Expo
   ]);
   const chips = tagViews(legTags(many, cand("SPREAD", "Bears -5.5", -5.5)), many.openTickets);
   check("many opposing bets: Hedged 3/4 and Partial coverage 1/4 (#7's two count once); no side badge (0 Bears); New", chips.map((v) => v.text), ["Hedged 3/4", "Partial coverage 1/4", "New"]);
+  // A game total no parlay has: no side badge, New. Every parlay holds a side on this game, so each partially
+  // covers it (a total against a side); the badge lights those parlays (no Hedges entry for this pair alone).
   const fresh = view(cand("TOTAL", "Over 44.5", 44.5));
-  check("a bet on a side no other parlay has: no side badge, New as before", fresh.map((v) => [v.kind, v.text]), [["NEW", "New"]]);
+  check("a game total no other parlay has: no side badge; Partial coverage 5/5 (the game's sides); New", fresh.map((v) => [v.kind, v.text]), [["PARTIAL", "Partial coverage 5/5"], ["NEW", "New"]]);
+  check("its partial badge targets the game and the five parlays", [fresh[0].hedge?.gameId, fresh[0].hedge?.ticketIds.slice().sort()], ["nfl1", ["t1", "t2", "t3", "t5", "t6"]]);
+  // Bears ML against an Over in another parlay; the Over leg against Bears ML in another parlay.
+  const ou = computeExposure([ticket(1, [leg("TOTAL", "Over 44.5", 44.5)]), ticket(2, [leg("MONEYLINE", "Bears ML")])]);
+  check("Bears ML + Over in another parlay: Partial coverage", tagViews(legTags(ou, cand("MONEYLINE", "Bears ML"), "t2"), ou.openTickets).map((v) => v.text), ["Partial coverage 1/1"]);
+  check("Over leg + Bears ML in another parlay: Partial coverage", tagViews(legTags(ou, cand("TOTAL", "Over 44.5", 44.5), "t1"), ou.openTickets).map((v) => v.text), ["Partial coverage 1/1"]);
+  check("the legend's Partial line is unchanged", BADGE_LEGEND.PARTIAL, "A prop or middle covers some of the risk, but both can still lose");
   check("order: side, Hedged, Partial, Heavy on one side, New", tagViews({ ...legTags(e, cand("MONEYLINE", "Bears ML")), hedgedOn: 1, hedgeTicketIds: ["t6"], isNew: true }, 5, true).map((v) => v.kind), ["SIDE", "HEDGED", "PARTIAL", "ONE_SIDE", "NEW"]);
   check("Heavy on one side: no count", view(cand("MONEYLINE", "Bears ML"), undefined, true).find((v) => v.kind === "ONE_SIDE")?.text, "Heavy on one side");
   check("no open parlays: nothing compares (not even New)", tagViews(legTags(computeExposure([]), cand("TOTAL", "Over 44.5", 44.5)), 0), []);
