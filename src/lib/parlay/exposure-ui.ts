@@ -5,9 +5,9 @@ import { betKeyOfBet, exposureKeyOf, labelList, legTags, ticketList, type Exposu
 import { hybridTicketLeg, type HybridMarket, type LegStatus, type TicketState } from "@/lib/parlay/my-parlays";
 import { combineOdds, formatAmericanOdds } from "@/lib/parlay/combine-odds";
 
-// One badge each, in this order on a tile: the side count, Hedged, Partial hedge, Heavy on one side; New last.
+// One badge each, in this order on a tile: the side count, Hedged, Partial coverage, Heavy on one side; New last.
 export type TagKind = "SIDE" | "HEDGED" | "PARTIAL" | "ONE_SIDE" | "NEW";
-// `hedge`: a Hedged / Partial hedge badge's target in My Parlays (the game's Hedges entry; the parlays it counts).
+// `hedge`: a Hedged / Partial coverage badge's target in My Parlays (the game's Hedges entry; the parlays it counts).
 export type TagView = { kind: TagKind; text: string; title: string; hedge?: { gameId: string; ticketIds: string[] } };
 
 const parlays = (n: number) => `${n} parlay${n === 1 ? "" : "s"}`;
@@ -21,7 +21,7 @@ export const BADGE_LEGEND: Record<TagKind, string> = {
   NEW: "You haven't used this pick yet",
 };
 // The sample badge each legend row shows.
-export const LEGEND_SAMPLE: Record<TagKind, string> = { SIDE: "Pistons 4/9", HEDGED: "Hedged 3/9", PARTIAL: "Partial hedge 1/9", ONE_SIDE: "Heavy on one side", NEW: "New" };
+export const LEGEND_SAMPLE: Record<TagKind, string> = { SIDE: "Pistons 4/9", HEDGED: "Hedged 3/9", PARTIAL: "Partial coverage 1/9", ONE_SIDE: "Heavy on one side", NEW: "New" };
 export const LEGEND_ORDER: readonly TagKind[] = ["SIDE", "HEDGED", "PARTIAL", "ONE_SIDE", "NEW"];
 
 // openTickets: how many parlays are open. With none, nothing compares against other parlays (not even "New"); Heavy on
@@ -38,7 +38,7 @@ export function tagViews(tags: LegTags, openTickets: number, oneSide = false): T
       out.push({ kind: "HEDGED", text: `Hedged ${tags.hedgedOn}/${N}`, title: `${BADGE_LEGEND.HEDGED} (${tags.hedgedOn} of ${N}) — tap for the details in My Parlays`, hedge: { gameId: tags.hedgeGameId, ticketIds: [...tags.hedgeTicketIds] } });
     }
     if (tags.partialOn > 0 && tags.hedgeGameId) {
-      out.push({ kind: "PARTIAL", text: `Partial hedge ${tags.partialOn}/${N}`, title: `${BADGE_LEGEND.PARTIAL} (${tags.partialOn} of ${N}) — tap for the details in My Parlays`, hedge: { gameId: tags.hedgeGameId, ticketIds: [...tags.partialTicketIds] } });
+      out.push({ kind: "PARTIAL", text: `Partial coverage ${tags.partialOn}/${N}`, title: `${BADGE_LEGEND.PARTIAL} (${tags.partialOn} of ${N}) — tap for the details in My Parlays`, hedge: { gameId: tags.hedgeGameId, ticketIds: [...tags.partialTicketIds] } });
     }
   }
   if (oneSide) out.push({ kind: "ONE_SIDE", text: "Heavy on one side", title: BADGE_LEGEND.ONE_SIDE });
@@ -80,13 +80,13 @@ export function parlaySummary(exposure: Exposure, legs: readonly { bet: Exposure
     out.push(s);
   }
 
-  // 3. The card's legs with a Hedged badge, and with a Partial hedge badge (the badges' own counts).
+  // 3. The card's legs with a Hedged badge, and with a Partial coverage badge (the badges' own counts).
   const tagged = legs.map((l) => ({ l, tags: legTags(exposure, l.bet) }));
   const H = tagged.filter((x) => x.tags.hedgedOn > 0).length;
   const P = tagged.filter((x) => x.tags.partialOn > 0).length;
-  if (H > 0 && P > 0) out.push([b(legsWord(H)), t(` ${H === 1 ? "is" : "are"} hedged and `), b(String(P)), t(` ${P === 1 ? "has" : "have"} a partial hedge.`)]);
+  if (H > 0 && P > 0) out.push([b(legsWord(H)), t(` ${H === 1 ? "is" : "are"} hedged and `), b(String(P)), t(` ${P === 1 ? "has" : "have"} partial coverage.`)]);
   else if (H > 0) out.push([b(legsWord(H)), t(` ${H === 1 ? "is" : "are"} hedged.`)]);
-  else if (P > 0) out.push([b(legsWord(P)), t(` ${P === 1 ? "has" : "have"} a partial hedge.`)]);
+  else if (P > 0) out.push([b(legsWord(P)), t(` ${P === 1 ? "has" : "have"} partial coverage.`)]);
 
   // 4. The card's legs on a heavy side with no hedge of either kind: the heaviest first, at most two named.
   const bare = tagged

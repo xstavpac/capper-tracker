@@ -210,12 +210,12 @@ async function main() {
   check("open parlay order (newest first)", $$("[data-ticket]").map((t) => t.getAttribute("data-ticket")), ["3", "2", "1"]);
   check("open legs say Pending / Not graded yet (no pick)", $$("[data-ticket='1'] [data-leg-status]").map((s) => s.textContent), ["Not graded yet", "Not graded yet"]);
   // N = the OTHER open parlays (2): the Bears side is on #2 only; #3's Packers +3.5 is a middle, a partial hedge.
-  check("parlay #1's Bears ML: Bears 1/2 and Partial hedge 1/2, no old chips", [$$("[data-ticket='1'] [data-exposure-tag]").map((c) => c.textContent), $$("[data-ticket='1'] [data-exposure-tags]").some((t) => /×|Hedged on|Stacked/.test(t.textContent ?? ""))], [["Bears 1/2", "Partial hedge 1/2"], false]);
+  check("parlay #1's Bears ML: Bears 1/2 and Partial coverage 1/2, no old chips", [$$("[data-ticket='1'] [data-exposure-tag]").map((c) => c.textContent), $$("[data-ticket='1'] [data-exposure-tags]").some((t) => /×|Hedged on|Stacked/.test(t.textContent ?? ""))], [["Bears 1/2", "Partial coverage 1/2"], false]);
 
   // --- the hedge chip on a leg tile: opens the panel on that game's Hedges entry ---
   await click($("[aria-label='Close']"));
   check("panel closed", $("[data-my-parlays-panel]"), null);
-  check("generator tile: Bears 2/3 and Partial hedge 1/3 (never Hedged), no line on the tile", [$$("[data-tile='bears'] [data-exposure-tag]").map((c) => c.textContent), text("[data-tile='bears']")?.includes("Packers")], [["Bears 2/3", "Partial hedge 1/3"], false]);
+  check("generator tile: Bears 2/3 and Partial coverage 1/3 (never Hedged), no line on the tile", [$$("[data-tile='bears'] [data-exposure-tag]").map((c) => c.textContent), text("[data-tile='bears']")?.includes("Packers")], [["Bears 2/3", "Partial coverage 1/3"], false]);
   await click($("[data-tile='bears'] [data-exposure-tag='PARTIAL']"));
   await settle();
   check("chip: the panel opens on Open", [!!$("[data-my-parlays-panel]"), $("[data-view='OPEN']")?.getAttribute("aria-pressed")], [true, "true"]);
