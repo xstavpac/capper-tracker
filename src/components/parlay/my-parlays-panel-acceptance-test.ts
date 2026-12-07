@@ -209,13 +209,14 @@ async function main() {
   // --- (3) tickets: status per leg, tags on open tickets ---
   check("open parlay order (newest first)", $$("[data-ticket]").map((t) => t.getAttribute("data-ticket")), ["3", "2", "1"]);
   check("open legs say Pending / Not graded yet (no pick)", $$("[data-ticket='1'] [data-leg-status]").map((s) => s.textContent), ["Not graded yet", "Not graded yet"]);
-  check("parlay #1's Bears ML is tagged ×2 and one hedge chip", [$("[data-ticket='1']")?.textContent?.includes("×2"), $$("[data-ticket='1'] [data-exposure-tag='HEDGE']").map((c) => c.textContent)], [true, ["↔ Hedged on 1"]]);
+  // N = the OTHER open parlays (2): the Bears side is on #2 only; #3's Packers +3.5 is a middle, a partial hedge.
+  check("parlay #1's Bears ML: Bears 1/2 and Partial hedge 1/2, no old chips", [$$("[data-ticket='1'] [data-exposure-tag]").map((c) => c.textContent), $$("[data-ticket='1'] [data-exposure-tags]").some((t) => /×|Hedged on|Stacked/.test(t.textContent ?? ""))], [["Bears 1/2", "Partial hedge 1/2"], false]);
 
   // --- the hedge chip on a leg tile: opens the panel on that game's Hedges entry ---
   await click($("[aria-label='Close']"));
   check("panel closed", $("[data-my-parlays-panel]"), null);
-  check("generator tile: exactly one hedge chip, Hedged on 1, no line on the tile", [$$("[data-tile='bears'] [data-exposure-tag='HEDGE']").map((c) => c.textContent), text("[data-tile='bears']")?.includes("Packers")], [["↔ Hedged on 1"], false]);
-  await click($("[data-tile='bears'] [data-exposure-tag='HEDGE']"));
+  check("generator tile: Bears 2/3 and Partial hedge 1/3 (never Hedged), no line on the tile", [$$("[data-tile='bears'] [data-exposure-tag]").map((c) => c.textContent), text("[data-tile='bears']")?.includes("Packers")], [["Bears 2/3", "Partial hedge 1/3"], false]);
+  await click($("[data-tile='bears'] [data-exposure-tag='PARTIAL']"));
   await settle();
   check("chip: the panel opens on Open", [!!$("[data-my-parlays-panel]"), $("[data-view='OPEN']")?.getAttribute("aria-pressed")], [true, "true"]);
   check("chip: that game's entry is highlighted and scrolled to", [$$("[data-hedge-entry][data-lit]").map((e) => e.getAttribute("data-hedge-entry")), scrolled], [["nfl1"], ["nfl1"]]);
@@ -224,15 +225,15 @@ async function main() {
   await click($("[data-my-parlays-button]"));
   check("closing clears the chip's highlight", $$("[data-hedge-entry][data-lit]").length, 0);
   // A chip inside the panel (on parlay #1's leg) lands on the entry too.
-  await click($("[data-ticket='1'] [data-exposure-tag='HEDGE']"));
+  await click($("[data-ticket='1'] [data-exposure-tag='PARTIAL']"));
   await settle();
   check("a parlay's own chip: highlights the entry", $$("[data-hedge-entry][data-lit]").map((e) => e.getAttribute("data-hedge-entry")), ["nfl1"]);
   await click($("[data-show-all]"));
   // A leg not yet sent: its game has no entry, so the parlays holding the other side light up.
   await click($("[aria-label='Close']"));
-  check("Under 220.5 tile: Hedged on 1 (#2's Over 220.5)", $$("[data-tile='under'] [data-exposure-tag='HEDGE']").map((c) => c.textContent), ["↔ Hedged on 1"]);
+  check("Under 220.5 tile: Hedged 1/3 (#2's Over 220.5, the exact opposite); no Under on any parlay, so no side badge; New", $$("[data-tile='under'] [data-exposure-tag]").map((c) => c.textContent), ["Hedged 1/3", "New"]);
   scrolled.length = 0;
-  await click($("[data-tile='under'] [data-exposure-tag='HEDGE']"));
+  await click($("[data-tile='under'] [data-exposure-tag='HEDGED']"));
   await settle();
   check("no entry for its game: parlay #2 lit, scrolled to, the others dimmed", [dimmed(), scrolled, $$("[data-hedge-entry][data-lit]").length], [["3", "1"], ["ticket:2"], 0]);
   await click($("[data-show-all]"));
@@ -257,7 +258,8 @@ async function main() {
   const small = $$("[data-my-parlays-panel] button").filter((b) => !/(min-h-\[4[04]px\]|h-11)/.test(b.className) && !b.hasAttribute("data-exposure-tag")).map((b) => b.textContent);
   check("every panel button has a 40-44px target", small, []);
   // The hedge chip is small to the eye; its invisible hit area reaches 44px.
-  check("hedge chips: an invisible 44px hit area", $$("[data-exposure-tag='HEDGE']").every((b) => b.className.includes("before:-inset-y-3")), true);
+  const hedgeBadges = $$("button[data-exposure-tag]");
+  check("hedge badges: an invisible 44px hit area (26px + 2 × 9px)", [hedgeBadges.length > 0, hedgeBadges.every((b) => b.className.includes("before:-inset-y-[9px]"))], [true, true]);
   check("no 'ticket' or 'die' in the panel's words", /\btickets?\b|\bdie/i.test($("[data-my-parlays-panel]")?.textContent ?? ""), false);
 
   // --- Start fresh ---

@@ -402,7 +402,7 @@ function LegList({ legs, bets }: { legs: LegView[]; bets?: ReadonlyMap<string, E
             </p>
             <p className="shrink-0 text-sm font-semibold tabular-nums text-foreground">{l.price}</p>
           </div>
-          <ExposureTags bet={bets?.get(l.key) ?? null} className="mt-1" />
+          <ExposureTags bet={bets?.get(l.key) ?? null} siblings={bets ? Array.from(bets).filter(([k]) => k !== l.key).map(([, b]) => b) : undefined} className="mt-1" />
           <p className="mt-0.5 text-xs font-medium text-muted-foreground">{l.consensus}</p>
           {l.reason && <p className="text-xs font-medium text-muted-foreground">{l.reason}</p>}
         </li>

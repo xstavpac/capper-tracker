@@ -88,7 +88,7 @@ export function TicketCard({ ticket, dim = false, litKeys }: { ticket: Ticket; d
                 <span data-leg-status={status} className={"text-[11.5px] font-semibold " + STATUS_TONE[status]}>
                   {LEG_STATUS_TEXT[status]}
                 </span>
-                {isOpen && <ExposureTags bet={bet} ownTicketId={ticket.id} />}
+                {isOpen && <ExposureTags bet={bet} ownTicketId={ticket.id} siblings={ticket.legs.filter((o) => o.id !== l.id).map(ticketLegBet)} />}
               </div>
             </li>
           );

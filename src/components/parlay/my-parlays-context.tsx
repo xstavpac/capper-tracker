@@ -34,7 +34,7 @@ export type MyParlaysValue = {
 export type HedgeFocus = { gameId: string; ticketIds: string[] };
 
 export const EMPTY_MY_PARLAYS: MyParlaysData = { tickets: [], maxNumber: 0, pickStatuses: {}, ownStatuses: {} };
-const NO_TAGS: LegTags = { count: 0, ticketNumbers: [], hedgedOn: 0, hedgeTicketIds: [], hedgeGameId: null, stacked: false, isNew: false };
+const NO_TAGS: LegTags = { count: 0, ticketNumbers: [], others: 0, side: null, hedgedOn: 0, hedgeTicketIds: [], partialOn: 0, partialTicketIds: [], oppositionKinds: [], hedgeGameId: null, isNew: false };
 
 export const MyParlaysContext = createContext<MyParlaysValue>({
   enabled: false,
