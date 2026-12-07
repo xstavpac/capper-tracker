@@ -1,17 +1,18 @@
 // persistFinalScores against a real Postgres: exactly how many statements touch
-// odds_snapshots when it decides whether to read today's snapshot for ledger
-// fields (favTeam / totalLine). The guard (finalCanLedgerFromTodaySnapshot) only
-// lets a final from TODAY's ET day trigger that read.
+// odds_snapshots when it reads boards for ledger fields (favTeam / totalLine), and
+// which board each final takes them from. ledgerSnapshotDay keys each final on its
+// own ET START day: today's board (getBoardOddsForSport), yesterday's projection
+// (getYesterdayOddsForSport), or - older than yesterday - no read at all.
 //
-//   every unledgered final is from an earlier ET day (incl. one that started
-//   before midnight ET and went final after it)        -> 0 odds_snapshots statements
-//   a today final needs a ledger                         -> exactly 1
-//   rerun once the today final is ledgered (past-day
-//   finals still null)                                   -> 0  (the old rule read 1 here)
+//   only a final older than yesterday is unledgered      -> 0 odds_snapshots statements
+//   yesterday's finals need a ledger (incl. one that
+//   started 22:30 ET and went final after midnight)      -> exactly 1 (yesterday's projection)
+//   a today final needs a ledger (yesterday's done)      -> exactly 1 (today's board)
+//   rerun, only the older-than-yesterday final still
+//   null                                                 -> 0
 //
-// and the rows written: the today final takes its ledger from today's snapshot,
-// the past-day finals stay null (the known pre-existing gap - only today's
-// snapshot is ever consulted, so they never get one).
+// and the rows written: each final takes its ledger from its own day's board; the
+// older final stays null even though its day's row exists (a backfill's job).
 //
 // Query-logging harness: a PrismaClient with query events is installed as the app's
 // client (globalThis.prisma, reused by lib/prisma.ts) before any app module loads;
@@ -50,6 +51,7 @@ function hostOf(url: string | undefined): string {
 const SPORT = "baseball_mlb";
 const TODAY = "2026-06-16";
 const YESTERDAY = "2026-06-15";
+const OLDER = "2026-06-14";
 // 12:00 ET on 2026-06-16. Each run steps an hour (the live-scores memo expires) and stays on that ET day.
 let now = Date.parse("2026-06-16T16:00:00Z");
 
@@ -65,13 +67,15 @@ class FakeDate extends RealDate {
 }
 
 type Fx = { pk: number; home: string; away: string; hs: number; as: number; at: string };
+// 19:05 ET on 2026-06-14 - older than yesterday.
+const G_OLD = { pk: 991100, home: "Houston Astros", away: "Texas Rangers", hs: 4, as: 6, at: "2026-06-14T23:05:00Z" } as Fx;
 // 13:05 ET on 2026-06-15.
 const G_PAST = { pk: 991101, home: "Boston Red Sox", away: "New York Yankees", hs: 5, as: 3, at: "2026-06-15T17:05:00Z" } as Fx;
 // 22:30 ET on 2026-06-15, final after midnight: still a past-day final.
 const G_PAST_LATE = { pk: 991102, home: "Seattle Mariners", away: "Oakland Athletics", hs: 2, as: 1, at: "2026-06-16T02:30:00Z" } as Fx;
 // 10:05 ET on 2026-06-16 - today.
 const G_TODAY = { pk: 991103, home: "Chicago Cubs", away: "St. Louis Cardinals", hs: 2, as: 7, at: "2026-06-16T14:05:00Z" } as Fx;
-const IDS = [G_PAST, G_PAST_LATE, G_TODAY].map((g) => String(g.pk));
+const IDS = [G_OLD, G_PAST, G_PAST_LATE, G_TODAY].map((g) => String(g.pk));
 
 let slate: Fx[] = [];
 const net = mockFetch((url) => {
@@ -155,43 +159,50 @@ async function main() {
     console.log("SKIP: DATABASE_URL is not a local database - this test writes fixtures and only runs against localhost/127.0.0.1.");
     return;
   }
-  const existing = await logged.oddsSnapshot.findMany({ where: { sportKey: SPORT, fetchDate: { in: [TODAY, YESTERDAY] } }, select: { id: true } });
+  const existing = await logged.oddsSnapshot.findMany({ where: { sportKey: SPORT, fetchDate: { in: [TODAY, YESTERDAY, OLDER] } }, select: { id: true } });
   if (existing.length > 0) {
-    console.log(`SKIP: ${existing.length} MLB odds snapshot(s) already exist locally for ${YESTERDAY}/${TODAY} - not touching them.`);
+    console.log(`SKIP: ${existing.length} MLB odds snapshot(s) already exist locally for ${OLDER}/${YESTERDAY}/${TODAY} - not touching them.`);
     return;
   }
   const { persistFinalScores } = await import("@/server/data/grading");
   await cleanup();
 
-  // Today's snapshot prices G_TODAY. Yesterday's prices the two past-day games: it is never
-  // consulted (only today's snapshot is), which is why they stay null.
+  // One row per ET day, each pricing that day's games. The OLDER row exists on purpose:
+  // grading must still never read it.
   for (const [fetchDate, data] of [
     [TODAY, [oddsGame(G_TODAY, 120, -140, 9)]],
-    [YESTERDAY, [oddsGame(G_PAST, -150, 130, 8.5), oddsGame(G_PAST_LATE, -110, -110, 7.5)]],
+    [YESTERDAY, [oddsGame(G_PAST, -150, 130, 8.5), oddsGame(G_PAST_LATE, -110, -105, 7.5)]],
+    [OLDER, [oddsGame(G_OLD, -125, 105, 8)]],
   ] as const) {
     const row = await logged.oddsSnapshot.create({ data: { sportKey: SPORT, fetchDate, data: data as never }, select: { id: true } });
     createdSnapshotIds.push(row.id);
   }
 
-  const pastOnly = await counted(persistFinalScores, [G_PAST, G_PAST_LATE]);
-  check("past-day finals only: zero odds_snapshots statements", pastOnly.oddsStatements, 0);
-  check("past-day finals only: both finals written", pastOnly.written, 2);
-  check("past-day finals only: ledgers null", await ledgerRows(), [
-    [String(G_PAST.pk), null, null],
-    [String(G_PAST_LATE.pk), null, null],
+  const oldOnly = await counted(persistFinalScores, [G_OLD]);
+  check("only an older-than-yesterday final: zero odds_snapshots statements", oldOnly.oddsStatements, 0);
+  check("only an older-than-yesterday final: written, ledger null", [oldOnly.written, await ledgerRows()], [1, [[String(G_OLD.pk), null, null]]]);
+
+  const pastOnly = await counted(persistFinalScores, [G_OLD, G_PAST, G_PAST_LATE]);
+  check("yesterday's finals: exactly one odds_snapshots statement (yesterday's projection)", pastOnly.oddsStatements, 1);
+  check("yesterday's finals: all three finals written", pastOnly.written, 3);
+  check("yesterday's finals ledgered from yesterday's board (incl. the 22:30 ET tip); older final still null", await ledgerRows(), [
+    [String(G_OLD.pk), null, null],
+    [String(G_PAST.pk), G_PAST.home, 8.5],
+    [String(G_PAST_LATE.pk), G_PAST_LATE.home, 7.5],
   ]);
 
-  const withToday = await counted(persistFinalScores, [G_PAST, G_PAST_LATE, G_TODAY]);
-  check("a today final needs a ledger: exactly one odds_snapshots statement", withToday.oddsStatements, 1);
-  check("today final ledgered from today's snapshot; past-day finals still null", await ledgerRows(), [
-    [String(G_PAST.pk), null, null],
-    [String(G_PAST_LATE.pk), null, null],
+  const withToday = await counted(persistFinalScores, [G_OLD, G_PAST, G_PAST_LATE, G_TODAY]);
+  check("a today final needs a ledger: exactly one odds_snapshots statement (today's board)", withToday.oddsStatements, 1);
+  check("today final ledgered from today's board; yesterday's untouched; older still null", await ledgerRows(), [
+    [String(G_OLD.pk), null, null],
+    [String(G_PAST.pk), G_PAST.home, 8.5],
+    [String(G_PAST_LATE.pk), G_PAST_LATE.home, 7.5],
     [String(G_TODAY.pk), "St. Louis Cardinals", 9],
   ]);
 
-  const rerun = await counted(persistFinalScores, [G_PAST, G_PAST_LATE, G_TODAY]);
-  check("rerun, only past-day finals unledgered: zero odds_snapshots statements", rerun.oddsStatements, 0);
-  check("rerun: all three finals still counted", rerun.written, 3);
+  const rerun = await counted(persistFinalScores, [G_OLD, G_PAST, G_PAST_LATE, G_TODAY]);
+  check("rerun, only the older final unledgered: zero odds_snapshots statements", rerun.oddsStatements, 0);
+  check("rerun: all four finals still counted", rerun.written, 4);
 
   check("no unexpected network requests", net.unexpected, []);
 }
