@@ -5,7 +5,7 @@ import { requireUser } from "@/server/auth";
 import { createPick, DuplicatePickError, updatePickStatus, deletePick, getCapperLeagueRecords, type CapperLeagueRecords } from "@/server/data/picks";
 import type { PickCategoryKey } from "@/server/data/stats";
 import { cacheKeys } from "@/lib/cache-keys";
-import { revalidateLivePulse, statusChangeAltersPulseSet } from "@/server/data/live-pulse-invalidation";
+import { revalidateLivePulse, statusChangeAltersPulse } from "@/server/data/live-pulse-invalidation";
 import type { BetType, PickStatus, Period } from "@prisma/client";
 import { isInvalidOdds } from "@/lib/pick-validation";
 import { parseOlderPicksCursor, parseOlderPicksQuery, type OlderPicksCursor } from "@/lib/older-picks";
@@ -118,11 +118,10 @@ export async function updatePickStatusAction(
   revalidatePickStats(user.id);
   // Recipients whose pending copies the manual grade carried to (updatePickStatus).
   for (const id of copyUserIds) revalidatePickStats(id);
-  // Picks Pulse: only a cancel / un-cancel changes its pick set (it leaves cancelled picks out); a manual
-  // WIN / LOSS / PUSH is grading, which the Pulse does not need (live-pulse-invalidation.ts). Copies carry
-  // the same status from PENDING, so they change set exactly when the new status is CANCELLED.
-  if (statusChangeAltersPulseSet(previousStatus, status)) revalidateLivePulse(user.id, [gameTime]);
-  if (status === "CANCELLED") for (const id of copyUserIds) revalidateLivePulse(id, [gameTime]);
+  // Picks Pulse: any real status change - a cancel / un-cancel changes its pick set, a manual grade changes the
+  // chart's counts (live-pulse-invalidation.ts). Copies were carried from PENDING to this status, so theirs changed.
+  if (statusChangeAltersPulse(previousStatus, status)) revalidateLivePulse(user.id, [gameTime]);
+  for (const id of copyUserIds) revalidateLivePulse(id, [gameTime]);
   revalidatePath("/picks");
   revalidatePath("/picks/pending");
   revalidatePath("/dashboard");

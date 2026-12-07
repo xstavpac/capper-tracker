@@ -4,6 +4,7 @@ import { gradeSportRun, loadFuzzyRecheckGate } from "@/server/data/grading-run";
 import { RESOLVABLE_SPORT_KEYS, LIVE_SPORTS, scoreFeedFetches } from "@/server/data/odds";
 import { trackScoreSync, withFeedSyncs } from "@/server/data/feed-syncs";
 import { cacheKeys } from "@/lib/cache-keys";
+import { revalidateLivePulseAfterGrading } from "@/server/data/live-pulse-invalidation";
 import { runCronLogged } from "@/server/data/cron-runs";
 import { cleanupSettledParlays, stampSettledParlays } from "@/server/data/sent-parlay-settle";
 
@@ -142,6 +143,8 @@ async function run(): Promise<Response> {
   for (const userId of changedUserIds) {
     revalidateTag(cacheKeys.dashboard(userId));
   }
+  // The Live tab's Picks Pulse counts read the rows' stored status: the same users' current slate entry.
+  revalidateLivePulseAfterGrading(changedUserIds);
 
   // Measurement only (see docs/c4-grading-throughput.md). One line per run so
   // run duration, per-phase timing, and `remaining` (backlog left after the

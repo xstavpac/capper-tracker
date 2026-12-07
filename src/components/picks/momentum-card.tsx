@@ -2,13 +2,12 @@
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Area, AreaChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { buildLiveMomentum, buildMomentum, clockLabel, evenlySpaced, momentumMatchesTile, type MomentumEvent, type MomentumPoint } from "@/lib/momentum";
+import { buildMomentum, clockLabel, evenlySpaced, momentumMatchesTile, type MomentumEvent, type MomentumPoint } from "@/lib/momentum";
 import { TrendingUpIcon } from "@/components/dashboard/cappers-icons";
 import { TINTS } from "@/components/dashboard/panel-shell";
 import { buildDailyMomentum, MOMENTUM_RANGES, type DailyNet, type MomentumRange } from "@/lib/momentum-daily";
 import { loadMomentumDailyAction } from "@/server/actions/momentum-daily";
 import { LoadError } from "@/components/load-error";
-import { useLivePortfolio, type LivePortfolioCtx } from "@/components/picks/live-portfolio";
 
 const GREEN_LINE = "#22a55a";
 const RED_LINE = "#dc2626";
@@ -23,17 +22,13 @@ const PILL = {
   flat: { label: "Holding Flat", cls: "bg-[#eef1f6] text-[#334155] dark:bg-white/10 dark:text-slate-300", dot: "#64748b" },
 } as const;
 
-const LIVE_PILL = "bg-[#fde0e0] text-[#b91c1c] dark:bg-red-500/15 dark:text-red-300";
 const SEG = "pk-seg flex shrink-0 rounded-full border border-border bg-card/60 p-0.5 text-sm font-semibold";
 const segBtn = (on: boolean) => "whitespace-nowrap rounded-full px-3 py-1 " + (on ? "bg-foreground text-background" : "text-foreground/70 hover:text-foreground");
-const toneText = (v: number) => (v < -0.005 ? "text-[#a01523] dark:text-red-400" : v > 0.005 ? "text-[#137a3a] dark:text-emerald-400" : "text-foreground");
-
 // Today's Momentum: running net units across the day's graded picks, one point per grading minute.
 // `events` are {gradedAt ms, units change} computed on the server from rows /picks already loaded
 // (momentumEvents); the viewer's time zone is only known here, so the series is built after mount.
-// On today's page the card also has a Live mode (Settled | Live, Settled on every load): the live
-// portfolio's net "if every game ended at the current score" and its line, from the page's
-// LivePortfolioProvider (live-portfolio.tsx), which polls scores on today's page in either mode.
+// Settled results only: the live line ("if every game ended at the current score") is the Live tab's
+// Picks Pulse card (components/live/live-pulse-chart.tsx).
 export function MomentumCard({
   events,
   unstamped,
@@ -61,9 +56,6 @@ export function MomentumCard({
   rangeFilters?: { capperId?: string; sportId?: string; status?: string };
 }) {
   const uid = useId().replace(/:/g, "");
-  const lp = useLivePortfolio();
-  const canLive = isToday && !!lp?.available;
-  const liveMode = canLive && !!lp?.live;
   const [tz, setTz] = useState<string | null>(null);
   const [now, setNow] = useState(0);
   useEffect(() => {
@@ -129,25 +121,12 @@ export function MomentumCard({
   const shownRanged = shown.range !== "today";
   const shownDays = shown.range === "7D" ? "7" : "30";
 
-  // Live mode has no unique dedup (the live portfolio counts every pick), so it is always all picks.
-  const liveM = useMemo(() => (liveMode && lp && tz ? buildLiveMomentum(lp.points, { now: lp.now, tz, current: lp.portfolio.netUnits, from: lp.chartFrom }) : null), [liveMode, lp, tz]);
-  const net = liveMode && lp ? lp.portfolio.netUnits : shown.m ? shown.m.net : shownRanged || shown.unique ? 0 : tileNet;
+  const net = shown.m ? shown.m.net : shownRanged || shown.unique ? 0 : tileNet;
   const down = net < 0;
   const pill = PILL[shown.m ? shown.m.trend : "flat"];
 
-  // /picks?momentum=live (the Live banner's Picks Pulse link): the provider opened the card on Live; bring it into view once.
-  const cardRef = useRef<HTMLElement>(null);
-  const scrolledRef = useRef(false);
-  useEffect(() => {
-    if (scrolledRef.current || !canLive) return;
-    if (new URLSearchParams(window.location.search).get("momentum") !== "live") return;
-    scrolledRef.current = true;
-    cardRef.current?.scrollIntoView({ block: "start", behavior: "smooth" });
-  }, [canLive]);
-
   return (
     <section
-      ref={cardRef}
       aria-label="Today's Momentum"
       className={
         // The /cappers panel container (panel-shell.tsx TINTS): green while up, red while down.
@@ -174,9 +153,8 @@ export function MomentumCard({
             {(net > 0 ? "+" : "") + net.toFixed(2) + "u"}
           </p>
           <p className="mt-1.5 text-base text-foreground/80">
-            {liveMode ? "Live Net Units" : shownRanged ? "Net Units, last " + shownDays + " days" + (shown.unique ? " (unique)" : "") : shown.unique ? "Current Net Units (unique)" : "Current Net Units"}
+            {shownRanged ? "Net Units, last " + shownDays + " days" + (shown.unique ? " (unique)" : "") : shown.unique ? "Current Net Units (unique)" : "Current Net Units"}
           </p>
-          {liveMode && lp && <LiveStats lp={lp} />}
         </div>
       </div>
 
@@ -185,16 +163,7 @@ export function MomentumCard({
           {/* One line of pill groups; on a narrow screen it scrolls sideways instead of wrapping. The
               vertical padding keeps the pills' shadows inside the scroll box. */}
           <div className="-my-2 flex min-w-0 max-w-full flex-nowrap items-center gap-2 overflow-x-auto py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-            {canLive && lp && (
-              <div role="group" aria-label="Momentum source" className={SEG}>
-                {(["settled", "live"] as const).map((k) => (
-                  <button key={k} type="button" aria-pressed={(k === "live") === liveMode} onClick={() => lp.setLive(k === "live")} className={segBtn((k === "live") === liveMode)}>
-                    {k === "settled" ? "Settled" : "Live"}
-                  </button>
-                ))}
-              </div>
-            )}
-            {canRange && !liveMode && (
+            {canRange && (
               <div role="group" aria-label="Momentum range" className={SEG}>
                 {(["today", ...MOMENTUM_RANGES] as const).map((k) => (
                   <button key={k} type="button" aria-pressed={activeRange === k} onClick={() => setRange(k)} className={segBtn(activeRange === k)}>
@@ -203,56 +172,26 @@ export function MomentumCard({
                 ))}
               </div>
             )}
-            {!liveMode && (
-              <div role="group" aria-label="Momentum picks" className={SEG}>
-                {(["all", "unique"] as const).map((k) => (
-                  <button key={k} type="button" aria-pressed={mode === k} onClick={() => setMode(k)} className={segBtn(mode === k)}>
-                    {k === "all" ? "All Picks" : "Unique Picks"}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-          {liveMode && lp ? (
-            <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-1">
-              <p className="text-xs font-medium text-muted-foreground">
-                If every game ended at the current score{lp.stale && <span className="ml-1.5 font-semibold text-amber-700 dark:text-amber-400">· Scores delayed</span>}
-              </p>
-              <span className={"pk-trend flex shrink-0 items-center gap-2 rounded-full px-3 py-[5px] text-sm font-semibold " + LIVE_PILL}>
-                <span className={"h-[8px] w-[8px] rounded-full " + (lp.stale ? "bg-slate-400" : "animate-pulse bg-[#dc2626]")} aria-hidden="true" />
-                Live
-              </span>
+            <div role="group" aria-label="Momentum picks" className={SEG}>
+              {(["all", "unique"] as const).map((k) => (
+                <button key={k} type="button" aria-pressed={mode === k} onClick={() => setMode(k)} className={segBtn(mode === k)}>
+                  {k === "all" ? "All Picks" : "Unique Picks"}
+                </button>
+              ))}
             </div>
-          ) : (
-            <span className={"pk-trend ml-auto flex shrink-0 items-center gap-2 rounded-full px-3.5 py-[7px] text-sm font-semibold " + pill.cls}>
-              <span className="h-[9px] w-[9px] rounded-full" style={{ background: pill.dot }} />
-              {pill.label}
-            </span>
-          )}
+          </div>
+          <span className={"pk-trend ml-auto flex shrink-0 items-center gap-2 rounded-full px-3.5 py-[7px] text-sm font-semibold " + pill.cls}>
+            <span className="h-[9px] w-[9px] rounded-full" style={{ background: pill.dot }} />
+            {pill.label}
+          </span>
         </div>
         <div className="relative -mt-2 h-[230px] w-full text-slate-600 dark:text-slate-300">
-          {liveMode && lp ? (
-            !lp.visible ? (
-              <p className="flex h-full items-center justify-center text-sm font-medium text-muted-foreground">No games in progress yet</p>
-            ) : liveM ? (
-              <div className={"relative h-full transition-opacity " + (lp.stale ? "opacity-60 grayscale" : "")}>
-                <Chart m={liveM} tz={tz ?? "UTC"} uid={uid} isToday down={down} ranged={false} curve="linear" />
-                {liveM.earlier != null && (
-                  // The quiet early part of the day is folded (lib/live-chart-window.ts): the net when the line starts.
-                  <p className="pointer-events-none absolute left-[52px] top-3 text-[11px] font-medium tabular-nums text-muted-foreground">
-                    {"Earlier: " + (liveM.earlier > 0 ? "+" : "") + liveM.earlier.toFixed(2) + "u"}
-                  </p>
-                )}
-              </div>
-            ) : (
-              <p className="flex h-full items-center justify-center text-sm font-medium text-muted-foreground">Waiting for the first score…</p>
-            )
-          ) : shown.m ? (
+          {shown.m ? (
             <Chart m={shown.m} tz={tz ?? "UTC"} uid={uid} isToday={isToday} down={down} ranged={shownRanged} />
           ) : ranged && !loadFailed ? (
             <p className="flex h-full items-center justify-center text-sm font-medium text-muted-foreground">Loading…</p>
           ) : null}
-          {loadFailed && !liveMode && (
+          {loadFailed && (
             // Over the kept chart's top edge; centred when there is no chart to keep.
             <div className={"absolute inset-x-0 z-10 " + (kept ? "top-3" : "top-1/2 -translate-y-1/2")}>
               <LoadError message={"Couldn't load " + activeRange} onRetry={() => setAttempt((a) => a + 1)} />
@@ -264,45 +203,6 @@ export function MomentumCard({
   );
 }
 
-// Live mode's left column under the number: ROI, at risk and where today's picks stand.
-function LiveStats({ lp }: { lp: LivePortfolioCtx }) {
-  const p = lp.portfolio;
-  const c = p.counts;
-  const counts: [string, number, string][] = [
-    ["winning", c.winning, "bg-[#16a34a]"],
-    ["losing", c.losing, "bg-[#dc2626]"],
-    ["tied", c.tied, "bg-[#94a3b8]"],
-    ["pending", c.pending, "bg-[#cbd5e1] dark:bg-slate-500"],
-    ["awaiting grade", c.awaitingGrade, "bg-[#a78bfa]"],
-    ["graded", c.settled, "bg-[#334155] dark:bg-slate-300"],
-  ];
-  const roi = p.roiPct;
-  return (
-    <div className="mt-4 flex flex-col gap-3">
-      <div className="flex gap-7">
-        <div>
-          <p className="text-sm text-foreground/70">ROI</p>
-          <p className={"text-xl font-bold tabular-nums " + toneText(roi ?? 0)}>{roi === null ? "—" : (roi > 0 ? "+" : roi < 0 ? "−" : "") + Math.abs(roi).toFixed(1) + "%"}</p>
-        </div>
-        <div>
-          <p className="text-sm text-foreground/70">At Risk</p>
-          <p className="text-xl font-bold tabular-nums">{p.unitsAtRisk.toFixed(2) + "u"}</p>
-        </div>
-      </div>
-      <ul className="flex flex-wrap gap-x-3.5 gap-y-1 text-sm text-foreground/80">
-        {counts.map(([label, n, dot]) => (
-          <li key={label} className={"flex items-center gap-1.5 tabular-nums " + (n === 0 ? "opacity-55" : "")}>
-            <span className={"h-[8px] w-[8px] rounded-full " + dot} aria-hidden="true" />
-            {n + " " + label}
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
-// `curve`: Live draws straight segments between snapshots (a smoothed curve would invent values between
-// them); Settled / 7D / 30D keep the monotone curve.
 function Chart({
   m,
   tz,
@@ -310,7 +210,6 @@ function Chart({
   isToday,
   down,
   ranged,
-  curve = "monotone",
 }: {
   m: NonNullable<ReturnType<typeof buildMomentum>>;
   tz: string;
@@ -318,7 +217,6 @@ function Chart({
   isToday: boolean;
   down: boolean;
   ranged: boolean;
-  curve?: "monotone" | "linear";
 }) {
   const tickLabel = new Map(m.xTicks.map((t) => [t.t, t.label]));
   const last = m.points[m.points.length - 1];
@@ -370,18 +268,6 @@ function Chart({
             width={44}
           />
           <ReferenceLine y={0} stroke="#a8b3c4" strokeWidth={1.25} strokeDasharray="5 5" />
-          {m.tail && last && (
-            // Live only: the last point is over 2 minutes old, so a dotted segment carries the line to the current value.
-            <ReferenceLine
-              className="pk-live-tail"
-              segment={[{ x: last.t, y: last.v }, { x: m.tail.t, y: m.tail.v }]}
-              stroke={dotColor(m.tail.v)}
-              strokeWidth={2.5}
-              strokeDasharray="2 6"
-              strokeLinecap="round"
-              ifOverflow="visible"
-            />
-          )}
           {!m.empty && (
             <Tooltip
               cursor={{ stroke: "#64748b", strokeDasharray: "3 3" }}
@@ -390,7 +276,7 @@ function Chart({
             />
           )}
           <Area
-            type={curve}
+            type="monotone"
             dataKey="v"
             baseValue={0}
             // One colour needs no gradient (and a zero-height flat line has no bounding box to paint one on).

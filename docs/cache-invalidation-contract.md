@@ -89,51 +89,43 @@ opaque "not found" either way. Covered by
 
 ## The Picks Pulse rows (their own tag)
 
-`getLivePulseRows(userId, dayKey)` (`server/data/live-pulse-rows.ts`) holds the Live tab banner's Picks Pulse rows -
+`getLivePulseRows(userId, dayKey)` (`server/data/live-pulse-rows.ts`) holds the Live tab's Picks Pulse chart rows -
 the user's picks on one slate day, all sports, as live-portfolio rows - in the Data Cache under
 `cacheKeys.livePulseRows(userId, dayKey)`, TAGGED `cacheKeys.livePulseTag(userId, dayKey)` (per user + slate day),
 **TTL 15 min** as the backstop. It is **not** on the dashboard tag.
 
-**Grading does not bust it** (P8 cron, P9 page-view grading, and a manual WIN / LOSS / PUSH in P3). The Pulse
-line and its winning / losing / pending counts come from `computeLivePortfolio` (`lib/live-portfolio.ts`), which
-settles a PENDING pick on the live feed's score itself (live: `provisionalOutcome`; final: `settleOutcome`,
-counted as "awaiting grade"). A stored grade only swaps that provisional value for the official one. Where the
-two differ - checked against `computeLivePortfolio`:
+**Grading busts it** (since the chart card moved into the Live page): P8 cron (every user in `changedUserIds`), P9
+page-view grading (`gradeDuePicksAction`, and the ingest-review action's grade-if-started), a manual WIN / LOSS /
+PUSH in P3 (and the copies it carries to), and a manual MLP leg grade (`updateLegStatusAction`). The card's status
+panel counts Winning / Losing / Pending / Awaiting grade / "graded today" from the rows' stored status
+(`computeLivePortfolio`), so a stale PENDING row on a game already graded would read "Awaiting grade" on /live while
+/picks shows it graded. A bust costs no read: the next Live load re-reads the one small statement it would have read
+at the TTL anyway, and only for a user whose picks were graded.
 
-- **Markets the browser cannot settle** (`liveSettleSpec` / `settleOutcome` null: player props, unsupported
-  segments, an NCAAB period it doesn't grade) count 0 while PENDING. Once graded the official net counts. With
-  a stale PENDING row, that net shows up within the 15 min TTL instead of at the next render.
-- **No feed match** (a league the feed doesn't carry, a game that dropped off the feed): the pick reads Pending
-  (0) until the TTL brings in its grade.
-- **A manual grade that disagrees with the score** (a user's override): shows after the TTL.
-- The pills (winning / losing / pending) never count graded picks, so a stale PENDING row on a final game moves
-  from "awaiting grade" (not a pill) to "settled" (not a pill): no pill changes.
-
-None of the columns grading writes (`status`, `gradedAt`, `gradedViaFuzzyMatch`) is needed for the line on a
-market the browser settles. The gaps above are bounded by the 15 min TTL.
-
-**Busted only when the day's pick SET (or a pick's pricing) changes**, through `revalidateLivePulse(userId,
-gameTimes?)` (`server/data/live-pulse-invalidation.ts`). It busts the *current* slate day's tag
-(`easternDefaultDayKey(now)`, the day the page reads) and only when one of the written picks is on that day. A
-caller that doesn't know the picks' times (deletes) busts unconditionally.
+It is also busted when the day's pick SET (or a pick's pricing) changes. Everything goes through
+`revalidateLivePulse(userId, gameTimes?)` / `revalidateLivePulseAfterGrading(userIds)`
+(`server/data/live-pulse-invalidation.ts`). It busts the *current* slate day's tag (`easternDefaultDayKey(now)`, the
+day the page reads) and, given game times, only when one of the written picks is on that day. A caller that doesn't
+know the picks' times (deletes, grading passes) busts unconditionally.
 
 | Path | Write | Pulse bust |
 |---|---|---|
 | `createPickAction` (P1) | 1 pick | ✅ `src/server/actions/picks.ts:95`, if on today's slate |
-| `updatePickStatusAction` (P3): cancel or un-cancel | 1 pick | ✅ `src/server/actions/picks.ts:124`, only when `statusChangeAltersPulseSet(previous, next)` (to or from CANCELLED). A manual WIN / LOSS / PUSH is grading: no bust |
-| ... cancel carried to recipients' pending copies | N copies | ✅ `src/server/actions/picks.ts:125`, per recipient, when the new status is CANCELLED |
+| `updatePickStatusAction` (P3): cancel, un-cancel, manual WIN / LOSS / PUSH | 1 pick | ✅ `src/server/actions/picks.ts`, when `statusChangeAltersPulse(previous, next)` (the status actually changed), if on today's slate |
+| ... carried to recipients' pending copies | N copies | ✅ `src/server/actions/picks.ts`, per recipient |
 | `deletePickAction` (P7) | 1 pick deleted | ✅ `src/server/actions/picks.ts:150`, unconditional |
 | `deleteCapperAction` (P6, picks cascade) | N picks deleted | ✅ `src/server/actions/cappers.ts:139`, when the capper had picks |
 | `importPicksForUser` (P2: bulk, catalog, Telegram, bot API) | N picks | ✅ `src/server/data/bulk-import-core.ts:1181`, when any created pick is on today's slate |
 | `resolveReviewItem` (ingest-review approval) | 1 pick | ✅ `src/server/data/ingest-review.ts:213` |
 | `fanOutImportedPicks` (recipient copy creation) | N copies, per recipient | ✅ `src/server/data/pick-recipients.ts:71` |
 | `mergeCappersAction` (P4) | `capperId` only | N/A: the Pulse reads no capper field |
-| Grading: P8 cron, P9 page-view, manual WIN / LOSS / PUSH | status | ❌ by design (above) |
-| Edits to line / odds / units / team / market | - | There is no such path: a pick's fields are never edited after insert (P3 note). If one is added, it must call `revalidateLivePulse` |
+| Grading: P8 cron (`grade-picks/route.ts`) | status, N users | ✅ `revalidateLivePulseAfterGrading(changedUserIds)` |
+| Grading: P9 `gradeDuePicksAction`, ingest-review grade-if-started | status | ✅ `revalidateLivePulse(userId)` when anything was graded |
+| Manual MLP leg grade (`updateLegStatusAction`) | the re-settled pick (+ copies) | ✅ `revalidateLivePulseAfterGrading(changedUserIds)` || Edits to line / odds / units / team / market | - | There is no such path: a pick's fields are never edited after insert (P3 note). If one is added, it must call `revalidateLivePulse` |
 | `deleteRecipientCopiesById` (admin cleanup, no runtime caller), `scripts/` backfills (`backfill-ml-side` rewrites `pickedSide`) | - | No Next context: the 15 min TTL |
 
-`live-pulse-invalidation-acceptance-test.ts` enforces this: the grading files contain no Pulse bust, the cached
-read is not on the dashboard tag, every function above busts, the manual-status bust is conditional, and every
+`live-pulse-invalidation-acceptance-test.ts` enforces this: every grading action above busts, the cached read is not
+on the dashboard tag, every set-change function busts, the manual-status bust fires on any real change, and every
 source file that writes picks is classified.
 
 ## The capper roster (its own tag)

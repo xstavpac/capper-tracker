@@ -51,62 +51,6 @@
   .bnr-motto{font-size:calc(var(--bnr-ms) * .1cqw);line-height:1;letter-spacing:calc(var(--bnr-mls) * .1cqw);white-space:nowrap}
 }
 
-/* Optional live content over a banner's art (page-banner.tsx `overlay`): the Live banner's Picks Pulse. Only from 900px,
-   where the art is, in reference units over the right-hand area; absolutely placed, so it never changes the card's height. */
+/* Optional content over a banner's art (page-banner.tsx `overlay`): absolutely placed, so it never changes the card's height.
+   No banner uses one today (the Live banner's Picks Pulse moved into the page as its own card, live-pulse-chart.tsx). */
 .bnr-overlay{position:absolute;inset:0;z-index:2;pointer-events:none}
-.pp-wide-slot{height:100%}
-/* Below 900px: the phone Pulse (live-pulse.tsx PicksPulseNarrow). The overlay covers the card but only the link takes taps. It is
-   anchored to the card's bottom edge: counts above a 10px line, right-aligned, in the body's bottom padding. The link is at
-   least 44px tall (the tap target). Below 700px the Live banner's bottom padding is 33px (18 + 15) ALWAYS, which is exactly
-   that strip (6 pad + 10 line + 3 gap + 14 counts), so the tagline (which wraps to a second line there) is never overlapped
-   and the card never changes height when the Pulse comes or goes. From 700px the tagline is one line, the counts sit to the
-   right of it and the 18px padding is enough, so no change. */
-.bnr-pm,.bnr-pm-base{position:absolute;left:20px;right:20px;bottom:0}
-.bnr-pm{pointer-events:auto;min-height:44px;display:flex;flex-direction:column;justify-content:flex-end;gap:3px;padding-bottom:6px;border-radius:8px}
-.bnr-pm-base{pointer-events:none;height:10px;bottom:6px}
-.bnr-pm-base>span{position:absolute;left:0;right:0;top:50%;height:0;border-top:1.5px solid #3b82f6;opacity:.22}
-.bnr-pm-counts{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:0 10px;font-size:11px;font-weight:600;line-height:14px;color:#4b5563}
-.bnr-pm-count{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
-.bnr-pm-cdot{display:inline-block;width:6px;height:6px;border-radius:9999px}
-.bnr-pm-plot{position:relative;display:block;height:10px}
-.bnr-pm-svg{display:block;width:100%;height:100%;overflow:visible}
-.bnr-pm-end{position:absolute;width:7px;height:7px;margin:-3.5px 0 0 -3.5px;border-radius:9999px;border:1.5px solid #fff;box-sizing:content-box}
-.bnr-pm-end::after{content:"";position:absolute;inset:-4px;border-radius:9999px;background:inherit;opacity:.3;animation:pp-m-dot 1.8s ease-in-out infinite}
-@keyframes pp-m-dot{0%,100%{transform:scale(1);opacity:.3}50%{transform:scale(1.7);opacity:.05}}
-@media (prefers-reduced-motion:reduce){.bnr-pm-end::after{animation:none}}
-@media (max-width:699px){
-  .bnr-card[data-banner="live"] .bnr-body{padding-bottom:33px}
-}
-@media (max-width:399px){
-  .bnr-pm-counts{gap:0 7px;font-size:10.5px}
-  .bnr-pm-count{gap:3px}
-}
-@media (min-width:900px){
-  /* The Picks Pulse card (live-pulse.tsx PicksPulseWide): on the right, inset .6cqw top and bottom so it always fits the
-     card's fixed height (11.5cqw). The sparkline takes what is left, up to 64px: 64px from a ~1180px-wide banner up,
-     shorter on narrower desktop windows. */
-  .bnr-overlay{inset:auto;z-index:auto;pointer-events:auto;display:block;position:absolute;right:1.2cqw;top:.6cqw;bottom:.6cqw;width:clamp(300px,33cqw,420px)}
-  .bnr-pcard{box-sizing:border-box;display:flex;height:100%;flex-direction:column;justify-content:center;gap:4px;padding:10px 14px;border:1px solid #E2E8F0;border-radius:14px;background:#F8FAFF;box-shadow:0 1px 2px rgba(15,23,42,.04)}
-  .bnr-pcard-head{display:flex;flex:none;align-items:center;justify-content:space-between;gap:8px;line-height:18px}
-  .bnr-pcard-title{display:inline-flex;align-items:center;gap:7px;font-size:15px;font-weight:500;color:#64748b;white-space:nowrap}
-  .bnr-pcard-dot{position:relative;flex:none;width:7px;height:7px;border-radius:9999px;background:#ef4444}
-  .bnr-pcard-dot.pp-live::after{content:"";position:absolute;inset:0;border-radius:inherit;background:inherit;animation:pp-dot 1.8s ease-in-out infinite}
-  .bnr-pcard-link{font-size:13px;font-weight:600;color:#2563eb;white-space:nowrap}
-  .bnr-pcard-plot{position:relative;flex:1 1 64px;min-height:0;max-height:64px;margin:0 -14px}
-  .bnr-pcard-svg{display:block;width:100%;height:100%;overflow:visible}
-  .bnr-pcard-end{position:absolute;width:6px;height:6px;margin:-5px 0 0 -5px;border:2px solid;border-radius:9999px;background:#fff;box-sizing:content-box}
-  .bnr-pcard-end.is-solid{width:6px;height:6px;margin:-3px 0 0 -3px;border:0}
-  /* The chips row keeps its height in every state (the empty state has no chips), so the frame never moves. */
-  .bnr-pcard-counts{display:flex;flex:none;flex-wrap:nowrap;gap:6px;overflow:hidden;min-height:18px}
-  /* Inactive (finished / before the first game): a greyer border, a grey dot and an "Inactive" pill after the title. */
-  .bnr-pcard.is-idle{border-color:#D5DCE5}
-  .bnr-pcard-dot.is-grey{background:#94A3B8}
-  .bnr-pcard-dot.is-loading{background:#CBD5E1}
-  .bnr-pcard-idle{display:inline-flex;height:16px;align-items:center;border-radius:9999px;padding:0 6px;background:#EEF0F4;color:#64748B;font-size:10.5px;font-weight:600;line-height:1}
-  /* Before the first game: centred over the dashed zero line, on the card's own background so the dashes stop at the text. */
-  .bnr-pcard-note{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);padding:0 8px;background:#F8FAFF;color:#94A3B8;font-size:12px;font-weight:500;line-height:16px;white-space:nowrap}
-  /* Loading: three grey placeholder pills with a soft shimmer. */
-  .bnr-pcard-ph{display:inline-block;width:72px;height:18px;border-radius:9999px;background:linear-gradient(90deg,#E8ECF2 0%,#F1F4F8 50%,#E8ECF2 100%);background-size:200% 100%;animation:pp-shimmer 1.6s ease-in-out infinite}
-  .bnr-pcard-ph:nth-child(2){width:64px}
-  .bnr-pcard-ph:nth-child(3){width:68px}
-}

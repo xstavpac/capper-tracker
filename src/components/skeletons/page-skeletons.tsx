@@ -11,7 +11,6 @@ import { TINTS } from "@/components/dashboard/panel-shell";
 import { CATEGORY_GRID } from "@/components/dashboard/category-card";
 import { SHELL_CONTAINER } from "@/components/layout/shell";
 import { LIVE_PILL_ROW } from "@/components/live/live-pill-styles";
-import { PicksPulse } from "@/components/live/live-pulse";
 
 const FILL = "animate-pulse bg-[#0F1420]/[0.07] motion-reduce:animate-none dark:bg-white/10";
 // The stat and category cards' white surface (stat-card.tsx).
@@ -228,8 +227,7 @@ export function LiveSkeleton() {
   const pill = (i: number) => <span key={i} className={"h-[46px] w-[104px] flex-none rounded-full " + FILL} />;
   return (
     <>
-      {/* The Picks Pulse card, in its loading state (no provider yet), in the same slot the page puts it: no pop-in. */}
-      <PageBanner variant="live" title="Live" motto="EVERY GAME · EVERY SCORE" overlay={<PicksPulse />} />
+      <PageBanner variant="live" title="Live" motto="EVERY GAME · EVERY SCORE" />
       {/* The league pills and the view toggle: live-banner.tsx's wrapper and live-banner-row.tsx's rows. */}
       <div className="live-row-bg -mx-4 flow-root md:-mx-8">
         <div className={SHELL_CONTAINER + " mb-4 mt-3.5 lg:mb-[18px] lg:mt-1.5"}>
@@ -246,6 +244,26 @@ export function LiveSkeleton() {
         </div>
       </div>
       <ThemedPage frost>
+        {/* The Picks Pulse chart card (live-pulse-chart.tsx), in the slot the page puts it: header, number, status + chart. */}
+        <div data-pulse-skeleton="" className={LIVE_PANEL + " p-3.5"}>
+          <div className="flex items-center gap-3">
+            <span className={"h-[26px] w-[26px] shrink-0 rounded-full " + FILL} />
+            <Bar className="h-3.5 w-28" />
+            <span className={"ml-auto h-[34px] w-[110px] flex-none rounded-full " + FILL} />
+          </div>
+          <Bar className="ml-[38px] mt-3 h-7 w-28" />
+          <div className="mt-2.5 grid gap-3 md:grid-cols-[minmax(0,250px)_minmax(0,1fr)]">
+            <div className={"order-1 h-[196px] rounded-[14px] md:order-2 md:h-[246px] " + FILL} />
+            <div className="order-2 space-y-2 md:order-1">
+              <div className={"h-[78px] rounded-[14px] " + FILL} />
+              <div className="grid grid-cols-2 gap-2">
+                {times(4, (i) => (
+                  <div key={i} className={"h-[58px] rounded-2xl " + FILL} />
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
         {/* Record by category. */}
         <div className={LIVE_PANEL + " p-3.5"}>
           <div className="flex items-center gap-3">
