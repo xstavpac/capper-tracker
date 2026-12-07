@@ -1,7 +1,7 @@
 // The grade-picks cron's live snapshots (live_snapshots, source 1): on EVERY run,
 // one row per user with a live pick on today's slate, valued exactly as the
 // /picks page's Live mode values it (lib/live-snapshot-value.ts). And, at the
-// 6 AM America/Chicago runs, the cleanup that keeps the table to the current slate.
+// 6 AM America/Chicago runs, the cleanup that keeps the last 30 days of slates (RETENTION_DAYS).
 //
 // What the run already holds (no read): each sport's whole score feed
 // (persistFinalScores' loadedGames) and its due pending picks with units / odds
@@ -17,7 +17,7 @@
 // or when the rows held don't add up to the pending count in (1).
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { easternDateRange, easternDefaultDayKey } from "@/lib/dates";
+import { addDaysToDateKey, easternDateRange, easternDefaultDayKey } from "@/lib/dates";
 import { MAX_GAME_TIME_DRIFT_MS } from "@/lib/game-time-drift";
 import { isActiveRow, type LivePortfolioRow, type ScoresBySport } from "@/lib/live-portfolio";
 import { cronSnapshotPortfolio, rowsAreComplete, type SlateTotals } from "@/lib/live-snapshot-value";
@@ -203,8 +203,8 @@ export async function writeCronLiveSnapshots(sports: SportSnapshotInput[], now: 
 // The cleanup runs during the 6 AM America/Chicago hour (the 6:07 CT run - grade-picks fires at
 // :07 / :22 / :37 / :52, vercel.json): its first run deletes,
 // the rest of that hour's runs find nothing. By then the default /picks day has
-// rolled over (4 AM ET) and no page offers Live for an earlier slate; midnight is
-// never the cut, since late West Coast and overtime games run past it.
+// rolled over (4 AM ET); the cut is counted from that day, so a slate is never cut
+// while its late West Coast and overtime games can still be running.
 export const CLEANUP_HOUR_CHICAGO = 6;
 
 export function chicagoHour(now: Date): number {
@@ -217,13 +217,21 @@ export function cleanupDue(now: Date): boolean {
   return chicagoHour(now) === CLEANUP_HOUR_CHICAGO;
 }
 
-// Deletes every snapshot of a slate before today's. Rows deleted, or null when not due.
+// Snapshot history is kept for this many slates before today's (2026-12-07: 30-day retention).
+export const RETENTION_DAYS = 30;
+
+// The oldest slate kept: today's default /picks day minus RETENTION_DAYS. Rows of an earlier slate are deleted.
+export function cleanupCutoffDayKey(now: Date): string {
+  return addDaysToDateKey(easternDefaultDayKey(now), -RETENTION_DAYS);
+}
+
+// Deletes every snapshot of a slate more than RETENTION_DAYS before today's. Rows deleted, or null when not due.
 //
 // APPROVED EXCEPTION to the project's delete-by-id rule (2026-12-01): live_snapshots is a
 // throwaway, per-slate table, and reading every id first would cost a read per row. This
 // date-scoped DELETE is allowed for THIS TABLE ONLY. Never copy it to another table.
 export async function cleanupLiveSnapshots(now: Date): Promise<number | null> {
   if (!cleanupDue(now)) return null;
-  const today = easternDefaultDayKey(now);
-  return prisma.$executeRaw(Prisma.sql`DELETE FROM live_snapshots WHERE "slateDate" < ${today}::date`);
+  const cutoff = cleanupCutoffDayKey(now);
+  return prisma.$executeRaw(Prisma.sql`DELETE FROM live_snapshots WHERE "slateDate" < ${cutoff}::date`);
 }

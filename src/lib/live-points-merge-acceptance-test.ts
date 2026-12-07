@@ -4,7 +4,7 @@
 import { readFileSync } from "fs";
 import { join } from "path";
 import { LOCAL_NEAR_SERVER_MS, mergeLivePoints, mergeServerAndLocal } from "@/lib/live-points";
-import { chicagoHour, cleanupDue } from "@/server/data/live-snapshot-cron";
+import { chicagoHour, cleanupCutoffDayKey, cleanupDue, RETENTION_DAYS } from "@/server/data/live-snapshot-cron";
 
 let failures = 0;
 function check(label: string, actual: unknown, expected: unknown) {
@@ -57,6 +57,10 @@ check("vercel.json grade-picks schedule", vercel.crons.find((c) => c.path === "/
 check("cleanup: the 6:07 CT run (winter) is in the 6 AM CT hour", [chicagoHour(new Date("2026-12-02T12:07:00Z")), cleanupDue(new Date("2026-12-02T12:07:00Z"))], [6, true]);
 check("cleanup: the 6:07 CT run (summer) is in the 6 AM CT hour", cleanupDue(new Date("2026-07-02T11:07:00Z")), true);
 check("cleanup: the 5:52 CT run is not", cleanupDue(new Date("2026-12-02T11:52:00Z")), false);
+// 30-day retention: the oldest slate kept is today's default /picks day minus 30 (across a month boundary).
+check("cleanup keeps 30 days", RETENTION_DAYS, 30);
+check("cleanup cutoff: the 2026-12-07 6:07 CT run keeps 2026-11-07 on", cleanupCutoffDayKey(new Date("2026-12-07T12:07:00Z")), "2026-11-07");
+check("cleanup cutoff: counted from the default day (before 4 AM ET it is still yesterday's)", cleanupCutoffDayKey(new Date("2026-12-07T08:00:00Z")), "2026-11-06");
 
 if (failures > 0) {
   console.log(`\n${failures} check(s) failed`);

@@ -6,7 +6,7 @@
 //   no user with a live pick         -> 0 statements
 //   live user, no retry-waiting pick -> 2: the totals aggregate, the INSERT
 //   live user + a retry-waiting pick -> 3: + the narrow retry read
-//   cleanup outside the 6 AM CT hour -> 0; inside it -> 1 (a date-scoped DELETE)
+//   cleanup outside the 6 AM CT hour -> 0; inside it -> 1 (a date-scoped DELETE of slates over 30 days old)
 //
 // Query-logging harness: a PrismaClient with query events is installed as the app's
 // client (globalThis.prisma, reused by lib/prisma.ts) before any app module loads;
@@ -14,8 +14,8 @@
 //
 // DB-backed and WRITING: ids prefixed `__LiveSnap__`, deleted by exact id (the
 // user's snapshots go with the user, ON DELETE CASCADE). Refuses to run unless
-// DATABASE_URL is local. The cleanup step deletes every live_snapshots row of an
-// earlier slate in that local database - throwaway rows by design.
+// DATABASE_URL is local. The cleanup step deletes every live_snapshots row of a
+// slate more than 30 days before 2026-12-01 in that local database - throwaway rows by design.
 //   node --require ./scripts/server-only-stub.cjs --import tsx src/server/data/live-snapshot-cron-statements-acceptance-test.ts
 import { PrismaClient } from "@prisma/client";
 import type { ScoreGame } from "@/server/data/odds";
@@ -182,10 +182,16 @@ async function main() {
   // ---- cleanup
   {
     const day = (k: string) => new Date(k + "T00:00:00.000Z");
-    const old = await logged.liveSnapshot.create({
-      data: { userId: USER_ID, slateDate: day("2026-01-01"), ts: new Date(), netCents: 1, winning: 0, losing: 0, tied: 0, pending: 0, awaitingGrade: 0, graded: 0, source: 2 },
-      select: { id: true },
-    });
+    const snap = (k: string) =>
+      logged.liveSnapshot.create({
+        data: { userId: USER_ID, slateDate: day(k), ts: new Date(), netCents: 1, winning: 0, losing: 0, tied: 0, pending: 0, awaitingGrade: 0, graded: 0, source: 2 },
+        select: { id: true },
+      });
+    // The due run below is on the 2026-12-01 slate: 30 days back is 2026-11-01, the oldest slate kept.
+    const old = await snap("2026-01-01");
+    const day31 = await snap("2026-10-31");
+    const day30 = await snap("2026-11-01");
+    const day1 = await snap("2026-11-30");
     const notDue = new Date("2026-12-01T10:00:00Z"); // 4 AM CST
     const r1 = await counted(() => cleanupLiveSnapshots(notDue));
     check("cleanup outside the 6 AM CT hour: 0 statements", [r1.value, r1.statements.length], [null, 0]);
@@ -193,7 +199,8 @@ async function main() {
     const r2 = await counted(() => cleanupLiveSnapshots(due));
     check("cleanup at 6 AM CT: 1 statement, a date-scoped DELETE", [r2.statements.length, /^\s*DELETE FROM live_snapshots WHERE "slateDate" < \$1::date/.test(r2.statements[0] ?? "")], [1, true]);
     const left = await ownRows();
-    check("...the earlier slate's row is gone", left.some((r) => r.id === old.id), false);
+    check("...slates more than 30 days old are gone", [left.some((r) => r.id === old.id), left.some((r) => r.id === day31.id)], [false, false]);
+    check("...the slates of the last 30 days are kept", [left.some((r) => r.id === day30.id), left.some((r) => r.id === day1.id)], [true, true]);
   }
 
   async function readOwnUncounted(excludeRetry: boolean) {

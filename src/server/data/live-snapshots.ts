@@ -1,5 +1,6 @@
 // live_snapshots: the /picks Momentum card's Live line, one row per moment per
-// user, for the current slate only (the grade-picks cron deletes older slates).
+// user, kept for 30 days (the grade-picks cron deletes slates older than that). The read
+// below still serves only the current slate.
 //
 // Egress: both statements resolve the app user from the session's Supabase id
 // inside the SQL (users."supabaseId" is unique), so neither costs a separate
