@@ -431,7 +431,9 @@ function main() {
     // +21.5" skip-log line - capper-name-collision-acceptance-test.ts).
     // 179 -> 183: "niu", and "miami (ohio)"/"miami of ohio"/"miami redhawks"
     // for Miami (OH) (import-parser-gaps-acceptance-test.ts).
-    check("NCAAF list: 183 keys (138 FBS schools + capper-shorthand aliases + FCS money-game opponents)", keys.length, 183);
+    // 183 -> 187: "ut san antonio"/"ut-san antonio"/"texas-san antonio"/"texas san antonio" for UTSA (the UT San Antonio
+    // lines saved on the NBA Spurs - league-line-fit-acceptance-test.ts).
+    check("NCAAF list: 187 keys (138 FBS schools + capper-shorthand aliases + FCS money-game opponents)", keys.length, 187);
     check("NCAAF list: no duplicate keys", new Set(keys).size, keys.length);
 
     // (a) Every key resolves to NCAAF from realistic capper text (the key +

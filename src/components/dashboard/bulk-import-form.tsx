@@ -8,6 +8,7 @@ import {
   type AmbiguousOption,
   type ParsedPick,
 } from "@/lib/parse-catalog";
+import { asLeagueQuestion, leagueSignalsOf } from "@/lib/league-counterpart";
 import { autoResolveAmbiguousPicks } from "@/lib/resolve-ambiguous-catalog";
 import { importRowCapError } from "@/lib/import-limits";
 import type { ImportAmbiguityEntry } from "@/lib/import-health";
@@ -65,6 +66,7 @@ import {
   mlpSupport,
   mlpDisplayOdds,
   slipTotalOdds,
+  SLIP_HELD_NOTE,
   type ParsedSlip,
   type SlipChoice,
 } from "@/lib/slip-import";
@@ -183,6 +185,8 @@ export function BulkImportForm({
     skippedFarFuture: string[];
     // Picks the server held for a game days away that the preview had not flagged (BulkImportResult.farFutureHeld).
     farFutureHeld: string[];
+    // Picks the server held because the line did not settle which league's game it is on (BulkImportResult.leagueHeld).
+    leagueHeld: string[];
     // Picks saved against a game already in progress (BulkImportResult.enteredLive) - the "Live entry" list.
     enteredLive: string[];
     pickLimitBlocked?: { message: string; remaining: number };
@@ -191,6 +195,8 @@ export function BulkImportForm({
     mlpsImported: number;
     unmatchedMlps: string[];
     unmatchedParlays: string[];
+    // Parlays held because a leg was not read or answered (none of their legs imported, not even as singles).
+    heldSlips: string[];
     parlayErrors: string[];
     // Screenshot imports only: unanswered picks now waiting in Needs review, and whether sending them failed.
     sentToReview: string[];
@@ -463,9 +469,25 @@ export function BulkImportForm({
         description: e.p.description,
         gameNumber: e.p.gameNumber,
         period: e.p.period,
+        ...leagueSignalsOf(e.p),
       }))
     )
-      .then(({ odds, games }) => {
+      .then(({ odds, games, leagues = {}, leagueHolds = {} }) => {
+        // The league check (bulk-import-core.ts): a row it moved shows in its new league; a row it could not place
+        // becomes the team question above the list, answered before import like any shared name. Absent from a server
+        // still on the previous version (a page open across a deploy): nothing to apply.
+        if (Object.keys(leagues).length > 0 || Object.keys(leagueHolds).length > 0) {
+          setParsed((prev) =>
+            prev
+              ? prev.map((p, idx) => {
+                  const pos = entries.findIndex((e) => e.idx === idx && e.p === p);
+                  if (pos < 0) return p;
+                  if (leagueHolds[pos]) return asLeagueQuestion(p, leagueHolds[pos]);
+                  return leagues[pos] ? { ...p, ...leagues[pos] } : p;
+                })
+              : prev
+          );
+        }
         setEnrichedOdds((prev) => {
           const next = { ...prev };
           for (const [posKey, value] of Object.entries(odds)) {
@@ -524,6 +546,7 @@ export function BulkImportForm({
         description: e.p.description,
         period: e.p.period,
         gameNumber: e.p.gameNumber,
+        ...leagueSignalsOf(e.p),
       }))
     );
     return withTimeout(check, DUPLICATE_CHECK_TIMEOUT_MS, "The duplicate check timed out.")
@@ -577,6 +600,7 @@ export function BulkImportForm({
         teamNicknames: e.p.teamNicknames,
         description: e.p.description,
         gameNumber: e.p.gameNumber,
+        ...leagueSignalsOf(e.p),
       }))
     ).then((flags) => {
       setTotalLineFlags((prev) => {
@@ -611,7 +635,8 @@ export function BulkImportForm({
     const newlyResolved: { p: ParsedPick; idx: number }[] = [];
     const next = parsed.map((p, idx) => {
       if (p.ambiguousKey !== key || !p.ambiguous) return p;
-      const resolved = resolveAmbiguousPick(p, choice);
+      // The person chose the league: the import's league check never second-guesses it.
+      const resolved = { ...resolveAmbiguousPick(p, choice), leagueChosen: true };
       if (!resolved.unresolvedReason) newlyResolved.push({ p: resolved, idx });
       return resolved;
     });
@@ -676,7 +701,9 @@ export function BulkImportForm({
   const slipParlays = slipViews.filter((v) => v.choice === "parlay");
   const readyMlps = slipViews.filter((v) => v.choice === "mlp" && v.support.ok);
   const heldMlps = slipViews.filter((v) => v.choice === "mlp" && !v.support.ok);
-  // Legs that never go in as single picks: a slip imported as a parlay, and every MLP (ready or held).
+  // Slips with a leg not read or not answered (slipMissingLeg): nothing of them is imported unless singles is chosen.
+  const heldSlips = slipViews.filter((v) => v.choice === "held");
+  // Legs that never go in as single picks: a slip imported as a parlay, a held slip, and every MLP (ready or held).
   const parlayLegIdx = new Set(
     slipViews.filter((v) => v.choice !== "singles").flatMap((v) => v.legIdx.filter((i): i is number => i !== null))
   );
@@ -823,7 +850,7 @@ export function BulkImportForm({
         period: p.period,
         inferredLine: totalLineChoices[idx] === "confirm" ? totalLineFlags[idx]?.inferredLine : undefined,
         gameNumber: p.gameNumber,
-        raw: p.raw,
+        ...leagueSignalsOf(p),
         // The explicit "Import anyway" on a pick the preview flagged. The
         // server refuses any duplicate that does not carry it.
         overrideDuplicate: Boolean(duplicateFlags[idx]) && duplicateChoices[idx] === "import",
@@ -898,7 +925,15 @@ export function BulkImportForm({
       // Picks the server held for a game days away that the preview had not flagged are unanswered too.
       const heldEntries =
         mode === "screenshot" && !res.pickLimitBlocked ? (res.farFutureHeldIndexes ?? []).map((i) => includedEntries[i]) : [];
-      const sending = [...toPark, ...heldEntries.map((e) => ({ e, kind: "FAR_FUTURE_GAME" as const }))];
+      // Picks the server held for their league (the line did not settle football or basketball): the team question.
+      const leagueHeldEntries =
+        mode === "screenshot" && !res.pickLimitBlocked
+          ? (res.leagueHeldItems ?? []).map((h) => {
+              const e = includedEntries[h.index];
+              return { e: { p: asLeagueQuestion(e.p, h), idx: e.idx }, kind: "AMBIGUOUS" as const };
+            })
+          : [];
+      const sending = [...toPark, ...heldEntries.map((e) => ({ e, kind: "FAR_FUTURE_GAME" as const })), ...leagueHeldEntries];
       let sentToReview: string[] = [];
       let reviewFailed = false;
       const parkedIdx = new Set<number>();
@@ -934,7 +969,11 @@ export function BulkImportForm({
       const leftFarFuture = notParked(validEntries, dedupeLabel, skippedFarFuture);
       const parkedHeld = new Set(heldEntries.flatMap((e, i) => (parkedIdx.has(e.idx) ? [i] : [])));
       const leftHeld = res.farFutureHeld.filter((_, i) => !(heldEntries.length > 0 && parkedHeld.has(i)));
-      const parkedHeldCount = res.farFutureHeld.length - leftHeld.length;
+      const parkedLeague = new Set(leagueHeldEntries.flatMap(({ e }, i) => (parkedIdx.has(e.idx) ? [i] : [])));
+      // `?? []`: a server still on the previous version (a page open across a deploy) sends no leagueHeld.
+      const serverLeagueHeld = res.leagueHeld ?? [];
+      const leftLeagueHeld = serverLeagueHeld.filter((_, i) => !parkedLeague.has(i));
+      const parkedHeldCount = res.farFutureHeld.length - leftHeld.length + (serverLeagueHeld.length - leftLeagueHeld.length);
       setResult({
         imported: res.imported,
         skipped: res.skipped - parkedHeldCount,
@@ -959,12 +998,14 @@ export function BulkImportForm({
         skippedTotalLinePending: leftTotalLine,
         skippedFarFuture: leftFarFuture,
         farFutureHeld: leftHeld,
+        leagueHeld: leftLeagueHeld,
         sentToReview,
         reviewFailed,
         enteredLive: res.enteredLive,
         pickLimitBlocked: res.pickLimitBlocked,
         parlaysImported: parlayRes?.success ? parlayRes.imported : 0,
         unmatchedParlays: parlayRes?.success ? parlayRes.unmatchedParlays : [],
+        heldSlips: heldSlips.map((v) => resolvedCapperName(v.slip.capperName) + " - " + v.slip.size + "-leg parlay: " + v.slip.legs.join(" + ")),
         parlayErrors: [
           ...(parlayRes && !parlayRes.success ? [parlayRes.error] : parlayRes?.success ? parlayRes.errors : []),
           ...(mlpRes && !mlpRes.success ? [mlpRes.error] : mlpRes?.success ? [...mlpRes.errors, ...(mlpRes.pickLimitBlocked ? [mlpRes.pickLimitBlocked.message] : [])] : []),
@@ -1183,10 +1224,12 @@ export function BulkImportForm({
           {option("singles", "Import legs as singles", false)}
         </div>
         {!support.ok && <p className="mt-1.5 text-xs text-amber-900 dark:text-amber-200">{support.reason}</p>}
-        <p className="mt-1 text-[11px] text-muted-foreground">
-          {choice === "parlay"
-            ? "Saved as one parlay at " + (slip.units ?? 1) + "u, each leg at its own line and odds."
-            : "Each leg is saved as its own pick at its own odds, 1u each - edit any leg like a single pick."}
+        <p className={"mt-1 text-[11px] " + (choice === "held" ? "font-semibold text-amber-900 dark:text-amber-200" : "text-muted-foreground")}>
+          {choice === "held"
+            ? SLIP_HELD_NOTE
+            : choice === "parlay"
+              ? "Saved as one parlay at " + (slip.units ?? 1) + "u, each leg at its own line and odds."
+              : "Each leg is saved as its own pick at its own odds, 1u each - edit any leg like a single pick."}
         </p>
         {legList}
       </div>
@@ -1998,6 +2041,11 @@ export function BulkImportForm({
                   title={(n) => n + " held for a game days away"}
                   note="They were NOT imported: each matched a game days from now. Paste them again and confirm the game if it is right."
                 />
+                <ResultGroup
+                  items={result.leagueHeld}
+                  title={(n) => n + " held: league unclear"}
+                  note="They were NOT imported: the team plays in two leagues and the line did not settle which game it is on. Paste them again without the league code and answer the team question."
+                />
                 {result.enteredLive.length > 0 && (
                   <details className="rounded-lg border border-border-subtle bg-card text-xs text-foreground">
                     <summary className={summaryClass}>
@@ -2041,6 +2089,11 @@ export function BulkImportForm({
                   items={result.unmatchedParlays}
                   title={(n) => n + " parlay" + (n === 1 ? "" : "s") + " couldn't match"}
                   note="One or both legs couldn't be resolved to today's schedule/odds. They were NOT imported."
+                />
+                <ResultGroup
+                  items={result.heldSlips}
+                  title={(n) => n + " parlay" + (n === 1 ? "" : "s") + " held: a leg couldn't be read"}
+                  note="Nothing of them was imported, not even the readable legs: saving part of a parlay would change the bet. Fix the leg and import again, or choose Import legs as singles."
                 />
                 <ResultGroup
                   items={result.unmatchedMlps}

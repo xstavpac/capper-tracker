@@ -130,7 +130,7 @@ export async function ingestBatch(source: IngestBatchSource, content: IngestBatc
       result.heldSlips.length +
       (result.importResult
         ? result.importResult.success
-          ? result.importResult.skipped - result.importResult.farFutureHeld.length
+          ? result.importResult.skipped - result.importResult.farFutureHeld.length - result.importResult.leagueHeld.length
           : 1
         : 0);
     const skipped = unexpected + result.duplicatesSkipped + result.hookSkipped;

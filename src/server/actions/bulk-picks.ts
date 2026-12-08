@@ -45,9 +45,7 @@ export async function previewBulkImportOdds(items: ResolvableItem[]): Promise<Re
   return (await previewBulkImportMatches(items)).odds;
 }
 
-export async function previewBulkImportMatches(
-  items: ResolvableItem[]
-): Promise<{ odds: Record<number, number>; games: Record<number, PreviewMatchedGame> }> {
+export async function previewBulkImportMatches(items: ResolvableItem[]): ReturnType<typeof previewBulkImportMatchesCore> {
   await requireUser();
   return previewBulkImportMatchesCore(items);
 }
@@ -129,7 +127,8 @@ async function resolveLegAndOdds(item: ResolvableItem, getOdds: OddsLoader, line
   mlFavoredSide: "HOME" | "AWAY" | null;
   lineUnresolved: boolean;
 }> {
-  const base = await resolveGameAndOdds(item, getOdds);
+  // A parlay leg keeps its parsed league: legs are stored with their own sport and have no review path to hold one in.
+  const base = await resolveGameAndOdds(item, getOdds, { leagueCheck: false });
   if (!base.matched || linesAsWritten || (item.betType !== "SPREAD" && item.betType !== "TOTAL")) {
     return { ...base, line: null, lineUnresolved: false };
   }

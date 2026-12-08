@@ -13,6 +13,7 @@ import {
   resolveGameForNickname,
   resolveGameForTeams,
   findMarketPricePoint,
+  findMarketSpreadLine,
   findMarketTotalLine,
   findFavoredSide,
   createRequestOddsLoader,
@@ -26,7 +27,11 @@ import {
   LIVE_SPORTS,
   RESOLVABLE_SPORT_KEYS,
 } from "@/server/data/odds";
-import { easternDateKey } from "@/lib/dates";
+import { addDaysToDateKey, easternDateKey } from "@/lib/dates";
+import { decideLeague, leagueCodeIn, lineFit, type LeagueCandidate, type LeagueFitBet, type PostedLines } from "@/lib/league-line-fit";
+import { leagueCounterpart } from "@/lib/league-counterpart";
+import { slashOpponentMismatch } from "@/lib/slash-matchup";
+import type { AmbiguousOption } from "@/lib/parse-catalog";
 import { namedPickDay, tokenRequestDay, type LineRejectReason, type TokenDayRule } from "@/lib/ingest-line-outcome";
 import { resolvePropOdds, isNflOddsPropMarket } from "@/server/data/nfl-prop-odds";
 import { resolveAnytimeGoalOdds, resolveThreeWayOdds } from "@/server/data/nhl-goal-scorer-odds";
@@ -99,8 +104,14 @@ export type BulkImportItem = {
   overrideDuplicate?: boolean;
   // The review screen's explicit "Yes, this game" on a pick whose matched game is past its sport's far-future threshold
   // (lib/far-future-game.ts). Without it an import that holds far-future picks (holdFarFuture) does not save one.
+  // The same yes lets through a pick held for its league (leagueHold) or its slash matchup (opponentHold).
   confirmFarFuture?: boolean;
-};
+} & LeagueSignals;
+
+// What the import's league check (resolveGameAndOdds, league-line-fit.ts) reads besides the line: see ParsedPick.
+//   sportExplicit: a section header named the league.  leagueHint: a code the parser read past (a "cbb" quarter).
+//   leagueChosen: a person picked the league - never second-guessed.
+export type LeagueSignals = { sportExplicit?: boolean; leagueHint?: string; leagueChosen?: boolean };
 
 // A pick the user (or the default) excluded as a possible duplicate. These
 // never reach the resolution loop, so the client reports them for the
@@ -138,6 +149,11 @@ export type BulkImportResult =
       farFutureHeld: string[];
       // The indexes in the request's items of the farFutureHeld picks; absent when none were held.
       farFutureHeldIndexes?: number[];
+      // holdFarFuture only: picks the league check held (resolveGameAndOdds' leagueHold) - the line did not settle which
+      // league's game it is on ("<capper> - <pick>: <why>"). Not inserted. leagueHeldItems: their item indexes and the
+      // question to ask (absent when none were held).
+      leagueHeld: string[];
+      leagueHeldItems?: { index: number; key: string; options: AmbiguousOption[] }[];
       // Picks inserted against a game already in progress (Pick.enteredLive), for the result's "Live entry" marker.
       enteredLive: string[];
       // Set only when the ENTIRE batch was rejected by the Free-plan pick
@@ -166,9 +182,10 @@ export type ResolvableItem = {
   period?: Period;
   inferredLine?: number;
   // The pick's exact line. Read for matching only under the bot API's day rule (a day or date the line names, e.g.
-  // "Thu" or "11/27", which the description may have dropped); ignored everywhere else.
+  // "Thu" or "11/27", which the description may have dropped); ignored everywhere else. The league check reads its
+  // league code ("cbb", "ncaaf").
   raw?: string;
-};
+} & LeagueSignals;
 
 // Tells the request's odds loader every team these items name, per sport, before any of them resolves - so its one
 // read per (sport, day) carries every game they can match (odds.ts createRequestOddsLoader). Call it as soon as the
@@ -244,7 +261,129 @@ function lookupGame(
 // today's final (the best match). Every other caller logs a finished game like any other.
 //
 // forceGame: skip matching and price the pick on this game (a review row's candidate chip). Not a lookup.
+//
+// leagueCheck (default on; off with forceGame): before matching, a pick on a name two leagues share (a school that
+// plays football and basketball, or a city the NFL and the NBA both play in) is checked against each league's game and
+// posted line (checkPickLeague, league-line-fit.ts). It may move the pick to the other league (`league` says which, with
+// the nicknames to match there) or hold it for review (leagueHold). A slash matchup whose written opponent is not the
+// matched game's opponent is held too (opponentHold). Callers build the row from `league`, not the item's own sport.
 export async function resolveGameAndOdds(
+  item: ResolvableItem,
+  getOdds: OddsLoader,
+  opts: ResolveOptions & { leagueCheck?: boolean } = {}
+): Promise<GameResolution & { league: { sportName: string; teamNicknames: string[] }; leagueHold: LeagueHold | null; opponentHold: boolean }> {
+  let effective = item;
+  let leagueHold: LeagueHold | null = null;
+  if (opts.leagueCheck !== false && !opts.forceGame) {
+    const check = await checkPickLeague(item, getOdds, opts.dayRule);
+    if (check.kind === "switch") {
+      effective = { ...item, sportName: check.sportName, teamNicknames: check.teamNicknames };
+      console.log("[league-check] moved", JSON.stringify({ from: item.sportName, to: check.sportName, reason: check.reason, raw: item.raw ?? item.description }));
+    } else if (check.kind === "review") {
+      leagueHold = check.hold;
+      console.log("[league-check] held", JSON.stringify({ sport: item.sportName, reason: check.hold.reason, raw: item.raw ?? item.description }));
+    }
+  }
+  const r = await resolveInLeague(effective, getOdds, opts);
+  // A slash matchup with one team recognized: the matched game's other team must be the one written.
+  let opponentHold = false;
+  const nicknames = canonicalNicknames(effective);
+  if (!opts.forceGame && r.matched && nicknames.length === 1) {
+    const side = sideForNickname({ homeTeam: r.homeTeam, awayTeam: r.awayTeam }, nicknames[0], sportKeyFor(effective.sportName));
+    if (side) {
+      const [picked, opponent] = side === "HOME" ? [r.homeTeam, r.awayTeam] : [r.awayTeam, r.homeTeam];
+      opponentHold = slashOpponentMismatch(item.raw ?? item.description, picked, opponent);
+    }
+  }
+  return { ...r, league: { sportName: effective.sportName, teamNicknames: effective.teamNicknames }, leagueHold, opponentHold };
+}
+
+// A pick held for its league: the review question (AMBIGUOUS_TEAM) - its key, the two leagues as choices, and why.
+export type LeagueHold = { key: string; options: AmbiguousOption[]; reason: string };
+
+const sportKeyFor = (sportName: string) => LIVE_SPORTS.find((s) => s.label.toUpperCase() === sportName.toUpperCase())?.key;
+
+type LeagueCheck =
+  | { kind: "keep" }
+  | { kind: "switch"; sportName: string; teamNicknames: string[]; reason: string }
+  | { kind: "review"; hold: LeagueHold };
+
+// The league check (see resolveGameAndOdds). Candidates: the team's game in each league by the same day rule as the
+// pick (live and final games included), the other league's only through the day after the arrival (or named) day - a
+// game a week out is not what the line is about. Reads only what matching already reads: the request's odds loader
+// (cached board lists and event reads); no extra database read.
+export async function checkPickLeague(item: ResolvableItem, getOdds: OddsLoader, dayRule?: TokenDayRule): Promise<LeagueCheck> {
+  if (item.leagueChosen || item.betType === "PLAYER_PROP" || item.betType === "NRFI") return { kind: "keep" };
+  const raw = item.raw ?? item.description;
+  const counterpart = leagueCounterpart({ sportName: item.sportName.toUpperCase(), teamNicknames: item.teamNicknames, raw });
+  if (!counterpart) return { kind: "keep" };
+  const current = counterpart.current.sport;
+  const paired = counterpart.paired.sport;
+  const named = item.leagueHint ?? (item.sportExplicit ? current : leagueCodeIn(raw));
+  const code = named === current || named === paired ? named : null;
+  const bet: LeagueFitBet = {
+    betType: item.betType,
+    period: item.period ?? "FULL_GAME",
+    line: importLine(item.betType, item.description) ?? item.inferredLine ?? null,
+  };
+
+  const at = new Date();
+  const requestDay = dayRule?.requestDay ?? tokenRequestDay(at);
+  const dayMatch: TokenDayMatch = { requestDay, namedDay: namedPickDay(raw, requestDay) };
+  const lastPairedDay = addDaysToDateKey(dayMatch.namedDay ?? requestDay, 1);
+  const legs = [
+    { sport: current, nicknames: canonicalNicknames(item), windowed: false },
+    { sport: paired, nicknames: counterpart.pairedNicknames, windowed: true },
+  ];
+  const candidates: LeagueCandidate[] = await Promise.all(
+    legs.map(async (leg): Promise<LeagueCandidate> => {
+      const sportKey = sportKeyFor(leg.sport);
+      if (!sportKey || !RESOLVABLE_SPORT_KEYS.includes(sportKey)) return { sport: leg.sport, hasGame: false, fit: "unknown" };
+      const { game } = await lookupGame(sportKey, leg.nicknames, item.gameNumber, getOdds, dayMatch, at).catch(() => ({ game: null }));
+      if (!game || (leg.windowed && easternDateKey(new Date(game.commenceTime)) > lastPairedDay)) return { sport: leg.sport, hasGame: false, fit: "unknown" };
+      const posted = await postedLinesFor(sportKey, game, leg.nicknames, bet, getOdds).catch(() => null);
+      return { sport: leg.sport, hasGame: true, fit: lineFit(leg.sport, bet, posted) };
+    })
+  );
+  const decision = decideLeague(current, code, candidates, bet);
+  if (decision.kind === "keep") return decision;
+  if (decision.kind === "switch") {
+    const teamNicknames = decision.sport === paired ? counterpart.pairedNicknames : item.teamNicknames;
+    return { kind: "switch", sportName: decision.sport, teamNicknames, reason: decision.reason };
+  }
+  return { kind: "review", hold: { key: counterpart.key, options: [counterpart.current, counterpart.paired], reason: decision.reason } };
+}
+
+// A matched game's posted full-game line for this bet (the number under its game tile), or null when the bet has no
+// posted line to compare (a moneyline, a half, a quarter, a team total).
+async function postedLinesFor(
+  sportKey: string,
+  game: ScoreGame,
+  nicknames: string[],
+  bet: LeagueFitBet,
+  getOdds: OddsLoader
+): Promise<PostedLines | null> {
+  if (bet.period !== "FULL_GAME" || bet.line === null) return null;
+  if (bet.betType === "TOTAL") return { spread: null, spreadMagnitude: null, total: await findMarketTotalLine(sportKey, game, "over", getOdds) };
+  if (bet.betType !== "SPREAD") return null;
+  const side = nicknames.length === 1 ? sideForNickname(game, nicknames[0], sportKey) : null;
+  if (side) return { spread: await findMarketSpreadLine(sportKey, game, side === "HOME" ? "home" : "away", getOdds), spreadMagnitude: null, total: null };
+  return { spread: null, spreadMagnitude: await findMarketSpreadLine(sportKey, game, "home", getOdds), total: null };
+}
+
+type ResolveOptions = {
+  retryOnMiss?: boolean;
+  altLines?: boolean;
+  buyPropOdds?: boolean;
+  pricing?: PricingOddsLoader;
+  realTimeIngest?: boolean;
+  dayRule?: TokenDayRule;
+  forceGame?: ScoreGame;
+};
+type GameResolution = Awaited<ReturnType<typeof resolveInLeague>>;
+
+// resolveGameAndOdds for the item's own league: matching and pricing, no league check.
+async function resolveInLeague(
   item: ResolvableItem,
   getOdds: OddsLoader,
   {
@@ -255,15 +394,7 @@ export async function resolveGameAndOdds(
     realTimeIngest = false,
     dayRule,
     forceGame,
-  }: {
-    retryOnMiss?: boolean;
-    altLines?: boolean;
-    buyPropOdds?: boolean;
-    pricing?: PricingOddsLoader;
-    realTimeIngest?: boolean;
-    dayRule?: TokenDayRule;
-    forceGame?: ScoreGame;
-  } = {}
+  }: ResolveOptions = {}
 ): Promise<{
   homeTeam: string;
   awayTeam: string;
@@ -725,9 +856,14 @@ export type PreviewMatchedGame = { homeTeam: string; awayTeam: string; gameTime:
 // capper's-own-odds rows included (they need the warning as much as any): for
 // those resolveGameAndOdds reads no price, so `odds` only ever carries rows
 // without one, as before.
-export async function previewBulkImportMatchesCore(
-  items: ResolvableItem[]
-): Promise<{ odds: Record<number, number>; games: Record<number, PreviewMatchedGame> }> {
+// leagues: rows the league check moved to the other league (the form shows them there); leagueHolds: rows it could not
+// place (the form asks its team question about them before import).
+export async function previewBulkImportMatchesCore(items: ResolvableItem[]): Promise<{
+  odds: Record<number, number>;
+  games: Record<number, PreviewMatchedGame>;
+  leagues: Record<number, { sportName: string; teamNicknames: string[] }>;
+  leagueHolds: Record<number, LeagueHold>;
+}> {
   const getOdds = createRequestOddsLoader();
   declareImportItems(getOdds, items);
   // The same pricing the import will use, so the price shown is the price stored.
@@ -735,18 +871,25 @@ export async function previewBulkImportMatchesCore(
 
   const enriched: Record<number, number> = {};
   const games: Record<number, PreviewMatchedGame> = {};
+  const leagues: Record<number, { sportName: string; teamNicknames: string[] }> = {};
+  const leagueHolds: Record<number, LeagueHold> = {};
   await Promise.all(
     items.map(async (item, i) => {
-      const { odds, matched, homeTeam, awayTeam, gameTime, enteredLive } = await resolveGameAndOdds(item, getOdds, {
+      const { odds, matched, homeTeam, awayTeam, gameTime, enteredLive, league, leagueHold } = await resolveGameAndOdds(item, getOdds, {
         altLines: true,
         buyPropOdds: true,
         pricing,
       });
+      if (leagueHold) {
+        leagueHolds[i] = leagueHold;
+        return;
+      }
+      if (league.sportName !== item.sportName) leagues[i] = league;
       if (matched && !item.hasExplicitOdds && odds !== item.odds) enriched[i] = odds;
       if (matched) games[i] = { homeTeam, awayTeam, gameTime: gameTime.toISOString(), inProgress: enteredLive };
     })
   );
-  return { odds: enriched, games };
+  return { odds: enriched, games, leagues, leagueHolds };
 }
 
 export type MissingTotalLineResult = {
@@ -783,11 +926,14 @@ export async function previewMissingTotalLinesCore(
       if (item.betType !== "TOTAL" || !item.totalSide) return;
       if (extractLine("TOTAL", item.description) !== null) return;
 
-      const liveSportKey = LIVE_SPORTS.find((s) => s.label.toUpperCase() === item.sportName.toUpperCase())?.key;
-      if (!liveSportKey || !RESOLVABLE_SPORT_KEYS.includes(liveSportKey)) return;
+      const itemSportKey = sportKeyFor(item.sportName);
+      if (!itemSportKey || !RESOLVABLE_SPORT_KEYS.includes(itemSportKey)) return;
 
-      const { matched, homeTeam, awayTeam, gameTime } = await resolveGameAndOdds(item, getOdds, { dayRule });
+      const { matched, homeTeam, awayTeam, gameTime, league } = await resolveGameAndOdds(item, getOdds, { dayRule });
       if (!matched) return;
+      // The matched game's league (the league check may have moved the pick).
+      const liveSportKey = sportKeyFor(league.sportName);
+      if (!liveSportKey) return;
 
       const point = await findMarketTotalLine(
         liveSportKey,
@@ -852,19 +998,21 @@ export async function checkDuplicatePicksForUser(
   // dedup key. The schedule/odds lookups are cached and shared per request.
   type Resolved = Omit<ResolvedDupCandidate, "dbDuplicateLabel"> & { capperId: string | null; sportName: string };
   const resolved = await Promise.all(
-    items.map(async (item, index): Promise<Resolved | null> => {
-      const normalized = normalizeName(item.capperName);
+    items.map(async (item0, index): Promise<Resolved | null> => {
+      const normalized = normalizeName(item0.capperName);
       const capper = capperByNormalizedName.get(normalized);
       const capperKey = capper ? capper.id : "new:" + normalized;
-      const capperName = capper ? capper.name : item.capperName;
+      const capperName = capper ? capper.name : item0.capperName;
 
       // Only checked once resolved to a real scheduled game - without that,
       // "same game" has nothing reliable to compare against (see
       // resolveGameAndOdds; unresolved items fall back to placeholder
       // homeTeam/awayTeam values that aren't safe to match on).
-      const { homeTeam, awayTeam, gameTime, odds, oddsSource, matched, pickedSide, mlFavoredSide } =
-        await resolveGameAndOdds(item, getOdds, { dayRule });
+      const { homeTeam, awayTeam, gameTime, odds, oddsSource, matched, pickedSide, mlFavoredSide, league } =
+        await resolveGameAndOdds(item0, getOdds, { dayRule });
       if (!matched) return null;
+      // Compared in the league the import will save it under (the league check may move it).
+      const item = { ...item0, ...league };
 
       // odds (not item.odds) - for a pick with no explicit price, item.odds
       // is still the parser's un-resolved default and would misclassify a
@@ -1005,10 +1153,14 @@ export async function importPicksForUser(
   //     by the insert. Not called for a far-future hold (onFarFutureHeld reports that one).
   // A Telegram line whose game was already FINAL when it arrived (resolveGameAndOdds' finalHold) is held the same way,
   // through onFarFutureHeld, with hold.issue "finished" - whatever holdFarFuture says.
+  // With holdFarFuture, a pick the league check held (leagueHold) is listed in leagueHeld and given to onLeagueHeld, and
+  // a slash matchup whose written opponent is not the matched game's (opponentHold) is held like a far-future pick, with
+  // hold.issue "opponent". confirmFarFuture lets either through.
   {
     realTimeIngest = false,
     holdFarFuture = false,
     onFarFutureHeld,
+    onLeagueHeld,
     dayRule,
     skipRecipientFanOut = false,
     onItemOutcome,
@@ -1017,6 +1169,7 @@ export async function importPicksForUser(
     realTimeIngest?: boolean;
     holdFarFuture?: boolean;
     onFarFutureHeld?: (itemIndex: number, row: DedupPickRow, hold: GameHold) => void;
+    onLeagueHeld?: (itemIndex: number, hold: LeagueHold) => void;
     dayRule?: TokenDayRule;
     skipRecipientFanOut?: boolean;
     onItemOutcome?: (itemIndex: number, outcome: ImportItemOutcome) => void;
@@ -1071,6 +1224,8 @@ export async function importPicksForUser(
   const farFutureHeld: string[] = [];
   // Parallel to farFutureHeld: the index in `items` of each held pick.
   const farFutureHeldIndexes: number[] = [];
+  const leagueHeld: string[] = [];
+  const leagueHeldItems: { index: number; key: string; options: AmbiguousOption[] }[] = [];
   // toInsert positions whose game was already in progress (row.enteredLive), for the result's "Live entry" list.
   const enteredLiveIdx = new Set<number>();
   // Every item that resolves cleanly gets queued here, not inserted yet -
@@ -1103,13 +1258,16 @@ export async function importPicksForUser(
   // In input order, so errors / unmatched lists / the skipped-line log read
   // exactly as they did when resolution itself was serial.
   for (let i = 0; i < items.length; i++) {
-    const item = items[i];
+    let item = items[i];
     try {
       // The capper is only created in the transaction below, so its one
       // per-item failure (findOrCreateCapper's own rule) is checked here.
       if (!item.capperName.trim()) throw new Error("Capper name is required.");
       const outcome = outcomes[i];
       if (!outcome.ok) throw outcome.err;
+      // The league the league check settled on (the item's own unless it moved the pick): the row is built from it.
+      item = { ...item, ...outcome.resolved.league };
+      const { leagueHold, opponentHold } = outcome.resolved;
 
       const {
         homeTeam,
@@ -1130,6 +1288,14 @@ export async function importPicksForUser(
         enteredLive,
         farFuture,
       } = outcome.resolved;
+      // The line did not settle which league's game it is on (league-line-fit.ts): a person chooses. Before the
+      // no-game refusal below - the league the pick was read as may have no game at all.
+      if (holdFarFuture && leagueHold && item.confirmFarFuture !== true) {
+        leagueHeld.push(item.capperName + " - " + item.description + ": " + leagueHold.reason);
+        leagueHeldItems.push({ index: i, key: leagueHold.key, options: leagueHold.options });
+        onLeagueHeld?.(i, leagueHold);
+        continue;
+      }
       if (resolvable && !matched) {
         // Don't persist this item at all - homeTeam/awayTeam/gameTime from
         // resolveGameAndOdds are just placeholders when matched is false,
@@ -1222,6 +1388,13 @@ export async function importPicksForUser(
         farFutureHeld.push(item.capperName + " - " + item.description + ": game already finished (" + awayTeam + " @ " + homeTeam + ")");
         farFutureHeldIndexes.push(i);
         onFarFutureHeld(i, row, { issue: "finished", nickname: finalHold.nickname, matchedGameId: matchedGame?.id ?? null });
+        continue;
+      }
+      // A slash matchup whose written opponent is not this game's: a person picks the game.
+      if (holdFarFuture && opponentHold && item.confirmFarFuture !== true) {
+        farFutureHeld.push(item.capperName + " - " + item.description + ": the opponent written is not " + (pickedSide === "HOME" ? awayTeam : pickedSide === "AWAY" ? homeTeam : awayTeam + " @ " + homeTeam));
+        farFutureHeldIndexes.push(i);
+        onFarFutureHeld?.(i, row, { issue: "opponent", nickname: canonicalNicknames(item)[0] ?? null, matchedGameId: matchedGame?.id ?? null });
         continue;
       }
       // A game days away is more often the wrong game than an advance post: not saved without the user's yes.
@@ -1344,6 +1517,8 @@ export async function importPicksForUser(
       duplicatesSkipped,
       farFutureHeld,
       ...(farFutureHeldIndexes.length > 0 ? { farFutureHeldIndexes } : {}),
+      leagueHeld,
+      ...(leagueHeldItems.length > 0 ? { leagueHeldItems } : {}),
       enteredLive: [],
       pickLimitBlocked: { message: result.message, remaining: result.remaining },
     };
@@ -1359,6 +1534,8 @@ export async function importPicksForUser(
     duplicatesSkipped,
     farFutureHeld,
     ...(farFutureHeldIndexes.length > 0 ? { farFutureHeldIndexes } : {}),
+    leagueHeld,
+    ...(leagueHeldItems.length > 0 ? { leagueHeldItems } : {}),
     enteredLive: result.insertedIndexes
       .filter((rowIndex) => enteredLiveIdx.has(rowIndex))
       .map((rowIndex) => toInsert[rowIndex].capperName + " - " + (toInsert[rowIndex].betDetail ?? "")),
@@ -1387,7 +1564,8 @@ export type PickRowResolution = { ok: true; row: DedupPickRow } | { ok: false; r
 //   far_future: the game is past its sport's far-future threshold (lib/far-future-game.ts).
 // nickname: the team whose games the row lists (canonical, as lookupGame takes it); matchedGameId: the feed id of the
 // game the held row was matched to (the row's best match).
-export type GameHold = { issue: "finished" | "far_future"; nickname: string | null; matchedGameId: string | null };
+//   opponent:   a slash matchup ("Angels/Orioles") matched a game against a team other than the one written.
+export type GameHold = { issue: "finished" | "far_future" | "opponent"; nickname: string | null; matchedGameId: string | null };
 
 // The item's team nicknames as matching uses them (curated aliases translated, duplicates dropped).
 export function canonicalNicknames(item: Pick<BulkImportItem, "teamNicknames">): string[] {
@@ -1433,7 +1611,8 @@ export function createPickRowResolver(
         ok: true,
         row: {
           capperName: item.capperName,
-          sportName: item.sportName,
+          // The league check's league (the item's own unless it moved the pick; never moved for a chosen league).
+          sportName: r.league.sportName,
           homeTeam: r.homeTeam,
           awayTeam: r.awayTeam,
           betType: item.betType,

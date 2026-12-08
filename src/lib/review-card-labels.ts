@@ -73,9 +73,10 @@ export function gameChipStatus(g: Pick<ChipGame, "status" | "commenceTime">, loc
 }
 
 // The row's amber issue line for a game-choice row: "Game already finished today" / "Game already finished Mon Dec 1",
-// or "Game is 3 days away" (from when the pick was received to the best match).
+// or "Game is 3 days away" (from when the pick was received to the best match), or "Opponent doesn't match the line"
+// (a slash matchup whose written opponent is not the matched game's).
 export function gameIssueText(
-  info: { issue: "finished" | "far_future"; receivedAt: string; candidates: (ChipGame & { best: boolean })[] },
+  info: { issue: "finished" | "far_future" | "opponent"; receivedAt: string; candidates: (ChipGame & { best: boolean })[] },
   local: boolean,
   nowMs: number,
   timeZone?: string
@@ -86,6 +87,7 @@ export function gameIssueText(
     const day = gameChipDay(best.commenceTime, true, nowMs, timeZone);
     return "Game already finished " + (day === "Today" || day === "Yesterday" || day === "Tomorrow" ? day.toLowerCase() : day);
   }
+  if (info.issue === "opponent") return "Opponent doesn't match the line";
   if (!best) return "Which game?";
   const n = Math.max(1, Math.round((Date.parse(best.commenceTime) - Date.parse(info.receivedAt)) / 86400000));
   return `Game is ${n} ${n === 1 ? "day" : "days"} away`;
