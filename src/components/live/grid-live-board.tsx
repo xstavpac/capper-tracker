@@ -259,7 +259,7 @@ export function GridLiveBoard({
       activeSport,
       sportLabel,
       matchedPicksByGame[selectedEntry.gameIndex] ?? [],
-      scoreLogos(selectedEntry.score),
+      scoreLogos(selectedEntry.score, activeSport, selectedEntry.game),
       boardTeamRecords(selectedEntry.score, selectedEntry.game, activeSport)
     );
 

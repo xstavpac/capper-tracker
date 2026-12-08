@@ -20,6 +20,8 @@ import {
   type ScoreGame,
 } from "./odds";
 import { normalizeEspnLogoUrl, mlbLogoUrl, scoreLogos } from "@/lib/team-logo";
+import { proTeamLogoUrl } from "@/lib/pro-team-logos";
+import { ESPN_PRO_TEAMS, espnTeamDoc } from "./__fixtures__/espn-pro-teams";
 
 let failures = 0;
 function check(label: string, actual: unknown, expected: unknown) {
@@ -151,6 +153,42 @@ async function main() {
   check("scoreLogos(undefined) is safe", scoreLogos(undefined), { home: null, away: null });
   const bare: ScoreGame = { ...client[0], homeLogoUrl: undefined, awayLogoUrl: undefined };
   check("a score row with no logo fields -> nulls", scoreLogos(bare), { home: null, away: null });
+
+  // ---- built-in pro-league logos, for a card the score feed has no logo for ----
+  const lac = { home: CDN + "nba/500/lac.png", away: CDN + "nba/500/phi.png" };
+  check("no score row: logos come from the team names", scoreLogos(undefined, "basketball_nba", card), lac);
+  check("a score row with no logo fields falls back too", scoreLogos(bare, "basketball_nba", card), lac);
+  check(
+    "the feed's logo wins; only the empty side falls back",
+    scoreLogos({ homeLogoUrl: CDN + "nba/500/feed.png", awayLogoUrl: null }, "basketball_nba", card),
+    { home: CDN + "nba/500/feed.png", away: CDN + "nba/500/phi.png" }
+  );
+  const wrong = ESPN_PRO_TEAMS.filter((row) => {
+    const [sportKey, , displayName] = row;
+    return proTeamLogoUrl(sportKey, displayName) !== normalizeEspnLogoUrl(espnTeamDoc(row).logos[1].href);
+  }).map((row) => row[2]);
+  check(`all ${ESPN_PRO_TEAMS.length} ESPN pro teams resolve to ESPN's own default logo`, wrong, []);
+  check(
+    "other spellings and former names",
+    [
+      proTeamLogoUrl("icehockey_nhl", "Montréal Canadiens"),
+      proTeamLogoUrl("icehockey_nhl", "St Louis Blues"),
+      proTeamLogoUrl("icehockey_nhl", "Utah Hockey Club"),
+      proTeamLogoUrl("baseball_mlb", "Oakland Athletics"),
+    ],
+    [CDN + "nhl/500/mtl.png", CDN + "nhl/500/stl.png", CDN + "nhl/500/uta.png", CDN + "mlb/500/ath.png"]
+  );
+  check(
+    "college, unknown, nickname-only and wrong-league names stay null",
+    [
+      proTeamLogoUrl("americanfootball_ncaaf", "Arizona Cardinals"),
+      proTeamLogoUrl("basketball_ncaab", "Duke Blue Devils"),
+      proTeamLogoUrl("americanfootball_nfl", "Nope"),
+      proTeamLogoUrl("icehockey_nhl", "Rangers"),
+      proTeamLogoUrl("basketball_nba", "New York Rangers"),
+    ],
+    [null, null, null, null, null]
+  );
 
   // ---- TeamMark: the logo, or exactly the old mark ----
   const fb = createElement("span", { id: "old-mark" });
