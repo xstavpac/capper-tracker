@@ -926,6 +926,75 @@ export const STATEMENT_LABELS: StatementLabel[] = [
     matches: (s) => /FROM odds_snapshots s\b/.test(s.text) && /o\.oc->>(?:'description'|\$\d+) AS player/.test(s.text),
     rowBytes: 80,
   },
+  // ---- Labelled 2026-12-08 (DB CPU investigation, prod pg_stat_statements texts) ----
+  // The page bundles return ONE jsonb row whose size depends on the user (the dashboard's units series alone is up
+  // to 2,000 points), and no prod size was measured, so they carry no rowBytes: the estimate is DEFAULT_ROW_BYTES
+  // per call, a floor. The three odds_snapshots summaries below do carry measured sizes: their result is a jsonb
+  // built FROM s.data, so without one the estimator counted each as a whole ~281 KB board.
+  {
+    // The /dashboard summary in one statement: pooled ALL-window totals, category tiles, the downsampled units
+    // series, the newest 10 picks, pending counts, the weekly trend and the roster trend. In pg_stat_statements
+    // the pooled NULL::text capperId is stored as $n::text.
+    label: "Dashboard summary bundle",
+    source: "buildDashboardBundleQuery (dashboard-summary.ts), via getDashboardSummary (/dashboard; cachedByTag 60 s, dashboard tag)",
+    matches: (s) =>
+      /^WITH w\(win, wstart, wend\) AS \(VALUES /.test(s.text) &&
+      /\), totals AS \( SELECT (?:NULL|\$\d+)::text AS "capperId",/.test(s.text) &&
+      /\bpending AS \(/.test(s.text) &&
+      /\bweekly AS \(/.test(s.text),
+  },
+  {
+    // The /dashboard's capper panels in one statement: hottest / coldest streaks, falling off, last-20 form and
+    // the league savant (whose season check reads game_results and, out of season, one odds_snapshots row in
+    // Postgres). Runs in parallel with the summary bundle on every uncached /dashboard load.
+    label: "Dashboard capper panels",
+    source: "buildCapperPanelsQuery (capper-panels.ts), via getCapperPanels (/dashboard; cachedByTag 60 s, dashboard tag)",
+    matches: (s) =>
+      /^WITH roster AS \(SELECT id, name, "colorTag", "isFavorite" FROM cappers WHERE "userId" = \$\d+ AND NOT "isTest"\), hot AS \(/.test(s.text) &&
+      /\bsv_feed AS \(/.test(s.text),
+  },
+  {
+    // The /cappers list in one statement (window totals per capper, the leaderboard rows, stat cards). The window
+    // VALUES list and the page's filters change the parameter count, so prod holds several variants of it.
+    label: "/cappers page bundle",
+    source: "loadCappersPageBundle (cappers-page-aggregates.ts), via getCappersPageData (/cappers; cachedByTag 60 s, dashboard tag)",
+    matches: (s) =>
+      /^WITH w\(win, wstart, wend\) AS \(VALUES /.test(s.text) &&
+      /\), roster AS \(SELECT id, name, "colorTag", "isFavorite", "createdAt" FROM cappers WHERE "userId" = \$\d+ AND NOT "isTest"\), ut AS \(/.test(s.text),
+  },
+  {
+    // Each game's id, teams and start, projected in Postgres from the day's board.
+    label: "Ticker odds (game list projection)",
+    source: "getTickerOddsUncached (odds.ts), via getTickerOddsForSport: the layout ticker, shared cache per sport and day (600 s, odds tag)",
+    matches: (s) =>
+      /^SELECT COALESCE\( ?\(SELECT jsonb_agg\( ?jsonb_build_object\( ?(?:'id'|\$\d+), g\.elem->>(?:'id'|\$\d+), (?:'homeTeam'|\$\d+), g\.elem->>/.test(s.text) &&
+      /\) AS games FROM odds_snapshots s WHERE s\."sportKey" = \$\d+ AND s\."fetchDate" = \$\d+$/.test(s.text),
+    // Measured on prod 2026-12-08 over the last 7 days' 35 rows: avg 3,146 B, max 17,461 B (a full NCAAB slate).
+    rowBytes: 3146,
+  },
+  {
+    // id + commenceTime of each game, one row per fetchDate asked for.
+    label: "Odds game stubs (id + start)",
+    source: "getOddsGameStubs (odds.ts): backfillOddsForSport (backfill-odds cron, every 4 h, per sport) and the CFL score-window gate",
+    matches: (s) =>
+      /^SELECT s\."fetchDate", COALESCE\( ?\(SELECT jsonb_agg\(jsonb_build_object\((?:'id'|\$\d+), g->>/.test(s.text) &&
+      /FROM odds_snapshots s WHERE s\."sportKey" = \$\d+ AND s\."fetchDate" = ANY\(/.test(s.text),
+    // Measured on prod 2026-12-08 over the same 35 rows: avg 1,750 B, max 9,502 B (fetchDate included).
+    rowBytes: 1750,
+  },
+  {
+    // Every top-level field of each game, its bookmakers trimmed in Postgres to the first book plus the first one
+    // carrying each of h2h / spreads / totals, with only those three markets kept.
+    label: "Board odds projection (/live, game page, import list)",
+    source:
+      "getBoardGamesProjection (odds-projections.ts), via getBoardOddsWithSource / readPastDayList / getYesterdayOddsForSport (odds.ts): shared cache per sport and day (until Eastern midnight, odds tag)",
+    matches: (s) =>
+      /^SELECT COALESCE\( ?\(SELECT jsonb_agg\( ?\(g\.elem - (?:'bookmakers'|\$\d+)\) \|\| jsonb_build_object\(/.test(s.text) &&
+      /\bseen_h2h\b/.test(s.text) &&
+      /FROM odds_snapshots s WHERE s\."sportKey" = \$\d+ AND s\."fetchDate" = \$\d+$/.test(s.text),
+    // Measured on prod 2026-12-08 over today's and yesterday's 10 rows: avg 18,616 B, max 44,922 B (NCAAB).
+    rowBytes: 18616,
+  },
 ];
 
 // ---------------------------------------------------------------------------
@@ -986,6 +1055,9 @@ const FIXED_LABELS = [
   "Swap market lines (fresh listing)",
   "Swap prop hedge stored lines",
   "Swap prop hedge seeded props",
+  "Ticker odds (game list projection)",
+  "Odds game stubs (id + start)",
+  "Board odds projection (/live, game page, import list)",
 ];
 
 const UNCLASSIFIABLE_LABELS = [
