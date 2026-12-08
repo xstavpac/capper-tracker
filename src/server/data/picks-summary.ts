@@ -12,6 +12,8 @@ import { mirrorScoreGame } from "@/lib/score-orientation";
 import { matchGameResult, MAX_GAME_TIME_DRIFT_MS } from "@/server/data/grading";
 import { mergedTimeWindows } from "@/lib/older-picks";
 import { recordStatsFromTotals, unitsWonOnBet, type RecordTotals } from "@/server/data/stats";
+import { cacheKeys } from "@/lib/cache-keys";
+import { cachedUserPickRead, idSetDigest } from "@/server/data/user-pick-caches";
 
 export type PicksSummaryFilters = {
   capperId?: string;
@@ -47,7 +49,14 @@ function toSummary(t: RecordTotals): PicksSummary {
 // which is derived from text and can't be expressed in SQL - see
 // summarizeLoadedPicks). Same win/loss/push, units and ROI math as /cappers
 // (WIN_UNITS + recordStatsFromTotals).
-export async function getPicksSummary(userId: string, f: PicksSummaryFilters): Promise<PicksSummary> {
+// Cached per user + filter set (user-pick-caches.ts, tag picks:<userId>, 300 s): every filter in the key, dates as
+// Eastern day keys. A plain object of numbers: nothing to revive.
+export function getPicksSummary(userId: string, f: PicksSummaryFilters): Promise<PicksSummary> {
+  const params = [f.capperId ?? "", f.sportId ?? "", f.status ?? "", f.startDateKey, f.endDateKey].join("|");
+  return cachedUserPickRead(userId, cacheKeys.picksSummary(userId, params), () => loadPicksSummary(userId, f));
+}
+
+export async function loadPicksSummary(userId: string, f: PicksSummaryFilters): Promise<PicksSummary> {
   const { start, end } = easternDateRange(f.startDateKey, f.endDateKey);
   const rows = await prisma.$queryRaw<
     {
@@ -103,8 +112,21 @@ export function summarizeLoadedPicks(
   return toSummary(t);
 }
 
-// All-time W-L for the cappers on the page, one grouped query.
+// All-time W-L for the cappers on the page, one grouped query. Cached per user + capper set (user-pick-caches.ts, tag
+// picks:<userId>, 300 s; the set as an order-insensitive digest). The Data Cache holds JSON, so the entry is the
+// [capperId, record] pairs and a NEW Map is built on every call.
 export async function getCapperAllTimeRecords(
+  userId: string,
+  capperIds: string[]
+): Promise<Map<string, { wins: number; losses: number }>> {
+  if (capperIds.length === 0) return new Map();
+  const pairs = await cachedUserPickRead(userId, cacheKeys.capperAllTimeRecords(userId, idSetDigest(capperIds)), async () =>
+    Array.from((await loadCapperAllTimeRecords(userId, capperIds)).entries())
+  );
+  return new Map(pairs.map(([id, rec]) => [id, { ...rec }]));
+}
+
+export async function loadCapperAllTimeRecords(
   userId: string,
   capperIds: string[]
 ): Promise<Map<string, { wins: number; losses: number }>> {

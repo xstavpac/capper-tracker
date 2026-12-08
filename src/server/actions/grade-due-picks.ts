@@ -1,8 +1,7 @@
 "use server";
 
-import { revalidateTag } from "next/cache";
 import { requireUser } from "@/server/auth";
-import { cacheKeys } from "@/lib/cache-keys";
+import { revalidateUserPickCaches } from "@/server/data/pick-cache-invalidation";
 import { RESOLVABLE_SPORT_KEYS } from "@/server/data/odds";
 import { gradeUserPagePicks } from "@/server/data/page-grading";
 import { revalidateLivePulse } from "@/server/data/live-pulse-invalidation";
@@ -28,7 +27,7 @@ export async function gradeDuePicksAction(sportKeys?: string[]): Promise<{ grade
 
   const graded = await gradeUserPagePicks(user.id, requested);
   if (graded > 0) {
-    revalidateTag(cacheKeys.dashboard(user.id));
+    revalidateUserPickCaches(user.id);
     // The Live tab's Picks Pulse counts read the rows' stored status.
     revalidateLivePulse(user.id);
   }

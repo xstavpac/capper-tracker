@@ -1,9 +1,8 @@
-import { revalidateTag } from "next/cache";
-import { persistFinalScores, type GameResultChange } from "@/server/data/grading";
+import { persistFinalScores, invalidateGradedUserCaches, type GameResultChange } from "@/server/data/grading";
 import { gradeSportRun, loadFuzzyRecheckGate } from "@/server/data/grading-run";
+import { readLeaguesWithDueSentLegs } from "@/server/data/sent-parlay-grading";
 import { RESOLVABLE_SPORT_KEYS, LIVE_SPORTS, scoreFeedFetches } from "@/server/data/odds";
 import { trackScoreSync, withFeedSyncs } from "@/server/data/feed-syncs";
-import { cacheKeys } from "@/lib/cache-keys";
 import { revalidateLivePulseAfterGrading } from "@/server/data/live-pulse-invalidation";
 import { runCronLogged } from "@/server/data/cron-runs";
 import { cleanupSettledParlays, stampSettledParlays } from "@/server/data/sent-parlay-settle";
@@ -66,6 +65,8 @@ async function run(): Promise<Response> {
   // Which fuzzy-graded picks this run re-checks (grading-run.ts): one
   // cron_runs read for the whole run, before any sport.
   const fuzzyGate = await loadFuzzyRecheckGate();
+  // Which leagues have a due My Parlays leg at all: one grouped read for the run, so the other leagues skip theirs.
+  const sentLegLeagues = await readLeaguesWithDueSentLegs();
 
   const results = await withFeedSyncs("scores", (scoreSyncs) => Promise.all(
     RESOLVABLE_SPORT_KEYS.map(async (sportKey) => {
@@ -86,7 +87,7 @@ async function run(): Promise<Response> {
         legRegrading,
         sentLegGrading,
         timing: { gradeMs, regradeMs, legGradeMs, legRegradeMs, sentLegGradeMs },
-      } = await gradeSportRun(sportKey, sportName, { fuzzyGate, changes: gameResultChanges });
+      } = await gradeSportRun(sportKey, sportName, { fuzzyGate, changes: gameResultChanges, sentLegLeagues });
 
       return {
         sport: sportKey,
@@ -139,10 +140,9 @@ async function run(): Promise<Response> {
   });
   console.log(JSON.stringify({ tag: "sent-parlays-settle", ms: sentParlays[1], ...sentParlays[0] }));
 
-  const changedUserIds = new Set<string>(results.flatMap((r) => [...r.changedUserIds]));
-  for (const userId of changedUserIds) {
-    revalidateTag(cacheKeys.dashboard(userId));
-  }
+  // One batch for the run (grading.ts's hook): each distinct user whose picks changed, never per pick or per sport
+  // (dashboard + picks:<userId> tags).
+  const changedUserIds = invalidateGradedUserCaches(results.map((r) => r.changedUserIds));
   // The Live tab's Picks Pulse counts read the rows' stored status: the same users' current slate entry.
   revalidateLivePulseAfterGrading(changedUserIds);
 

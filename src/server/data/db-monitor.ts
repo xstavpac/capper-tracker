@@ -30,7 +30,21 @@ import { DEFAULT_ROW_BYTES, TOP_STATEMENT_LIMIT, columnBytesForSql, type Counter
 // Temp spill: pg_stat_statements(showtext => true) builds every statement's text into a
 // tuplestore that spills to disk past work_mem (2 MB on prod; ~10 MB of temp written per
 // read, 2026-12-01 EXPLAIN). SET LOCAL work_mem = 32MB for the one read keeps it in memory.
-export const CANDIDATE_POOL = 45;
+//
+// Grouping (2026-12-07): Prisma sends `IN ($1,$2,...)` with one placeholder per value, so every list length is its own
+// pg_stat_statements entry (and every later $n shifts). The read groups statements on their text with each IN-list of
+// placeholders collapsed to `IN ($...)` and every `$n` to `$n` - so the variants of one statement are one row, counters
+// summed, shown with the text and queryid of its biggest variant and a variant count. (On prod 2026-12-07: 312
+// IN-list entries; the largest group, My Parlays' legs by ticket ids, was 24 entries.)
+//
+// The pool feeds three things: the top list (TOP_STATEMENT_LIMIT by bytes or rows), the FIXED / PER-USER breakdown
+// (lib/db-monitor.ts classifyByScope), and the top-by-execution-time list - so it is the top CANDIDATE_POOL by the
+// selected order PLUS the top EXEC_POOL by total execution time. Totals over ALL public-table statements come back too
+// ("estAll", "rowsAll", "execAll"), so the breakdown can say how much of the whole the pool covers. activeUsers: the
+// distinct users with a live_snapshots row (the 5-min cron writes one per user with a slate that day) since the stats
+// reset's Eastern day - the denominator of "per-user bytes per active user".
+export const CANDIDATE_POOL = 100;
+export const EXEC_POOL = 15;
 
 export type DbMonitorSnapshotResult = { ok: true; snapshot: RawSnapshot } | { ok: false; reason: string };
 
@@ -39,7 +53,11 @@ type Row = {
   dealloc: number | null;
   totalRows: number;
   statementCount: number;
-  top: { queryid: string; query: string; calls: number; rows: number; totalExecMs: number }[] | null;
+  estAll: number;
+  rowsAll: number;
+  execAll: number;
+  activeUsers: number;
+  top: { queryid: string; query: string; calls: number; rows: number; totalExecMs: number; variants: number }[] | null;
 };
 
 // The monitor's one read. Prisma.sql takes the template's cooked strings, so every regex
@@ -48,10 +66,17 @@ type Row = {
 // sql-regex-backslash-acceptance-test.ts checks the text actually sent.
 export function dbMonitorSql(widths: string, sort: MonitorSort): Prisma.Sql {
   return Prisma.sql`
-      WITH s AS (
-        SELECT queryid, query, calls, rows, total_exec_time
+      WITH s0 AS (
+        SELECT queryid, query, calls, rows, total_exec_time,
+          regexp_replace(regexp_replace(query, 'IN \\((\\$\\d+(, ?)?)+\\)', 'IN ($...)', 'g'), '\\$\\d+', '$n', 'g') AS shape
         FROM extensions.pg_stat_statements
         WHERE dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
+      ),
+      s AS (
+        SELECT (array_agg(queryid ORDER BY rows DESC, queryid))[1] AS queryid,
+          (array_agg(query ORDER BY rows DESC, queryid))[1] AS query,
+          sum(calls) AS calls, sum(rows) AS rows, sum(total_exec_time) AS total_exec_time, count(*)::int AS variants
+        FROM s0 GROUP BY shape
       ),
       re AS (
         SELECT '(^|[^.\\w"]|"?public"?\\.)"?(' || string_agg(tablename, '|') || ')"?($|[^\\w"])' AS pattern
@@ -76,21 +101,30 @@ export function dbMonitorSql(widths: string, sort: MonitorSort): Prisma.Sql {
           AND s.query NOT LIKE '%query_stat_daily%'
       ),
       top AS (
-        SELECT * FROM ranked
-        ORDER BY CASE WHEN ${sort}::text = 'rows' THEN rows::float8 ELSE est END DESC, rows DESC
-        LIMIT ${CANDIDATE_POOL}
-      )
+        (SELECT * FROM ranked
+         ORDER BY CASE WHEN ${sort}::text = 'rows' THEN rows::float8 ELSE est END DESC, rows DESC
+         LIMIT ${CANDIDATE_POOL})
+        UNION
+        (SELECT * FROM ranked ORDER BY total_exec_time DESC LIMIT ${EXEC_POOL})
+      ),
+      info AS (SELECT stats_reset, dealloc FROM extensions.pg_stat_statements_info)
       SELECT
-        (SELECT stats_reset FROM extensions.pg_stat_statements_info) AS "statsReset",
-        (SELECT dealloc FROM extensions.pg_stat_statements_info)::float8 AS "dealloc",
-        (SELECT coalesce(sum(rows), 0) FROM s)::float8 AS "totalRows",
-        (SELECT count(*) FROM s)::int AS "statementCount",
+        (SELECT stats_reset FROM info) AS "statsReset",
+        (SELECT dealloc FROM info)::float8 AS "dealloc",
+        (SELECT coalesce(sum(rows), 0) FROM s0)::float8 AS "totalRows",
+        (SELECT count(*) FROM s0)::int AS "statementCount",
+        (SELECT coalesce(sum(est), 0) FROM ranked)::float8 AS "estAll",
+        (SELECT coalesce(sum(rows), 0) FROM ranked)::float8 AS "rowsAll",
+        (SELECT coalesce(sum(total_exec_time), 0) FROM ranked)::float8 AS "execAll",
+        (SELECT count(DISTINCT "userId") FROM live_snapshots
+          WHERE "slateDate" >= coalesce(((SELECT stats_reset FROM info) AT TIME ZONE 'America/New_York')::date, current_date - 30))::int AS "activeUsers",
         (SELECT jsonb_agg(jsonb_build_object(
             'queryid', queryid::text,
             'query', query,
             'calls', calls::float8,
             'rows', rows::float8,
-            'totalExecMs', round(total_exec_time::numeric, 1)::float8
+            'totalExecMs', round(total_exec_time::numeric, 1)::float8,
+            'variants', variants
           ) ORDER BY rows DESC) FROM top) AS "top"
     `;
 }
@@ -109,6 +143,10 @@ export async function loadDbMonitorSnapshot(sort: MonitorSort = "bytes"): Promis
         dealloc: row.dealloc ?? 0,
         totalRows: row.totalRows,
         statementCount: row.statementCount,
+        estAll: row.estAll,
+        rowsAll: row.rowsAll,
+        execAll: row.execAll,
+        activeUsers: row.activeUsers,
         top: row.top ?? [],
       },
     };

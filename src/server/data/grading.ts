@@ -27,6 +27,7 @@ import { indexNflBoxScore, isOffensePlayer, matchNflPlayerName, type BoxPlayer }
 import type { RosterPlayer } from "@/server/data/nfl-roster";
 import { closestByTime, easternDateKey, sameEasternDay } from "@/lib/dates";
 import { isPreseasonGame } from "@/lib/sport-seasons";
+import { revalidateUserPickCaches } from "@/server/data/pick-cache-invalidation";
 import { threeWayWording } from "@/lib/nhl-three-way";
 import { settleOutcome, segmentFromLinescore, ncaabGradesPeriod, type SettleOutcome, type SettleSpec, type SegmentScore } from "@/lib/settle";
 import { teamOrientation } from "@/lib/score-orientation";
@@ -1761,10 +1762,23 @@ export function regradeLookbackCutoff(now: Date = new Date()): Date {
 // - 2d .. newest + 2d, the same window findMatchingGameResult applies per
 // pick), matched in memory via the pure matchGameResult, and writes go out in
 // BULK_GRADE_CONCURRENCY-sized concurrent chunks - never one await per pick.
-// changedUserIds is returned so a Route Handler caller (the cron) can
-// revalidateTag each affected user's cached surfaces; the page-load callers
-// ignore it (revalidateTag is illegal during render - they rely on the cache
-// TTL instead).
+// changedUserIds is returned so the grade-picks cron can hand every pass's set
+// to invalidateGradedUserCaches (below) once per run. The page-load path
+// (gradeDuePicksAction -> gradeUserPagePicks) runs in a Server Action, after
+// paint, and busts the viewer's own tags there when it graded anything.
+
+// Cache-invalidation hook for a grading run. Takes the changedUserIds of every
+// pass in the run (all sports, pick and leg passes alike), and busts
+// picks:<u> + dashboard:<u> ONCE per distinct user - never per pick, never per
+// sport. Only users whose stored pick rows actually changed are in those sets,
+// so no other user's entries are touched. Returns the union (the run's
+// invalidatedUsers). A no-op outside a Next route context (scripts, tsx tests).
+export function invalidateGradedUserCaches(changedUserIdSets: Iterable<Iterable<string>>): Set<string> {
+  const users = new Set<string>();
+  for (const set of changedUserIdSets) for (const u of set) users.add(u);
+  revalidateUserPickCaches(users);
+  return users;
+}
 
 // Exactly the GameResult columns matchGameResult/resolveOutcome/gradePlayerProp
 // read for a pick or leg in this pool-based path (see GradableGameResult above

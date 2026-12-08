@@ -12,8 +12,7 @@
 //     (carryManualGradeToCopies in picks.ts); copies already graded are never touched;
 //   - cross-user aggregates (platform_category_rates, grading health, backtests) skip isRecipientCopy rows.
 // Delivery is best-effort: a failure is logged and never fails or rolls back the source's import.
-import { revalidateTag } from "next/cache";
-import { cacheKeys } from "@/lib/cache-keys";
+import { revalidateUserPickCaches } from "@/server/data/pick-cache-invalidation";
 import { revalidateLivePulse } from "@/server/data/live-pulse-invalidation";
 import { prisma } from "@/lib/prisma";
 import { getCapperRoster, revalidateCapperRoster } from "@/server/data/capper-roster";
@@ -67,7 +66,7 @@ export async function fanOutImportedPicks(sourceUserId: string, copies: Recipien
         if (out.allowed) {
           result.delivered += out.created.length;
           result.skippedDuplicates += out.skippedDuplicates.length;
-          revalidateTag(cacheKeys.dashboard(recipientId));
+          revalidateUserPickCaches(recipientId);
           if (out.created.length > 0) revalidateLivePulse(recipientId, out.insertedIndexes.map((i) => rows[i].gameTime));
           // Only a delivery that added a capper to this recipient's roster (the first one from a given source capper).
           if (out.cappersAdded > 0) revalidateCapperRoster(recipientId);
@@ -172,5 +171,7 @@ export async function listRecipientCopyIds(recipientUserId: string): Promise<str
 export async function deleteRecipientCopiesById(recipientUserId: string, ids: string[]): Promise<number> {
   if (ids.length === 0) return 0;
   const done = await prisma.pick.deleteMany({ where: { id: { in: ids }, userId: recipientUserId, isRecipientCopy: true } });
+  // The recipient's per-user pick reads and dashboard (a no-op when run from a script, which leaves it to the TTL).
+  if (done.count > 0) revalidateUserPickCaches(recipientUserId);
   return done.count;
 }

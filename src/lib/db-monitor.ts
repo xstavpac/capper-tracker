@@ -787,7 +787,182 @@ export const STATEMENT_LABELS: StatementLabel[] = [
     source: "readFuzzyGradedLegs (parlay-grading.ts), via regradeAllFuzzyMatchedLegs (grade-picks cron)",
     matches: (s) => reads(s, "legs") && has(s, /"legs"\."gradedViaFuzzyMatch" = \$\d+/) && has(s, /ORDER BY "legs"\."gameTime" DESC/),
   },
+  // ---- Labelled 2026-12-07 from prod's "(unlabeled v1)" baselines (pg_stat_statements texts) ----
+  {
+    // One user's slate (an Eastern day's gameTime window, VOID excluded) for the Picks Pulse counts and net.
+    label: "Picks Pulse rows",
+    source: "livePulseRowsQuery (live-pulse-rows.ts): the Live tab's Pulse card and the 5-min live-snapshots cron, per user",
+    matches: (s) => /^SELECT p\.id, p\.units, p\.odds, p\.status::text AS status, p\."gameTime", CASE WHEN p\.status = /.test(s.text) && /FROM picks p JOIN sports s ON /.test(s.text),
+  },
+  {
+    label: "Pulse chart snapshots",
+    source: "readLiveSnapshotRows / its day-range twin (live-snapshots.ts): the Pulse chart's points for one user",
+    matches: (s) => /s\."netCents" AS c\b/.test(s.text) && /FROM live_snapshots s JOIN users u ON u\.id = s\."userId" WHERE u\."supabaseId" = /.test(s.text),
+  },
+  {
+    label: "Capper name decisions",
+    source: "getCapperNameDecisions (capper-name-decisions.ts): the user's saved capper-name answers, on every import",
+    matches: (s) => reads(s, "capper_name_decisions") && whereIs(s, /^"capper_name_decisions"\."userId" = \$\d+$/),
+  },
+  {
+    // Distinct (home, away) of the sport's PENDING picks and MLP legs in the window: which finals persistFinalScores keeps.
+    label: "Final-score team pairs",
+    source: "fetchPendingPickTeamPairs (grading.ts), via persistFinalScores (grade-picks / refresh-scores crons)",
+    matches: (s) => /^SELECT DISTINCT p\."homeTeam", p\."awayTeam" FROM picks p JOIN sports s ON /.test(s.text),
+  },
+  {
+    // The ev-check cron's claims: an UPDATE ... RETURNING of the picks due a T-20 / T-2 check (the rows it then prices).
+    label: "+EV claim (T-20)",
+    source: "claimDuePicks (ev-check.ts, ev-check cron): picks due their T-20 check, claimed and returned",
+    matches: (s) => /^UPDATE "picks" p SET "evT20DoneAt" = \$\d+ FROM "sports" s WHERE /.test(s.text) && /\bRETURNING\b/.test(s.text),
+    rowBytes: 200,
+  },
+  {
+    label: "+EV claim (T-2)",
+    source: "claimDuePicks (ev-check.ts, ev-check cron): picks due their T-2 check, claimed and returned",
+    matches: (s) => /^UPDATE "picks" p SET "evT2DoneAt" = \$\d+, "evT20DoneAt" = COALESCE\(/.test(s.text) && /\bRETURNING\b/.test(s.text),
+    rowBytes: 200,
+  },
+  {
+    // One row per pick whose stored +EV value changed (writeBack skips the no-op ones); each column set is its own text.
+    label: "+EV write-back",
+    source: "writeEvUpdate (ev-check.ts), via writeBack in the ev-check cron",
+    matches: (s) => /^UPDATE "picks" SET "ev\w+" = \$\d+(?:, "ev\w+" = \$\d+)* WHERE "id" = \$\d+ AND "gameTime" > now\(\)$/.test(s.text),
+  },
+  {
+    label: "Feed health upsert",
+    source: "feedSyncUpsertSql (feed-syncs.ts): one statement per cron run's batch of feed outcomes (ops console Feed health)",
+    matches: (s) => s.text.startsWith("INSERT INTO feed_syncs "),
+  },
+  {
+    label: "Team profiles season finals",
+    source: "writeTeamProfiles (team-profiles.ts): a league's regular-season finals with scores",
+    matches: (s) =>
+      reads(s, "team_game_lines") && has(s, /"team_game_lines"\."season" = \$\d+/) && has(s, /"team_game_lines"\."seasonType" = \$\d+/) && has(s, /"team_game_lines"\."status" = \$\d+/),
+  },
+  {
+    label: "My Parlays tickets",
+    source: "readMyParlays (my-parlays.ts): the user's recent sent tickets, newest first",
+    matches: (s) => reads(s, "sent_parlays") && has(s, /"sent_parlays"\."userId" = \$\d+ AND "sent_parlays"\."sentAt" >= /) && has(s, /ORDER BY "sent_parlays"\."number" DESC/),
+  },
+  {
+    // Prisma's nested `legs` select: one IN-list statement per ticket count (grouped as one row by the monitor read).
+    label: "My Parlays legs",
+    source: "readMyParlays (my-parlays.ts): the legs of the tickets above, by ticket id",
+    matches: (s) => reads(s, "sent_parlay_legs") && has(s, /"sent_parlay_legs"\."sentParlayId" IN \(/) && has(s, /ORDER BY "sent_parlay_legs"\."legIndex" ASC/),
+  },
+  {
+    label: "Sent-leg grading (due legs)",
+    source: "readDueSentLegs (sent-parlay-grading.ts, grade-picks cron): a league's PENDING My Parlays legs whose game started",
+    matches: (s) =>
+      reads(s, "sent_parlay_legs") && has(s, /"sent_parlay_legs"\."status" = CAST\(/) && has(s, /"sent_parlay_legs"\."leagueName" = \$\d+/) && has(s, /"sent_parlay_legs"\."gameTime" >= /),
+  },
+  {
+    label: "Odds API usage log insert",
+    source: "persistOddsApiUsage (odds-api-usage.ts): one row per Odds API call",
+    matches: (s) => s.text.startsWith('INSERT INTO "odds_api_usage_log" '),
+  },
+  {
+    // The import's duplicate check: the user's picks by the pasted picks' cappers and sports, in their gameTime span.
+    label: "Import duplicate check",
+    source: "existingPicksWhere (duplicate-db-match.ts), via importPicksForUser (bulk-import-core.ts)",
+    matches: (s) =>
+      reads(s, "picks") && has(s, USER_EQ) && has(s, CAPPER_IN) && has(s, /"picks"\."sportId" IN \(/) && has(s, GAME_TIME_GTE) && has(s, /"picks"\."gameTime" <= /),
+  },
+  {
+    // Prisma's nested userOverrides select: the enabled overrides of the flags read.
+    label: "Feature flag overrides",
+    source: "loadFeatureFlagSnapshot (feature-flags.ts; 60 s cache) - the sidebar's flag snapshot",
+    matches: (s) => reads(s, "feature_flag_user_overrides") && has(s, /"feature_flag_user_overrides"\."enabled" = \$\d+/) && has(s, /"feature_flag_user_overrides"\."flagKey" IN \(/),
+  },
+  {
+    label: "Active recipients (import fan-out)",
+    source: "getActiveRecipientIds (pick-recipients.ts): one per import, uncached so a pause applies at once",
+    matches: (s) => reads(s, "pick_recipients") && whereIs(s, /^"pick_recipients"\."sourceUserId" = \$\d+ AND "pick_recipients"\."status" = CAST/),
+  },
+  {
+    label: "Prop line exact read",
+    source: "exactLine (nba-prop-odds.ts prop-line store): one fetched line's books, for prop pricing",
+    matches: (s) =>
+      reads(s, "odds_prop_lines") && has(s, /"odds_prop_lines"\."fetchId" = \$\d+ AND "odds_prop_lines"\."side" = \$\d+ AND "odds_prop_lines"\."point" = \$\d+/),
+  },
 ];
+
+// ---------------------------------------------------------------------------
+// FIXED vs PER-USER (item I)
+// ---------------------------------------------------------------------------
+//
+// FIXED: work that does not grow with the number of users - crons over games, odds, rosters, reference reads cached
+// fleet-wide. PER-USER: grows with users (one user's page or import, or a cron pass over every user's picks / legs,
+// whose rows scale with the users' picks). UNCLASSIFIABLE: no label, or a one-off (a migration, a manual backfill, a
+// removed feature) that is not recurring traffic. db-monitor-acceptance-test.ts pins that every label is classified.
+export type StatementScope = "fixed" | "per-user" | "unclassifiable";
+
+const FIXED_LABELS = [
+  "Grading sport lookup",
+  "Game results window",
+  "Fuzzy gate: last OK run",
+  "Fuzzy gate: new finals",
+  "Game results by externalId",
+  "Game results linescore by id",
+  "Final-score state",
+  "Final-score write (new/changed)",
+  "Odds for tendencies",
+  "Tendency game results",
+  "Tendency upsert",
+  "Tendencies by sport",
+  "Tendency snapshot upsert",
+  "Tendency history (model)",
+  "Tendency history (batch)",
+  "Game observations (model)",
+  "Decay-delta persisted ids",
+  "Team record snapshot",
+  "Situational snapshot upsert",
+  "NFL situational rates read",
+  "NFL team stat upsert",
+  "Roster cache (grading / import recovery)",
+  "Roster refresh diff",
+  "NFL roster names (bulk import)",
+  "Platform rates recompute",
+  "Platform rates read",
+  "Heavy Consensus stored ids",
+  "Heavy Consensus upsert",
+  "DB Monitor: self-read (pg_stat_statements)",
+  "DB Monitor: self-write (baseline update)",
+  "DB Monitor: self-read (baselines)",
+  RECENT_SWINGS_LINES_LABEL,
+  "Odds event summaries (prop seeds)",
+  "Odds prop merge (write)",
+  "Odds snapshot full row",
+  "Odds seed check (refresh-odds, batched)",
+  "Odds snapshot createdAt check (fresh-odds, batched)",
+  "Odds API usage count",
+  "Final-score team pairs",
+  "Feed health upsert",
+  "Team profiles season finals",
+  "Odds API usage log insert",
+  "Feature flag overrides",
+  "Prop line exact read",
+];
+
+const UNCLASSIFIABLE_LABELS = [
+  "Migrate deploy (build-time)",
+  "Heavy Consensus history (manual all-history backfill)",
+  "Zone model game results (removed feature)",
+  "Pick uniqueKey write",
+  "Pick uniqueKey backfill (cursor read)",
+];
+
+// Everything else in STATEMENT_LABELS is PER-USER; the test lists them so a new label has to be placed on purpose.
+const SCOPE_BY_LABEL = new Map<string, StatementScope>([
+  ...FIXED_LABELS.map((l): [string, StatementScope] => [l, "fixed"]),
+  ...UNCLASSIFIABLE_LABELS.map((l): [string, StatementScope] => [l, "unclassifiable"]),
+]);
+
+export function scopeFor(label: string | null): StatementScope {
+  if (label === null) return "unclassifiable";
+  return SCOPE_BY_LABEL.get(label) ?? (STATEMENT_LABELS.some((l) => l.label === label) ? "per-user" : "unclassifiable");
+}
 
 export function labelEntryFor(s: StatementShape): StatementLabel | null {
   return STATEMENT_LABELS.find((l) => l.matches(s)) ?? null;
@@ -1032,12 +1207,19 @@ export function redactLiterals(sql: string): string {
 // View model
 // ---------------------------------------------------------------------------
 
-export type RawStatement = { queryid: string; query: string; calls: number; rows: number; totalExecMs: number };
+// variants: how many pg_stat_statements entries the monitor read grouped into this one (IN-list lengths; 1 if absent).
+export type RawStatement = { queryid: string; query: string; calls: number; rows: number; totalExecMs: number; variants?: number };
 export type RawSnapshot = {
   statsReset: Date | null;
   dealloc: number;
   totalRows: number;
   statementCount: number;
+  // Over EVERY public-table statement, not just the pool: rows and total execution ms (coverage of the breakdown).
+  rowsAll?: number;
+  execAll?: number;
+  estAll?: number;
+  // Distinct users with a live_snapshots row since the stats reset's Eastern day (server/data/db-monitor.ts).
+  activeUsers?: number;
   // The candidates: loadDbMonitorSnapshot reads more than TOP_STATEMENT_LIMIT (ranked in SQL),
   // and buildMonitorView keeps the top TOP_STATEMENT_LIMIT by its own measure.
   top: RawStatement[];
@@ -1069,7 +1251,33 @@ export type MonitorRow = {
   // some of these reads are wide by design (a linescore by id), so it doesn't raise the dot.
   wide: string[];
   flags: RedFlag[];
+  // pg_stat_statements entries grouped into this row (Prisma IN-list lengths); 1 = no grouping.
+  variants: number;
+  scope: StatementScope;
 };
+
+export type ScopeTotals = { statements: number; rows: number; estBytes: number; execMs: number };
+
+// Item I: the pool's rows and estimated bytes by class, and a straight-line projection to 10k active users.
+export type ScopeBreakdown = {
+  fixed: ScopeTotals;
+  perUser: ScopeTotals;
+  unclassifiable: ScopeTotals;
+  // Share of ALL public-table rows the pool (and so this breakdown) covers; null when the snapshot has no total.
+  rowCoverage: number | null;
+  activeUsers: number | null;
+  // Days the counters cover (since the stats reset); null when the reset time is unknown.
+  days: number | null;
+  // Bytes per day: FIXED, and PER-USER per active user. Null when days (or active users) are unknown / zero.
+  fixedPerDay: number | null;
+  perUserPerActiveUserPerDay: number | null;
+  // fixedPerDay + perUserPerActiveUserPerDay x PROJECTION_USERS, per day and per 30-day month.
+  projectedPerDay: number | null;
+  projectedPerMonth: number | null;
+};
+
+export const PROJECTION_USERS = 10_000;
+export const TOP_BY_EXEC = 10;
 
 export type MonitorView = {
   statsReset: Date | null;
@@ -1084,7 +1292,44 @@ export type MonitorView = {
   sort: MonitorSort;
   rows: MonitorRow[];
   flaggedCount: number;
+  // Item J: the pool's top TOP_BY_EXEC by total execution time (the SQL adds the top EXEC_POOL by time to the pool).
+  topByExec: MonitorRow[];
+  execAll: number | null;
+  scopes: ScopeBreakdown;
 };
+
+function emptyTotals(): ScopeTotals {
+  return { statements: 0, rows: 0, estBytes: 0, execMs: 0 };
+}
+
+export function buildScopeBreakdown(all: MonitorRow[], raw: Pick<RawSnapshot, "rowsAll" | "activeUsers">, sinceResetMs: number | null): ScopeBreakdown {
+  const totals: Record<StatementScope, ScopeTotals> = { fixed: emptyTotals(), "per-user": emptyTotals(), unclassifiable: emptyTotals() };
+  for (const r of all) {
+    const t = totals[r.scope];
+    t.statements++;
+    t.rows += r.rows;
+    t.estBytes += r.estBytes;
+    t.execMs += r.totalExecMs;
+  }
+  const poolRows = all.reduce((sum, r) => sum + r.rows, 0);
+  const days = sinceResetMs !== null && sinceResetMs > 0 ? sinceResetMs / 86_400_000 : null;
+  const activeUsers = raw.activeUsers ?? null;
+  const fixedPerDay = days ? totals.fixed.estBytes / days : null;
+  const perUserPerActiveUserPerDay = days && activeUsers ? totals["per-user"].estBytes / days / activeUsers : null;
+  const projectedPerDay = fixedPerDay !== null && perUserPerActiveUserPerDay !== null ? fixedPerDay + perUserPerActiveUserPerDay * PROJECTION_USERS : null;
+  return {
+    fixed: totals.fixed,
+    perUser: totals["per-user"],
+    unclassifiable: totals.unclassifiable,
+    rowCoverage: raw.rowsAll ? Math.min(1, poolRows / raw.rowsAll) : null,
+    activeUsers,
+    days,
+    fixedPerDay,
+    perUserPerActiveUserPerDay,
+    projectedPerDay,
+    projectedPerMonth: projectedPerDay !== null ? projectedPerDay * 30 : null,
+  };
+}
 
 // The monitor's own statements (the db-stats-snapshot cron's pg_stat_statements read,
 // its query_stat_baselines / query_stat_daily reads and writes): bookkeeping, not app
@@ -1120,15 +1365,21 @@ export function buildMonitorView(raw: RawSnapshot, threshold: number, now: Date,
       estBytes: st.rows * rowBytes,
       wide: wideColumnsFor(shape),
       flags: redFlagsFor(shape, label, avgRows, threshold),
+      variants: st.variants ?? 1,
+      scope: scopeFor(label),
     }];
   });
   // Ties keep the SQL order (stable sort), then the other measure breaks them.
   const rows = [...all]
     .sort((a, b) => (sort === "bytes" ? b.estBytes - a.estBytes || b.rows - a.rows : b.rows - a.rows || b.estBytes - a.estBytes))
     .slice(0, TOP_STATEMENT_LIMIT);
+  const sinceResetMs = raw.statsReset ? Math.max(0, now.getTime() - raw.statsReset.getTime()) : null;
   return {
+    topByExec: [...all].sort((a, b) => b.totalExecMs - a.totalExecMs).slice(0, TOP_BY_EXEC),
+    execAll: raw.execAll ?? null,
+    scopes: buildScopeBreakdown(all, raw, sinceResetMs),
     statsReset: raw.statsReset,
-    sinceResetMs: raw.statsReset ? Math.max(0, now.getTime() - raw.statsReset.getTime()) : null,
+    sinceResetMs,
     windowEnd: now,
     sort,
     dealloc: raw.dealloc,
@@ -1188,10 +1439,44 @@ export function topByBytes(view: MonitorView, n = TOP_BY_BYTES): MonitorRow[] {
   return [...view.rows].sort((a, b) => b.estBytes - a.estBytes).slice(0, n);
 }
 
+// formatBytes with GB above 1 GiB - the 10k-user projection only (DB Health keeps MB headers).
+export function formatLargeBytes(bytes: number): string {
+  if (bytes >= 1024 * 1024 * 1024) return (bytes / (1024 * 1024 * 1024)).toLocaleString("en-US", { maximumFractionDigits: 1 }) + " GB";
+  return formatBytes(bytes);
+}
+
 export function formatBytes(bytes: number): string {
   if (bytes >= 1024 * 1024) return formatMb(bytes);
   if (bytes >= 1024) return (bytes / 1024).toLocaleString("en-US", { maximumFractionDigits: 1 }) + " KB";
   return `${formatNumber(bytes)} B`;
+}
+
+export function formatPct(share: number): string {
+  return (share * 100).toLocaleString("en-US", { maximumFractionDigits: share < 0.1 ? 1 : 0 }) + "%";
+}
+
+export const SCOPE_LABEL: Record<StatementScope, string> = { fixed: "FIXED", "per-user": "PER-USER", unclassifiable: "UNCLASSIFIABLE" };
+
+// Item I in plain text: the classes, the per-user figure and its source, and the 10k-user projection. The page shows
+// the same lines.
+export function formatScopeReport(s: ScopeBreakdown): string[] {
+  const line = (name: string, t: ScopeTotals) =>
+    `${name}: ${formatNumber(t.statements)} statements, ${formatNumber(t.rows)} rows, est ~${formatBytes(t.estBytes)}${s.days ? ` (~${formatBytes(t.estBytes / s.days)}/day)` : ""}`;
+  const out = [
+    `By class (FIXED = does not grow with users; PER-USER = grows with users; ESTIMATE, the candidate pool${s.rowCoverage !== null ? ` = ${formatPct(s.rowCoverage)} of all public-table rows` : ""}):`,
+    line("FIXED", s.fixed),
+    line("PER-USER", s.perUser),
+    line("UNCLASSIFIABLE (unlabeled or one-off)", s.unclassifiable),
+  ];
+  if (s.perUserPerActiveUserPerDay !== null && s.fixedPerDay !== null && s.projectedPerDay !== null && s.projectedPerMonth !== null) {
+    out.push(
+      `PER-USER per active user: ~${formatBytes(s.perUserPerActiveUserPerDay)}/day (${formatNumber(s.activeUsers ?? 0)} active users = distinct users with a live_snapshots row since the reset's Eastern day)`,
+      `Projection at ${formatNumber(PROJECTION_USERS)} active users: FIXED ~${formatBytes(s.fixedPerDay)}/day + PER-USER ~${formatBytes(s.perUserPerActiveUserPerDay)} x ${formatNumber(PROJECTION_USERS)} = ~${formatLargeBytes(s.projectedPerDay)}/day, ~${formatLargeBytes(s.projectedPerMonth)}/month (straight line; unclassifiable and rows outside the pool not included)`
+    );
+  } else {
+    out.push("Projection: unavailable (stats reset time or active-user count unknown).");
+  }
+  return out;
 }
 
 // "Copy for Claude": plain text to paste into a chat or a Claude Code prompt.
@@ -1225,10 +1510,24 @@ export function formatClaudeReport(view: MonitorView, opts: { deployedSha?: stri
     });
   }
 
+  if (view.topByExec.length) {
+    lines.push("");
+    lines.push(`Top ${view.topByExec.length} by total execution time${view.execAll ? ` (all public-table statements: ${formatNumber(view.execAll)} ms)` : ""}:`);
+    view.topByExec.forEach((r, i) => {
+      const share = view.execAll ? ` (${formatPct(r.totalExecMs / view.execAll)})` : "";
+      lines.push(
+        `${i + 1}. ${r.label ?? "Unlabeled"} - ${formatNumber(r.totalExecMs)} ms${share}, ${formatNumber(r.calls)} calls, ${formatAvg(r.calls > 0 ? r.totalExecMs / r.calls : 0)} ms/call, est ~${formatBytes(r.estBytes)}, queryid ${r.queryid}`
+      );
+    });
+  }
+
+  lines.push("");
+  lines.push(...formatScopeReport(view.scopes));
+
   view.rows.forEach((r, i) => {
     lines.push("");
     lines.push(
-      `${i + 1}. ${r.flags.length ? "[FLAG] " : ""}${r.label ?? "Unlabeled"}${r.expected ? ` [${r.expected}]` : ""} - queryid ${r.queryid}, calls ${formatNumber(r.calls)}, rows ${formatNumber(r.rows)}, avg ${formatAvg(r.avgRows)} rows/call, ~${formatBytes(r.rowBytes)}/row, est ~${formatBytes(r.estBytes)}, exec ${formatNumber(r.totalExecMs)} ms`
+      `${i + 1}. ${r.flags.length ? "[FLAG] " : ""}${r.label ?? "Unlabeled"}${r.expected ? ` [${r.expected}]` : ""} - queryid ${r.queryid}${r.variants > 1 ? ` (+${r.variants - 1} IN-list variants grouped)` : ""}, ${SCOPE_LABEL[r.scope]}, calls ${formatNumber(r.calls)}, rows ${formatNumber(r.rows)}, avg ${formatAvg(r.avgRows)} rows/call, ~${formatBytes(r.rowBytes)}/row, est ~${formatBytes(r.estBytes)}, exec ${formatNumber(r.totalExecMs)} ms`
     );
     for (const f of r.flags) lines.push(`   [FLAG] ${f.reason}`);
     if (r.wide.length) lines.push(`   [WIDE] Wide column: ${r.wide.join(", ")}`);

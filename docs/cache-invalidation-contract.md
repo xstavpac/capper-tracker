@@ -59,7 +59,7 @@ the string the cache registers are the same `cacheKeys.*(userId)` call.
 | P5b | `toggleFavoriteCapperAction` → `toggleFavoriteCapper` (`capper.isFavorite`) | 0 picks (capper row) | ✅ `revalidatePickStats(user.id)` — favorites sort first in the roster, which breaks ties between equally-ranked cappers in the capper panels |
 | P6 | `deleteCapperAction` → `deleteCapper` (`capper.delete` → `Pick.onDelete: Cascade`) | N picks deleted | ✅ `revalidatePickStats(user.id)` in the action |
 | **P7** | **`deletePickAction` → `deletePick` (`pick.deleteMany { id, userId }`)** | **1 pick deleted** | **✅ `revalidatePickStats(user.id)` in the action** |
-| P8 | Cron `GET /api/cron/grade-picks` → `gradeAllPendingPicks` + `regradeAllFuzzyMatchedPicks` (`pick.update` ×N, all users) | N picks | ✅ per-`changedUserId` `revalidateTag` loop in the route — only users whose pick status actually changed, never a global flush |
+| P8 | Cron `GET /api/cron/grade-picks` → `gradeAllPendingPicks` + `regradeAllFuzzyMatchedPicks` (`pick.update` ×N, all users) | N picks | ✅ one batch per run through grading.ts's `invalidateGradedUserCaches` (picks + dashboard per distinct changed user) — only users whose pick status actually changed, never a global flush |
 | P9 | On-view grading: `/picks` + `/live/[gameId]` mount `GradeDuePicks` when a loaded pending pick's game is over (`lib/gradeable-picks.ts`) → `gradeDuePicksAction` → `gradeUserPagePicks` → `gradePendingPicks` | few picks | ✅ `revalidateTag` in the action, only when a status actually changed. Not part of the render any more. |
 | P10 | `prisma/seed-dev.ts` (`pick.deleteMany` + `pick.create`) | — | N/A — local dev script, never prod, no running server |
 | P11 | `.scratch-reinsert-recovery.mjs` (`pick.createMany`) | — | N/A — historical one-off operator script |
@@ -132,8 +132,15 @@ source file that writes picks is classified.
 
 `getCapperRoster(userId)` (`server/data/capper-roster.ts`; `getCappersForUser` is the same thing) holds the
 user's cappers - `id`, `name`, `colorTag`, `isFavorite`, favorites first then by name - in the Data Cache
-under `cacheKeys.cappersRoster(userId)`, TTL 1 h as a backstop only. It has **its own tag, not the dashboard
-one**: the dashboard tag is also busted by every pick write and grading pass, none of which touch the roster.
+under `cacheKeys.cappersRoster(userId)`, TTL **24 h** as a backstop only (every runtime writer busts it; the TTL only
+covers hand-run SQL, see below). It has **its own tag, not the dashboard one**: the dashboard tag is also busted by
+every pick write and grading pass, none of which touch the roster.
+
+**Writers outside the app server.** `scripts/capper-cleanup.ts` never writes; it emits SQL that a person runs in the
+Supabase SQL editor (merges, renames-by-merge, deletes). That SQL cannot reach the Data Cache, so after running it the
+affected users' rosters can be stale for up to 24 h. Clear them right after: Vercel's cache invalidation by tag
+(`cappers-roster:<userId>`, plus `picks:<userId>` and `dashboard:<userId>` because picks moved between cappers) for
+each account the script touched. `scripts/t2-harness/*` and `prisma/seed-dev.ts` write only to local databases.
 
 Every runtime path that changes a capper must call `revalidateCapperRoster(userId)` after the write commits:
 
@@ -167,6 +174,54 @@ The import and find-or-create **write paths do not read the cached roster**: the
 transaction, once per action (the pick import's one scan is `insertPicksDeduped`'s, handed on to
 `resolveImportRefs` and `findOrCreateCapper`; the parlay import reads once itself). A stale roster there
 would create a duplicate capper.
+
+## Per-user pick reads (picks:&lt;userId&gt; + dashboard:&lt;userId&gt;)
+
+`server/data/user-pick-caches.ts` (`cachedUserPickRead`) holds six per-user reads built from the user's pick rows,
+each keyed by a `cacheKeys.*` key that holds the userId (a key without it is refused), TTL **300 s** (the 5-min
+live cron; the backstop for scripts and hand-run SQL):
+
+| Read | Key | Notes |
+|---|---|---|
+| Board window (`boardPicksInWindow`, picks.ts: /live board, game detail, Parlay slip) | `boardWindow(userId, sportId, bucketFrom, bucketTo)` | The window `[min start - 6 h, max start + 6 h]` widened to 5-min boundaries, so the key comes from the cards' start times only (never "now"); rows cut back to the exact window in memory. Plus React `cache()` per request. |
+| /picks list (`getFilteredPicksForUser`) | `picksList(userId, capper\|sport\|status\|startKey\|endKey)` | Eastern day keys. |
+| /picks summary (`getPicksSummary`) | `picksSummary(userId, same)` | |
+| Capper all-time records (`getCapperAllTimeRecords`) | `capperAllTimeRecords(userId, digest of the sorted ids)` | Cached as pairs; a new Map per call. |
+| At a glance (`getDayWinnersAndLosers`) | `picksGlance(userId, startKey, endKey)` | Reads capper names and isTest too. |
+| Day consensus (`getDayConsensus`) | `picksConsensus(userId, startKey, endKey)` | Cached as pairs. |
+
+**The board window and the /picks list are OFF by default** (`dataCacheBigPickReads()`, env
+`DATA_CACHE_BIG_PICK_READS=1` turns them on): at ~83 KB and ~185 KB an entry, each Data Cache miss costs about 6x
+the Supabase egress of the same bytes and a hit about 0.6x, so they only pay above ~94% hits. Off, they read Postgres
+directly (the board deduped per request with React `cache()`); their keys, tags, busts and tests stay so they can be
+turned on without rework. The other four are always on.
+
+The Data Cache stores JSON: each read turns its Date columns back into Dates (`reviveDates`). Not cached:
+`getMostBacked` (filters on `gameTime > now`), `getParlaysForUser`, `getFinalScoresForPicks` (shared game rows),
+MLP legs, and every write path's own reads (the import roster scan, capper-name decisions, the entitlement
+`FOR UPDATE`).
+
+**Tags.** Every entry carries `picks:<userId>` AND `dashboard:<userId>`. Every pick write, capper write and grading pass
+busts `dashboard:<userId>` (the tables above), so each clears these entries too. `revalidateUserPickCaches(userIds)`
+(`server/data/pick-cache-invalidation.ts`) busts both tags once per distinct user; batch callers pass the run's distinct
+users once. The ev-check cron busts `picks:<userId>` ALONE (`revalidatePicksTagOnly`): the +EV badge columns are in
+the board and /picks rows, in no dashboard entry.
+
+| Write path | Busts |
+|---|---|
+| Pick create / status edit / delete (`actions/picks.ts`), and the recipients' copies a manual grade carries to | picks + dashboard (`revalidatePickStats` → `revalidateUserPickCaches`), per user |
+| Imports through `importPicksForUser` (bulk, catalog, Telegram, bot API, screenshot drop), MLP import, review-queue approval, parlay import | dashboard (`revalidateTag(cacheKeys.dashboard(..))`, clears these entries) |
+| Recipient copies (`fanOutImportedPicks`), recipient-copy cleanup delete | picks + dashboard, per recipient |
+| Capper create / rename / favorite / merge / delete (`actions/cappers.ts`) | picks + dashboard + roster |
+| Grading: grade-picks cron | picks + dashboard, ONE batch per run over the distinct changed users: grading.ts's hook `invalidateGradedUserCaches(results.map(r => r.changedUserIds))` (every sport, pick and MLP-leg passes) |
+| Grading: page-view (`gradeDuePicksAction`), ingest-review grade-if-started, manual MLP leg grade | picks + dashboard |
+| ev-check cron | picks only, once per run, only users whose VISIBLE badge changed (appears, disappears, state, number, struck number, tooltip lines; never the checked-at time alone). A write that would change no stored value is skipped. |
+| `pick-unique-key.ts` (uniqueKey) | none: in no cached read |
+| Backfill scripts, hand-run SQL | none (no Next context): the 300 s TTL |
+
+`pick-cache-invalidation-guard-acceptance-test.ts` enforces this table (and fails on an unclassified pick or capper
+writer); `user-pick-caches-acceptance-test.ts` tests the keys, tags, isolation and JSON revival against a simulated
+Data Cache; `user-pick-caches-db-parity-acceptance-test.ts` checks every cached read equals its direct read.
 
 ## My Parlays tickets (their own tag)
 
