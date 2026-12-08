@@ -197,6 +197,13 @@ expect(
     "Swap market lines (fresh listing)",
     "Swap prop hedge stored lines",
     "Swap prop hedge seeded props",
+    // The 2026-12-08 DB CPU investigation: the three page bundles and the three odds_snapshots summaries.
+    "Dashboard summary bundle",
+    "Dashboard capper panels",
+    "/cappers page bundle",
+    "Ticker odds (game list projection)",
+    "Odds game stubs (id + start)",
+    "Board odds projection (/live, game page, import list)",
   ].sort()
 );
 expect("label names are unique", new Set(STATEMENT_LABELS.map((l) => l.label)).size, STATEMENT_LABELS.length);
@@ -390,6 +397,14 @@ const fixture = (name: string) => {
   expect("SELECT * of a measured table: its whole row", rowBytesFor(describeStatement('SELECT * FROM "public"."users" WHERE "id" = $1'), null), TABLE_ROW_BYTES.users);
   expect("an unmeasured table falls back to DEFAULT_ROW_BYTES", rowBytesFor(describeStatement('SELECT "x"."a" FROM "public"."odds_alt_line_fetches" WHERE 1 = 1'), null), DEFAULT_ROW_BYTES);
   expect("a WITH statement with no label width falls back too", bytes(fixture("record bundle")), DEFAULT_ROW_BYTES);
+  // 2026-12-08: the three odds_snapshots summaries reference s.data, so before their labels each counted as a whole
+  // ~281 KB board. Each now carries its measured prod width.
+  expect(
+    "odds summaries: measured widths, not the whole board (ticker, stubs, board projection)",
+    [bytes(fixture("ticker odds")), bytes(fixture("odds game stubs")), bytes(fixture("board odds projection"))],
+    [3146, 1750, 18616]
+  );
+  expect("page bundles carry no width: DEFAULT_ROW_BYTES per call", [bytes(fixture("/dashboard summary bundle")), bytes(fixture("dashboard capper panels")), bytes(fixture("/cappers page bundle"))], [DEFAULT_ROW_BYTES, DEFAULT_ROW_BYTES, DEFAULT_ROW_BYTES]);
   expect("formatDuration", [formatDuration(42 * 60000), formatDuration((5 * 60 + 7) * 60000), formatDuration((3 * 24 + 4) * 3600000)], ["42m", "5h 7m", "3d 4h"]);
   expect("formatBytes", [formatBytes(41), formatBytes(2048), formatBytes(281134 * 3262)], ["41 B", "2 KB", "874.6 MB"]);
   // The SQL-side ranking uses the same widths, keyed table.column.
@@ -606,6 +621,7 @@ const fixture = (name: string) => {
       "Odds events fallback read", "Record bundle", "Session user", "Slip id IN", "Sport lookup (board)", "Sports / leagues reference read",
       "Market Pulse rows", "Pulse chart snapshots", "Capper name decisions", "+EV claim (T-20)", "+EV claim (T-2)", "+EV write-back", "My Parlays tickets",
       "My Parlays legs", "Sent-leg grading (due legs)", "Import duplicate check", "Active recipients (import fan-out)",
+      "Dashboard summary bundle", "Dashboard capper panels", "/cappers page bundle",
     ].sort()
   );
   expect(
