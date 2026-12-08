@@ -1304,7 +1304,7 @@ function rotationAfter(build: number, slipIds: readonly string[], used: Readonly
 // gameStarted is set, so the modal says so.
 // Outside your Bet Types: the swapped leg's own game also lists, in `outsideBetTypes`, every pick the Bet Types filter
 // alone keeps out that would otherwise clear (the gate included; a slip pick ungated as always). legSwapOptions keeps
-// only the ones that are Partial coverage, in their own collapsed group: Primary, Hedge and Other games still follow
+// only the ones that are Hedge or Partial coverage, in their own collapsed group: Primary and Other games still follow
 // Bet Types (rule 0b).
 export type LegAlternatives = { thisGame: SwapOption[]; otherGames: SwapOption[]; outsideBetTypes: SwapOption[]; gameStarted?: true };
 
@@ -1338,7 +1338,7 @@ export function legAlternatives(
   // The slip picks not in the parlay (game not over), ungated, in the slip's order.
   const addUnusedSlipPicks = () => {
     // Bet Types first (0b): a pick the filter skipped is never offered back by hand - except on the swapped leg's
-    // own game, where it is kept aside in outsideBetTypes (Partial coverage only, legSwapOptions).
+    // own game, where it is kept aside in outsideBetTypes (Hedge / Partial coverage only, legSwapOptions).
     // A live price past SWAP_LIVE_MAX_PRICE (a blowout's dead side) is never offered, slip pick or not.
     const usable = (p: GeneratorPick) => !inParlay.has(p.pickId) && slipPickUsable(p, settings, now) && !liveTooLong(p);
     const filtered = filterSlipPicks(snapshot.slipPicks, toIncludeSelection(settings.include));
@@ -1430,8 +1430,9 @@ export function legAlternatives(
 // Every alternative above lands in exactly one tab:
 //   PRIMARY      the same bet (other lines / cappers; a side's same team in another market or period). The leg itself
 //                leads it, marked `current`.
-//   HEDGE        only the exact opposite. hedgeMarket is the book's line on it, in its own "Unendorsed Hedge Options"
-//                section below them: swappable as a MARKET leg while it has a price, never one of the tab's rows.
+//   HEDGE        picks that win every way the leg loses. hedgeMarket is the book's line on the other side, in its own
+//                "Unendorsed Hedge Options" section below them: swappable as a MARKET leg while it has a price, never
+//                one of the tab's rows.
 //   PARTIAL      same-game picks that win in some of the outcomes the leg loses, by market tier (ML, spreads, game
 //                totals, team totals, props / exotics), full game first, then combined win %.
 //   OTHER_GAMES  first "Same game" (sameGameSection: every other pick on the leg's game, and any it can't read), then
@@ -1444,7 +1445,7 @@ export const emptySwapOptions = (): LegSwapOptions => ({ PRIMARY: [], HEDGE: [],
 // record. belowGate: a same-game row under the user's gate (swappable; the modal lists it
 // in a collapsed "Below your gate" group after the rows that clear). sameGameSection: an
 // Other games row on the leg's own game (listed first, under "Same game").
-// outsideBetTypes: a Partial coverage row the Bet Types filter alone keeps out (swappable; the modal lists it in a
+// outsideBetTypes: a Hedge or Partial coverage row the Bet Types filter alone keeps out (swappable; the modal lists it in a
 // collapsed "Outside your Bet Types" group after the other rows). Never travels onto the leg.
 export type SwapOption = EngineLeg & { current?: true; note?: string; combinedWinPct?: number; sameGameSection?: true; outsideBetTypes?: true };
 // The Hedge tab's market row, with `leg` - the MARKET leg it swaps in - when it can be swapped in (a price, not stale).
@@ -1454,7 +1455,7 @@ export type HedgeMarketOption = HedgeMarketRow & { leg?: SwapOption };
 // hedgeMarket: the book's line on the leg's exact opposite (full-game ML / spread / game total; market-lines.ts), shown
 // in the Hedge tab's own "Unendorsed Hedge Options" section. It is never in a tab's rows: it never counts toward the
 // gate and never appears in Primary, Partial coverage or Other games. Never on a player prop, team total, NRFI or any
-// other market: those legs' Hedge tab is capper picks on the exact opposite only (hedgeMarketEligible).
+// other market: those legs' Hedge tab is capper hedges only (hedgeMarketEligible).
 export type LegSwapOptions = Record<SwapTabKey, SwapOption[]> & { gameStarted?: true; hedgeMarket?: HedgeMarketOption };
 
 export function legSwapOptions(snapshot: GeneratorSnapshot, settings: GeneratorSettings, legs: readonly EngineLeg[], legIndex: number, now: Date): LegSwapOptions {
@@ -1478,11 +1479,13 @@ export function legSwapOptions(snapshot: GeneratorSnapshot, settings: GeneratorS
     else if (r.rel === "PARTIAL") partial.push({ row, tier: r.tier, period: a.pick.period, combinedWinPct: a.combinedWinPct });
     else sameGame.push({ ...row, sameGameSection: true });
   }
-  // Outside your Bet Types: only Partial coverage (the cross-market rule reaches past the filter); the rest stay out.
+  // Outside your Bet Types: only Hedge and Partial coverage (coverage reaches past the filter); the rest stay out.
   const outside: typeof partial = [];
   for (const a of alts.outsideBetTypes) {
     const r = swapRelation(legC, asCandidate(a.pick), (side) => teamName(side));
-    if (r.rel === "PARTIAL") outside.push({ row: r.note ? { ...a, note: r.note } : a, tier: r.tier, period: a.pick.period, combinedWinPct: a.combinedWinPct });
+    const row: SwapOption = r.note ? { ...a, note: r.note } : a;
+    if (r.rel === "HEDGE") out.HEDGE.push(row);
+    else if (r.rel === "PARTIAL") outside.push({ row, tier: r.tier, period: a.pick.period, combinedWinPct: a.combinedWinPct });
   }
   // Tier order among the rows that clear the gate, then the below-gate rows in tier order (the modal folds those away),
   // then the rows outside your Bet Types in tier order (folded away too).

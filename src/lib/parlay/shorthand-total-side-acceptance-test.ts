@@ -65,7 +65,7 @@ function tabsFor(other: GeneratorPick): Record<string, string[]> {
 }
 
 console.log("## Swap modal tabs");
-eq("U142 against Over 140.5 is partial coverage", tabsFor(SLASH), { PRIMARY: [], HEDGE: [], PARTIAL: ["slash"], OTHER_GAMES: [] });
+eq("U142 against Over 140.5 is a hedge (a middle at 141)", tabsFor(SLASH), { PRIMARY: [], HEDGE: ["slash"], PARTIAL: [], OTHER_GAMES: [] });
 eq("U140.5 against Over 140.5 is the hedge", tabsFor(SLASH_SAME_LINE), { PRIMARY: [], HEDGE: ["slashSame"], PARTIAL: [], OTHER_GAMES: [] });
 eq("the spelled-out under is the hedge, as before", tabsFor(SPELLED), { PRIMARY: [], HEDGE: ["spelled"], PARTIAL: [], OTHER_GAMES: [] });
 
@@ -82,7 +82,7 @@ function belowBars(pool: GeneratorPick[], s: GeneratorSettings, slipPicks: Gener
 }
 
 console.log("\n## The \"Below your gate\" bar");
-eq("U142 under the gate: the bar is on the Partial coverage tab", belowBars([STRONG_OVER, SLASH], best), { PARTIAL: ["slash"] });
+eq("U142 under the gate: the bar is on the Hedge tab", belowBars([STRONG_OVER, SLASH], best), { HEDGE: ["slash"] });
 eq("U140.5 under the gate: the bar is on the Hedge tab", belowBars([STRONG_OVER, SLASH_SAME_LINE], best), { HEDGE: ["slashSame"] });
 eq("the spelled-out under, as before", belowBars([STRONG_OVER, SPELLED], best), { HEDGE: ["spelled"] });
 // By design, and the same for both spellings (the two production situations):

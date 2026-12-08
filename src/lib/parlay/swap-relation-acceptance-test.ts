@@ -122,8 +122,9 @@ function main() {
 
   // ---- Bulls -3.5 ----------------------------------------------------------------------------------
   const b = optionsFor("bulls35");
-  eq("Bulls -3.5: Hedge = Nets +3.5 only", ids(b.HEDGE), ["nets35"]);
-  check("Bulls -3.5: Nets ML then Nets +4.5 lead Partial (tier order)", ids(b.PARTIAL).indexOf("netsml") === 0 && ids(b.PARTIAL).indexOf("nets45") === 1, ids(b.PARTIAL).join());
+  eq("Bulls -3.5: Hedge = Nets +3.5 and +4.5 (a middle is still a hedge)", ids(b.HEDGE), ["nets35", "nets45"]);
+  check("Bulls -3.5: Nets ML leads Partial (it misses a Bulls win by 1-3)", ids(b.PARTIAL).indexOf("netsml") === 0 && !ids(b.PARTIAL).includes("nets45"), ids(b.PARTIAL).join());
+  eq("...the tab count is the rows listed", tabCount(b, "HEDGE"), 2);
   check("Bulls -3.5: Bulls ML is Primary", tabOf(b, "bullsml") === "PRIMARY", tabOf(b, "bullsml"));
   check("Bulls -3.5: game totals (any number) are Partial", ["bullsU2305", "u2325", "o2305", "o2325"].every((id) => tabOf(b, id) === "PARTIAL"));
   check("Bulls -3.5: team totals are Partial (home team total Under, against the home spread)", tabOf(b, "bullsTTu") === "PARTIAL", tabOf(b, "bullsTTu"));

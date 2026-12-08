@@ -13,8 +13,8 @@
 //     aren't independent, and FanDuel prices them itself.
 //   - Each leg has one action, Swap: a modal with Primary / Hedge / Partial coverage /
 //     Other games tabs (legSwapOptions, generator.ts; swapRelation, swap-relation.ts) that
-//     replaces that one leg. Hedge ends with "Unendorsed Hedge Options": the book's line on the exact
-//     opposite, swappable as a MARKET leg (no capper, no record) while it has a price.
+//     replaces that one leg. Hedge lists the picks that win every way the leg loses and ends with
+//     "Unendorsed Hedge Options": the book's line on the other side, swappable as a MARKET leg (no capper, no record) while it has a price.
 //   - Generate / Regenerate build the card pick by pick (use-build-reveal.ts):
 //     an analyzing step, then the legs one at a time, strongest first, with the
 //     combined price of the legs shown so far. Presentation only - every leg and
@@ -476,7 +476,7 @@ export function SwapModal({
               {o.pick.capperName}
               {capperLine(o.pick)}
             </p>
-            <ExposureTags bet={boardBet(o.pick)} siblings={siblings} className="mt-1" />
+            <ExposureTags bet={boardBet(o.pick)} siblings={siblings} tab={tab === "HEDGE" ? "HEDGED" : tab === "PARTIAL" ? "PARTIAL" : undefined} className="mt-1" />
             {o.note && <p className="text-[11.5px] font-semibold text-[#15803D] dark:text-[#4ADE80]">{o.note}</p>}
             <WinRate leg={o} className="mt-1" />
             {o.combinedWinPct !== undefined && (

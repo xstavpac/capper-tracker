@@ -209,15 +209,15 @@ async function main() {
   // --- (3) tickets: status per leg, tags on open tickets ---
   check("open parlay order (newest first)", $$("[data-ticket]").map((t) => t.getAttribute("data-ticket")), ["3", "2", "1"]);
   check("open legs say Pending / Not graded yet (no pick)", $$("[data-ticket='1'] [data-leg-status]").map((s) => s.textContent), ["Not graded yet", "Not graded yet"]);
-  // N = the OTHER open parlays (2): the Bears side is on #2 only; #3's Packers +3.5 is a middle, a partial hedge.
+  // N = the OTHER open parlays (2): the Bears side is on #2 only; #3's Packers +3.5 is a middle, a hedge.
   // #1's second leg, Lakers ML: #2's Over 220.5 on that game is a total against a side - partial coverage too.
-  check("parlay #1's Bears ML: Bears 1/2 and Partial coverage 1/2; its Lakers ML: Partial coverage 1/2; no old chips", [$$("[data-ticket='1'] [data-exposure-tag]").map((c) => c.textContent), $$("[data-ticket='1'] [data-exposure-tags]").some((t) => /×|Hedged on|Stacked/.test(t.textContent ?? ""))], [["Bears 1/2", "Partial coverage 1/2", "Partial coverage 1/2"], false]);
+  check("parlay #1's Bears ML: Bears 1/2 and Hedged 1/2; its Lakers ML: Partial coverage 1/2; no old chips", [$$("[data-ticket='1'] [data-exposure-tag]").map((c) => c.textContent), $$("[data-ticket='1'] [data-exposure-tags]").some((t) => /×|Hedged on|Stacked/.test(t.textContent ?? ""))], [["Bears 1/2", "Hedged 1/2", "Partial coverage 1/2"], false]);
 
   // --- the hedge chip on a leg tile: opens the panel on that game's Hedges entry ---
   await click($("[aria-label='Close']"));
   check("panel closed", $("[data-my-parlays-panel]"), null);
-  check("generator tile: Bears 2/3 and Partial coverage 1/3 (never Hedged), no line on the tile", [$$("[data-tile='bears'] [data-exposure-tag]").map((c) => c.textContent), text("[data-tile='bears']")?.includes("Packers")], [["Bears 2/3", "Partial coverage 1/3"], false]);
-  await click($("[data-tile='bears'] [data-exposure-tag='PARTIAL']"));
+  check("generator tile: Bears 2/3 and Hedged 1/3, no line on the tile", [$$("[data-tile='bears'] [data-exposure-tag]").map((c) => c.textContent), text("[data-tile='bears']")?.includes("Packers")], [["Bears 2/3", "Hedged 1/3"], false]);
+  await click($("[data-tile='bears'] [data-exposure-tag='HEDGED']"));
   await settle();
   check("chip: the panel opens on Open", [!!$("[data-my-parlays-panel]"), $("[data-view='OPEN']")?.getAttribute("aria-pressed")], [true, "true"]);
   check("chip: that game's entry is highlighted and scrolled to", [$$("[data-hedge-entry][data-lit]").map((e) => e.getAttribute("data-hedge-entry")), scrolled], [["nfl1"], ["nfl1"]]);
@@ -226,7 +226,7 @@ async function main() {
   await click($("[data-my-parlays-button]"));
   check("closing clears the chip's highlight", $$("[data-hedge-entry][data-lit]").length, 0);
   // A chip inside the panel (on parlay #1's leg) lands on the entry too.
-  await click($("[data-ticket='1'] [data-exposure-tag='PARTIAL']"));
+  await click($("[data-ticket='1'] [data-exposure-tag='HEDGED']"));
   await settle();
   check("a parlay's own chip: highlights the entry", $$("[data-hedge-entry][data-lit]").map((e) => e.getAttribute("data-hedge-entry")), ["nfl1"]);
   await click($("[data-show-all]"));

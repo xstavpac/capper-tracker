@@ -383,11 +383,11 @@ const hedgeLines = (e: ReturnType<typeof computeExposure>) =>
   const cand = (detail: string, betType: string, line: number | null) =>
     boardBet({ gameId: G.eventId, leagueName: "NFL", homeTeam: G.homeTeam, awayTeam: G.awayTeam, gameTime: G.gameTime, betType, period: "FULL_GAME", rawBetDetail: detail, line });
   const ml = legTags(e, cand("Bears ML", "MONEYLINE", null));
-  // Packers +3.5 against Bears ML is a middle (Bears by 1–3), not the exact opposite: a partial hedge.
-  check("Bears ML: on 1 parlay, partial hedge on 1 (#5), its game", [ml.count, ml.isNew, ml.hedgedOn, ml.partialOn, ml.partialTicketIds, ml.hedgeGameId, ml.oppositionKinds], [1, false, 0, 1, ["t5"], "nfl1", ["MIDDLE"]]);
+  // Packers +3.5 against Bears ML is a middle (Bears by 1–3) that wins every way Bears ML loses: a hedge.
+  check("Bears ML: on 1 parlay, hedged on 1 (#5), its game", [ml.count, ml.isNew, ml.hedgedOn, ml.partialOn, ml.hedgeTicketIds, ml.hedgeGameId, ml.oppositionKinds], [1, false, 1, 0, ["t5"], "nfl1", ["MIDDLE"]]);
   check("Bears ML: the Bears side is on 2 parlays (ML on #1, spread on #2), N = 2... of 3", [ml.side?.short, ml.side?.name, ml.side?.count, ml.side?.ticketNumbers, ml.others], ["Bears", "Chicago Bears", 2, [1, 2], 3]);
   const sp = legTags(e, cand("Bears -2.5", "SPREAD", -2.5));
-  check("Bears -2.5 vs Packers +3.5: a middle, partial", [sp.count, sp.hedgedOn, sp.partialOn, sp.side?.count], [1, 0, 1, 2]);
+  check("Bears -2.5 vs Packers +3.5: a middle, Hedged", [sp.count, sp.hedgedOn, sp.partialOn, sp.side?.count], [1, 1, 0, 2]);
   const exact = legTags(e, cand("Bears -3.5", "SPREAD", -3.5));
   check("Bears -3.5 vs Packers +3.5: the exact opposite, Hedged", [exact.hedgedOn, exact.hedgeTicketIds, exact.partialOn, exact.oppositionKinds], [1, ["t5"], 0, ["NONE"]]);
   const fresh = legTags(e, cand("Over 44.5", "TOTAL", 44.5));
@@ -396,16 +396,16 @@ const hedgeLines = (e: ReturnType<typeof computeExposure>) =>
   const team = legTags(e, cand("Bears team total over 24.5", "TEAM_TOTAL", 24.5));
   check("a team total is not a game total: no partial hedge", [team.partialOn, team.hedgeGameId], [0, null]);
   const own = legTags(e, cand("Packers +3.5", "SPREAD", 3.5), "t5");
-  check("a parlay's own leg: #2's Bears -3.5 hedges it, #1's Bears ML is partial; N excludes its own parlay", [own.hedgedOn, own.hedgeTicketIds, own.partialOn, own.partialTicketIds, own.others], [1, ["t2"], 1, ["t1"], 2]);
+  check("a parlay's own leg: #1's Bears ML and #2's Bears -3.5 both hedge it; N excludes its own parlay", [own.hedgedOn, own.hedgeTicketIds, own.partialOn, own.partialTicketIds, own.others], [2, ["t1", "t2"], 0, [], 2]);
   check("a parlay's own leg: its own parlay never counts toward its side", legTags(e, cand("Bears ML", "MONEYLINE", null), "t1").side?.ticketNumbers, [2]);
-  // #7 holds the exact opposite (Packers ML) AND a middle (+3.5): it counts once, as hedged. #8's +6.5 is partial.
-  const twoOnOne = computeExposure([ticket(7, [spread("Packers +3.5", 3.5), leg({ betType: "MONEYLINE", betDetail: "Packers ML" })]), ticket(8, [spread("Packers +6.5", 6.5)])]);
+  // #7 holds two hedges (Packers ML and +3.5): it counts once. #8's Packers -6.5 misses a Packers win by 1–6: partial.
+  const twoOnOne = computeExposure([ticket(7, [spread("Packers +3.5", 3.5), leg({ betType: "MONEYLINE", betDetail: "Packers ML" })]), ticket(8, [spread("Packers -6.5", -6.5)])]);
   const t2 = legTags(twoOnOne, cand("Bears ML", "MONEYLINE", null));
-  check("a parlay with the exact opposite and a middle counts once, as Hedged", [t2.hedgedOn, t2.hedgeTicketIds, t2.partialOn, t2.partialTicketIds], [1, ["t7"], 1, ["t8"]]);
+  check("a parlay with two hedges counts once, as Hedged", [t2.hedgedOn, t2.hedgeTicketIds, t2.partialOn, t2.partialTicketIds], [1, ["t7"], 1, ["t8"]]);
   check("opposition of a bet with itself: none", opposition(betOf(bearsML()), betOf(bearsML())), null);
 }
 
-// --- Hedged = the exact opposite in one market; anything else that opposes is a Partial hedge ---
+// --- Hedged = wins every way the leg loses; anything else that opposes is a Partial hedge ---
 {
   const tags = (on: TicketLeg, b: TicketLeg) => {
     const t = legTags(computeExposure([ticket(1, [on])]), betOf(b));
@@ -416,13 +416,15 @@ const hedgeLines = (e: ReturnType<typeof computeExposure>) =>
   check("spread vs the other side of the same line (-3.5 / +3.5): Hedged", tags(spread("Packers +3.5", 3.5), spread("Bears -3.5", -3.5)), [1, 0]);
   check("whole line -3 / +3 (a push both ways): still the exact opposite, Hedged", tags(spread("Packers +3", 3), spread("Bears -3", -3)), [1, 0]);
   check("Over / Under of the same line: Hedged", tags(total("Under 44.5", 44.5), total("Over 44.5", 44.5)), [1, 0]);
-  check("a middle (-2.5 / +4.5): Partial", tags(spread("Packers +4.5", 4.5), spread("Bears -2.5", -2.5)), [0, 1]);
-  check("a push-only pair (-3 / +4): Partial", tags(spread("Packers +4", 4), spread("Bears -3", -3)), [0, 1]);
+  check("a middle (-2.5 / +4.5): Hedged", tags(spread("Packers +4.5", 4.5), spread("Bears -2.5", -2.5)), [1, 0]);
+  check("Bears -3 against Packers +4: Hedged (a push at 3 is not a loss)", tags(spread("Packers +4", 4), spread("Bears -3", -3)), [1, 0]);
+  check("Packers +11.5 and +12 both read Hedged against Bears -10.5", [tags(spread("Bears -10.5", -10.5), spread("Packers +11.5", 11.5)), tags(spread("Bears -10.5", -10.5), spread("Packers +12", 12))], [[1, 0], [1, 0]]);
   check("both-lose lines (-3.5 / +2.5): Partial", tags(spread("Packers +2.5", 2.5), spread("Bears -3.5", -3.5)), [0, 1]);
   check("ML vs the other team's spread: Partial", tags(spread("Packers -3.5", -3.5), bearsML()), [0, 1]);
-  check("totals at two lines (Over 44.5 / Under 47): Partial", tags(total("Under 47", 47), total("Over 44.5", 44.5)), [0, 1]);
+  check("Over 44.5 against Under 47: Hedged", tags(total("Under 47", 47), total("Over 44.5", 44.5)), [1, 0]);
+  check("Over 44.5 against Under 43.5: Partial", tags(total("Under 43.5", 43.5), total("Over 44.5", 44.5)), [0, 1]);
   check("another period (1H Packers vs full-game Bears): Partial", tags(leg({ betType: "MONEYLINE", betDetail: "Packers 1H ML", period: "FIRST_HALF" }), bearsML()), [0, 1]);
-  check("a contrarian prop (same player and stat, the other way): Partial, never Hedged", tags(prop("Caleb Williams under 59.5 rushing yards", 59.5), prop("Caleb Williams over 59.5 rushing yards", 59.5)), [0, 1]);
+  check("the same player and stat, the other way: Hedged", tags(prop("Caleb Williams under 59.5 rushing yards", 59.5), prop("Caleb Williams over 59.5 rushing yards", 59.5)), [1, 0]);
   check("the same team's other market: neither", tags(spread("Bears -3.5", -3.5), bearsML()), [0, 0]);
   // A game total against a side, either way round: Partial.
   check("Bears ML leg, an Over in another parlay: Partial", tags(total("Over 44.5", 44.5), bearsML()), [0, 1]);

@@ -152,8 +152,8 @@ const candidateOf = (p: LegForRow): ParlayCandidate => ({
 });
 
 // The only legs that ever get a sportsbook row ("Unendorsed Hedge Options"): a full-game moneyline, spread or game
-// total. Never a player prop, team total, NRFI / YRFI or any other market - their Hedge tab is capper picks on the
-// exact opposite, or "No hedge available".
+// total. Never a player prop, team total, NRFI / YRFI or any other market - their Hedge tab is capper hedges, or
+// "No hedge available".
 export const HEDGE_MARKET_BET_TYPES: readonly string[] = ["MONEYLINE", "SPREAD", "TOTAL"];
 export function hedgeMarketEligible(leg: { betType: string; period: string }): boolean {
   return leg.period === "FULL_GAME" && HEDGE_MARKET_BET_TYPES.includes(leg.betType);

@@ -16,7 +16,7 @@ const parlays = (n: number) => `${n} parlay${n === 1 ? "" : "s"}`;
 export const BADGE_LEGEND: Record<TagKind, string> = {
   SIDE: "Other parlays with a bet on this side, in any market",
   HEDGED: "The opposite side of this game is in other parlays, offsetting this leg",
-  PARTIAL: "A prop or middle covers some of the risk, but both can still lose",
+  PARTIAL: "Other parlays cover some of the ways this leg loses, not all of them",
   ONE_SIDE: "Two bets on the same side of this game in this parlay (e.g., Cubs ML and Cubs −1.5), so they win or lose together",
   NEW: "You haven't used this pick yet",
 };
@@ -44,6 +44,12 @@ export function tagViews(tags: LegTags, openTickets: number, oneSide = false): T
   if (oneSide) out.push({ kind: "ONE_SIDE", text: "Heavy on one side", title: BADGE_LEGEND.ONE_SIDE });
   if (openTickets > 0 && tags.isNew) out.push({ kind: "NEW", text: "New", title: "On none of your open parlays" });
   return out;
+}
+
+// A Swap row in the Hedge or Partial coverage tab: the tab already says how the row relates to the leg, so the badge
+// of the other kind (about the user's other parlays) is left off - a Hedge-tab row never says "Partial coverage".
+export function viewsForTab(views: TagView[], tab?: "HEDGED" | "PARTIAL"): TagView[] {
+  return tab ? views.filter((v) => (v.kind !== "HEDGED" && v.kind !== "PARTIAL") || v.kind === tab) : views;
 }
 
 // ---------------------------------------------------------------------------
