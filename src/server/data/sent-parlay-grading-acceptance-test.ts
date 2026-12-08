@@ -23,8 +23,10 @@ function check(label: string, actual: unknown, expected: unknown) {
 
 const originals: Record<string, unknown> = {};
 function patch(path: string, fn: unknown) {
-  const [model, method] = path.split(".");
-  const target = (prisma as unknown as Record<string, Record<string, unknown>>)[model];
+  // "model.method", or a client method such as "$queryRaw".
+  const [model, method] = path.includes(".") ? path.split(".") : [null, path];
+  const client = prisma as unknown as Record<string, Record<string, unknown>>;
+  const target = model ? client[model] : (client as unknown as Record<string, unknown>);
   originals[path] ??= target[method];
   target[method] = fn;
 }
@@ -123,6 +125,7 @@ async function main() {
     reads.length = 0;
     patch("sport.findUnique", async () => ({ id: "s1" }));
     patch("pick.findMany", async () => []);
+    patch("$queryRaw", async () => []); // the due-pending read: none
     patch("leg.findMany", async () => []);
     const asked: unknown[] = [];
     patch("sentParlayLeg.findMany", async (a: { where: unknown }) => {

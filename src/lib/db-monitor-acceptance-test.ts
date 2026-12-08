@@ -127,6 +127,7 @@ expect(
     "Grade-failure reset (new/changed game data)",
     "Grade-failure write",
     "Grading pending",
+    "Grading pending (page)",
     "Grading pending legs",
     "Grading sport lookup",
     "Grading status write",

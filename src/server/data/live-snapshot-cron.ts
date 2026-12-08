@@ -27,7 +27,7 @@
 // for a user who wrote a live row since their last final row. Unhandled pending picks don't hold it.
 //
 // Why there is no "rows held vs rows expected" check any more: the old grade-picks snapshot compared
-// the due-pending read (gradeCandidateWhere: no MLP, and a `now` taken before grading) with an
+// the due-pending read (grading.ts dueCandidateSql: no MLP, and a `now` taken before grading) with an
 // aggregate that counted every PENDING pick (MLPs included, a later `now`), and skipped the user when
 // they differed (skippedMismatch). Here the picks are read and counted by the same statement at one
 // `now`, so there is nothing to reconcile.

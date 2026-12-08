@@ -144,6 +144,8 @@ const CAPPER_IN = /"picks"\."capperId" IN \(/;
 const ID_IN = /"picks"\."id" IN \(/;
 const GAME_TIME_GTE = /"picks"\."gameTime" >= /;
 const GAME_TIME_LT = /"picks"\."gameTime" <=? /;
+// grading.ts dueCandidateSql's retry-backoff probe (pg_stat_statements swaps the 1 for $n).
+const DUE_BACKOFF_PROBE = /NOT EXISTS \(SELECT (?:1|\$\d+) FROM pick_grade_failures f WHERE f\."pickId" = p\.id AND f\."nextAttemptAt" > /;
 const ORDER_GAME_TIME = /ORDER BY "picks"\."gameTime"/;
 const ORDER_GAME_TIME_ASC = /ORDER BY "picks"\."gameTime" ASC/;
 const ORDER_GAME_TIME_DESC = /ORDER BY "picks"\."gameTime" DESC/;
@@ -209,11 +211,21 @@ export const STATEMENT_LABELS: StatementLabel[] = [
     matches: (s) => touchesPicks(s) && has(s, /"picks"\."gradedViaFuzzyMatch" = /),
   },
   {
-    // The findMany and its count() - both cross-user, sport + PENDING + lookback.
+    // The read and its count() - both cross-user, sport + PENDING + lookback.
     // The count only runs when a batch overflows maxPicks (remainingAfterBatch).
+    // Today's SQL (readDueCandidatePicks: one NOT EXISTS backoff probe), and the
+    // retired Prisma findMany / count (two LEFT JOINs of pick_grade_failures).
     label: "Grading pending",
     source: "gradeAllPendingPicks (grade-picks cron): picks due a grading attempt - game started, outside any retry backoff",
-    matches: (s) => touchesPicks(s) && has(s, SPORT_EQ) && has(s, STATUS_EQ) && has(s, GAME_TIME_GTE) && !has(s, USER_EQ),
+    matches: (s) =>
+      touchesPicks(s) &&
+      ((has(s, DUE_BACKOFF_PROBE) && has(s, /WHERE p\."sportId" = \$\d+ AND /)) ||
+        (has(s, SPORT_EQ) && has(s, STATUS_EQ) && has(s, GAME_TIME_GTE) && !has(s, USER_EQ))),
+  },
+  {
+    label: "Grading pending (page)",
+    source: "gradePendingPicks (page-load grading, one user's sport): the same due read as the cron's",
+    matches: (s) => touchesPicks(s) && has(s, DUE_BACKOFF_PROBE) && has(s, /WHERE p\."userId" = \$\d+ AND p\."sportId" = \$\d+ AND /),
   },
   {
     // One upsert per pool of misses; the backoff column is set in the same statement.

@@ -14,6 +14,9 @@
 //        C  where { userId } alone (whole history)
 //      "Bounding" = a take, a gameTime/datePosted/gradedAt range, a status, or an
 //      id list.
+//   3. RAW_ALLOWLIST - a read moved from findMany to $queryRaw keeps its guard:
+//      the file's `FROM picks` statements are listed with their bounds, and the
+//      grading due read's statements are checked for those bounds directly.
 //
 // Test files, the legacy reference modules (legacy-reference-import-guard-
 // acceptance-test.ts keeps those out of production) and scripts/ are not scanned.
@@ -57,9 +60,7 @@ const ALLOWLIST: Record<string, string[]> = {
     "loadHeavyConsensusInstances: full-game ML/spread/total, not CANCELLED, 13 columns; nightly = the last HEAVY_CONSENSUS_WINDOW_DAYS + 1 days of gameTime, every user; ALL history only from the hand-run backfill script",
   ],
   "src/server/data/grading.ts": [
-    "one user + sport: PENDING within the regrade lookback",
     "one user + sport: fuzzy-graded within the lookback, take REGRADE_MAX_ROWS",
-    "one sport: PENDING within the lookback, take maxPicks",
     "one sport: fuzzy-graded within the lookback, take REGRADE_MAX_ROWS",
   ],
   "src/server/data/parlay-slip-picks.ts": ["id IN the slip's pick ids (<= MAX_POOL_REQUEST_PICKS)"],
@@ -87,6 +88,19 @@ const ALLOWLIST: Record<string, string[]> = {
   "src/server/data/sharp-money.ts": ["one Eastern day (no importer - dead)"],
 };
 
+// Raw-SQL pick reads (`FROM picks` in a $queryRaw statement) that replaced an allowlisted
+// pick.findMany, one entry per statement in source order. The findMany scan above can't see
+// them, so a file listed here is scanned for `FROM picks` and each statement must name its
+// bound. Only files listed here are held to it (other files' raw SQL is aggregate-only and
+// outside this guard).
+const RAW_ALLOWLIST: Record<string, string[]> = {
+  "src/server/data/grading.ts": [
+    "fetchPendingPickTeamPairs: DISTINCT homeTeam/awayTeam, one sport, PENDING, a [from, to) gameTime window",
+    "dueCandidateReadSql (was the PENDING findMany for one sport / one user + sport): PENDING, gameTime in [lookback, now + 6h], not in backoff; the cron passes LIMIT maxPicks + 1",
+    "dueCandidateCountSql: count(*) only, the same predicate, run only when the capped read overflows",
+  ],
+};
+
 function stripComments(input: string): string {
   const src = input.replace(/\r\n/g, "\n");
   return src.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " ")).replace(/(^|[^:\w"'`])\/\/.*$/gm, (_m, pre) => pre);
@@ -111,7 +125,12 @@ function findManyCalls(source: string): string[] {
   return calls;
 }
 
-const BOUNDED = /\btake\s*:|\bgameTime\s*:|\bdatePosted\s*:|\bgradedAt\s*:|\bstatus\s*:|\bid\s*:\s*\{\s*in\s*:/;
+// How many `FROM picks` (the table itself, not picks_*) a source names outside comments.
+function rawPickReads(source: string): number {
+  return (stripComments(source).match(/\bFROM\s+picks\b(?!_)/gi) ?? []).length;
+}
+
+const BOUNDED =/\btake\s*:|\bgameTime\s*:|\bdatePosted\s*:|\bgradedAt\s*:|\bstatus\s*:|\bid\s*:\s*\{\s*in\s*:/;
 function bannedShape(call: string): "A" | "B" | "C" | null {
   if (/where\s*:\s*\{\s*userId\s*\}/.test(call)) return "C";
   if (BOUNDED.test(call)) return null;
@@ -175,5 +194,37 @@ for (const [file, calls] of Object.entries(found)) {
 }
 check("no production pick.findMany has an unbounded shape A/B/C", banned.length === 0, "\n    " + banned.join("\n    "));
 
-console.log(failures === 0 ? "\nAll checks passed." : `\n${failures} check(s) FAILED.`);
-process.exit(failures === 0 ? 0 : 1);
+// ---- 3. Raw-SQL pick reads in the files that moved a findMany to SQL ----
+check("raw scanner: finds FROM picks, not FROM picks_x or a comment", rawPickReads(`SELECT 1 FROM picks p; FROM picks_extra; // FROM picks`) === 1);
+const rawDiffs: string[] = [];
+for (const [file, entries] of Object.entries(RAW_ALLOWLIST)) {
+  const have = rawPickReads(readFileSync(join(repoRoot, file), "utf8"));
+  if (have !== entries.length) rawDiffs.push(`${file}: ${have} raw FROM picks statement(s) in source, ${entries.length} in RAW_ALLOWLIST`);
+}
+check("every raw-SQL pick read in a RAW_ALLOWLIST file is listed with its bound", rawDiffs.length === 0, "\n    " + rawDiffs.join("\n    "));
+
+// The bounds those entries name, read off the statements the code actually builds.
+async function checkDueReadBounds() {
+  const { Prisma } = await import("@prisma/client");
+  const { dueCandidateReadSql, dueCandidateCountSql } = await import("@/server/data/grading");
+  const now = new Date();
+  const scope = Prisma.sql`p."sportId" = ${"s"}`;
+  const capped = dueCandidateReadSql(scope, now, 501);
+  const page = dueCandidateReadSql(Prisma.sql`p."userId" = ${"u"} AND p."sportId" = ${"s"}`, now);
+  const count = dueCandidateCountSql(scope, now);
+  const bounded = (s: { text: string }) =>
+    s.text.includes(`p.status = 'PENDING'`) && /p\."gameTime" >= \$\d+/.test(s.text) && /p\."gameTime" <= \$\d+/.test(s.text);
+  check("due read: PENDING + a gameTime range on every shape (cron, page, count)", [capped, page, count].every(bounded));
+  check("due read (cron): ORDER BY gameTime with a LIMIT, bound to maxPicks + 1", /ORDER BY p\."gameTime" ASC LIMIT \$\d+/.test(capped.text) && capped.values.at(-1) === 501);
+  check("due read (page): scoped to one user AND one sport", /WHERE p\."userId" = \$1 AND p\."sportId" = \$2 AND /.test(page.text));
+  check("due count: count(*) only, no row columns", /^SELECT count\(\*\)::int AS n FROM picks p WHERE /.test(count.text));
+}
+
+checkDueReadBounds()
+  .catch((e) => {
+    check("due read bounds could be checked", false, e instanceof Error ? e.message : String(e));
+  })
+  .finally(() => {
+    console.log(failures === 0 ? "\nAll checks passed." : `\n${failures} check(s) FAILED.`);
+    process.exit(failures === 0 ? 0 : 1);
+  });

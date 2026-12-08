@@ -28,6 +28,7 @@ import {
 import { updatePickStatus } from "@/server/data/picks";
 import { gradeAllPendingLegs } from "@/server/data/parlay-grading";
 import { fakeGameResultFindMany, type GameResultRead } from "@/server/data/__fixtures__/fake-game-result-reads";
+import { fakeDuePickReads, type DueRead } from "@/server/data/__fixtures__/fake-due-pick-reads";
 import type { Pick, Leg, GameResult } from "@prisma/client";
 
 let failures = 0;
@@ -85,16 +86,21 @@ function poolEnvelope(read: GameResultRead): { gte: Date; lt: Date } {
 
 // Restores prisma methods this suite patches, between cases.
 const originals: Record<string, unknown> = {};
+// "model.method", or a client method such as "$queryRaw".
+function targetOf(path: string): [Record<string, unknown>, string] {
+  const [model, method] = path.includes(".") ? path.split(".") : [null, path];
+  const client = prisma as unknown as Record<string, Record<string, unknown>>;
+  return [model ? client[model] : (client as unknown as Record<string, unknown>), method];
+}
 function patch(path: string, fn: unknown) {
-  const [model, method] = path.split(".");
-  const target = (prisma as unknown as Record<string, Record<string, unknown>>)[model];
+  const [target, method] = targetOf(path);
   originals[path] ??= target[method];
   target[method] = fn;
 }
 function restoreAll() {
   for (const path of Object.keys(originals)) {
-    const [model, method] = path.split(".");
-    (prisma as unknown as Record<string, Record<string, unknown>>)[model][method] = originals[path];
+    const [target, method] = targetOf(path);
+    target[method] = originals[path];
   }
 }
 
@@ -449,24 +455,17 @@ async function main() {
     const recent = (n: number) => new Date(now - n * DAY);
 
     type Row = Pick & { sportId: string };
-    const stale = { ...pendingPick("stale", { homeTeam: "Some bet text", awayTeam: "-", gameTime: staleTime }), sportId: "s1" } as Row;
+    const stale = { ...pendingPick("stale", { homeTeam: "Some bet text", awayTeam: "-", gameTime: staleTime, userId: "u" }), sportId: "s1" } as Row;
     const recents = [1, 2, 3].map(
-      (n) => ({ ...pendingPick("recent" + n, { gameTime: recent(n), pickedSide: "HOME" }), sportId: "s1" }) as Row
+      (n) => ({ ...pendingPick("recent" + n, { gameTime: recent(n), pickedSide: "HOME", userId: "u" }), sportId: "s1" }) as Row
     );
     const table: Row[] = [stale, ...recents];
-    const matches = (r: Row, where: { status?: string; gameTime?: { gte: Date } }) =>
-      r.status === where.status && (!where.gameTime || r.gameTime.getTime() >= where.gameTime.gte.getTime());
 
     const windows: { gte: Date; lt: Date }[] = [];
     const games = [1, 2, 3].map((n) => gameResult({ gameDate: recent(n), externalId: "g" + n }));
     patch("sport.findUnique", async () => ({ id: "s1", name: SPORT_NAME }));
-    patch("pick.count", async ({ where }: { where: never }) => table.filter((r) => matches(r, where)).length);
-    patch("pick.findMany", async ({ where, take }: { where: never; take: number }) =>
-      table
-        .filter((r) => matches(r, where))
-        .sort((a, b) => a.gameTime.getTime() - b.gameTime.getTime())
-        .slice(0, take)
-    );
+    // The due read (cron and page path alike), applying the bounds the code sends.
+    patch("$queryRaw", fakeDuePickReads(() => table));
     // windows[i]: the envelope (earliest start, latest end) of pool read i's +-6 h windows.
     const readGames = fakeGameResultFindMany(() => games);
     patch("gameResult.findMany", async (args: GameResultRead) => {
@@ -499,7 +498,6 @@ async function main() {
     expect("cron: every write is still gated on status: PENDING", writes.every((w) => w.where.status === "PENDING"), true);
 
     // 6c. Per-user page path (gradePendingPicks) applies the same cutoff.
-    patch("pick.findMany", async ({ where }: { where: never }) => table.filter((r) => matches(r, where)));
     windows.length = 0;
     writes.length = 0;
     await gradePendingPicks("u", SPORT_NAME, SPORT_KEY);
@@ -507,13 +505,7 @@ async function main() {
     expect("page-load: window excludes the stale pick's date", windows[0].gte.getTime() > staleTime.getTime() + 50 * DAY, true);
 
     // 6d. Boundary: a pick just inside the lookback still grades.
-    patch("pick.findMany", async ({ where, take }: { where: never; take: number }) =>
-      table
-        .filter((r) => matches(r, where))
-        .sort((a, b) => a.gameTime.getTime() - b.gameTime.getTime())
-        .slice(0, take)
-    );
-    const edge = { ...pendingPick("edge", { gameTime: new Date(now - (REGRADE_LOOKBACK_DAYS * DAY - 3600000)) }), sportId: "s1" } as Row;
+    const edge = { ...pendingPick("edge", { gameTime: new Date(now - (REGRADE_LOOKBACK_DAYS * DAY - 3600000)), userId: "u" }), sportId: "s1" } as Row;
     table.push(edge);
     games.push(gameResult({ gameDate: edge.gameTime, externalId: "gedge" }));
     writes.length = 0;
@@ -605,17 +597,12 @@ async function main() {
     const mk = (n: number) =>
       ({ ...pendingPick("cap" + n, { gameTime: new Date(now - n * 3600000) }), sportId: "s1" }) as Row;
     let table: Row[] = [];
-    let countCalls = 0;
-    const takes: number[] = [];
+    const dueReads: DueRead[] = [];
     patch("sport.findUnique", async () => ({ id: "s1", name: SPORT_NAME }));
-    patch("pick.count", async () => {
-      countCalls++;
-      return table.length;
-    });
-    patch("pick.findMany", async ({ take }: { take: number }) => {
-      takes.push(take);
-      return [...table].sort((a, b) => a.gameTime.getTime() - b.gameTime.getTime()).slice(0, take);
-    });
+    patch("$queryRaw", fakeDuePickReads(() => table, dueReads));
+    // The count() statements, and the LIMIT of each row read, since the last reset.
+    const counted = () => dueReads.filter((r) => r.kind === "count").length;
+    const limits = () => dueReads.filter((r) => r.kind === "read").map((r) => r.limit);
     patch("gameResult.findMany", async () => [1, 2, 3, 4, 5].map((n) => gameResult({ gameDate: new Date(now - n * 3600000), externalId: "cg" + n })));
     const written: string[] = [];
     patch("pick.updateMany", async (args: { where: { id: string } }) => {
@@ -627,20 +614,34 @@ async function main() {
     // 8a. Nothing due: one findMany, no count, no pool read.
     table = [];
     const empty = await gradeAllPendingPicks(SPORT_KEY, SPORT_NAME, 3);
-    expect("cap: nothing due -> remaining 0, no count() call", { remaining: empty.remaining, countCalls, takes }, { remaining: 0, countCalls: 0, takes: [4] });
+    expect("cap: nothing due -> remaining 0, no count() call", { remaining: empty.remaining, countCalls: counted(), takes: limits() }, { remaining: 0, countCalls: 0, takes: [4] });
 
     // 8b. Exactly the cap: the batch fits, still no count.
     table = [1, 2, 3].map(mk);
-    takes.length = 0;
+    dueReads.length = 0;
     const fits = await gradeAllPendingPicks(SPORT_KEY, SPORT_NAME, 3);
-    expect("cap: batch == cap -> remaining 0, no count() call", { remaining: fits.remaining, countCalls }, { remaining: 0, countCalls: 0 });
+    expect("cap: batch == cap -> remaining 0, no count() call", { remaining: fits.remaining, countCalls: counted() }, { remaining: 0, countCalls: 0 });
 
     // 8c. Overflow: only the first `cap` rows are graded, one count() gives the backlog.
     table = [1, 2, 3, 4, 5].map(mk);
     written.length = 0;
+    dueReads.length = 0;
     const over = await gradeAllPendingPicks(SPORT_KEY, SPORT_NAME, 3);
-    expect("cap: overflow -> exactly one count(), remaining = total - cap", { remaining: over.remaining, countCalls }, { remaining: 2, countCalls: 1 });
+    expect("cap: overflow -> exactly one count(), remaining = total - cap", { remaining: over.remaining, countCalls: counted() }, { remaining: 2, countCalls: 1 });
     expect("cap: overflow grades only the oldest `cap` picks (the extra row is not graded)", written.sort(), ["cap3", "cap4", "cap5"]);
+    expect(
+      "cap: the read and its count share one `now` and the same bounds",
+      dueReads.map((r) => [r.sportId, r.gte.getTime(), r.lte.getTime(), r.now.getTime()]).every((v, _, all) => JSON.stringify(v) === JSON.stringify(all[0])),
+      true
+    );
+
+    // 8d'. The default cap is still 500: a read of 501 rows, oldest gameTime first.
+    // 30 s apart, all inside the last 5 h (a miss isn't written up before 8 h).
+    table = Array.from({ length: 502 }, (_, i) => ({ ...pendingPick("big" + i, { gameTime: new Date(now - (i + 1) * 30000) }), sportId: "s1" }) as Row);
+    written.length = 0;
+    dueReads.length = 0;
+    const big = await gradeAllPendingPicks(SPORT_KEY, SPORT_NAME);
+    expect("cap 500: LIMIT 501, one count, remaining 2", { limits: limits(), countCalls: counted(), remaining: big.remaining }, { limits: [501], countCalls: 1, remaining: 2 });
 
     // 8d. Legs: same rule.
     let legCount = 0;
