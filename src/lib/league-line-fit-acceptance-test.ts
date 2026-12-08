@@ -14,6 +14,7 @@ import {
 } from "@/lib/league-line-fit";
 import { asLeagueQuestion, leagueCounterpart, leagueSignalsOf } from "@/lib/league-counterpart";
 import { slashOpponentMismatch, slashSides } from "@/lib/slash-matchup";
+import { effectiveSlipChoice, matchSlipLegs, mlpSupport, slipParlaySupport } from "@/lib/slip-import";
 import { filterPlausibleCandidates } from "@/lib/ambiguous-line-plausibility";
 import { parseCatalog, resolveAmbiguousPick, withCollegeCandidates, type ParsedPick } from "@/lib/parse-catalog";
 
@@ -122,6 +123,35 @@ expect("San Antonio alone still offers the Spurs", (parse("San Antonio -7")[0]?.
 {
   const out = parseCatalog("Capper\ncbb Gonzaga over 30.5 1Q", [], undefined, [{ sport: "NCAAB", name: "Gonzaga Bulldogs", location: "Gonzaga" }]);
   expect("cbb quarter on a basketball-only school: still unresolved", out.unresolved.length, 1);
+}
+
+// ---- a "cbb" quarter inside a parlay or MLP: dropped as before, and the slip is held whole ----
+{
+  const slipFeed = [...feed, { sport: "NCAAB", name: "UCLA Bruins", location: "UCLA" }];
+  const out = parseCatalog("Capper\n2 leg parlay\ncbb Miami Ohio RedHawks over 9.5 1Q\ncbb UCLA Bruins ML", [], undefined, slipFeed);
+  expect("parlay leg: the quarter line goes to couldn't read, not a football pick", [out.unresolved, out.picks.map((p) => p.raw)], [["cbb Miami Ohio RedHawks over 9.5 1Q"], ["cbb UCLA Bruins ML"]]);
+  expect("parlay: the slip still names both legs", out.slips.map((s) => [s.size, s.legs]), [[2, ["cbb Miami Ohio RedHawks over 9.5 1Q", "cbb UCLA Bruins ML"]]]);
+  const [group] = matchSlipLegs(out.slips, out.picks.map((p, idx) => ({ p, idx })));
+  const legs = group.legIdx.map((i) => (i === null ? null : out.picks[i]));
+  const support = slipParlaySupport(group.slip.size, legs);
+  expect("parlay with a leg missing: not importable as a parlay, marked missingLeg", [support.ok, !support.ok && support.missingLeg], [false, true]);
+  expect("parlay with a leg missing: held by default - the readable leg is NOT saved on its own", effectiveSlipChoice(support, undefined), "held");
+  expect("parlay with a leg missing: a parlay choice can't override the hold", effectiveSlipChoice(support, "parlay"), "held");
+  expect("parlay with a leg missing: only an explicit singles choice splits it", effectiveSlipChoice(support, "singles"), "singles");
+  expect("unanswered team question on a leg: held too", effectiveSlipChoice(slipParlaySupport(2, [legs[1], { ...legs[1]!, ambiguous: [] }]), undefined), "held");
+  expect("an unsupported shape with every leg read (3 legs) still defaults to singles", effectiveSlipChoice(slipParlaySupport(3, [legs[1], legs[1], legs[1]]), undefined), "singles");
+  expect("a complete 2-leg game-line slip still defaults to parlay", effectiveSlipChoice(slipParlaySupport(2, [legs[1], legs[1]]), undefined), "parlay");
+}
+{
+  const slipFeed = [...feed, { sport: "NCAAB", name: "UCLA Bruins", location: "UCLA" }];
+  const out = parseCatalog("Capper\ncbb Miami Ohio RedHawks over 9.5 1Q + cbb UCLA Bruins ML MLP", [], undefined, slipFeed);
+  const mlp = out.slips.find((s) => s.mlp);
+  expect("MLP leg: the quarter line goes to couldn't read, not a football pick", [Boolean(mlp), out.picks.some((p) => p.leagueHint), out.unresolved.some((u) => /9\.5 1Q/.test(u))], [true, false, true]);
+  if (mlp) {
+    const [group] = matchSlipLegs([mlp], out.picks.map((p, idx) => ({ p, idx })));
+    const support = mlpSupport(mlp, group.legIdx.map((i) => (i === null ? null : out.picks[i])));
+    expect("MLP with a leg missing: held whole, with why", support, { ok: false, reason: "Leg 1 isn't matched yet - see \"couldn't read\" below." });
+  }
 }
 
 // ---- the paired league ----

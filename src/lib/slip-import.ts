@@ -65,11 +65,24 @@ export function matchSlipLegs(slips: ParsedSlip[], entries: { p: ParsedPick; idx
 export const PARLAY_PROP_REASON = "Parlays with player props aren't supported yet - import legs as singles.";
 export const PARLAY_TOO_MANY_LEGS_REASON = "Parlays with more than 2 legs aren't supported yet - import legs as singles.";
 
-export type SlipParlaySupport = { ok: true } | { ok: false; reason: string };
+// missingLeg: a leg was not read, or not answered yet (see slipMissingLeg) - the slip is held, not split.
+export type SlipParlaySupport = { ok: true } | { ok: false; reason: string; missingLeg?: true };
+
+// A leg the slip names that is not a pick ready to save: fewer leg lines than the header, a line that went to "couldn't
+// read" (a "cbb" quarter on a football school, say), or a team question not answered yet. Saving the other legs on
+// their own would change the bet, so such a slip is never split by default (effectiveSlipChoice holds it).
+export function slipMissingLeg(size: number, legs: (ParsedPick | null)[]): boolean {
+  return legs.length < size || legs.some((p) => p === null || Boolean(p.ambiguous));
+}
 
 // Whether "Import as parlay" can be offered for this slip. `legs` is each leg's current pick (null = not matched to
 // a pick yet). Checked in this order so the reason names what the user can't fix by answering a question.
 export function slipParlaySupport(size: number, legs: (ParsedPick | null)[]): SlipParlaySupport {
+  const support = parlaySupportReason(size, legs);
+  return !support.ok && slipMissingLeg(size, legs) ? { ...support, missingLeg: true } : support;
+}
+
+function parlaySupportReason(size: number, legs: (ParsedPick | null)[]): SlipParlaySupport {
   const known = legs.filter((p): p is ParsedPick => p !== null);
   if (known.some((p) => p.betType === "PLAYER_PROP")) return { ok: false, reason: PARLAY_PROP_REASON };
   if (size > 2 || legs.length > 2) return { ok: false, reason: PARLAY_TOO_MANY_LEGS_REASON };
@@ -88,9 +101,14 @@ export function slipParlaySupport(size: number, legs: (ParsedPick | null)[]): Sl
 
 export type SlipChoice = "parlay" | "singles";
 
-// The user's choice when there is one and it is allowed; otherwise parlay when supported, else singles.
-export function effectiveSlipChoice(support: SlipParlaySupport, chosen: SlipChoice | undefined): SlipChoice {
-  if (!support.ok) return "singles";
+export const SLIP_HELD_NOTE =
+  "Not imported: a leg isn't read or answered yet, and saving the other legs on their own would change the bet. Fix or answer that leg, or choose Import legs as singles to save the readable legs as separate picks.";
+
+// The user's choice when there is one and it is allowed; otherwise parlay when supported, else singles - except a slip
+// with a leg missing (support.missingLeg), which is "held": nothing of it is imported until the leg is fixed or the user
+// explicitly picks singles. Never split silently.
+export function effectiveSlipChoice(support: SlipParlaySupport, chosen: SlipChoice | undefined): SlipChoice | "held" {
+  if (!support.ok) return chosen === "singles" || !support.missingLeg ? "singles" : "held";
   return chosen ?? "parlay";
 }
 

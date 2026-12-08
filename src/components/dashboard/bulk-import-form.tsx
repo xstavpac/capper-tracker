@@ -66,6 +66,7 @@ import {
   mlpSupport,
   mlpDisplayOdds,
   slipTotalOdds,
+  SLIP_HELD_NOTE,
   type ParsedSlip,
   type SlipChoice,
 } from "@/lib/slip-import";
@@ -194,6 +195,8 @@ export function BulkImportForm({
     mlpsImported: number;
     unmatchedMlps: string[];
     unmatchedParlays: string[];
+    // Parlays held because a leg was not read or answered (none of their legs imported, not even as singles).
+    heldSlips: string[];
     parlayErrors: string[];
     // Screenshot imports only: unanswered picks now waiting in Needs review, and whether sending them failed.
     sentToReview: string[];
@@ -698,7 +701,9 @@ export function BulkImportForm({
   const slipParlays = slipViews.filter((v) => v.choice === "parlay");
   const readyMlps = slipViews.filter((v) => v.choice === "mlp" && v.support.ok);
   const heldMlps = slipViews.filter((v) => v.choice === "mlp" && !v.support.ok);
-  // Legs that never go in as single picks: a slip imported as a parlay, and every MLP (ready or held).
+  // Slips with a leg not read or not answered (slipMissingLeg): nothing of them is imported unless singles is chosen.
+  const heldSlips = slipViews.filter((v) => v.choice === "held");
+  // Legs that never go in as single picks: a slip imported as a parlay, a held slip, and every MLP (ready or held).
   const parlayLegIdx = new Set(
     slipViews.filter((v) => v.choice !== "singles").flatMap((v) => v.legIdx.filter((i): i is number => i !== null))
   );
@@ -1000,6 +1005,7 @@ export function BulkImportForm({
         pickLimitBlocked: res.pickLimitBlocked,
         parlaysImported: parlayRes?.success ? parlayRes.imported : 0,
         unmatchedParlays: parlayRes?.success ? parlayRes.unmatchedParlays : [],
+        heldSlips: heldSlips.map((v) => resolvedCapperName(v.slip.capperName) + " - " + v.slip.size + "-leg parlay: " + v.slip.legs.join(" + ")),
         parlayErrors: [
           ...(parlayRes && !parlayRes.success ? [parlayRes.error] : parlayRes?.success ? parlayRes.errors : []),
           ...(mlpRes && !mlpRes.success ? [mlpRes.error] : mlpRes?.success ? [...mlpRes.errors, ...(mlpRes.pickLimitBlocked ? [mlpRes.pickLimitBlocked.message] : [])] : []),
@@ -1218,10 +1224,12 @@ export function BulkImportForm({
           {option("singles", "Import legs as singles", false)}
         </div>
         {!support.ok && <p className="mt-1.5 text-xs text-amber-900 dark:text-amber-200">{support.reason}</p>}
-        <p className="mt-1 text-[11px] text-muted-foreground">
-          {choice === "parlay"
-            ? "Saved as one parlay at " + (slip.units ?? 1) + "u, each leg at its own line and odds."
-            : "Each leg is saved as its own pick at its own odds, 1u each - edit any leg like a single pick."}
+        <p className={"mt-1 text-[11px] " + (choice === "held" ? "font-semibold text-amber-900 dark:text-amber-200" : "text-muted-foreground")}>
+          {choice === "held"
+            ? SLIP_HELD_NOTE
+            : choice === "parlay"
+              ? "Saved as one parlay at " + (slip.units ?? 1) + "u, each leg at its own line and odds."
+              : "Each leg is saved as its own pick at its own odds, 1u each - edit any leg like a single pick."}
         </p>
         {legList}
       </div>
@@ -2081,6 +2089,11 @@ export function BulkImportForm({
                   items={result.unmatchedParlays}
                   title={(n) => n + " parlay" + (n === 1 ? "" : "s") + " couldn't match"}
                   note="One or both legs couldn't be resolved to today's schedule/odds. They were NOT imported."
+                />
+                <ResultGroup
+                  items={result.heldSlips}
+                  title={(n) => n + " parlay" + (n === 1 ? "" : "s") + " held: a leg couldn't be read"}
+                  note="Nothing of them was imported, not even the readable legs: saving part of a parlay would change the bet. Fix the leg and import again, or choose Import legs as singles."
                 />
                 <ResultGroup
                   items={result.unmatchedMlps}

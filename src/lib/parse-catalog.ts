@@ -4244,7 +4244,9 @@ export function parseCatalog(
       let detected = inlineSectioned.detected;
       let inlineQuarterHint = false;
       if (isNcaabQuarterLine(detected.sportName, remainder)) {
-        const asFootball = ncaabQuarterAsFootball(detected);
+        // Never inside a parlay or MLP: a leg is not checked or held on its own, so it keeps the old drop to manual
+        // review, and the slip that names it is held whole (lib/slip-import.ts slipMissingLeg).
+        const asFootball = openSlip ? null : ncaabQuarterAsFootball(detected);
         if (!asFootball) {
           unresolved.push(line);
           unresolvedCapperNames.push(inlineOwner);
@@ -4426,7 +4428,8 @@ export function parseCatalog(
     let detected = sectioned.detected;
     let quarterHint = false;
     if (isNcaabQuarterLine(detected.sportName, pickText)) {
-      const asFootball = ncaabQuarterAsFootball(detected);
+      // Not inside a parlay or MLP (see the inline branch above).
+      const asFootball = openSlip ? null : ncaabQuarterAsFootball(detected);
       if (!asFootball) {
         unresolved.push(strippedText);
         unresolvedCapperNames.push(currentCapper);
