@@ -262,6 +262,24 @@ export const NCAAB_SCHOOLS: [string, string][] = NCAAB_D1_TEAMS.flatMap((t) => {
   return [...keys].map((key): [string, string] => [key, canonicalOf(t)]);
 });
 
+const SCHOOL_KEYS = new Set(NCAAB_SCHOOLS.map(([key]) => key));
+
+// True when the text is one of the spellings above of a Division I basketball school, and nothing else.
+export function isNcaabSchoolKey(text: string): boolean {
+  return SCHOOL_KEYS.has(text.trim().toLowerCase().replace(/\s+/g, " "));
+}
+
+// The school an ESPN abbreviation stands for ("DEN" -> "Denver") where the caller already knows both that the league
+// is NCAAB and that the code names a school: one side of a matchup whose other side is a school. Wider than
+// safeAbbreviation, which has to be safe on a bare line; a code two schools share, a conflict key and a denylisted
+// code still answer nothing.
+export function ncaabSchoolForMatchupCode(code: string): string | null {
+  const a = code.trim().toLowerCase();
+  if (!/^[a-z]{3,5}$/.test(a) || SCHOOL_KEYS.has(a) || NCAAB_ALIAS_CONFLICTS[a] || ABBREVIATION_DENYLIST.has(a)) return null;
+  if (ABBREVIATION_COUNT.get(a) !== 1) return null;
+  return NCAAB_D1_TEAMS.find((t) => t.abbreviation.toLowerCase() === a)?.location ?? null;
+}
+
 // The aliases of a school by its full feed name (any league's spelling ESPN uses), for the NCAAF feed teams.
 const ALIASES_BY_CANONICAL = new Map(NCAAB_D1_TEAMS.map((t) => [canonicalOf(t), schoolAliases(t)]));
 export function collegeSchoolAliases(feedName: string): string[] {

@@ -22,7 +22,7 @@ export type ScreenshotReadError = "invalid_image" | "daily_limit" | "unreadable"
 
 // pickCount: straight picks. parlayCount / legCount: multi-leg slips and their legs.
 export type ScreenshotReadResult =
-  | { ok: true; blocks: ScreenshotBlock[]; pickCount: number; parlayCount: number; legCount: number; left: number }
+  | { ok: true; blocks: ScreenshotBlock[]; pickCount: number; parlayCount: number; legCount: number; checkLines?: string[]; left: number }
   | { ok: false; error: ScreenshotReadError; left: number | null };
 
 export const DAILY_LIMIT_MESSAGE = `You've used all ${SCREENSHOT_DAILY_CAP} screenshot reads for today. They reset at midnight Eastern. You can still paste the picks as text.`;

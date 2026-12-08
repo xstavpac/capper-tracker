@@ -18,6 +18,7 @@ import {
   parsePlayerPropLine,
   type SegmentPeriod,
   PERIOD_SHORTHAND_RE,
+  PICK_EM_TOKEN,
 } from "@/lib/bet-line";
 import { isKnownFullPlayerName, withRosterName } from "@/lib/player-roster-fallback";
 import { findFeedTeamHits, findSharedMascotTeams, type FeedTeam, type FeedTeamHit } from "@/lib/feed-teams";
@@ -31,7 +32,9 @@ import {
   findCollegeAliasConflict,
   ncaabDisplayName,
   ncaabFootballLevel,
+  isNcaabSchoolKey,
 } from "@/lib/college-teams";
+import { cleanCapperDisplayName } from "@/lib/capper-display-name";
 import { parseSlipHeader, type ParsedSlip } from "@/lib/slip-import";
 import { splitMlpToken, withBorrowedTeam } from "@/lib/mlp";
 import {
@@ -2381,7 +2384,8 @@ export function parsePickText(description: string, sport?: string): {
     totalSide = "under";
   } else if (/\btotal\b/i.test(cleanDescription)) {
     betType = isTeamTotalText(cleanDescription) ? "TEAM_TOTAL" : "TOTAL";
-  } else if (hasExplicitSpreadNumber || hasSpreadKeyword) {
+  } else if (hasExplicitSpreadNumber || hasSpreadKeyword || PICK_EM_TOKEN.test(cleanDescription)) {
+    // "LaSalle PK" is a spread of 0 (the import stores the 0: bet-line's importLine).
     betType = "SPREAD";
   }
 
@@ -3461,8 +3465,55 @@ const BET_WORD =
 // bet content is read as a pick, and only then are the roster and team lists
 // consulted.
 function hasBetContent(text: string): boolean {
-  if (BET_WORD.test(text) || looksLikePick(text)) return true;
+  if (BET_WORD.test(text) || looksLikePick(text) || isPickEmBet(text)) return true;
   return text.split(/\s+/).some((token) => BET_NUMBER_TOKEN.test(token.replace(/^[([{:,]+|[)\]}:,]+$/g, "")));
+}
+
+// Does the text open with a team ("LaSalle PK", "Atlanta Hawks +5.5", "UMKC/Denver Under 143")?
+function startsWithTeam(text: string, feedTeams: FeedTeam[] = []): boolean {
+  const words = text.split("/")[0].trim().split(/\s+/);
+  for (let k = Math.min(words.length, 5); k > 0; k--) {
+    const phrase = words.slice(0, k).join(" ").replace(/[.,:]+$/, "");
+    if (isTeamPhrase(phrase, feedTeams) || isNcaabSchoolKey(phrase)) return true;
+  }
+  return false;
+}
+
+// What may follow "PK" on a pick'em line: a price, units, a period.
+const AFTER_PICK_EM = /^(?:\s|\(?[+-]\d{3,}\)?|\(?\d+(?:\.\d+)?\s*u(?:nits?)?\)?|\b(?:1h|2h|f5|(?:1st|2nd|first|second)\s+half)\b)*$/i;
+
+// "LaSalle PK": a team (or any text after a league code) and then "PK" / "pick'em". Without this the line has no bet
+// content and heads a block as a capper's name. A name that merely contains the words ("Pick Em Kings") is not one.
+function isPickEmBet(text: string, feedTeams: FeedTeam[] = []): boolean {
+  const m = PICK_EM_TOKEN.exec(text);
+  if (!m || !AFTER_PICK_EM.test(text.slice(m.index + m[0].length))) return false;
+  const before = text.slice(0, m.index).replace(/^[^\w]+/, "").trim();
+  const uncoded = withoutLeadingLeagueCode(before);
+  return uncoded !== before ? uncoded !== "" : startsWithTeam(before, feedTeams);
+}
+
+// A sportsbook's rotation (board) number in front of a pick: "607 LaSalle PK", "NBA 532 Atlanta Hawks +5.5". Taken
+// off only when a standalone 3-6 digit number opens the line (after a league code), a team follows it and the rest is
+// a bet on its own - so "76ers -3", "49ers ML", lines, totals, prices, "1H" and prop thresholds are never touched.
+const ROTATION_NUMBER = /^((?:-\s*)?(?:(?:NFL|NBA|MLB|NHL|NCAAF|NCAAB|NCAAM|WNBA|CBB|CFB)\b\s*[:-]?\s*)?)\d{3,6}\s+(?=[A-Za-z])(.*)$/i;
+export function stripRotationNumber(line: string, feedTeams: FeedTeam[] = []): string {
+  const m = ROTATION_NUMBER.exec(line);
+  if (!m) return line;
+  const [, prefix, rest] = m;
+  return startsWithTeam(rest, feedTeams) && (hasBetContent(rest) || isPickEmBet(rest, feedTeams)) ? prefix + rest : line;
+}
+
+// The saved capper a header names: the same name, or the same once the page furniture is off BOTH
+// (cleanCapperDisplayName) - so "PhillyGodfather" files under a capper saved as "PhillyGodfather ® Sports..." and the
+// other way round. Two saved cappers that clean to the same name answer nothing.
+function savedCapper(name: string, knownCapperNames: readonly string[]): string | undefined {
+  const own = normalizeName(name);
+  const exact = knownCapperNames.find((n) => normalizeName(n) === own);
+  if (exact !== undefined) return exact;
+  const cleaned = normalizeName(cleanCapperDisplayName(name));
+  if (cleaned === "") return undefined;
+  const hits = knownCapperNames.filter((n) => normalizeName(cleanCapperDisplayName(n)) === cleaned);
+  return hits.length === 1 ? hits[0] : undefined;
 }
 
 // Text that is only a market, line, odds or stake - no team or player in it
@@ -3579,7 +3630,10 @@ export function parseCatalog(
   const rawLines: string[] = [];
   const mlpHeaders = new Map<number, ExpandedMlpLine & { source: string }>();
   for (const l of normalizeTypography(text).split("\n")) {
-    const lineText = normalizeNhlPlayerGoalsLine(normalizeMarketShorthand(l.trim()));
+    // A rotation number comes off first - unless the line opens with a saved capper's name ("365 Sharps").
+    const trimmed = l.trim();
+    const opensWithCapper = knownCapperNames.some((n) => trimmed.toLowerCase().startsWith(n.toLowerCase()));
+    const lineText = normalizeNhlPlayerGoalsLine(normalizeMarketShorthand(opensWithCapper ? trimmed : stripRotationNumber(trimmed, feedTeams)));
     const mlp = expandMlpLine(lineText.replace(/^-\s*/, ""), knownCapperNames);
     if (mlp) {
       mlpHeaders.set(rawLines.length, { ...mlp, source: lineText });
@@ -3861,8 +3915,7 @@ export function parseCatalog(
   const readAsCapperHeader = (line: string) => {
     const name = line.replace(/^[^\w]+/, "").trim();
     if (!name) return;
-    const normalized = normalizeName(name);
-    const existingMatch = knownCapperNames.find((n) => normalizeName(n) === normalized);
+    const existingMatch = savedCapper(name, knownCapperNames);
     if (!existingMatch && options?.acceptNewHeader && !options.acceptNewHeader(name)) {
       guardNewHeader(name, line);
       return;
@@ -3997,8 +4050,7 @@ export function parseCatalog(
     if (line.startsWith("*")) {
       const forcedName = line.slice(1).replace(/^[\s:.-]+/, "").trim();
       if (forcedName) {
-        const normalized = normalizeName(forcedName);
-        const existingMatch = knownCapperNames.find((n) => normalizeName(n) === normalized);
+        const existingMatch = savedCapper(forcedName, knownCapperNames);
         currentCapper = existingMatch ?? guardNewHeader(forcedName, line);
         section = null;
       }
@@ -4071,8 +4123,7 @@ export function parseCatalog(
 
     // A line that is exactly a SAVED capper's name is that capper's header
     // even when the name carries bet content ("Over Achievers").
-    const normalizedLine = normalizeName(line);
-    const savedNameMatch = knownCapperNames.find((n) => normalizeName(n) === normalizedLine);
+    const savedNameMatch = savedCapper(line, knownCapperNames);
     if (savedNameMatch) {
       currentCapper = savedNameMatch;
       section = null;

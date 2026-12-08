@@ -140,7 +140,7 @@ async function main() {
   const c = await read({ status: "ok", cappers: [{ name: "Sharp Picks Consultants", bets: [{ units: "", legs: [leg("NCAAB", "Lindenwood/Mizz St", "O140.5", "-110")] }] }] });
   if (!c.ok) throw new Error("read failed");
   const cText = addBlocksToText("", c.blocks);
-  eq("extracted text: exactly the line, one pick", [cText, c.pickCount, readCountText(c)], ["Sharp Picks Consultants\nNCAAB Lindenwood/Mizz St O140.5 -110", 1, "Read 1 pick"]);
+  eq("extracted text: exactly the line, one pick", [cText, c.pickCount, readCountText(c)], ["Sharp Picks Consultants\nNCAAB Lindenwood/Mizz St Over 140.5 -110", 1, "Read 1 pick"]);
   eq("no reasoning text (the thinking block is never read)", /wait|correct|mizzou/i.test(cText), false);
   // The NCAAB feed that night, shaped like the real one: Lindenwood at Missouri State, and Missouri (Mizzou) elsewhere.
   const tip = "2026-12-01T00:00:00Z";

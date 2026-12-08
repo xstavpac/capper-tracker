@@ -95,6 +95,7 @@ export function ScreenshotDrop({
             state: "done",
             message:
               `${readCountText(res)}. Check the text below before previewing.` +
+              (res.checkLines?.length ? ` Price with no bet, check: ${res.checkLines.map((l) => `"${l}"`).join(", ")}.` : "") +
               (unnamed > 0 ? ` ${unnamed} ${unnamed === 1 ? "has" : "have"} no capper name: add one above ${unnamed === 1 ? "it" : "them"}.` : ""),
           });
         } else {
