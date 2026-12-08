@@ -157,8 +157,7 @@ import { filterSlipPicks, skippedByFilterNote, skippedPickNote } from "@/lib/par
 import type { LivePricing } from "@/lib/parlay/live-price";
 import type { Rule } from "@/lib/parlay/relationship-classifier";
 import { partialOrder, swapRelation, type MarketTier } from "@/lib/parlay/swap-relation";
-import { hedgeMarketRow, liveTooLong, marketSwapPick, shortNames, type HedgeMarketRow } from "@/lib/parlay/market-lines";
-import { propHedgeQuery, type PropHedgeQuery } from "@/lib/parlay/prop-hedge";
+import { hedgeMarketEligible, hedgeMarketRow, liveTooLong, marketSwapPick, shortNames, type HedgeMarketRow } from "@/lib/parlay/market-lines";
 import { clampManualSlots, defaultManualSlots, nextRotationUsed, rotationOrder, type CombinedRotation } from "@/lib/parlay/combined-fill";
 import type { SwapLegTrace, TraceCollector } from "@/lib/parlay/run-trace";
 import { conflictSub, noRecordReason, pickRef, traceScoring, traceSelection, traceSlip, traceSwapLeg } from "@/lib/parlay/generator-trace";
@@ -1454,9 +1453,9 @@ export type HedgeMarketOption = HedgeMarketRow & { leg?: SwapOption };
 // slip pick's game, so its same-game tabs hold nothing but the leg (the build's live rule).
 // hedgeMarket: the book's line on the leg's exact opposite (full-game ML / spread / game total; market-lines.ts), shown
 // in the Hedge tab's own "Unendorsed Hedge Options" section. It is never in a tab's rows: it never counts toward the
-// gate and never appears in Primary, Partial coverage or Other games.
-// propHedge: what to ask the server for a prop leg's book price (fetched only when its Hedge tab opens).
-export type LegSwapOptions = Record<SwapTabKey, SwapOption[]> & { gameStarted?: true; hedgeMarket?: HedgeMarketOption; propHedge?: PropHedgeQuery };
+// gate and never appears in Primary, Partial coverage or Other games. Never on a player prop, team total, NRFI or any
+// other market: those legs' Hedge tab is capper picks on the exact opposite only (hedgeMarketEligible).
+export type LegSwapOptions = Record<SwapTabKey, SwapOption[]> & { gameStarted?: true; hedgeMarket?: HedgeMarketOption };
 
 export function legSwapOptions(snapshot: GeneratorSnapshot, settings: GeneratorSettings, legs: readonly EngineLeg[], legIndex: number, now: Date): LegSwapOptions {
   const out = emptySwapOptions();
@@ -1490,16 +1489,13 @@ export function legSwapOptions(snapshot: GeneratorSnapshot, settings: GeneratorS
   out.PARTIAL = [...partialOrder(partial.filter((p) => !p.row.belowGate)), ...partialOrder(partial.filter((p) => p.row.belowGate)), ...partialOrder(outside)].map((p) => p.row);
   out.OTHER_GAMES = [...sameGame, ...alts.otherGames];
   // The book's line on the exact opposite (no request: the snapshot's lines). None when the game is past its cutoff.
-  if (!alts.gameStarted) {
+  if (!alts.gameStarted && hedgeMarketEligible(leg.pick)) {
     const game = snapshot.games.find((g) => g.gameId === leg.gameId);
-    const started = isStarted(leg.pick, now);
-    const market = hedgeMarketRow(leg.pick, game?.marketLines, started, now);
+    const market = hedgeMarketRow(leg.pick, game?.marketLines, isStarted(leg.pick, now), now);
     if (market) {
       const pick = marketSwapPick(leg.pick, market);
       out.hedgeMarket = pick ? { ...market, leg: marketLegOf(pick, market) } : market;
     }
-    const prop = started ? null : propHedgeQuery(leg.pick, game?.sportKey);
-    if (prop) out.propHedge = prop;
   }
   return out;
 }

@@ -5,6 +5,7 @@ import { computeExposure, exposureKeyOf, betKeyOfBet, labelAtLine, legTags, open
 import { hybridTicketLeg, type Ticket, type TicketLeg } from "@/lib/parlay/my-parlays";
 import { candidateOf, sidesOpposition } from "@/lib/parlay/exposure";
 import { bothWinWindow } from "@/lib/parlay/swap-classify";
+import { overUnderPushNote } from "@/lib/parlay/opposition";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -87,7 +88,7 @@ const hedgeLines = (e: ReturnType<typeof computeExposure>) =>
   const plain = computeExposure([ticket(1, [spread("Bears -3.5", -3.5)]), ticket(2, [spread("Packers +3.5", 3.5)])]);
   check("exact opposite spreads: they can't both win", [plain.hedgePairs.map((h) => [h.kind, h.middle]), hedgeLines(plain)], [[["NONE", null]], ["Bears -3.5 (#1)", "  Packers +3.5 · #2 · they can't both win"]]);
   const whole = computeExposure([ticket(1, [spread("Bears -3", -3)]), ticket(2, [spread("Packers +4", 4)])]);
-  check("-3 / +4: no margin wins or loses both; 3 and 4 push one side", whole.hedgePairs.map((h) => [h.kind, h.middle]), [["PUSH", "push on Chicago Bears by 3–4"]]);
+  check("-3 / +4: no margin wins or loses both; 3 and 4 push one side", whole.hedgePairs.map((h) => [h.kind, h.middle]), [["PUSH", "No result loses both: Chicago Bears -3 pushes if Chicago Bears wins by 3 (Green Bay Packers +4 wins), Green Bay Packers +4 pushes if Chicago Bears wins by 4 (Chicago Bears -3 wins)"]]);
   const dogs = computeExposure([ticket(1, [spread("Bears +2.5", 2.5)]), ticket(2, [spread("Packers +2.5", 2.5)])]);
   check("two dogs: middle on either side (no tie)", dogs.hedgePairs.map((h) => h.middle), ["middle if Green Bay Packers wins by 1–2 or Chicago Bears wins by 1–2"]);
 }
@@ -106,15 +107,16 @@ const hedgeLines = (e: ReturnType<typeof computeExposure>) =>
   };
   check("Miami -5.5 vs Alabama +7: middle by 6 only (7 = Alabama push)", pair(s(M, "Miami -5.5", -5.5), s(M, "Alabama +7", 7)), ["MIDDLE", "middle if Miami Hurricanes wins by 6"]);
   check("Nebraska -7.5 vs Ohio State +9.5: middle by 8–9", pair(s(F, "Nebraska -7.5", -7.5), s(F, "Ohio State +9.5", 9.5)), ["MIDDLE", "middle if Nebraska Cornhuskers wins by 8–9"]);
-  check("Pistons -7 vs Grizzlies +7.5: no middle (7 = Pistons push)", pair(s(N, "Pistons -7", -7), s(N, "Grizzlies +7.5", 7.5)), ["PUSH", "push on Detroit Pistons by 7"]);
+  check("Pistons -7 vs Grizzlies +7.5: no middle (7 = Pistons push)", pair(s(N, "Pistons -7", -7), s(N, "Grizzlies +7.5", 7.5)), ["PUSH", "No result loses both: Detroit Pistons -7 pushes if Detroit Pistons wins by 7 (Memphis Grizzlies +7.5 wins)"]);
   check("Pistons -7 vs Grizzlies +8.5: middle by 8", pair(s(N, "Pistons -7", -7), s(N, "Grizzlies +8.5", 8.5)), ["MIDDLE", "middle if Detroit Pistons wins by 8"]);
   check("Pistons ML vs Grizzlies +7.5: middle by 1–7", pair(ml(N, "Pistons ML"), s(N, "Grizzlies +7.5", 7.5)), ["MIDDLE", "middle if Detroit Pistons wins by 1–7"]);
   check("Pistons ML vs Grizzlies +8.5: middle by 1–8", pair(ml(N, "Pistons ML"), s(N, "Grizzlies +8.5", 8.5)), ["MIDDLE", "middle if Detroit Pistons wins by 1–8"]);
   check("Nuggets -5.5 vs 76ers +8.5: middle by 6–8", pair(s(D, "Nuggets -5.5", -5.5), s(D, "76ers +8.5", 8.5)), ["MIDDLE", "middle if Denver Nuggets wins by 6–8"]);
   check("Alabama ML vs Miami -5.5: both lose if Miami wins by 1–5", pair(ml(M, "Alabama ML"), s(M, "Miami -5.5", -5.5)), ["BOTH_LOSE", "both lose if Miami Hurricanes wins by 1–5"]);
   const pushOnly = computeExposure([ticket(1, [s(M, "Alabama +6", 6)]), ticket(2, [s(M, "Miami -5.5", -5.5)])]);
-  check("Alabama +6 vs Miami -5.5: push on Miami by 6 only", pushOnly.hedgePairs.map((h) => [h.kind, h.middle]), [["PUSH", "push on Miami Hurricanes by 6"]]);
-  check("...its Hedges entry: otherwise one side loses", hedgeLines(pushOnly), ["Alabama +6 (#1)", "  Miami -5.5 · #2 · push on Miami Hurricanes by 6, otherwise one side loses"]);
+  const pushNoteText = "No result loses both: Alabama Crimson Tide +6 pushes if Miami Hurricanes wins by 6 (Miami Hurricanes -5.5 wins)";
+  check("Alabama +6 vs Miami -5.5: push on Miami by 6 only, bet by bet", pushOnly.hedgePairs.map((h) => [h.kind, h.middle]), [["PUSH", pushNoteText]]);
+  check("...its Hedges entry: the Swap modal's wording", hedgeLines(pushOnly), ["Alabama +6 (#1)", "  Miami -5.5 · #2 · " + pushNoteText]);
   check("the order of the two legs doesn't change the answer", pair(s(M, "Alabama +7", 7), s(M, "Miami -5.5", -5.5)), ["MIDDLE", "middle if Miami Hurricanes wins by 6"]);
 
   // The prod screenshot: Miami -5.5 on #14 against Alabama +5.5 (#1 #2 #9), +7 (#7) and ML (#8) - ONE entry,
@@ -159,10 +161,18 @@ const hedgeLines = (e: ReturnType<typeof computeExposure>) =>
     return [h[0].kind, h[0].middle];
   };
   check("Over 44.5 / Under 47: middle 45–46 (47 = under push)", t(44.5, 47), ["MIDDLE", "middle if the total lands 45–46"]);
-  check("Over 44 / Under 44.5: no middle (44 = over push)", t(44, 44.5), ["PUSH", "push if the total lands 44"]);
+  check("Over 44 / Under 44.5: no middle (44 = over push)", t(44, 44.5), ["PUSH", "No total loses both: Over pushes at 44 (Under wins)"]);
   check("Over 44 / Under 46.5: middle 45–46", t(44, 46.5), ["MIDDLE", "middle if the total lands 45–46"]);
   check("Over 47 / Under 44.5: both lose 45–46 (47 = over push)", t(47, 44.5), ["BOTH_LOSE", "both lose if the total lands 45–46"]);
   check("Over 44.5 / Under 44.5: they can't both win", t(44.5, 44.5), ["NONE", null]);
+
+  // A gap total (Under 151 vs Over 152): My Parlays' Hedges entry says it exactly as the Swap modal does - one shared
+  // wording (opposition.ts), never the old "push if the total lands 151–152, otherwise one side loses".
+  const gap = computeExposure([ticket(1, [total("Under 151", 151)]), ticket(2, [total("Over 152", 152)])]);
+  const SWAP_NOTE = "No total wins both: Under pushes at 151 (Over loses), Over pushes at 152 (Under loses)";
+  check("Under 151 / Over 152: the Swap modal's note", overUnderPushNote(152, 151, "total"), SWAP_NOTE);
+  check("Under 151 / Over 152: the Hedges entry reads the same", gap.hedgeGames.flatMap((g) => g.groups.flatMap((gr) => gr.rows.map((r) => r.text))), [SWAP_NOTE]);
+  check("...never the old wording", hedgeLines(gap).some((l) => /lands 151–152|otherwise one side loses/.test(l)), false);
 }
 
 // --- Over / Under ---
