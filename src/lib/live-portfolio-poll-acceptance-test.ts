@@ -15,7 +15,7 @@ import {
   STALE_SCORES_MS,
   type LivePortfolioRow,
 } from "@/lib/live-portfolio";
-import { appendLivePoint, MAX_LIVE_POINTS, mergeLivePoints, newestT, pointsFromSnapshotRows, SNAPSHOT_SOURCE } from "@/lib/live-points";
+import { MAX_LIVE_POINTS, mergeLivePoints, mergeServerAndLocal, newestT, pointsFromSnapshotRows, recordTick, SNAPSHOT_OFFSET_MS, SNAPSHOT_SOURCE, SNAPSHOT_STEP_MS, tickSlot } from "@/lib/live-points";
 import type { ScoreGame } from "@/server/data/odds";
 
 let failures = 0;
@@ -141,12 +141,13 @@ function game(status: ScoreGame["status"], g: Partial<ScoreGame> = {}): ScoreGam
   check("a game first seen already final is not a transition (GradeDuePicks grades it)", r2, 1);
 }
 
-// --- the component refreshes the page only through the gate
+// --- the component refreshes the page only through the gate, and once when the snapshot rows show new grading
 {
   const src = readFileSync(join(__dirname, "..", "components", "picks", "live-portfolio.tsx"), "utf8");
   const calls = src.match(/router\.refresh\(\)/g) ?? [];
-  check("live-portfolio.tsx calls router.refresh() exactly once", calls.length, 1);
-  check("...and that call is the FinalRefreshGate callback", /new FinalRefreshGate\(\(\) => \{\s*if \(refreshOnFinal\) router\.refresh\(\);\s*\}\)/.test(src), true);
+  check("live-portfolio.tsx calls router.refresh() in exactly two places", calls.length, 2);
+  check("...one only for a graded count the page doesn't have yet, once per count", /if \(graded > settledRef\.current && graded > refreshedForRef\.current\) \{\s*refreshedForRef\.current = graded;\s*router\.refresh\(\);\s*\}/.test(src), true);
+  check("...the other the FinalRefreshGate callback", /new FinalRefreshGate\(\(\) => \{\s*if \(refreshOnFinal\) router\.refresh\(\);\s*\}\)/.test(src), true);
   check("...and polls only through useSafePoll", /useSafePoll</.test(src) && !/setInterval\([^)]*fetch/.test(src), true);
 }
 
@@ -167,15 +168,30 @@ function game(status: ScoreGame["status"], g: Partial<ScoreGame> = {}): ScoreGam
 
 // --- the Live line's points (lib/live-points.ts)
 {
-  let pts = appendLivePoint([], 1, 0);
-  check("initial point", pts, [{ t: 1, v: 0 }]);
-  const same = appendLivePoint(pts, 2, 0.001);
-  check("unchanged net (to the cent) appends nothing", same === pts, true);
-  pts = appendLivePoint(pts, 3, 1.5);
-  check("changed net appends", pts.length, 2);
+  // This tab's points are the cron's ticks (:02, :07, ...) under the cron's write rule.
+  const tick = Date.parse("2026-12-07T19:17:00.000Z");
+  check("the tick at or before now", [tickSlot(tick), tickSlot(tick + 299_000), tickSlot(tick - 1)], [tick, tick, tick - SNAPSHOT_STEP_MS]);
+  const cron = JSON.parse(readFileSync(join(__dirname, "..", "..", "vercel.json"), "utf8")).crons.find((c: { path: string }) => c.path === "/api/cron/live-snapshots");
+  check("...the same minutes as the cron's schedule", cron.schedule.split(" ")[0], Array.from({ length: 12 }, (_, i) => String((SNAPSHOT_OFFSET_MS + i * SNAPSHOT_STEP_MS) / 60_000)).join(","));
+  const opts = { movable: true, on: true, since: tick, lastV: null as number | null };
+  let pts = recordTick([], tick + 10_000, -1, opts);
+  check("one point at the tick", pts, [{ t: tick, v: -1, on: true }]);
+  check("a change inside the same tick adds nothing (the cron wouldn't have it)", recordTick(pts, tick + 100_000, 1.03, opts) === pts, true);
+  pts = recordTick(pts, tick + SNAPSHOT_STEP_MS + 5_000, -1, opts);
+  check("the next tick while a pick can move: a point even if unchanged", pts.length, 2);
+  check("nothing can move and the value stands: no point", recordTick(pts, tick + 2 * SNAPSHOT_STEP_MS, -1, { ...opts, movable: false, lastV: -1 }) === pts, true);
+  check("...the value moved (a final): one point", recordTick(pts, tick + 2 * SNAPSHOT_STEP_MS, 2.21, { ...opts, movable: false, lastV: -1 }).length, 3);
+  check("a tick that began before the tab was watching is the server's, not this tab's", recordTick([], tick + 10_000, -1, { ...opts, since: tick + 1 }), []);
   let big: { t: number; v: number }[] = [];
-  for (let i = 0; i < MAX_LIVE_POINTS + 50; i++) big = appendLivePoint(big, i, i % 2);
-  check("capped at MAX_LIVE_POINTS, oldest dropped", [big.length, big[0].t], [MAX_LIVE_POINTS, 50]);
+  for (let i = 0; i < MAX_LIVE_POINTS + 50; i++) big = recordTick(big, tick + i * SNAPSHOT_STEP_MS, i % 2, opts);
+  check("capped at MAX_LIVE_POINTS, oldest dropped", [big.length, big[0].t], [MAX_LIVE_POINTS, tick + 50 * SNAPSHOT_STEP_MS]);
+  // Refresh vs live update: the rows the cron wrote and the ticks an open tab took are the same points.
+  const values = [0, -1, 1.03, -1, -0.49, 2.21];
+  let own: { t: number; v: number }[] = [];
+  values.forEach((v, i) => (own = recordTick(own, tick + i * SNAPSHOT_STEP_MS + 12_000, v, opts)));
+  const rows = values.map((v, i) => [tick + i * SNAPSHOT_STEP_MS + 31_000, Math.round(v * 100), 1, 0] as [number, number, number, number]);
+  check("open tab == reload: same values, same ticks", own.map((p) => [tickSlot(p.t), p.v]), pointsFromSnapshotRows(rows).map((p) => [tickSlot(p.t), p.v]));
+  check("...and once the rows arrive they replace the tab's points one for one", mergeServerAndLocal(pointsFromSnapshotRows(rows), own), pointsFromSnapshotRows(rows));
 }
 {
   check("server rows -> points (cents to units)", pointsFromSnapshotRows([[10, 125], [20, -340]]), [{ t: 10, v: 1.25 }, { t: 20, v: -3.4 }]);
@@ -203,7 +219,7 @@ function game(status: ScoreGame["status"], g: Partial<ScoreGame> = {}): ScoreGam
   check("momentum-card: the settled curve is monotone", /type="monotone"/.test(card), true);
   check("...and it has no live line, tail or linear curve any more", /buildLiveMomentum|curve="linear"|m\.tail/.test(card), false);
   const pulse = readFileSync(join(__dirname, "..", "components", "live", "live-pulse-chart.tsx"), "utf8");
-  check("the Live tab's card draws today's line from the provider's points, the live net and the start window", /buildTodayModel\(\{ points: lp\.points, now: lp\.now, current: lp\.portfolio\.netUnits, from: lp\.chartFrom, live, tz \}\)/.test(pulse), true);
+  check("the Live tab's card draws today's line from the provider's points, current net and game windows", /buildTodayModel\(\{ points: todayPoints, now, current, busy, live, tz \}\)/.test(pulse), true);
   check("...and polls nothing itself (no interval or timer around a fetch)", /set(Interval|Timeout)\(/.test(pulse), false);
 }
 

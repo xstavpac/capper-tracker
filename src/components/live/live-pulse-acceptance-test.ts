@@ -82,6 +82,8 @@ function game(id: string, home: string, away: string) {
 }
 const NBA_GAME = game("n1", "Los Angeles Lakers", "Boston Celtics");
 const MLB_GAME = game("m1", "New York Yankees", "Boston Red Sox");
+// What the NBA feed answers; the delayed-score and final cases swap it.
+let nbaGame: ReturnType<typeof game> = NBA_GAME;
 
 // Every 5 minutes from `startMs`, values in cents.
 function series(startMs: number, cents: number[]): [number, number][] {
@@ -128,6 +130,20 @@ async function main() {
     walk(join(repoRoot, "src"));
     expect("nothing uses PicksPulse / lib/picks-pulse any more", users, []);
   }
+  {
+    // The old name may not come back in any string or markup of the app (comments aside).
+    const old = new RegExp(["picks", "pulse"].join(" "), "i");
+    const named: string[] = [];
+    const walk = (dir: string) => {
+      for (const e of readdirSync(dir)) {
+        const p = join(dir, e);
+        if (statSync(p).isDirectory()) walk(p);
+        else if (/\.(ts|tsx|css)$/.test(e) && !/-test\.ts$/.test(e) && old.test(strip(readFileSync(p, "utf8")))) named.push(relative(repoRoot, p).replace(/\\/g, "/"));
+      }
+    };
+    walk(join(repoRoot, "src"));
+    expect("no user-facing mention of the old name remains", named, []);
+  }
 
   const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/live", pretendToBeVisual: true });
   const win = dom.window;
@@ -143,8 +159,8 @@ async function main() {
     calls.push({ url: u, method });
     if (u.startsWith("/api/live/snapshots?from=")) return Promise.resolve({ ok: true, status: 200, json: async () => ({ slates: rangeSlates }) });
     if (u.startsWith("/api/live/snapshots")) return Promise.resolve({ ok: true, status: 200, json: async () => ({ rows: u.includes("since=") ? [] : todayRows }) });
-    if (u.includes("sports=")) return Promise.resolve({ ok: true, status: 200, json: async () => ({ scoresBySport: { [MLB]: [MLB_GAME], [NBA]: [NBA_GAME] } }) });
-    return Promise.resolve({ ok: true, status: 200, json: async () => ({ scores: [NBA_GAME] }) });
+    if (u.includes("sports=")) return Promise.resolve({ ok: true, status: 200, json: async () => ({ scoresBySport: { [MLB]: [MLB_GAME], [NBA]: [nbaGame] } }) });
+    return Promise.resolve({ ok: true, status: 200, json: async () => ({ scores: [nbaGame] }) });
   };
   g.fetch = fakeFetch;
   (win as unknown as Record<string, unknown>).fetch = fakeFetch;
@@ -169,14 +185,14 @@ async function main() {
     const container = win.document.createElement("div");
     win.document.body.appendChild(container);
     const root = createRoot(container);
-    const board = boardMounted ? h(LiveScoresProvider, { activeSport: NBA, initialScores: [NBA_GAME as never], children: h(PulseScoresFeed, { sportKey: NBA }) }) : null;
+    const board = boardMounted ? h(LiveScoresProvider, { activeSport: NBA, initialScores: [nbaGame as never], children: h(PulseScoresFeed, { sportKey: NBA }) }) : null;
     const tree = h(LivePulseProvider, {
       rows,
       dayKey: DAY,
       serverNowMs: NOW,
       activeSport: NBA,
       boardMounted,
-      initialScores: [NBA_GAME as never],
+      initialScores: [nbaGame as never],
       children: [h(LivePulseCard, { key: "p" }), board && h("div", { key: "b" }, board)],
     });
     await React.act(async () => {
@@ -212,7 +228,7 @@ async function main() {
 
   console.log("\n########## live: NBA (board mounted) + MLB picks in progress ##########");
   calls.length = 0;
-  todayRows = series(NOW - 2 * H, [0, 40, 91, 120]);
+  todayRows = series(NOW - H / 3, [0, 40, 91, 120]);
   rangeSlates = [
     { day: PREV1, finalAt: null, rows: series(NOW - 26 * H, [0, 150, 300]) },
     { day: DAY, finalAt: null, rows: todayRows },
@@ -232,7 +248,8 @@ async function main() {
   check("...the toggle's active segment is the blue pill (live-seg-on inside lv-pp-seg)", button(a.container, "Today")?.className.includes("live-seg-on") === true && !!button(a.container, "Today")?.closest(".lv-pp-seg"));
   check("...tile icons and footer icons", ["Winning", "Losing", "Pending", "Awaiting grade"].every((t) => !!ac?.querySelector('[data-tile="' + t + '"] svg')) && !!ac?.querySelector("[data-tied] svg") && !!ac?.querySelector("[data-graded] svg"));
   check("...no upcoming heading once games have started", !ac?.querySelector("[data-upcoming]"));
-  check("...titled Picks Pulse, with the live subtitle", text(ac).includes("Picks Pulse") && text(ac).includes("If every game ended at the current score · All sports"));
+  check("...titled Market Pulse, with the live subtitle", text(ac).includes("Market Pulse") && text(ac).includes("If every game ended at the current score · All sports"));
+  check("...the chart is announced as the Market Pulse chart", (ac?.querySelector('svg[role="img"]')?.getAttribute("aria-label") ?? "").startsWith("Market Pulse chart"));
   check("...a red Live pill, no Inactive tag", !!ac?.querySelector(".lv-live") && !ac?.querySelector("[data-inactive]"));
   expect("...the big number is the live net (two home MLs up at -110)", text(ac?.querySelector("[data-net]")), "+1.82u");
   check("...today's line in green / red, ending in a dot at the current value", ac?.querySelectorAll('[data-line="main"]').length === 1 && !!ac?.querySelector("[data-dot]"));
@@ -288,6 +305,37 @@ async function main() {
   await React.act(async () => s.root.unmount());
   s.container.remove();
 
+  console.log("\n########## a delayed score: held, in color, no label ##########");
+  calls.length = 0;
+  todayRows = series(NOW - H / 3, [0, 91, 91, 91]);
+  const oneRow = [row("d", NBA, "Los Angeles Lakers", "Boston Celtics")];
+  for (const [what, feedGame] of [
+    ["a score 10 minutes old", { ...NBA_GAME, fetchedAt: new Date(Date.now() - 10 * 60_000).toISOString() }],
+    ["no score at all", { ...NBA_GAME, scores: null }],
+  ] as const) {
+    nbaGame = feedGame as never;
+    const d = await mount(oneRow, true);
+    const dc = card(d.container);
+    expect(what + ": still live", dc?.getAttribute("data-state"), "live");
+    expect(what + ": the number holds its last value", text(dc?.querySelector("[data-net]")), "+0.91u");
+    check(what + ": in color (no grey line, no grayscale), no 'Scores delayed'", dc?.querySelectorAll('[data-line="main"]').length === 1 && !dc?.querySelector('[data-line="grey"]') && !d.container.innerHTML.includes("grayscale") && !/Scores delayed/i.test(text(dc)));
+    await React.act(async () => d.root.unmount());
+    d.container.remove();
+  }
+
+  console.log("\n########## final, not graded yet: the tiles agree with the number ##########");
+  calls.length = 0;
+  nbaGame = { ...NBA_GAME, status: "final" };
+  const u = await mount([row("w", NBA, "Los Angeles Lakers", "Boston Celtics"), row("w2", NBA, "Los Angeles Lakers", "Boston Celtics"), row("l", NBA, "Los Angeles Lakers", "Boston Celtics", "AWAY")], true);
+  const uc = card(u.container);
+  expect("the number counts the finals", text(uc?.querySelector("[data-net]")), "+0.82u");
+  expect("...and so do the tiles", ["Winning", "Losing", "Pending", "Awaiting grade"].map((t) => text(uc?.querySelector('[data-tile="' + t + '"]'))), ["Winning2", "Losing1", "Pending0", "Awaiting grade3"]);
+  expect("...Of decided", text(uc?.querySelector("[data-decided]")), "Of decided: 67% winning · 33% losing");
+  expect("...with nothing in play it is inactive", uc?.getAttribute("data-state"), "inactive");
+  await React.act(async () => u.root.unmount());
+  u.container.remove();
+  nbaGame = NBA_GAME;
+
   console.log("\n########## inactive, today's line: games done for the day ##########");
   calls.length = 0;
   const early = new Date(NOW - 10 * H).toISOString();
@@ -318,7 +366,8 @@ async function main() {
   const ec = card(e.container);
   expect("one range read for the fallback (today's read came back empty)", rangeUrls(), ["/api/live/snapshots?from=" + PREV2 + "&to=" + DAY]);
   expect("inactive", ec?.getAttribute("data-state"), "inactive");
-  check("...the last slate's curve, greyed (never an empty card)", ec?.querySelectorAll('[data-line="grey"]').length === 1);
+  check("...the last slate's curve, greyed (never an empty card)", (ec?.querySelectorAll('[data-line="grey"]').length ?? 0) > 0 && !ec?.querySelector('[data-line="main"]'));
+  check("...its 6 idle hours before the final row collapsed into one break, the line not drawn across", ec?.querySelectorAll('[data-line="grey"]').length === 2 && ec?.querySelectorAll("[data-break]").length === 1 && text(ec).includes("idle"));
   expect("...the number is that slate's settled result (its final row)", text(ec?.querySelector("[data-net]")), "+6.10u");
   expect("...captioned with that slate's date", text(ec?.querySelector("[data-net-caption]")), slateFinalLabel(PREV1));
   expect("...in the neutral grey pill", ec?.querySelector("[data-net-pill]")?.getAttribute("data-net-pill"), "neutral");

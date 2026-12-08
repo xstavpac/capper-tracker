@@ -1,9 +1,8 @@
-// The Live line's start window (live-chart-window.ts), and how buildLiveMomentum and buildTodayModel
-// (the Live tab's Picks Pulse chart, Today view) use it. Pure - no DB. Run with:
+// The Live line's start window (live-chart-window.ts), and how buildLiveMomentum uses it. The Live tab's
+// chart doesn't: it starts at the first live moment (live-pulse-chart-acceptance-test.ts). Pure - no DB. Run with:
 //   npx tsx src/lib/live-chart-window-acceptance-test.ts
 import { liveWindowCutoff, windowLivePoints, LIVE_WINDOW_SHARE } from "@/lib/live-chart-window";
 import { buildLiveMomentum, floorToHour } from "@/lib/momentum";
-import { buildTodayModel } from "@/lib/live-pulse-chart";
 
 let failures = 0;
 function check(label: string, actual: unknown, expected: unknown) {
@@ -14,7 +13,6 @@ function check(label: string, actual: unknown, expected: unknown) {
 
 const CT = "America/Chicago";
 const at = (iso: string) => new Date(iso + "Z").getTime();
-const M = 60 * 1000;
 
 // ---- the cutoff: the game time by which a quarter of the day's picks have started
 check("share is 25%", LIVE_WINDOW_SHARE, 0.25);
@@ -60,15 +58,6 @@ const lmAll = buildLiveMomentum(pts, { now, tz: CT, current: -20 })!;
 check("live view without a window: whole day from the first point, no label", [lmAll.points.length, lmAll.xStart, lmAll.earlier], [5, floorToHour(pts[0].t, CT), null]);
 const lmSmall = buildLiveMomentum(pts, { now, tz: CT, from: at("2026-12-02T04:00:00") })!;
 check("live view, no point qualifies -> full day", [lmSmall.points.length, lmSmall.earlier], [5, null]);
-
-// ---- Picks Pulse chart (Live tab, Today view): same window, with the "Earlier" label
-const todayWin = buildTodayModel({ points: pts, now: pts[4].t + M, current: -26.92, from: cut, live: false, tz: CT })!;
-const todayCut = buildTodayModel({ points: pts.slice(3), now: pts[4].t + M, current: -26.92, from: null, live: false, tz: CT })!;
-check("pulse chart with a window == drawn from the in-window points alone", todayWin.lines, todayCut.lines);
-check("pulse chart with a window: Earlier label value", todayWin.earlier, -0.28);
-const todayFull = buildTodayModel({ points: pts, now: pts[4].t + M, current: -26.92, from: null, live: false, tz: CT })!;
-check("pulse chart without a window still draws the whole day", [todayFull.lines[0].pts.length, todayFull.earlier], [5, null]);
-check("pulse chart with a window draws 2 points", todayWin.lines[0].pts.length, 2);
 
 if (failures > 0) {
   console.log(`\n${failures} check(s) failed`);

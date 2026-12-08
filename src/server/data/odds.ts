@@ -1819,7 +1819,10 @@ export function getNcaabLiveScores(): Promise<ScoreGame[]> {
 export function toClientScores(games: ScoreGame[]): ScoreGame[] {
   return games
     .filter((g) => !g.fcsOnly)
-    .map(({ homeLocation, awayLocation, homeShortName, awayShortName, fcsOnly, scoreMissing, preseason, ...rest }) => rest);
+    .map(({ homeLocation, awayLocation, homeShortName, awayShortName, fcsOnly, scoreMissing, preseason, ...rest }) =>
+      // A score the feed didn't send is no score, never 0-0.
+      scoreMissing ? { ...rest, scores: null } : rest
+    );
 }
 
 // getLiveScoresForSport for anything that ends up in a response or in client

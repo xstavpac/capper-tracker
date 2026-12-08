@@ -29,7 +29,8 @@ export type LivePortfolioSourcePick = {
 const KEY_BY_LABEL = new Map(LIVE_SPORTS.map((s) => [s.label as string, s.key as string]));
 
 function officialNet(p: LivePortfolioSourcePick): number | null {
-  if (p.status === "WIN") return Math.round(winUnits(p.units, p.odds) * 100) / 100;
+  // Not rounded per pick: the total is rounded once, as /picks' net units are.
+  if (p.status === "WIN") return winUnits(p.units, p.odds);
   if (p.status === "LOSS") return -p.units;
   if (p.status === "PUSH") return 0;
   return null;

@@ -1,13 +1,20 @@
-// The Momentum card's Live line: its points. Pure and client-safe.
+// The Live line's points. Pure and client-safe.
 //
-// One source of truth: the line is the server's live_snapshots rows for today's
-// slate (written only by the live-snapshots cron, every 5 minutes) plus the points
-// this tab has drawn in memory since it loaded. Nothing is kept on the device, and
-// the browser never writes a row.
+// One source of truth: the line is the server's live_snapshots rows for today's slate (written only by the
+// live-snapshots cron, every 5 minutes) plus, for the time since the last read, this tab's own points taken
+// AT THE CRON'S TICKS with the cron's valuation - so an open tab and a reloaded one draw the same points.
+// Nothing is kept on the device, and the browser never writes a row.
 
-export type LivePoint = { t: number; v: number };
+export type LivePoint = {
+  t: number;
+  v: number;
+  // false: nothing was winning, losing or tied at this instant (lib/live-pulse-chart.ts collapses idle time).
+  on?: boolean;
+  // Server rows only: how many of the slate's picks were graded.
+  g?: number;
+};
 
-// In-memory points per tab; a long evening at a point per net change stays well under this.
+// In-memory points per tab; a whole day of 5-minute ticks stays far under this.
 export const MAX_LIVE_POINTS = 2000;
 
 // Snapshot sources, as stored in live_snapshots.source: the cron's live row and its one final row
@@ -15,19 +22,43 @@ export const MAX_LIVE_POINTS = 2000;
 // rows written before then keep them.
 export const SNAPSHOT_SOURCE = { live: 1, final: 4 } as const;
 
-// Appends a point when the net moved (to the cent) or the series is empty;
-// returns the same array when nothing changed. Capped at MAX_LIVE_POINTS.
-export function appendLivePoint(points: LivePoint[], t: number, v: number): LivePoint[] {
-  const value = Math.round(v * 100) / 100;
+// The cron's schedule (vercel.json): every 5 minutes at :02, :07, ... (a test pins the two together).
+export const SNAPSHOT_STEP_MS = 5 * 60 * 1000;
+export const SNAPSHOT_OFFSET_MS = 2 * 60 * 1000;
+
+// The cron tick at or before `now`.
+export function tickSlot(now: number): number {
+  return Math.floor((now - SNAPSHOT_OFFSET_MS) / SNAPSHOT_STEP_MS) * SNAPSHOT_STEP_MS + SNAPSHOT_OFFSET_MS;
+}
+
+// This tab's point for the current tick, under the cron's own write rule: one per tick that began while the
+// tab was watching (`since`), written while a pick can still move, else only when the net changed from the
+// line's last value (`lastV`). Returns the same array when nothing is written.
+export function recordTick(
+  points: LivePoint[],
+  now: number,
+  v: number,
+  opts: { movable: boolean; on: boolean; since: number; lastV: number | null }
+): LivePoint[] {
+  const slot = tickSlot(now);
   const last = points[points.length - 1];
-  if (last && Math.round(last.v * 100) === Math.round(value * 100)) return points;
-  const next = [...points, { t, v: value }];
+  if (slot < opts.since || (last && last.t >= slot)) return points;
+  const cents = Math.round(v * 100);
+  if (!opts.movable && opts.lastV !== null && Math.round(opts.lastV * 100) === cents) return points;
+  const next = [...points, { t: slot, v: cents / 100, on: opts.on }];
   return next.length > MAX_LIVE_POINTS ? next.slice(next.length - MAX_LIVE_POINTS) : next;
 }
 
-// The server's rows ([ts ms, netCents]) as points.
-export function pointsFromSnapshotRows(rows: [number, number][]): LivePoint[] {
-  return rows.map(([t, cents]) => ({ t, v: cents / 100 }));
+// A server row: [ts ms, netCents, anything winning / losing / tied (1 | 0), graded picks].
+export type SnapshotRow = [number, number, number?, number?];
+
+export function pointsFromSnapshotRows(rows: SnapshotRow[]): LivePoint[] {
+  return rows.map(([t, cents, on, g]) => ({
+    t,
+    v: cents / 100,
+    ...(on === undefined ? {} : { on: on > 0 }),
+    ...(g === undefined ? {} : { g }),
+  }));
 }
 
 // Two point sets as one line: sorted by time, one point per timestamp (`b` wins
@@ -41,19 +72,14 @@ export function mergeLivePoints(a: LivePoint[], b: LivePoint[]): LivePoint[] {
   return out.length > MAX_LIVE_POINTS ? out.slice(out.length - MAX_LIVE_POINTS) : out;
 }
 
-// Server rows (live_snapshots: the cron's, and every tab's) are stamped by the server's clock; this
-// tab's own points by the device's. A local point this close to a server row is dropped, so two values
-// from different instants (and clocks) never stack at nearly the same x.
-export const LOCAL_NEAR_SERVER_MS = 3 * 60 * 1000;
+// A tick's server row replaces this tab's point for that tick (the row is stamped when the cron wrote it,
+// some seconds into the tick).
+export const LOCAL_NEAR_SERVER_MS = SNAPSHOT_STEP_MS / 2;
 
-// The Live line: the server's rows plus this tab's own points, minus every local point within
-// LOCAL_NEAR_SERVER_MS of a server row. One exception: the newest local point is kept when it is the
-// newest point overall - it carries the live net right now, so the line ends where the header number is.
+// The Live line: the server's rows plus this tab's own points for ticks no server row covers.
 export function mergeServerAndLocal(server: LivePoint[], local: LivePoint[], nearMs = LOCAL_NEAR_SERVER_MS): LivePoint[] {
   if (server.length === 0) return mergeLivePoints(server, local);
   const st = server.map((p) => p.t).sort((a, b) => a - b);
-  const newestServer = st[st.length - 1];
-  const newestLocal = local.length > 0 ? local.reduce((a, p) => (p.t > a.t ? p : a), local[0]) : null;
   // Distance to the nearest server row (binary search over the sorted times).
   const nearest = (t: number) => {
     let lo = 0;
@@ -67,8 +93,7 @@ export function mergeServerAndLocal(server: LivePoint[], local: LivePoint[], nea
     const d0 = lo > 0 ? Math.abs(st[lo - 1] - t) : Infinity;
     return Math.min(d0, d1);
   };
-  const kept = local.filter((p) => (p === newestLocal && p.t > newestServer) || nearest(p.t) > nearMs);
-  return mergeLivePoints(server, kept);
+  return mergeLivePoints(server, local.filter((p) => nearest(p.t) > nearMs));
 }
 
 // The newest server timestamp held, for the next refetch's `since`, or null.

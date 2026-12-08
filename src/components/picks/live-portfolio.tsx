@@ -14,9 +14,11 @@
 // refreshes the page.
 //
 // The Live line (lib/live-points.ts): the server's live_snapshots rows for today's
-// slate plus the points this tab draws in memory. The rows are fetched once on
+// slate plus this tab's own points at the cron's ticks. The rows are fetched once on
 // load and again when the tab comes back into view (only rows newer than the
-// newest held) - never polled. The browser never writes a row: the
+// newest held) - never polled. When they show more graded picks than the page holds,
+// the page is refreshed once, so the number matches /picks. A delayed or missing score
+// keeps the last known one (holdScores). The browser never writes a row: the
 // live-snapshots cron (server/data/live-snapshot-cron.ts) writes every user's
 // rows every 5 minutes. Only a page that draws the line (`chart`: the Live tab)
 // reads the rows; /picks reads none.
@@ -27,10 +29,12 @@ import type { ScoreGame } from "@/server/data/odds";
 import { useSafePoll } from "@/lib/use-safe-poll";
 import { fetchMultiSportLiveScores, LIVE_POLL_INTERVAL_MS } from "@/components/live/use-live-scores";
 import {
+  anyRowUnreadable,
   computeLivePortfolio,
   FinalRefreshGate,
   gameStatusesForRows,
   hasLiveOrSettled,
+  holdScores,
   oldestLiveFetchedAt,
   pollPlan,
   scoresAreStale,
@@ -41,14 +45,15 @@ import {
   type ScoresBySport,
 } from "@/lib/live-portfolio";
 import {
-  appendLivePoint,
   mergeLivePoints,
   mergeServerAndLocal,
   newestT,
   pointsFromSnapshotRows,
+  recordTick,
   type LivePoint,
+  type SnapshotRow,
 } from "@/lib/live-points";
-import { liveWindowCutoff } from "@/lib/live-chart-window";
+import { busyWindows, type Busy } from "@/lib/live-pulse-chart";
 
 // One sport's scores a page already polls itself (the Live tab's board poll). The provider reads them
 // instead of requesting that sport again.
@@ -64,12 +69,12 @@ export type LivePortfolioCtx = {
   portfolio: LivePortfolio;
   // At least one of today's picks has started or settled (else "No games in progress yet").
   visible: boolean;
-  stale: boolean;
+  // The current net, or null while a started pick's score is delayed or missing (the line holds).
+  current: number | null;
   points: LivePoint[];
   now: number;
-  // Where the Live line starts (lib/live-chart-window.ts): the game time by which a quarter of these
-  // rows' picks have started, or null with no rows.
-  chartFrom: number | null;
+  // When today's games were due to be on (lib/live-pulse-chart.ts: not idle time).
+  busy: Busy;
   // Today's picks as rows (the Live banner's Picks Pulse card states): how many, and the earliest game time (epoch ms, null with no rows).
   slate: { total: number; firstStartMs: number | null };
 };
@@ -109,8 +114,8 @@ function ScorePoller({
   return null;
 }
 
-// Today's rows newer than `since` (all when null), as [ts ms, netCents].
-async function fetchSnapshotRows(dayKey: string, since: number | null, signal: AbortSignal): Promise<[number, number][]> {
+// Today's rows newer than `since` (all when null).
+async function fetchSnapshotRows(dayKey: string, since: number | null, signal: AbortSignal): Promise<SnapshotRow[]> {
   const q = "day=" + encodeURIComponent(dayKey) + (since === null ? "" : "&since=" + since);
   const res = await fetch("/api/live/snapshots?" + q, { cache: "no-store", signal });
   if (!res.ok) throw new Error("live snapshots " + res.status);
@@ -150,8 +155,15 @@ export function LivePortfolioProvider({
   const rowsRef = useRef(rows);
   rowsRef.current = rows;
   const feedKey = feed?.sportKey ?? null;
-  // The polled sports plus the feed's own sport, as one score set.
-  const scores = useMemo<ScoresBySport | null>(() => (feed ? { ...(polled ?? {}), [feed.sportKey]: feed.games } : polled), [polled, feed]);
+  // The polled sports plus the feed's own sport, as one score set, holding the last known score of a game
+  // whose newer read lost it.
+  const heldRef = useRef<ScoresBySport>({});
+  const scores = useMemo<ScoresBySport | null>(() => {
+    const read = feed ? { ...(polled ?? {}), [feed.sportKey]: feed.games } : polled;
+    if (!read) return null;
+    heldRef.current = holdScores(heldRef.current, read);
+    return heldRef.current;
+  }, [polled, feed]);
 
   const plan = useMemo(() => pollPlan(rows, new Date(now)), [rows, now]);
   // Something is in play (clock, window expiry), and the part of it this provider has to request itself.
@@ -212,22 +224,18 @@ export function LivePortfolioProvider({
 
   const portfolio = useMemo(() => computeLivePortfolio(rows, scores ?? {}, new Date(now)), [rows, scores, now]);
   const visible = hasLiveOrSettled(rows, new Date(now));
-  const stale = scores !== null && scoresAreStale(oldestLiveFetchedAt(rows, scores), now);
-
-  // This tab's points, in memory only, recorded while a page that draws the line is open: a
-  // point whenever the net moves. Held back until the first scores land while
-  // games are in play, so a load doesn't plot a false drop to the settled-only net.
-  const [localPoints, setLocalPoints] = useState<LivePoint[]>([]);
-  const ready = snapshots && visible && (!polling || polled !== null);
-  useEffect(() => {
-    if (!ready) return;
-    setLocalPoints((prev) => appendLivePoint(prev, Date.now(), portfolio.netUnits));
-  }, [ready, portfolio.netUnits]);
+  // Nothing to value a started pick with (no scores yet, a league or a score missing): no current number.
+  const known = useMemo(() => !anyRowUnreadable(rows, scores ?? {}, new Date(now)), [rows, scores, now]);
+  const current = known ? portfolio.netUnits : null;
 
   // The server's rows: on load, then only newer ones each time the tab is shown again.
   const [serverPoints, setServerPoints] = useState<LivePoint[]>([]);
   const serverRef = useRef<LivePoint[]>([]);
   const [snapshotsAnswered, setSnapshotsAnswered] = useState(false);
+  // Grading seen in the server rows that the page's own picks don't have yet: one refresh per new count.
+  const settledRef = useRef(portfolio.counts.settled);
+  settledRef.current = portfolio.counts.settled;
+  const refreshedForRef = useRef(0);
   useEffect(() => {
     if (!snapshots) return;
     let ctrl: AbortController | null = null;
@@ -242,6 +250,11 @@ export function LivePortfolioProvider({
           if (rows.length === 0) return;
           serverRef.current = mergeLivePoints(serverRef.current, pointsFromSnapshotRows(rows));
           setServerPoints(serverRef.current);
+          const graded = serverRef.current[serverRef.current.length - 1]?.g ?? 0;
+          if (graded > settledRef.current && graded > refreshedForRef.current) {
+            refreshedForRef.current = graded;
+            router.refresh();
+          }
         },
         () => {
           if (!mine.signal.aborted) setSnapshotsAnswered(true);
@@ -257,19 +270,41 @@ export function LivePortfolioProvider({
       document.removeEventListener("visibilitychange", onVisible);
       ctrl?.abort();
     };
-  }, [snapshots, dayKey]);
+  }, [snapshots, dayKey, router]);
 
-  // Local points near a server row are dropped (device vs server clock): mergeServerAndLocal.
+  // This tab's points, in memory only, taken at the cron's ticks under its write rule (recordTick), and only
+  // from a current, readable score: a delayed one holds the line.
+  const [localPoints, setLocalPoints] = useState<LivePoint[]>([]);
+  // A tick's server row replaces this tab's point for it: mergeServerAndLocal.
   const points = useMemo(() => mergeServerAndLocal(serverPoints, localPoints), [serverPoints, localPoints]);
-  const chartFrom = useMemo(() => liveWindowCutoff(rows.map((r) => Date.parse(r.gameTimeIso))), [rows]);
+  const pointsRef = useRef(points);
+  pointsRef.current = points;
+  const watchingSinceRef = useRef(0);
+  useEffect(() => {
+    watchingSinceRef.current = Date.now();
+  }, []);
+  const ready = snapshots && snapshotsAnswered && visible && current !== null;
+  useEffect(() => {
+    if (!ready || current === null || document.visibilityState === "hidden") return;
+    const at = Date.now();
+    if (scores && scoresAreStale(oldestLiveFetchedAt(rows, scores), at)) return;
+    const { winning, losing, tied } = portfolio.counts;
+    const last = pointsRef.current[pointsRef.current.length - 1];
+    setLocalPoints((prev) =>
+      recordTick(prev, at, current, { movable: portfolio.movable > 0, on: winning + losing + tied > 0, since: watchingSinceRef.current, lastV: last?.v ?? null })
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, current, now]);
+
+  const busy = useMemo(() => busyWindows(rows, now), [rows, now]);
   const slate = useMemo(() => {
     const times = rows.map((r) => Date.parse(r.gameTimeIso)).filter((t) => Number.isFinite(t));
     return { total: rows.length, firstStartMs: times.length > 0 ? Math.min(...times) : null };
   }, [rows]);
 
   const value = useMemo<LivePortfolioCtx>(
-    () => ({ available, dayKey, snapshotsLoaded: !snapshots || snapshotsAnswered, portfolio, visible, stale, points, now, chartFrom, slate }),
-    [available, dayKey, snapshots, snapshotsAnswered, portfolio, visible, stale, points, now, chartFrom, slate]
+    () => ({ available, dayKey, snapshotsLoaded: !snapshots || snapshotsAnswered, portfolio, visible, current, points, now, busy, slate }),
+    [available, dayKey, snapshots, snapshotsAnswered, portfolio, visible, current, points, now, busy, slate]
   );
 
   return (

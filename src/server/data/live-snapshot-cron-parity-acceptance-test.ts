@@ -25,6 +25,8 @@ import {
   computeLivePortfolio,
   currentPeriod,
   feedGameForPick,
+  holdScores,
+  keyUnreadable,
   scoreLabel,
   valueBetKey,
   type LivePickView,
@@ -87,7 +89,7 @@ const isActiveRef = (row: LivePortfolioRow, now: Date) => {
   const since = now.getTime() - new Date(row.gameTimeIso).getTime();
   return since >= 0 && since <= LIVE_WINDOW_MS;
 };
-function legacyPortfolio(rows: LivePortfolioRow[], scoresBySport: ScoresBySport, now: Date): LivePortfolio {
+function legacyPortfolio(rows: LivePortfolioRow[], scoresBySport: ScoresBySport, now: Date): Omit<LivePortfolio, "awaiting" | "movable"> {
   let net = 0;
   let risk = 0;
   const counts = { winning: 0, losing: 0, tied: 0, pending: 0, awaitingGrade: 0, settled: 0 };
@@ -329,7 +331,7 @@ const keyColumns = (f: Fixture): BetKeyColumns => ({
   betDetail: f.betDetail,
 });
 const keyString = (k: BetKeyColumns) => JSON.stringify(k);
-const full = (p: LivePortfolio) => ({ net: p.netUnits, risk: p.unitsAtRisk, roi: p.roiPct, counts: p.counts, inPlay: p.inPlay, record: p.record, perPick: Array.from(p.perPick.entries()) });
+const full = (p: Omit<LivePortfolio, "awaiting" | "movable">) => ({ net: p.netUnits, risk: p.unitsAtRisk, roi: p.roiPct, counts: p.counts, inPlay: p.inPlay, record: p.record, perPick: Array.from(p.perPick.entries()) });
 
 // ---------------------------------------------------------------------------
 // The cron's SQL (writeSnapshots), mirrored operation for operation.
@@ -342,15 +344,15 @@ function codeInSql(f: Fixture, codeByKey: Map<string, KeyCode>, now: Date): stri
 }
 const WIN = (f: Fixture) => f.units * (f.odds > 0 ? f.odds / 100 : 100 / Math.abs(f.odds));
 const centsOf = (x: number) => Math.floor((Math.floor(x * 100 + 0.5) / 100) * 100 + 0.5);
-type Agg = { win_cents: number; loss_units: number; live_win: number; live_loss: number; w: number; l: number; t: number; pending: number; awaiting: number; graded: number; movable: number; blocking: number; started: boolean };
+type Agg = { win_units: number; loss_units: number; live_win: number; live_loss: number; w: number; l: number; t: number; pending: number; awaiting: number; graded: number; movable: number; blocking: number; started: boolean };
 function sqlMirror(all: Fixture[], codeByKey: Map<string, KeyCode>, now: Date) {
   const bySport = new Map<string, Agg>();
   for (const f of all) {
     if (!inSlate(f)) continue;
     const code = codeInSql(f, codeByKey, now);
     let a = bySport.get(f.sport);
-    if (!a) bySport.set(f.sport, (a = { win_cents: 0, loss_units: 0, live_win: 0, live_loss: 0, w: 0, l: 0, t: 0, pending: 0, awaiting: 0, graded: 0, movable: 0, blocking: 0, started: false }));
-    if (code === "GWIN" && f.odds !== 0) a.win_cents += Math.floor(WIN(f) * 100 + 0.5);
+    if (!a) bySport.set(f.sport, (a = { win_units: 0, loss_units: 0, live_win: 0, live_loss: 0, w: 0, l: 0, t: 0, pending: 0, awaiting: 0, graded: 0, movable: 0, blocking: 0, started: false }));
+    if (code === "GWIN" && f.odds !== 0) a.win_units += WIN(f);
     if (code === "GLOSS") a.loss_units += f.units;
     if ((code === "W" || code === "AW") && f.odds !== 0) a.live_win += WIN(f);
     if (code === "L" || code === "AL") a.live_loss += f.units;
@@ -366,7 +368,7 @@ function sqlMirror(all: Fixture[], codeByKey: Map<string, KeyCode>, now: Date) {
   }
   const sports = Array.from(bySport.entries());
   const sum = (k: keyof Agg) => sports.reduce((s, [, a]) => s + (a[k] as number), 0);
-  const net = sum("win_cents") / 100 - sum("loss_units") + sum("live_win") - sum("live_loss");
+  const net = sum("win_units") - sum("loss_units") + sum("live_win") - sum("live_loss");
   return {
     netCents: centsOf(net),
     counts: { winning: sum("w"), losing: sum("l"), tied: sum("t"), pending: sum("pending"), awaitingGrade: sum("awaiting"), settled: sum("graded") },
@@ -374,16 +376,18 @@ function sqlMirror(all: Fixture[], codeByKey: Map<string, KeyCode>, now: Date) {
     blocking: sum("blocking"),
     started: sports.some(([, a]) => a.started),
     bySport: Object.fromEntries(
-      sports.map(([s, a]) => [s, { netCents: centsOf(a.win_cents / 100 - a.loss_units + a.live_win - a.live_loss), winning: a.w, losing: a.l, tied: a.t, pending: a.pending, awaitingGrade: a.awaiting, graded: a.graded }])
+      sports.map(([s, a]) => [s, { netCents: centsOf(a.win_units - a.loss_units + a.live_win - a.live_loss), winning: a.w, losing: a.l, tied: a.t, pending: a.pending, awaitingGrade: a.awaiting, graded: a.graded }])
     ),
   };
 }
 
 // What `ins` writes for a user: "live" (source 1), "final" (source 4) or nothing. A user with no
 // slate pick has no `pu` row at all.
-function writeRule(m: ReturnType<typeof sqlMirror>, hasOpenLiveRow: boolean): "live" | "final" | null {
+// `changed`: the net, awaiting or graded differs from the user's last row (one row for the step at a final).
+function writeRule(m: ReturnType<typeof sqlMirror>, hasOpenLiveRow: boolean, changed = false): "live" | "final" | null {
   if (Object.keys(m.bySport).length === 0) return null;
   if (m.movable > 0 && m.started) return "live";
+  if (m.movable === 0 && m.blocking > 0 && changed) return "live";
   if (m.movable === 0 && m.blocking === 0 && hasOpenLiveRow) return "final";
   return null;
 }
@@ -398,7 +402,7 @@ function cronPath(all: Fixture[], now: Date) {
   return { keys, codeByKey, mirror: sqlMirror(all, codeByKey, now) };
 }
 
-const stateOfCode: Record<KeyCode, string> = { W: "WINNING", L: "LOSING", T: "TIED", P: "PENDING", X: "PENDING", AW: "AWAITING_GRADE", AL: "AWAITING_GRADE", AP: "AWAITING_GRADE", AN: "AWAITING_GRADE" };
+const stateOfCode: Record<KeyCode, string> = { W: "WINNING", L: "LOSING", T: "TIED", P: "PENDING", X: "PENDING", H: "PENDING", AW: "AWAITING_GRADE", AL: "AWAITING_GRADE", AP: "AWAITING_GRADE", AN: "AWAITING_GRADE" };
 
 // ===========================================================================
 // A. The refactor changes nothing
@@ -522,6 +526,7 @@ const stateOfCode: Record<KeyCode, string> = { W: "WINNING", L: "LOSING", T: "TI
 
   const awaiting = [...graded, pick({ ...at(DEN, T - 3 * H), odds: -160 })];
   check("only a final awaiting its grade left: no row (no flat tail) and no final yet", rule(awaiting, true), null);
+  check("...but the step itself gets one row when it changed the number", writeRule(cronPath(awaiting, NOW).mirror, true, true), "live");
   check("a postponed pick left: no row, and the final waits for it (grading handles it)", rule([...graded, pick({ ...at(SAC, T - 2 * H) })], true), null);
   check("a live game: a row", rule([...graded, pick({ ...at(LAL, T - H) })], false), "live");
   check("between games (one final awaiting, one later today): still a row", rule([...awaiting, pick({ ...at(PHX, T + 3 * H) })], false), "live");
@@ -557,6 +562,46 @@ const stateOfCode: Record<KeyCode, string> = { W: "WINNING", L: "LOSING", T: "TI
   check("6:02 CDT (11:02Z, July): maintenance runs", maintenanceDue(new Date("2026-07-01T11:02:00Z")), true);
   check("5:57 CST / 7:02 CST: not due", [maintenanceDue(new Date("2026-12-07T11:57:00Z")), maintenanceDue(new Date("2026-12-07T13:02:00Z"))], [false, false]);
   check("at the maintenance hour the default day has already rolled over (4 AM ET)", easternDefaultDayKey(sixCT), "2026-12-07");
+}
+
+// ===========================================================================
+// F. Prod 2026-12-07: Avalanche at Islanders (2-1 shootout), eight picks. Final but ungraded, then graded.
+{
+  const COL = ["New York Islanders", "Colorado Avalanche"] as const;
+  const nhl = (p: Partial<Fixture>) => pick({ ...at(COL, T - 3 * H), sport: "NHL", ...p });
+  const ml = () => nhl({ pickedSide: "AWAY", odds: -148 });
+  const eight: Fixture[] = [
+    ml(), ml(), ml(), ml(),
+    nhl({ betType: "SPREAD", betDetail: "Islanders +1.5", line: 1.5, odds: -198 }),
+    nhl({ betType: "TOTAL", period: "FIRST_PERIOD", betDetail: "Over 1.5 1P", line: 1.5, pickedSide: null }),
+    nhl({ betType: "PLAYER_PROP", betDetail: "Nazem Kadri over 2.5 total shots on goal", pickedSide: null }),
+    nhl({ betType: "PLAYER_PROP", betDetail: "Artturi Lehkonen over 2.5 total shots on goal", pickedSide: null }),
+  ];
+  const finalGame = game("g-col", COL[0], COL[1], T - 3 * H, "final", 1, 2, { segments: [{ home: 0, away: 0 }, { home: 1, away: 1 }, { home: 0, away: 0 }] });
+  const feed = { icehockey_nhl: toClientScores([finalGame]) };
+  const ungraded = computeLivePortfolio(eight.map(clientRow), feed, NOW);
+  check("F. final, ungraded: +2.21u (the two shot props can't settle from the score)", ungraded.netUnits, 2.21);
+  check("...the tiles' winning / losing are the very results the number counts", [ungraded.awaiting, ungraded.counts.awaitingGrade], [{ won: 5, lost: 1, push: 0 }, 8]);
+  const results: Status[] = ["WIN", "WIN", "WIN", "WIN", "WIN", "LOSS", "WIN", "LOSS"];
+  const gradedRows = eight.map((f, i) => ({ ...f, status: results[i] }));
+  const after = computeLivePortfolio(gradedRows.map(clientRow), feed, NOW);
+  // /picks' settled net: unrounded per pick, rounded once.
+  const picksNet = Math.round(gradedRows.reduce((s, f) => s + (f.status === "WIN" ? winUnits(f.units, f.odds) : -f.units), 0) * 100) / 100;
+  check("graded: the Pulse total == /picks' net units (+2.12u, not the +2.14u of per-pick rounding)", [after.netUnits, picksNet], [2.12, 2.12]);
+  check("...and the cron's row says the same", cronPath(gradedRows, NOW).mirror.netCents, 212);
+
+  // A delayed or missing score is never 0-0 and never moves the number.
+  const liveGame = game("g-col", COL[0], COL[1], T - 3 * H, "live", 1, 2, { period: 3 });
+  const key = clientRow(eight[0]);
+  const noScore = toClientScores([{ ...liveGame, scores: [{ name: COL[0], score: "0" }, { name: COL[1], score: "0" }], scoreMissing: true } as ScoreGame]);
+  check("a score the feed didn't send reaches the valuation as no score", noScore[0].scores, null);
+  check("...the key is unreadable (held), as is a league whose feed didn't arrive or has no game that day", [keyUnreadable(key, { icehockey_nhl: noScore }, NOW), keyUnreadable(key, {}, NOW), keyUnreadable(key, { icehockey_nhl: [] }, NOW), keyUnreadable(key, feed, NOW)], [true, true, true, false]);
+  check("...the cron codes it H", valueKeys([keyColumns(eight[0])], KEY_OF_ID, { icehockey_nhl: noScore }, NOW), ["H"]);
+  const held = holdScores({ icehockey_nhl: [liveGame] }, { icehockey_nhl: noScore });
+  const winning = computeLivePortfolio([key], { icehockey_nhl: [liveGame] }, NOW).netUnits;
+  check("a tab holds the last known score through it", computeLivePortfolio([key], held, NOW).netUnits, winning);
+  const older = { ...liveGame, scores: null, status: "preview", fetchedAt: new Date(T - H).toISOString() } as ScoreGame;
+  check("...through an older cached copy, a dropped game and a dropped league", [holdScores({ icehockey_nhl: [liveGame] }, { icehockey_nhl: [older] }), holdScores({ icehockey_nhl: [liveGame] }, { icehockey_nhl: [] }), holdScores({ icehockey_nhl: [liveGame] }, {})].map((s) => computeLivePortfolio([key], s, NOW).netUnits), [winning, winning, winning]);
 }
 
 check("GRADING_PICK_SELECT is main's 13 columns, unchanged (the due read is back on it)", Object.keys(GRADING_PICK_SELECT), ["id", "userId", "gameTime", "homeTeam", "awayTeam", "betDetail", "betType", "period", "line", "pickedSide", "gameNumber", "propMarket", "playerName"]);

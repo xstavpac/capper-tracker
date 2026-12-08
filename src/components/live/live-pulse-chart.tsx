@@ -1,6 +1,6 @@
 "use client";
 
-// Picks Pulse on the Live tab: the chart card between the sport chips and the record-by-category panel, all
+// Market Pulse on the Live tab: the chart card between the sport chips and the record-by-category panel, all
 // sports (the chips do not filter it). Same card on desktop and phones; phones get a shorter chart with the
 // status panel stacked under it.
 //
@@ -16,6 +16,8 @@
 //              "Inactive" tag, and the subtitle "No games live · showing the last slate". Never an empty card.
 //              Until one of today's games starts, the number is the last slate's final ("Sun Dec 6 final" under it)
 //              and the status panel reads "Today · N upcoming" with no split bar or "Of decided" line.
+// A delayed or missing score changes nothing here: the card stays in color and holds the last known value.
+// Idle time is collapsed into "⋯ 6h idle" breaks (lib/live-pulse-chart.ts); the line is never drawn across one.
 // Skin: frosted glass (live-skin.css .lv-pp-frost; inner panels .glass-card), every line solid.
 import { useEffect, useId, useMemo, useRef, useState, type ComponentType, type ReactNode, type RefObject } from "react";
 import { useLivePortfolio } from "@/components/picks/live-portfolio";
@@ -46,6 +48,7 @@ import {
   RANGE_SLATES,
   slateFinalLabel,
   slatesForRange,
+  tileCounts,
   unitsLabel,
   type ChartModel,
   type PulseCounts,
@@ -133,20 +136,23 @@ export function LivePulseCard() {
     setRangeStatus("idle");
   };
 
-  const net = lp?.portfolio.netUnits ?? 0;
+  // The current net; while a score is delayed or missing it is null and the line's last value stands.
+  const current = lp?.current ?? null;
+  const net = current ?? todayPoints[todayPoints.length - 1]?.v ?? lp?.portfolio.netUnits ?? 0;
   const now = lp?.now ?? 0;
+  const busy = lp?.busy;
   const todayModel = useMemo(
-    () => (lp && tz ? buildTodayModel({ points: lp.points, now: lp.now, current: lp.portfolio.netUnits, from: lp.chartFrom, live, tz }) : null),
-    [lp, tz, live]
+    () => (tz ? buildTodayModel({ points: todayPoints, now, current, busy, live, tz }) : null),
+    [todayPoints, tz, now, current, busy, live]
   );
   const fallback = useMemo(() => (needFallback && range ? lastSlateBefore(range, dayKey) : null), [needFallback, range, dayKey]);
   const fallbackModel = useMemo(
-    () => (fallback && tz ? buildTodayModel({ points: fallback.points, now, current: fallback.settled, from: null, live: false, tz }) : null),
+    () => (fallback && tz ? buildTodayModel({ points: fallback.points, now, current: null, live: false, tz }) : null),
     [fallback, tz, now]
   );
   const slates = useMemo(() => (range ? slatesForRange(range, dayKey, todayPoints, todayPoints.length > 0 ? net : null) : null), [range, dayKey, todayPoints, net]);
-  const continuous = useMemo(() => (slates && tz ? buildContinuousModel({ slates, todayKey: dayKey, now, current: net, live, tz }) : null), [slates, tz, dayKey, now, net, live]);
-  const overlay = useMemo(() => (slates && tz ? buildOverlayModel({ slates, todayKey: dayKey, now, current: net, live, tz }) : null), [slates, tz, dayKey, now, net, live]);
+  const continuous = useMemo(() => (slates && tz ? buildContinuousModel({ slates, todayKey: dayKey, now, current, busy, live, tz }) : null), [slates, tz, dayKey, now, current, busy, live]);
+  const overlay = useMemo(() => (slates && tz ? buildOverlayModel({ slates, todayKey: dayKey, now, current, busy, live, tz }) : null), [slates, tz, dayKey, now, current, busy, live]);
 
   if (!lp) return null;
 
@@ -206,7 +212,7 @@ export function LivePulseCard() {
       />
       {live && (
         <span className="lv-live inline-flex h-[26px] flex-none items-center gap-1.5 rounded-full bg-red-100 px-2.5 text-[11.5px] font-semibold leading-none text-red-700 dark:bg-red-500/15 dark:text-red-400">
-          <span className={"h-1.5 w-1.5 rounded-full " + (lp.stale ? "bg-slate-400" : "animate-pulse bg-[#dc2626]")} aria-hidden="true" />
+          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#dc2626]" aria-hidden="true" />
           Live
         </span>
       )}
@@ -220,13 +226,8 @@ export function LivePulseCard() {
           ...TINTS.neutral,
           card: "live-panel lv-gpanel lv-pp-frost",
           iconWrap: TINTS.neutral.iconWrap + " lv-ico",
-          title: "Picks Pulse",
-          subtitle: (
-            <>
-              {subtitle}
-              {live && lp.stale && <span className="ml-1.5 font-semibold text-amber-700 dark:text-amber-400">· Scores delayed</span>}
-            </>
-          ),
+          title: "Market Pulse",
+          subtitle,
           icon: <ActivityIcon className="h-[17px] w-[17px] stroke-[2.2]" />,
         }}
         titleBadge={
@@ -258,15 +259,7 @@ export function LivePulseCard() {
                 Cumulative units
               </span>
             </div>
-            <div className={"relative h-[170px] md:h-[220px] " + (live && lp.stale ? "opacity-60 grayscale" : "")}>
-              {body}
-              {view === "today" && todayModel?.earlier != null && (
-                // The quiet early part of the day is folded (lib/live-chart-window.ts): the net when the line starts.
-                <p data-earlier="" className="pointer-events-none absolute left-[46px] top-1 text-[11px] font-medium tabular-nums text-muted-foreground">
-                  {"Earlier: " + unitsLabel(todayModel.earlier)}
-                </p>
-              )}
-            </div>
+            <div className="relative h-[170px] md:h-[220px]">{body}</div>
             {note && (
               <div className="flex justify-end px-1 pt-1 text-[11px] font-medium text-muted-foreground">
                 <span data-days-note="">{note}</span>
@@ -274,7 +267,7 @@ export function LivePulseCard() {
             )}
           </div>
           <div className="order-2 min-w-0 md:order-1">
-            <StatusPanel counts={lp.portfolio.counts} upcoming={upcoming ? lp.slate.total : null} />
+            <StatusPanel counts={tileCounts(lp.portfolio.counts, lp.portfolio.awaiting)} upcoming={upcoming ? lp.slate.total : null} />
           </div>
         </div>
       </PanelShell>
@@ -341,7 +334,7 @@ function Plot({ model: m, live }: { model: ChartModel; live: boolean }) {
 
   return (
     <div ref={ref} className="absolute inset-0">
-      <svg width={w} height={h} className="block overflow-visible" role="img" aria-label={"Picks Pulse chart" + (last ? ", now " + unitsLabel(last.v) : "")}>
+      <svg width={w} height={h} className="block overflow-visible" role="img" aria-label={"Market Pulse chart" + (last ? ", now " + unitsLabel(last.v) : "")}>
         <defs>
           <linearGradient id={grad} gradientUnits="userSpaceOnUse" x1="0" y1={T} x2="0" y2={T + ph}>
             <stop offset={split} stopColor={GREEN} />
@@ -377,6 +370,15 @@ function Plot({ model: m, live }: { model: ChartModel; live: boolean }) {
         ))}
         {/* The zero line, emphasized. */}
         <line x1={L} x2={L + pw} y1={y0} y2={y0} stroke="#94A3B8" strokeWidth={1.5} />
+        {/* Collapsed idle time: a thin gap in the axis and how long it was. */}
+        {m.breaks.map((b) => (
+          <g key={b.x} data-break="">
+            <line x1={sx(b.x)} x2={sx(b.x)} y1={T} y2={T + ph} stroke="#CBD5E1" strokeWidth={1} className="dark:stroke-white/15" />
+            <text x={sx(b.x)} y={T + 9} textAnchor="middle" fontSize={10} fill="currentColor" className="text-slate-400 dark:text-slate-500">
+              {b.label}
+            </text>
+          </g>
+        ))}
         {m.lines.map((line) => {
           const ghost = line.tone === "ghost";
           const grey = line.tone === "grey";
@@ -395,6 +397,8 @@ function Plot({ model: m, live }: { model: ChartModel; live: boolean }) {
                 </>
               )}
               <path data-run="" d={d} fill="none" stroke={stroke} strokeWidth={ghost ? 1.25 : 2.5} strokeLinecap="round" strokeLinejoin="round" />
+              {/* A segment of one point has no line to draw. */}
+              {!line.dot && px.length === 1 && <circle cx={px[0].x} cy={px[0].y} r={1.5} fill={ghost || grey ? GREY : end.v < 0 ? RED_HEX : GREEN} />}
               {line.dot && end && (
                 <circle data-dot="" cx={sx(end.x)} cy={sy(end.v)} r={4.5} fill={grey ? GREY : end.v < 0 ? RED_HEX : GREEN} stroke="#fff" strokeWidth={2} className={live && !grey ? undefined : "dark:stroke-transparent"} />
               )}

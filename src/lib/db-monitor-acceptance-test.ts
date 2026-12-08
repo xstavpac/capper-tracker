@@ -176,7 +176,7 @@ expect(
     "Tendency upsert",
     "Zone model game results (removed feature)",
     // The seventeen from prod's "(unlabeled v1)" baselines, 2026-12-07.
-    "Picks Pulse rows",
+    "Market Pulse rows",
     "Pulse chart snapshots",
     "Capper name decisions",
     "Final-score team pairs",
@@ -600,7 +600,7 @@ const fixture = (name: string) => {
       "Grade-failure reset (new/changed game data)", "Grade-failure write", "Grading pending", "Grading pending (page)", "Grading pending legs",
       "Grading status write", "Heavy Consensus history (nightly / backfill)", "Heavy Consensus rate (per user)", "Odds events batch read",
       "Odds events fallback read", "Record bundle", "Session user", "Slip id IN", "Sport lookup (board)", "Sports / leagues reference read",
-      "Picks Pulse rows", "Pulse chart snapshots", "Capper name decisions", "+EV claim (T-20)", "+EV claim (T-2)", "+EV write-back", "My Parlays tickets",
+      "Market Pulse rows", "Pulse chart snapshots", "Capper name decisions", "+EV claim (T-20)", "+EV claim (T-2)", "+EV write-back", "My Parlays tickets",
       "My Parlays legs", "Sent-leg grading (due legs)", "Import duplicate check", "Active recipients (import fan-out)",
     ].sort()
   );
