@@ -180,7 +180,9 @@ async function main() {
   check("both play + moneyline -> prompt", await one("Duke ML", [DUKE_NCAAF, DUKE_NCAAB]), "PROMPT NCAAF/NCAAB");
   check("total of 145.5 -> NCAAB via plausibility, both playing", await one("Duke over 145.5", [DUKE_NCAAF, DUKE_NCAAB]), "NCAAB");
   check("total of 52.5 -> NCAAF via plausibility, both playing", await one("Duke over 52.5", [DUKE_NCAAF, DUKE_NCAAB]), "NCAAF");
-  check("spread of -44 -> NCAAF via plausibility, both playing", await one("Duke -44", [DUKE_NCAAF, DUKE_NCAAB]), "NCAAF");
+  // The NCAAB cap is 50 (was 40, 2026-12-08: Texas -40.5 was a basketball line): -44 can be either, -54 is football.
+  check("spread of -54 -> NCAAF via plausibility, both playing", await one("Duke -54", [DUKE_NCAAF, DUKE_NCAAB]), "NCAAF");
+  check("spread of -44 -> prompt (inside both caps), both playing", await one("Duke -44", [DUKE_NCAAF, DUKE_NCAAB]), "PROMPT NCAAF/NCAAB");
   check("cbb on the line -> NCAAB via pick context", await one("Duke ML cbb", [DUKE_NCAAF, DUKE_NCAAB]), "NCAAB");
   const chosen = (await resolveLines(["Duke -4.5"], IN_OVERLAP, [DUKE_NCAAF, DUKE_NCAAB])).picks[0];
   const asBasketball = resolveAmbiguousPick(chosen, chosen.ambiguous!.find((o) => o.sport === "NCAAB")!);
@@ -204,8 +206,8 @@ async function main() {
   check("total 52.5: NCAAF only", sports(filterPlausibleCandidates(pair, "TOTAL", 52.5)), ["NCAAF"]);
   check("total 99: NCAAF only", sports(filterPlausibleCandidates(pair, "TOTAL", 99)), ["NCAAF"]);
   check("total 215: nothing fits", sports(filterPlausibleCandidates(pair, "TOTAL", 215)), []);
-  check("spread 40: both", sports(filterPlausibleCandidates(pair, "SPREAD", 40)), ["NCAAF", "NCAAB"]);
-  check("spread 41: NCAAF only", sports(filterPlausibleCandidates(pair, "SPREAD", 41)), ["NCAAF"]);
+  check("spread 50: both", sports(filterPlausibleCandidates(pair, "SPREAD", 50)), ["NCAAF", "NCAAB"]);
+  check("spread 51: NCAAF only", sports(filterPlausibleCandidates(pair, "SPREAD", 51)), ["NCAAF"]);
   check("team total 24.5: NCAAF only", sports(filterPlausibleCandidates(pair, "TEAM_TOTAL", 24.5)), ["NCAAF"]);
   check("team total 71.5: NCAAB only", sports(filterPlausibleCandidates(pair, "TEAM_TOTAL", 71.5)), ["NCAAB"]);
   check("team total cutoff: 49.5 is NCAAF", sports(filterPlausibleCandidates(pair, "TEAM_TOTAL", 49.5)), ["NCAAF"]);
@@ -221,9 +223,15 @@ async function main() {
   check("NBA overlap: 145.5 is NCAAB", sports(filterPlausibleCandidates(nbaPair, "TOTAL", 145.5)), ["NCAAB"]);
 
   // ---- A quarter is never a half ----
-  for (const line of ["Gonzaga Q1 -2", "Gonzaga 1Q -2", "Gonzaga 1st quarter -2", "Gonzaga quarter -2", "NCAAB Duke 1Q -2"]) {
+  for (const line of ["Gonzaga Q1 -2", "Gonzaga 1Q -2", "Gonzaga 1st quarter -2", "Gonzaga quarter -2"]) {
     const p = parse([line]);
     check(`rejected to manual review: ${line}`, [p.picks.length, p.unresolved.length], [0, 1]);
+  }
+  // A coded quarter on a school that plays football is read as the football pick with the code kept as a hint; the
+  // import's league check then holds it for review (league-line-fit.ts: NCAAB has no quarters).
+  {
+    const p = parse(["NCAAB Duke 1Q -2"]);
+    check("NCAAB Duke 1Q -2: the football pick, code kept as a hint", [p.picks.length, p.unresolved.length, p.picks[0]?.sportName, p.picks[0]?.leagueHint], [1, 0, "NCAAF", "NCAAB"]);
   }
   const q = (await resolveLines(["Duke 1Q -2"], IN_OVERLAP, [DUKE_NCAAB])).picks[0];
   check("a shared school with a quarter is football, even with only basketball playing", [q.sportName, q.period, q.ambiguous], ["NCAAF", "FIRST_QUARTER", undefined]);

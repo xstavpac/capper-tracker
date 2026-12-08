@@ -90,6 +90,13 @@ export type ParsedPick = {
   // league, so promoteSharedCollegePick treats it like a code on the line: a shared
   // school stays in that league and never becomes a question. Absent otherwise.
   sportExplicit?: boolean;
+  // The league a code on the line (or a section header) named when the parser read the pick as another league: a
+  // quarter under "cbb" on a school that also plays football is read as that football pick, since basketball plays
+  // halves. The import's league check (league-line-fit.ts) treats it as the line's code. Absent otherwise.
+  leagueHint?: string;
+  // A person chose this pick's league (an answer to the import screen's team question). The import's league check
+  // never second-guesses it. Absent otherwise.
+  leagueChosen?: boolean;
   // Set when the line was just one team with no market, read under an active
   // capper as that team's moneyline (the header rule's bare-team exception). The
   // line could instead be a capper's name, so the import preview offers a toggle
@@ -1070,6 +1077,10 @@ const NCAAF_SCHOOLS: [string, string][] = [
   ["tulsa", "tulsa golden hurricane"],
   ["uab", "uab blazers"],
   ["utsa", "utsa roadrunners"],
+  // UTSA written out. Without these "UT San Antonio -7" read the "San Antonio" city key and was saved on the NBA
+  // Spurs game (2026-11-05).
+  ["ut san antonio", "utsa roadrunners"], ["ut-san antonio", "utsa roadrunners"],
+  ["texas-san antonio", "utsa roadrunners"], ["texas san antonio", "utsa roadrunners"],
   // Conference USA
   ["delaware", "delaware blue hens"],
   ["florida international", "florida international panthers"], ["fiu", "florida international panthers"],
@@ -2528,10 +2539,18 @@ function findAmbiguousNickname(
     if (prop && isKnownFullPlayerName(prop.playerName, rosterFullNames)) return undefined;
   }
   for (const [nickname, options] of Object.entries(AMBIGUOUS_NICKNAMES)) {
-    if (teamPhraseRegex(nickname).test(text)) return { key: nickname, options };
+    const at = text.search(teamPhraseRegex(nickname));
+    if (at < 0) continue;
+    // A city written as part of a college school's name ("UT San Antonio", "UNC Charlotte", "Cal State ...") is that
+    // school, never the city's pro team: a college school must not resolve to a pro team.
+    if (AMBIGUOUS_CITY_KEYS.has(nickname) && COLLEGE_CITY_QUALIFIER.test(text.slice(0, at))) continue;
+    return { key: nickname, options };
   }
   return undefined;
 }
+
+// Text right before a city that makes it a college school's name: "UT ", "UT-", "Texas-", "UNC ", "Cal State ", "UC ".
+const COLLEGE_CITY_QUALIFIER = /(?:^|[^\p{L}\p{N}])(?:ut|unc|uc|texas|cal\s+state|cal\s+st\.?)[\s-]+$/iu;
 
 // ---- College basketball candidates ----
 //
@@ -2643,6 +2662,18 @@ export function withCollegeCandidates(picks: ParsedPick[]): ParsedPick[] {
 // candidates without duplicating this table.
 export function ambiguousOptionsFor(key: string): AmbiguousOption[] {
   return AMBIGUOUS_NICKNAMES[key] ?? [];
+}
+
+// Every bare-city key (AMBIGUOUS_CITY_KEYS) the text names as a city, with its candidates - a city written as part of
+// a college school's name is not one (see findAmbiguousNickname). For the import's league check (league-counterpart.ts).
+export function cityKeysIn(text: string): { key: string; options: AmbiguousOption[] }[] {
+  const out: { key: string; options: AmbiguousOption[] }[] = [];
+  for (const key of AMBIGUOUS_CITY_KEYS) {
+    const at = text.search(teamPhraseRegex(key));
+    if (at < 0 || COLLEGE_CITY_QUALIFIER.test(text.slice(0, at))) continue;
+    out.push({ key, options: AMBIGUOUS_NICKNAMES[key] ?? [] });
+  }
+  return out;
 }
 
 // A second kind of ambiguity sharing the same prompt: a bare player surname
@@ -3739,6 +3770,14 @@ export function parseCatalog(
   // College basketball has two halves. A quarter on an NCAAB pick is never read
   // as a half or as the game: it goes to manual review.
   const isNcaabQuarterLine = (sportName: string, text: string): boolean => sportName === "NCAAB" && isQuarterScope(text);
+  // ...unless every school on it also plays football: then the code is the likelier mistake ("cbb Miami Ohio RedHawks
+  // over 9.5 1Q" - the Telegram script's code is a model's guess). It is read as that football pick with the code kept
+  // as leagueHint, and the import's league check sends it to review: the line's code names a league it is impossible in.
+  const ncaabQuarterAsFootball = (detected: ReturnType<typeof detectSport>): ReturnType<typeof detectSport> | null => {
+    const names = nicknamesFor(detected.rest, "NCAAF");
+    if (names.length === 0 || !names.every((n) => Boolean(ncaabFootballLevel(TEAM_NICKNAME_CANONICAL[n] ?? n)))) return null;
+    return { ...detected, sportName: "NCAAF" };
+  };
 
   // Under a section header, a pick by that header's capper on a college school
   // takes the header's league. Only a school the lists read as college (NCAAF /
@@ -4202,11 +4241,17 @@ export function parseCatalog(
       const inlineDetected = withFeedSport(remainder, detectSport(remainder));
       const inlineTrailing = trailingCollegeBet(inlineDetected);
       const inlineSectioned = applySection(remainder, inlineTrailing ? { ...inlineDetected, rest: inlineTrailing } : inlineDetected, inlineMatch);
-      const detected = inlineSectioned.detected;
+      let detected = inlineSectioned.detected;
+      let inlineQuarterHint = false;
       if (isNcaabQuarterLine(detected.sportName, remainder)) {
-        unresolved.push(line);
-        unresolvedCapperNames.push(inlineOwner);
-        continue;
+        const asFootball = ncaabQuarterAsFootball(detected);
+        if (!asFootball) {
+          unresolved.push(line);
+          unresolvedCapperNames.push(inlineOwner);
+          continue;
+        }
+        detected = asFootball;
+        inlineQuarterHint = true;
       }
       if (!detected.sportName) {
         const pairResolved = resolveAmbiguousPair(remainder);
@@ -4326,7 +4371,7 @@ export function parseCatalog(
         raw: line,
         teamNicknames: nicknamesFor(detected.rest, detected.sportName),
         gameNumber: inlineGameNumber,
-        ...(inlineSectioned.fromHeader ? { sportExplicit: true } : {}),
+        ...(inlineQuarterHint ? { leagueHint: "NCAAB" } : inlineSectioned.fromHeader ? { sportExplicit: true } : {}),
       });
       continue;
     }
@@ -4378,11 +4423,17 @@ export function parseCatalog(
     // Every line here has bet content or a league code - a header never gets
     // this far - so team nicknames are read whatever line precedes it.
     const sectioned = applySection(pickText, withFeedSport(pickText, detectSport(pickText)), currentCapper);
-    const detected = sectioned.detected;
+    let detected = sectioned.detected;
+    let quarterHint = false;
     if (isNcaabQuarterLine(detected.sportName, pickText)) {
-      unresolved.push(strippedText);
-      unresolvedCapperNames.push(currentCapper);
-      continue;
+      const asFootball = ncaabQuarterAsFootball(detected);
+      if (!asFootball) {
+        unresolved.push(strippedText);
+        unresolvedCapperNames.push(currentCapper);
+        continue;
+      }
+      detected = asFootball;
+      quarterHint = true;
     }
 
     // A brand-new capper's first-ever line, written as "Name - pick" with an
@@ -4485,7 +4536,7 @@ export function parseCatalog(
         raw: strippedText,
         teamNicknames: nicknamesFor(effectiveRest, detected.sportName),
         gameNumber: headerGameNumber,
-        ...(sectioned.fromHeader ? { sportExplicit: true } : {}),
+        ...(quarterHint ? { leagueHint: "NCAAB" } : sectioned.fromHeader ? { sportExplicit: true } : {}),
       });
       continue;
     }

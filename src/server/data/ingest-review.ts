@@ -78,7 +78,8 @@ export async function buildReviewDrafts(
       const choices: ReviewChoice[] = [];
       for (let i = 0; i < q.options.length; i++) {
         const option = q.options[i];
-        const picked = resolveAmbiguousPick(q.pick, option);
+        // Each option is the league the person would choose: the import's league check never second-guesses it.
+        const picked = { ...resolveAmbiguousPick(q.pick, option), leagueChosen: true };
         // A near-miss capper name is settled together with the answer: nothing creates a capper from it.
         const cappers = q.capperSuggestion
           ? [

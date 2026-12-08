@@ -24,6 +24,7 @@ import { getCachedMlbRoster } from "@/server/data/mlb-roster-cache";
 import { getCapperNameDecisions } from "@/server/data/capper-name-decisions";
 import { splitByCapper } from "@/lib/bulk-import-summary";
 import { matchSlipLegs, type ParsedSlip } from "@/lib/slip-import";
+import { asLeagueQuestion } from "@/lib/league-counterpart";
 import {
   importPicksForUser,
   checkDuplicatePicksForUser,
@@ -235,6 +236,10 @@ export function toItem(p: ParsedPick, capperName: string, inferredLine?: number)
     gameNumber: p.gameNumber,
     raw: p.raw,
     overrideDuplicate: false,
+    // The import's league check (bulk-import-core.ts checkPickLeague) reads these.
+    ...(p.sportExplicit ? { sportExplicit: true } : {}),
+    ...(p.leagueHint ? { leagueHint: p.leagueHint } : {}),
+    ...(p.leagueChosen ? { leagueChosen: true } : {}),
   };
 }
 
@@ -511,6 +516,9 @@ export async function runCatalogImportForUser(
           // Nobody is watching this import: a game days away is never saved without a person's yes.
           holdFarFuture: true,
           onFarFutureHeld: (i, row, hold) => ask({ type: "FAR_FUTURE_GAME", pick: toImportPicks[i], row, hold }),
+          // The line did not settle which league's game it is on: the same team question as a shared name at parse.
+          onLeagueHeld: (i, hold) =>
+            ask({ type: "AMBIGUOUS_TEAM", key: hold.key, options: hold.options, pick: asLeagueQuestion(toImportPicks[i], hold) }),
           dayRule: hooks.dayRule,
           skipRecipientFanOut: hooks.skipRecipientFanOut === true,
           onItemOutcome: hooks.onLineOutcome ? (i, o) => emit(toImportPicks[i].raw, itemOutcome(toImportPicks[i], o)) : undefined,

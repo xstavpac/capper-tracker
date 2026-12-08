@@ -57,9 +57,11 @@ const SPREAD_MAGNITUDE_BOUND: Partial<Record<string, number>> = {
   // unranked); past this is already an extreme outlier. Bounded so the
   // WNBA-vs-NCAAF "Indiana" collision can narrow in either direction.
   NCAAF: 65,
-  // Division I mismatches reach the high 30s; past 40 is a football number, so a
-  // "-44" on a shared school reads as football. DOMAIN ESTIMATE, same caveat.
-  NCAAB: 40,
+  // Division I mismatches reach the 40s early in the season: Texas -40.5 / -41.5
+  // (2026-11-07) was a basketball line that the old cap of 40 sent to football. Past 50
+  // is a football number. A line between 40 and 50 can be either; the import's
+  // league check (league-line-fit.ts) settles it against the posted lines.
+  NCAAB: 50,
 };
 
 // MLB/KBO full-game totals conventionally cluster roughly 6.5-11 runs; the

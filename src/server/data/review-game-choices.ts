@@ -51,7 +51,7 @@ export function chipTeamName(fullName: string, sportName: string): string {
 
 // Stored as options.game on a game-choice row.
 export type ReviewGameInfo = {
-  issue: "finished" | "far_future";
+  issue: "finished" | "far_future" | "opponent";
   // Extra lines under the issue ("Looks like a result post").
   notes: string[];
   // When the pick was received (the row's createdAt for an old row): the candidate window starts on its Eastern day.
@@ -163,6 +163,6 @@ export async function buildGameChoiceOptions(args: {
   }
 
   const notes = looksLikeResultPost(item.raw ?? item.description) ? [RESULT_POST_NOTE] : [];
-  const issue = hold.issue === "finished" || (legacy && best.status === "final") ? "finished" : "far_future";
+  const issue = hold.issue === "finished" || (legacy && best.status === "final") ? "finished" : hold.issue === "opponent" ? "opponent" : "far_future";
   return { choices, game: { issue, notes, receivedAt: receivedAt.toISOString(), item, candidates } };
 }
