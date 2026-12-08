@@ -133,9 +133,10 @@ async function main() {
 
   // ---- The modal's tabs are these alternatives, sorted ----
   const o0 = legSwapOptions(snap, base, p0.legs, 0, NOW);
-  check("swap options: Other games is exactly the alternatives' Other games", ids(o0.OTHER_GAMES).join() === ids(a0.otherGames).join());
-  check("swap options: every same-game tab row is a This-game alternative", ["PRIMARY", "HEDGE", "OVER_UNDER", "PROPS"].every((t) => o0[t as "PRIMARY"].filter((x) => !x.current).every((x) => a0.thisGame.some((l) => l.pick.pickId === x.pick.pickId))));
-  check("swap options: the opposing ML is Hedge, the totals Over/Under (an ML leg), the below-gate total last", ids(o0.HEDGE).join() === "g" + g0 + "a" && o0.OVER_UNDER.length === 3 && o0.OVER_UNDER[2].pick.pickId === `g${g0}low` && o0.OVER_UNDER[2].belowGate !== undefined, JSON.stringify(Object.fromEntries(SWAP_TAB_KEYS.map((t) => [t, ids(o0[t])]))));
+  check("swap options: Other games is its Same game rows, then exactly the alternatives' Other games", ids(o0.OTHER_GAMES.filter((x) => !x.sameGameSection)).join() === ids(a0.otherGames).join() && o0.OTHER_GAMES.findIndex((x) => !x.sameGameSection) === o0.OTHER_GAMES.filter((x) => x.sameGameSection).length);
+  const sameGameRows = [...o0.PRIMARY, ...o0.HEDGE, ...o0.PARTIAL, ...o0.OTHER_GAMES.filter((x) => x.sameGameSection)];
+  check("swap options: every same-game row is a This-game alternative", sameGameRows.filter((x) => !x.current).every((x) => a0.thisGame.some((l) => l.pick.pickId === x.pick.pickId)));
+  check("swap options: the opposing ML is Hedge, the totals Partial (an ML leg), the below-gate total last", ids(o0.HEDGE).join() === "g" + g0 + "a" && o0.PARTIAL.length === 3 && o0.PARTIAL[2].pick.pickId === `g${g0}low` && o0.PARTIAL[2].belowGate !== undefined, JSON.stringify(Object.fromEntries(SWAP_TAB_KEYS.map((t) => [t, ids(o0[t])]))));
 
   // ---- Best available is pure auto: the slip is never offered (it is as if there were none) ----
   const slipSnap = snapshotOf(["g0low", "g4low"]);
@@ -156,8 +157,8 @@ async function main() {
   // Combined never offers a generated bet identical to a slip pick (rule 7): the Overs on G0 / G4 at other lines go.
   const sameBetAsSlip = new Set(["g0o", "g4o"]);
   check("Combined: the gated rows are what they were with no slip, less the slip picks' own bets", ids(sba.thisGame.filter((l) => l.source !== "SLIP" && !l.belowGate)).join() === ids(a0.thisGame.filter((l) => !l.belowGate && !sameBetAsSlip.has(l.pick.pickId))).join() && ids(sba.otherGames.filter((l) => l.source !== "SLIP")).join() === ids(a0.otherGames.filter((l) => !sameBetAsSlip.has(l.pick.pickId))).join(), JSON.stringify([ids(sba.thisGame), ids(a0.thisGame), ids(sba.otherGames), ids(a0.otherGames)]));
-  check("Combined: the slip total classifies Over/Under against the ML leg, last in the tab", sbo.OVER_UNDER.length > 0 && sbo.OVER_UNDER[sbo.OVER_UNDER.length - 1].pick.pickId === "g0low" && !sbo.PRIMARY.some((l) => l.pick.pickId === "g0low") && !sbo.HEDGE.some((l) => l.pick.pickId === "g0low"), JSON.stringify(Object.fromEntries(SWAP_TAB_KEYS.map((t) => [t, ids(sbo[t])]))));
-  check("Combined: the slip pick carries no marker (no note)", sbo.OVER_UNDER.every((l) => l.pick.pickId !== "g0low" || l.note === undefined));
+  check("Combined: the slip total classifies Partial against the ML leg, last in the tab", sbo.PARTIAL.length > 0 && sbo.PARTIAL[sbo.PARTIAL.length - 1].pick.pickId === "g0low" && !sbo.PRIMARY.some((l) => l.pick.pickId === "g0low") && !sbo.HEDGE.some((l) => l.pick.pickId === "g0low"), JSON.stringify(Object.fromEntries(SWAP_TAB_KEYS.map((t) => [t, ids(sbo[t])]))));
+  check("Combined: the slip pick carries no marker (no note)", sbo.PARTIAL.every((l) => l.pick.pickId !== "g0low" || l.note === undefined));
   check("Combined: a slip pick already in the parlay is not offered twice", !all(legAlternatives(snapshotOf(ids(p0.legs)), cset, p0.legs, 0, NOW)).some((l) => ids(p0.legs).includes(l.pick.pickId)));
   const ya = legAlternatives(snapshotOf(["g0low", "g4low"]), { ...base, fillFrom: "YOUR_PICKS_ONLY" }, p0.legs, 0, NOW);
   check("Your picks only: unchanged (slip picks only, in slip order)", ids(all(ya)).join() === "g0low,g4low", ids(all(ya)).join(","));
@@ -281,7 +282,7 @@ async function main() {
   const oo = legSwapOptions(so, base, po.legs, g0Index, NOW);
   check(
     "the leg's own game started: gameStarted, same-game tabs hold only the leg",
-    g0Index >= 0 && oo.gameStarted === true && oo.PRIMARY.length === 1 && oo.PRIMARY[0].current === true && oo.HEDGE.length === 0 && oo.OVER_UNDER.length === 0 && oo.PROPS.length === 0 && oo.OTHER_GAMES.length > 0,
+    g0Index >= 0 && oo.gameStarted === true && oo.PRIMARY.length === 1 && oo.PRIMARY[0].current === true && oo.HEDGE.length === 0 && oo.PARTIAL.length === 0 && oo.OTHER_GAMES.length > 0 && oo.OTHER_GAMES.every((x) => !x.sameGameSection) && oo.hedgeMarket === undefined,
     JSON.stringify({ g0Index, started: oo.gameStarted, counts: SWAP_TAB_KEYS.map((t) => oo[t].length) })
   );
   check("a leg whose game hasn't started: no gameStarted", legSwapOptions(so, base, po.legs, po.legs.findIndex((l) => l.gameId !== "G0"), NOW).gameStarted === undefined);

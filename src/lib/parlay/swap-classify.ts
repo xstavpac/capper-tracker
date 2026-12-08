@@ -1,9 +1,7 @@
-// The Swap modal's tabs for one same-game candidate (generator.ts legSwapOptions).
-// classifySwapCandidate: the relationship as Primary / Hedge / Contrarian, measured
-// against the leg it would replace; swapTabOf (below) turns that into the modal's
-// tabs, Primary / Hedge / Over/Under / Props. Pure and client-safe. Read by the Swap modal only: parlay
-// generation, Hedge / Contrarian as built (buildSwap) and the same-game rules are
-// not changed by anything here.
+// classifySwapCandidate: a same-game candidate's relationship to a leg as Primary / Hedge / Contrarian. The Swap
+// modal no longer reads it (its tabs are swap-relation.ts); bothWinWindow below is still read by My Parlays'
+// exposure. Pure and client-safe. Parlay generation, Hedge / Contrarian as built (buildSwap) and the same-game
+// rules are not changed by anything here.
 //
 //   CONTRARIAN  exactly contrarianMatch (contrarian-match.ts): the same bet, the
 //               other side, within its tolerances. Checked first.
@@ -150,36 +148,6 @@ function oppositePastTolerance(leg: ParlayCandidate, cand: ParlayCandidate, fav:
   if (!known) return { tab: null, why: "OPPOSITE_PAST_TOLERANCE" };
   const c = hedgeOrContrarian(leg, cand, fav);
   return c.tab !== null && leg.pick.betType === cand.pick.betType ? { ...c, opposite: true } : c;
-}
-
-// ---- The Swap modal's same-game tabs -------------------------------------------------------
-// Primary | Hedge | Over/Under | Props (then Other games, generator.ts). Read from classifySwapCandidate above,
-// which is unchanged:
-//   PRIMARY     what it calls Primary (alternate lines, the same bet from another capper); and, for a side leg
-//               (ML / spread), a same-game side it calls Hedge - the same team in another market or period
-//               (Cubs ML or Cubs F5 ML for a Cubs -1.5 leg).
-//   HEDGE       the other side of the leg's own market at any line (the exact opposite, a middle); and every other
-//               side (ML / spread) it calls Contrarian, plus, for a total or prop leg, every side at all.
-//   OVER_UNDER  any other total: game, team or period totals, NRFI.
-//   PROPS       any other player prop.
-//   null        what it can't place.
-export type SwapTab = "PRIMARY" | "HEDGE" | "OVER_UNDER" | "PROPS";
-const SIDE_TYPES: ReadonlySet<string> = new Set(["MONEYLINE", "SPREAD"]);
-const TOTAL_TYPES: ReadonlySet<string> = new Set(["TOTAL", "TEAM_TOTAL", "NRFI"]);
-
-export type SwapTabClass = { tab: SwapTab; note?: string } | { tab: null; why: Extract<SwapClass, { tab: null }>["why"] };
-
-export function swapTabOf(leg: ParlayCandidate, cand: ParlayCandidate, fav?: FavDogInfo): SwapTabClass {
-  const c = classifySwapCandidate(leg, cand, fav);
-  if (c.tab === null) return c;
-  const to = (tab: SwapTab): SwapTabClass => (c.note ? { tab, note: c.note } : { tab });
-  if (c.tab === "PRIMARY") return to("PRIMARY");
-  if (c.opposite) return to("HEDGE");
-  const bt = cand.pick.betType;
-  if (bt === "PLAYER_PROP") return to("PROPS");
-  if (TOTAL_TYPES.has(bt)) return to("OVER_UNDER");
-  if (SIDE_TYPES.has(leg.pick.betType)) return to(c.tab === "HEDGE" ? "PRIMARY" : "HEDGE");
-  return to("HEDGE");
 }
 
 function propVsProp(leg: ParlayCandidate, cand: ParlayCandidate, fav: FavDogInfo | undefined): SwapClass {

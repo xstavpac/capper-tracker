@@ -39,6 +39,7 @@ import { MAX_LEGS_PER_GAME, MAX_PARLAY_LEGS } from "@/lib/parlay/leg-cap";
 import type { Rule } from "@/lib/parlay/relationship-classifier";
 import { classifyPickKind, type PickKind } from "@/lib/parlay/pick-kind";
 import { includedKind, keepsPick, mixSplit, type IncludePicks, type MixSplit } from "@/lib/parlay/pick-mix";
+import type { MarketLines } from "@/lib/parlay/market-lines";
 
 // gameNumber is the pick row's own doubleheader game number (Pick.gameNumber),
 // null or absent when the pick never said which game it is on.
@@ -61,6 +62,11 @@ export type GeneratorGame = {
   // True when the same two teams play another game the same day. Only the
   // same-game fill reads it (see sureOfGame).
   doubleheader?: boolean;
+  // The book's main lines (market-lines.ts) for the Swap modal's Hedge row: pre-game from the board and the import's
+  // newer listing, a started game from FanDuel's live listing only. Absent when none / on older snapshots.
+  marketLines?: MarketLines;
+  // The Odds API sport key the game lists under (the prop hedge price asks under it). Absent on older snapshots.
+  sportKey?: string;
 };
 
 export type RankedPick = { pick: GeneratorPick; record: RankRecord | null };

@@ -32,6 +32,10 @@ import type { GeneratorGame, GeneratorPick } from "@/lib/parlay/auto-generate";
 import type { GeneratorSnapshot } from "@/lib/parlay/generator";
 import type { SnapshotLeagueStats, SnapshotStats, TraceCollector } from "@/lib/parlay/run-trace";
 import { priceStartedGames } from "@/server/data/live-prices";
+import { freshMarketLines } from "@/server/data/swap-market-lines";
+import { marketLinesFromBooks, newerMarketLines, type MarketLines } from "@/lib/parlay/market-lines";
+import { isStarted } from "@/lib/parlay/game-progress";
+import type { LiveListingGame } from "@/lib/parlay/live-price";
 
 export const SLIP_CHANGED = "Your slip has changed - a pick was graded or removed. Refresh the page and try again.";
 
@@ -69,6 +73,40 @@ export function propMarketEntriesOf(picks: GeneratorPick[]): PropMarketEntry[] {
     if (key) out.set(propMarketRecordKey(p.capperId, p.leagueName, key), { capperId: p.capperId, leagueSport: p.leagueName, propMarketKey: key });
   }
   return Array.from(out.values());
+}
+
+const withMarketLines = (lines: MarketLines | undefined): { marketLines?: MarketLines } => (lines ? { marketLines: lines } : {});
+
+// The Swap modal's Hedge row lines (market-lines.ts), in place on `games`. No Odds API call:
+//   - a started game: FanDuel's live listing when the build fetched one ("Include live games"), else none - a pre-game
+//     line is never shown for a game under way;
+//   - pre-game: market by market, the newer of the board's line and the import's latest listing (swap-market-lines.ts:
+//     one trimmed, shared-cached read per sport per 10 minutes fleet-wide, only for sports with an upcoming game here).
+export async function addHedgeMarketLines(
+  games: GeneratorGame[],
+  liveListings: Map<string, LiveListingGame[]>,
+  sportKeyOf: Map<string, string>,
+  now: Date,
+  readFresh: (sportKey: string) => Promise<Map<string, MarketLines>> = freshMarketLines
+): Promise<void> {
+  const asOf = now.toISOString();
+  const upcomingSports = new Set<string>();
+  for (const g of games) if (!isStarted(g, now)) upcomingSports.add(sportKeyOf.get(g.leagueName) ?? g.sportKey ?? "");
+  upcomingSports.delete("");
+  const fresh = new Map<string, Map<string, MarketLines>>();
+  await Promise.all(Array.from(upcomingSports, async (s) => void fresh.set(s, await readFresh(s))));
+  for (const g of games) {
+    if (isStarted(g, now)) {
+      const listed = liveListings.get(g.leagueName)?.find((e) => e.id === g.gameId);
+      const live = listed ? marketLinesFromBooks([{ key: "fanduel", title: "FanDuel", markets: listed.markets }], listed.homeTeam, listed.awayTeam, asOf, true) : undefined;
+      if (live) g.marketLines = live;
+      else delete g.marketLines;
+      continue;
+    }
+    const newer = fresh.get(sportKeyOf.get(g.leagueName) ?? g.sportKey ?? "")?.get(g.gameId);
+    const lines = newerMarketLines(g.marketLines, newer);
+    if (lines) g.marketLines = lines;
+  }
 }
 
 // `trace` (diagnostics only, run-trace.ts) is told what the loader read and where the picks went; nothing it
@@ -152,6 +190,9 @@ export async function loadGeneratorSnapshot(userId: string, scope: SnapshotScope
         leagueName: label,
         picks,
         doubleheader: doubleheaders.has(game.id),
+        sportKey: game.sportKey ?? key,
+        // The board's own lines (already loaded, each market stamped with its book's last_update): the Hedge row's base.
+        ...withMarketLines(marketLinesFromBooks(game.bookmakers ?? [], game.homeTeam, game.awayTeam, null)),
       });
       eventSportKeys[game.id] = game.sportKey ?? key;
     });
@@ -170,6 +211,7 @@ export async function loadGeneratorSnapshot(userId: string, scope: SnapshotScope
   const live = await priceStartedGames({ games: games.splice(0), slipPicks: slipPicks.splice(0), includeLive: scope.includeLive === true, sportKeyOf: (l) => sportKeyOf.get(l) }, now);
   games.push(...live.games);
   slipPicks.push(...live.slipPicks);
+  await addHedgeMarketLines(games, live.listings, sportKeyOf, now);
   const candidates = games.flatMap((g) => g.picks);
   if (trace) {
     for (const s of leagueStats) s.pickRowsUnmatched = Math.max(0, s.pickRowsFetched - s.pickRowsMatched);

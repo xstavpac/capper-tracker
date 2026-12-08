@@ -998,5 +998,26 @@ export const STATEMENT_FIXTURES: StatementFixture[] = [
     "sql": "SELECT \"public\".\"odds_prop_lines\".\"id\", \"public\".\"odds_prop_lines\".\"bookOrder\", \"public\".\"odds_prop_lines\".\"bookKey\", \"public\".\"odds_prop_lines\".\"playerName\", \"public\".\"odds_prop_lines\".\"price\" FROM \"public\".\"odds_prop_lines\" WHERE (\"public\".\"odds_prop_lines\".\"fetchId\" = $1 AND \"public\".\"odds_prop_lines\".\"side\" = $2 AND \"public\".\"odds_prop_lines\".\"point\" = $3) ORDER BY \"public\".\"odds_prop_lines\".\"bookOrder\" ASC OFFSET $4",
     "expectLabel": "Prop line exact read",
     "expectFlags": []
+  },
+  {
+    "name": "swap market lines (the import's fresh listing, trimmed in Postgres)",
+    "run": "hand-built from readTrimmed's Prisma.sql text (swap-market-lines.ts)",
+    "sql": "SELECT /* swap-market-lines */ f.\"fetchedAt\", g.elem->>'id' AS id, g.elem->>'homeTeam' AS home, g.elem->>'awayTeam' AS away,\n      (SELECT jsonb_agg(x.v) FROM (\n         SELECT DISTINCT ON (m.mk->>'key') jsonb_build_object('book', COALESCE(b.bk->>'title', b.bk->>'key'), 'key', b.bk->>'key', 'market', m.mk) AS v\n         FROM jsonb_array_elements(CASE WHEN jsonb_typeof(g.elem->'bookmakers') = 'array' THEN g.elem->'bookmakers' ELSE '[]'::jsonb END) WITH ORDINALITY AS b(bk, bord)\n         CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(b.bk->'markets') = 'array' THEN b.bk->'markets' ELSE '[]'::jsonb END) AS m(mk)\n         WHERE m.mk->>'key' IN ('h2h', 'spreads', 'totals')\n         ORDER BY m.mk->>'key', (b.bk->>'key' = 'fanduel') DESC, b.bord\n      ) x) AS markets\n    FROM (SELECT data, \"fetchedAt\" FROM odds_fresh_fetches WHERE \"sportKey\" = $1 AND \"fetchedAt\" IS NOT NULL ORDER BY \"fetchedAt\" DESC LIMIT 1) f\n    CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(f.data) = 'array' THEN f.data ELSE '[]'::jsonb END) AS g(elem)\n    WHERE (g.elem->>'commenceTime')::timestamptz > now()",
+    "expectLabel": "Swap market lines (fresh listing)",
+    "expectFlags": []
+  },
+  {
+    "name": "swap prop hedge: stored lines of the newest purchase, one player",
+    "run": "hand-built from readStored's first Prisma.sql text (swap-prop-hedge.ts)",
+    "sql": "SELECT /* swap-prop-hedge:lines */ l.\"bookKey\" AS book, l.\"playerName\" AS player, l.side, l.point, l.price, f.\"fetchedAt\" AS \"asOf\"\n    FROM odds_prop_lines l\n    JOIN (SELECT id, \"fetchedAt\" FROM odds_prop_fetches\n          WHERE \"eventId\" = $1 AND \"marketKey\" = $2 AND \"fetchedAt\" IS NOT NULL\n          ORDER BY \"createdAt\" DESC LIMIT 1) f ON f.id = l.\"fetchId\"\n    WHERE l.\"playerName\" ILIKE $3\n    ORDER BY l.\"bookOrder\" LIMIT 60",
+    "expectLabel": "Swap prop hedge stored lines",
+    "expectFlags": []
+  },
+  {
+    "name": "swap prop hedge: the day's seeded props, one player, extracted in Postgres",
+    "run": "hand-built from readStored's second Prisma.sql text (swap-prop-hedge.ts)",
+    "sql": "SELECT /* swap-prop-hedge:seed */ b.bk->>'key' AS book, o.oc->>'description' AS player, o.oc->>'name' AS side,\n           (o.oc->>'point')::float8 AS point, (o.oc->>'price')::int AS price, m.mk->>'last_update' AS \"asOf\"\n    FROM odds_snapshots s\n    CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(s.data) = 'array' THEN s.data ELSE '[]'::jsonb END) AS g(elem)\n    CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(g.elem->'bookmakers') = 'array' THEN g.elem->'bookmakers' ELSE '[]'::jsonb END) WITH ORDINALITY AS b(bk, bord)\n    CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(b.bk->'markets') = 'array' THEN b.bk->'markets' ELSE '[]'::jsonb END) AS m(mk)\n    CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(m.mk->'outcomes') = 'array' THEN m.mk->'outcomes' ELSE '[]'::jsonb END) AS o(oc)\n    WHERE s.\"sportKey\" = $1 AND s.\"fetchDate\" = $2 AND g.elem->>'id' = $3\n      AND m.mk->>'key' = $4 AND o.oc->>'description' ILIKE $5 AND jsonb_exists(o.oc, 'price')\n    ORDER BY b.bord LIMIT 60",
+    "expectLabel": "Swap prop hedge seeded props",
+    "expectFlags": []
   }
 ];
