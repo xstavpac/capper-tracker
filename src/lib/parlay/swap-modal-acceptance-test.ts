@@ -1,5 +1,7 @@
-// Proof for the Swap modal's five tabs (legSwapOptions / applyLegSwap in generator.ts,
-// classifySwapCandidate + swapTabOf in swap-classify.ts, the modal's helpers in swap-modal.ts).
+// Proof for the Swap modal's four tabs (legSwapOptions / applyLegSwap in generator.ts,
+// swapRelation in swap-relation.ts, the modal's helpers in swap-modal.ts; classifySwapCandidate in
+// swap-classify.ts is still pinned below though the modal no longer reads it).
+// The relation rule table and the user's own examples are in swap-relation-acceptance-test.ts.
 // Fixture: an NCAAB leg "William & Mary +5.5" with, on its game, same-side alternate
 // lines, the same team's ML, the game total both ways, a player prop, the opposing
 // spread (in and past contrarian's tolerance) and the opposing ML; plus picks on
@@ -17,7 +19,7 @@
 //   node --require ./scripts/server-only-stub.cjs --import tsx src/lib/parlay/swap-modal-acceptance-test.ts
 import { applyLegSwap, buildGeneratedParlay, legAlternatives, legSwapOptions, SWAP_TAB_KEYS, type EngineLeg, type GeneratedParlay, type GeneratorSettings, type GeneratorSnapshot, type LegSwapOptions, type SwapTabKey } from "@/lib/parlay/generator";
 import type { GeneratorGame, GeneratorPick } from "@/lib/parlay/auto-generate";
-import { classifySwapCandidate, swapTabOf } from "@/lib/parlay/swap-classify";
+import { classifySwapCandidate } from "@/lib/parlay/swap-classify";
 import { leagueChips, priceView, strengthOrder, swapComparison, tabRows, winTier, isHot } from "@/lib/parlay/swap-modal";
 import { combineOdds, payoutOn } from "@/lib/parlay/combine-odds";
 import { sameGameConflict } from "@/lib/parlay/same-game-rules";
@@ -106,35 +108,37 @@ function main() {
   check("the leg leads Primary, marked current", o.PRIMARY[0]?.pick.pickId === "leg" && o.PRIMARY[0].current === true && o.PRIMARY.filter((r) => r.current).length === 1);
   check("Primary: same-side alternate lines (+4.5, +6.5)", where("wm45") === "PRIMARY" && where("wm65") === "PRIMARY", `${where("wm45")} ${where("wm65")}`);
   check("Primary: the same team's ML for a spread leg (same side, another market)", where("wmml") === "PRIMARY", where("wmml"));
-  check("Over/Under: the game total, both ways", where("over") === "OVER_UNDER" && where("under") === "OVER_UNDER", `${where("over")} ${where("under")}`);
-  check("Props: a same-game player prop", where("prop") === "PROPS", where("prop"));
-  check("Hedge: the opposing team's ML (another side market), though it is the favorite", where("fauml") === "HEDGE", where("fauml"));
-  check("Hedge: the opposing team's spread, and the literal inverse (-5.5) - all of the old Contrarian, nothing else", where("fau55") === "HEDGE" && sorted(ids(o.HEDGE)) === "fau125,fau55,fauml", ids(o.HEDGE).join(","));
-  check("the opposing team's spread past contrarian's tolerance (-12.5, a different line): Hedge", where("fau125") === "HEDGE", where("fau125"));
+  check("Hedge: ONLY the exact opposite (FAU -5.5 for W&M +5.5)", where("fau55") === "HEDGE" && ids(o.HEDGE).join() === "fau55", ids(o.HEDGE).join(","));
+  check("Partial: the opposing ML and the opposing spread at another number", where("fauml") === "PARTIAL" && where("fau125") === "PARTIAL", `${where("fauml")} ${where("fau125")}`);
+  check("Partial: the game total, both ways (a side against a game total counts either way)", where("over") === "PARTIAL" && where("under") === "PARTIAL", `${where("over")} ${where("under")}`);
+  eq("Partial order: ML tier, then spreads, then game totals (Over 32 before Under 30 by combined %)", ids(o.PARTIAL), ["fauml", "fau125", "over", "under"]);
+  const propRow = o.OTHER_GAMES.find((r) => r.pick.pickId === "prop");
+  check("Same game: the player prop is under Other games' Same game section", where("prop") === "OTHER_GAMES" && propRow?.sameGameSection === true);
   const low = o.PRIMARY.find((r) => r.pick.pickId === "wmlow");
   check("below the gate: the same-side alternate line is in Primary, marked, after every row that clears", where("wmlow") === "PRIMARY" && low?.belowGate?.gate === 55 && o.PRIMARY[o.PRIMARY.length - 1].pick.pickId === "wmlow", JSON.stringify(low?.belowGate));
   check("every row carries its combined win %", SWAP_TAB_KEYS.every((t) => o[t].every((r) => typeof r.combinedWinPct === "number")));
   check("each candidate is in at most one tab", PICKS.every((x) => tabOf(o, x.pickId).length <= 1));
-  check("tab order: Primary, Hedge, Over/Under, Props, Other games", SWAP_TAB_KEYS.join() === "PRIMARY,HEDGE,OVER_UNDER,PROPS,OTHER_GAMES");
-  const note = o.HEDGE.find((r) => r.pick.pickId === "fauml")?.note;
-  check("Both-can-win note (on the opposing ML row): both hit if the favorite wins by 1–5 (+5.5)", note === "Can win with your pick: both hit if Florida Atlantic Owls wins by 1–5", String(note));
-  check("the note only where it can be worked out (none on the total or the prop)", SWAP_TAB_KEYS.flatMap((t) => o[t]).filter((r) => r.note).length === 1);
-  // Each same-game tab keeps the build's ranking (legAlternatives' thisGame order), clears before below-gate.
+  check("every same-game candidate is in exactly one tab (none dropped)", PICKS.filter((x) => x.gameId === "G0").every((x) => tabOf(o, x.pickId).length === 1));
+  check("tab order: Primary, Hedge, Partial coverage, Other games", SWAP_TAB_KEYS.join() === "PRIMARY,HEDGE,PARTIAL,OTHER_GAMES");
+  const notes = Object.fromEntries(SWAP_TAB_KEYS.flatMap((t) => o[t]).filter((r) => r.note).map((r) => [r.pick.pickId, r.note]));
+  eq("outcome notes on the same-quantity partials: a middle on the ML, both-lose gap on -12.5", notes, { fauml: "Middle if Florida Atlantic Owls wins by 1–5", fau125: "Both lose if Florida Atlantic Owls wins by 6–12" });
+  // Primary keeps the build's ranking (legAlternatives' thisGame order), clears before below-gate.
   const order = ids(legAlternatives(snap, base, p.legs, 0, NOW).thisGame);
-  check("Hedge / Over/Under / Props keep the build's ranking order", (["HEDGE", "OVER_UNDER", "PROPS"] as const).every((t) => ids(o[t]).join() === order.filter((id) => tabOf(o, id)[0] === t).join()));
+  check("Hedge keeps the build's ranking order", ids(o.HEDGE).join() === order.filter((id) => tabOf(o, id)[0] === "HEDGE").join());
   check("Primary keeps the build's ranking after the current pick", ids(o.PRIMARY).slice(1).join() === ids(legAlternatives(snap, base, p.legs, 0, NOW).thisGame.filter((l) => tabOf(o, l.pick.pickId)[0] === "PRIMARY")).join());
 
   // ---- Other games ----------------------------------------------------------------
-  const og = ids(o.OTHER_GAMES);
+  const og = ids(o.OTHER_GAMES.filter((r) => !r.sameGameSection));
+  check("Other games: its Same game rows come first", o.OTHER_GAMES.findIndex((r) => !r.sameGameSection) >= o.OTHER_GAMES.filter((r) => r.sameGameSection).length);
   check("Other games: every eligible pick, several per game (no one-per-game cut)", sorted(og) === sorted(["lalml", "bosover", "nyrml", "nhlover", "chiml", "chiml2"]), og.join(","));
-  check("Other games: never a game in the parlay (G4) or the leg's own game", o.OTHER_GAMES.every((r) => r.gameId !== "G4" && r.gameId !== "G0"));
-  check("Other games: best first (score order)", o.OTHER_GAMES.every((r, i, a) => i === 0 || (a[i - 1].score ?? 0) >= (r.score ?? 0)));
+  check("Other games: never a game in the parlay (G4); the leg's own game only in Same game", o.OTHER_GAMES.every((r) => r.gameId !== "G4" && (r.gameId !== "G0" || r.sameGameSection === true)));
+  check("Other games: best first (score order)", o.OTHER_GAMES.filter((r) => !r.sameGameSection).every((r, i, a) => i === 0 || (a[i - 1].score ?? 0) >= (r.score ?? 0)));
   check("Other games: below-gate picks left out", !og.includes("nbalow"));
 
   // ---- Counts equal rows ------------------------------------------------------------
   check("tab counts are the rows each tab renders", SWAP_TAB_KEYS.every((t) => tabRows(o, t).length === o[t].length));
   const chips = leagueChips(o.OTHER_GAMES);
-  check("league chips: All = every Other-games row, then each league present", chips[0].league === null && chips[0].count === o.OTHER_GAMES.length && sorted(chips.slice(1).map((c) => c.league!)) === "NBA,NHL", JSON.stringify(chips));
+  check("league chips: All = every Other-games row, then each league present", chips[0].league === null && chips[0].count === o.OTHER_GAMES.length && sorted(chips.slice(1).map((c) => c.league!)) === "NBA,NCAAB,NHL", JSON.stringify(chips));
   check("league chips: each count is that league's rows", chips.slice(1).every((c) => tabRows(o, "OTHER_GAMES", c.league).length === c.count) && chips.slice(1).reduce((n, c) => n + c.count, 0) === chips[0].count);
 
   // ---- Gates: the star, same-game conflicts, max legs per game -----------------------------
@@ -147,7 +151,7 @@ function main() {
   check("same game: the Over leg itself is not offered", !soAll.some((r) => r.pick.pickId === "over"));
   check("same game: every offer passes the same-game rules against the Over leg", soAll.filter((r) => r.gameId === "G0").every((r) => sameGameConflict(asC(r.pick), asC(byId.get("over")!)) === null));
   const one = legSwapOptions(snap, { ...base, maxLegsPerGame: 1 }, sgp.legs, 0, NOW);
-  check("max legs per game 1 with another leg on the game: Primary is only the current, the other same-game tabs empty", one.PRIMARY.length === 1 && one.HEDGE.length === 0 && one.OVER_UNDER.length === 0 && one.PROPS.length === 0);
+  check("max legs per game 1 with another leg on the game: Primary is only the current, the other same-game tabs empty", one.PRIMARY.length === 1 && one.HEDGE.length === 0 && one.PARTIAL.length === 0 && one.OTHER_GAMES.every((r) => !r.sameGameSection));
   check("max legs per game: the swapped leg doesn't count against its own game", o.HEDGE.length > 0 && legSwapOptions(snap, { ...base, maxLegsPerGame: 1 }, p.legs, 0, NOW).HEDGE.length > 0);
 
   // ---- applyLegSwap ------------------------------------------------------------------
@@ -208,39 +212,22 @@ function main() {
   const lakersProp = nba("Lakers LeBron James Over 25.5 Points", "PLAYER_PROP", 25.5);
   check("prop leg whose team is read: same-team ML (underdog) Hedge, opposing ML (favorite) Contrarian", classifySwapCandidate(lakersProp, nba("Los Angeles Lakers ML", "MONEYLINE"), DOG).tab === "HEDGE" && classifySwapCandidate(lakersProp, nba("Boston Celtics ML", "MONEYLINE"), FAV).tab === "CONTRARIAN");
   check("a game total stays Hedge when the leg's team is known", classifySwapCandidate(lakersDog, nba("Over 228.5", "TOTAL", 228.5), DOG).tab === "HEDGE");
-  // Through legSwapOptions: a favorite-ML leg sees the underdog-side picks of its game as Contrarian.
+  // Through legSwapOptions: a favorite-ML leg (FAU ML).
   const fo = legSwapOptions(snap, base, parlayOf(["fauml", "nyy"]).legs, 0, NOW);
   const fw = (id: string) => tabOf(fo, id).join("|") || "none";
-  check("favorite-ML leg: underdog spreads (+4.5, +6.5, +5.5) and the dog ML are Hedge", ["wm45", "wm65", "leg", "wmml"].every((id) => fw(id) === "HEDGE"), ["wm45", "wm65", "leg", "wmml"].map(fw).join(","));
-  check("favorite-ML leg: the totals are Over/Under", fw("over") === "OVER_UNDER" && fw("under") === "OVER_UNDER", `${fw("over")} ${fw("under")}`);
+  eq("favorite-ML leg: the other team's ML is the only Hedge", ids(fo.HEDGE), ["wmml"]);
+  check("favorite-ML leg: underdog spreads (+4.5, +6.5, +5.5) are Partial", ["wm45", "wm65", "leg"].every((id) => fw(id) === "PARTIAL"), ["wm45", "wm65", "leg"].map(fw).join(","));
+  check("favorite-ML leg: the totals are Partial", fw("over") === "PARTIAL" && fw("under") === "PARTIAL", `${fw("over")} ${fw("under")}`);
   check("favorite-ML leg: its own team's spreads (-5.5, -12.5) are Primary", fw("fau55") === "PRIMARY" && fw("fau125") === "PRIMARY", `${fw("fau55")} ${fw("fau125")}`);
-  // A total leg: the Under is Hedge, every side Hedge, the prop Props.
+  // A total leg: the Under at the same number is Hedge, every side Partial, the prop Same game.
   const to = legSwapOptions(snap, base, parlayOf(["over", "nyy"]).legs, 0, NOW);
   const tw = (id: string) => tabOf(to, id).join("|") || "none";
-  eq("Over leg: the Under (the exact opposite) is Hedge", tw("under"), "HEDGE");
-  eq("Over leg: every side on the game is Hedge (either team)", ["leg", "wm45", "wmml", "fau55", "fauml"].map(tw).join(), "HEDGE,HEDGE,HEDGE,HEDGE,HEDGE");
-  eq("Over leg: the prop is Props, nothing in Over/Under but other totals", [tw("prop"), to.OVER_UNDER.length], ["PROPS", 0]);
-  // An empty tab is still a tab (the modal renders it with "No [tab] picks for this game").
-  check("an empty same-game tab is an empty list, never missing", Array.isArray(to.OVER_UNDER) && to.OVER_UNDER.length === 0);
-
-  // ---- swapTabOf: the tab for one same-game pick ------------------------------------------------
-  const tab = (leg: ReturnType<typeof nba>, c: ReturnType<typeof nba>, f?: Parameters<typeof swapTabOf>[2]) => swapTabOf(leg, c, f).tab;
-  eq("prop leg: the other side of the same prop -> Hedge", tab(lebron, nba("LeBron James Under 25.5 Points", "PLAYER_PROP", 25.5)), "HEDGE");
-  eq("prop leg: another player / another stat -> Props", [tab(lebron, nba("Anthony Davis Over 10.5 Rebounds", "PLAYER_PROP", 10.5)), tab(lebron, nba("LeBron James Over 7.5 Assists", "PLAYER_PROP", 7.5))], ["PROPS", "PROPS"]);
-  eq("prop leg: the same player's alternate line -> Primary", tab(lebron, nba("LeBron James Over 27.5 Points", "PLAYER_PROP", 27.5)), "PRIMARY");
-  eq("prop leg: a side (favorite or underdog) -> Hedge", [tab(giannis, nba("Los Angeles Lakers ML", "MONEYLINE"), FAV), tab(giannis, nba("Los Angeles Lakers ML", "MONEYLINE"), DOG)], ["HEDGE", "HEDGE"]);
-  eq("prop leg: a game total -> Over/Under", tab(giannis, nba("Over 228.5", "TOTAL", 228.5), DOG), "OVER_UNDER");
-  eq("side leg: the opposing team's prop -> Props (routed by market)", tab(lakersDog, nba("Celtics Jayson Tatum Over 27.5 Points", "PLAYER_PROP", 27.5)), "PROPS");
-  eq("side leg: the same team, another period -> Primary", tab(lakersDog, lakers1h, DOG), "PRIMARY");
-  eq("side leg: the opposing team (spread, ML) -> Hedge", [tab(lakersDog, nba("Boston Celtics -5.5", "SPREAD", -5.5), FAV), tab(lakersDog, nba("Boston Celtics ML", "MONEYLINE"), FAV)], ["HEDGE", "HEDGE"]);
-  const tt = (d: string, line: number) => nba(d, "TEAM_TOTAL", line);
-  eq("side leg: a team total (either team) -> Over/Under", [tab(lakersDog, tt("Lakers team total Over 110.5", 110.5)), tab(lakersDog, tt("Celtics team total Under 112.5", 112.5))], ["OVER_UNDER", "OVER_UNDER"]);
-  eq("total leg: the other direction of the same total -> Hedge; another period's total -> Over/Under", [
-    tab(nba("Over 228.5", "TOTAL", 228.5), nba("Under 228.5", "TOTAL", 228.5)),
-    tab(nba("Over 228.5", "TOTAL", 228.5), { ...nba("Over 112.5 1H", "TOTAL", 112.5), pick: { ...nba("Over 112.5 1H", "TOTAL", 112.5).pick, period: "FIRST_HALF" } }),
-  ], ["HEDGE", "OVER_UNDER"]);
-  eq("total leg: an alternate line, same direction -> Primary", tab(nba("Over 228.5", "TOTAL", 228.5), nba("Over 230.5", "TOTAL", 230.5)), "PRIMARY");
-  check("prop: the same player the other way, past tolerance -> none", classifySwapCandidate(lebron, nba("LeBron James Under 31.5 Points", "PLAYER_PROP", 31.5)).tab === null);
+  eq("Over leg: the Under (the exact opposite) is Hedge", ids(to.HEDGE), ["under"]);
+  eq("Over leg: every side on the game is Partial (either team)", ["leg", "wm45", "wmml", "fau55", "fauml"].map(tw).join(), "PARTIAL,PARTIAL,PARTIAL,PARTIAL,PARTIAL");
+  eq("Over leg: the prop is in Other games' Same game", [tw("prop"), to.OTHER_GAMES.find((r) => r.pick.pickId === "prop")?.sameGameSection], ["OTHER_GAMES", true]);
+  // An empty tab is still a tab (the modal renders it with its empty line).
+  check("an empty same-game tab is an empty list, never missing", Array.isArray(one.PARTIAL) && one.PARTIAL.length === 0);
+  check("prop: the same player the other way, past tolerance -> none (classifySwapCandidate)", classifySwapCandidate(lebron, nba("LeBron James Under 31.5 Points", "PLAYER_PROP", 31.5)).tab === null);
 
   // ---- The modal's display helpers ---------------------------------------------------------
   check("win tiers: 70+ strong, 55-69 good, under 55 low, none", [winTier(70), winTier(69.9), winTier(55), winTier(54.9), winTier(null)].join() === "STRONG,GOOD,GOOD,LOW,NONE");

@@ -11,8 +11,9 @@
 //     tagged SGP.
 //   - Combined odds only for a parlay with no same-game legs: legs on one game
 //     aren't independent, and FanDuel prices them itself.
-//   - Each leg has one action, Swap: a modal with Primary / Hedge / Over/Under /
-//     Props / Other games tabs (legSwapOptions, generator.ts) that replaces that one leg.
+//   - Each leg has one action, Swap: a modal with Primary / Hedge / Partial coverage /
+//     Other games tabs (legSwapOptions, generator.ts; swapRelation, swap-relation.ts) that
+//     replaces that one leg. Hedge leads with the book's line on the exact opposite (display only).
 //   - Generate / Regenerate build the card pick by pick (use-build-reveal.ts):
 //     an analyzing step, then the legs one at a time, strongest first, with the
 //     combined price of the legs shown so far. Presentation only - every leg and
@@ -34,6 +35,8 @@ import { isGameLive, LIVE_NOTE, type GameClock } from "@/lib/parlay/game-over";
 import { StartedLine } from "@/components/parlay/started-line";
 import { SWAP_TAB_KEYS, type BelowGate, type EngineLeg, type GeneratedParlay, type LeagueSlice, type LegRecord, type LegSwapOptions, type SwapOption, type SwapTabKey } from "@/lib/parlay/generator";
 import type { PropMarketKey } from "@/lib/prop-market-key";
+import { swapBetLabel } from "@/lib/parlay/market-lines";
+import type { PropHedgeAnswer } from "@/lib/parlay/prop-hedge";
 import { SELECTION_MODES, type SelectionMode } from "@/lib/parlay/selection";
 import { boardBet, type ExposureBet } from "@/lib/parlay/exposure";
 import { BadgeLegend, ExposureTags, HeavyIfSentNotice, ParlaySummary } from "@/components/parlay/exposure-tags";
@@ -51,13 +54,20 @@ import {
   leagueChips,
   leagueTagClass,
   legRecordLabel,
+  MARKET_ROW_NOTE,
+  MARKET_ROW_TAG,
+  marketRowMeta,
   OTHER_GAMES_NOTE,
+  OTHER_GAMES_SECTION,
+  PROP_HEDGE_LOADING,
+  SAME_GAME_SECTION,
   strengthOrder,
   SWAP_EMPTY,
   SWAP_STAKE,
   SWAP_TAB_HELP,
   SWAP_TAB_LABELS,
   swapComparison,
+  tabCount,
   tabRows,
   winTier,
   type PriceView,
@@ -273,22 +283,38 @@ function SwapOverlay() {
   );
 }
 
-// The tab colours: Primary blue, Hedge orange (the old Contrarian's, whose picks it now holds), Over/Under green,
-// Props sky, Other games violet.
+// The tab colours: Primary blue, Hedge orange, Partial coverage green, Other games violet.
 const TAB_ON: Record<SwapTabKey, string> = {
   PRIMARY: "border-brand-600 bg-brand-600 text-white dark:border-brand-500 dark:bg-brand-500",
   HEDGE: "border-orange-500 bg-orange-500 text-white",
-  OVER_UNDER: "border-emerald-600 bg-emerald-600 text-white",
-  PROPS: "border-sky-600 bg-sky-600 text-white",
+  PARTIAL: "border-emerald-600 bg-emerald-600 text-white",
   OTHER_GAMES: "border-violet-600 bg-violet-600 text-white",
 };
 const TAB_COUNT_OFF: Record<SwapTabKey, string> = {
   PRIMARY: "bg-brand-600/10 text-brand-700 dark:bg-brand-400/15 dark:text-brand-300",
   HEDGE: "bg-orange-500/10 text-orange-700 dark:bg-orange-400/15 dark:text-orange-300",
-  OVER_UNDER: "bg-emerald-600/10 text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300",
-  PROPS: "bg-sky-600/10 text-sky-700 dark:bg-sky-400/15 dark:text-sky-300",
+  PARTIAL: "bg-emerald-600/10 text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300",
   OTHER_GAMES: "bg-violet-600/10 text-violet-700 dark:bg-violet-400/15 dark:text-violet-300",
 };
+
+// The Hedge tab's book row: the sportsbook's line on the exact opposite. Display only - no capper, no radio.
+type MarketRowView = { label: string; book: string; price: number | null; asOf: string; freshness: "FRESH" | "AGED" | "STALE"; live?: boolean; moved?: string; outcome?: string };
+function MarketHedgeRow({ row }: { row: MarketRowView }) {
+  return (
+    <div data-swap-market-row className="my-1.5 rounded-xl border border-dashed border-orange-500/45 bg-orange-500/[0.05] px-3 py-2.5 dark:bg-orange-400/[0.07]">
+      <p className="flex flex-wrap items-center gap-1.5 text-sm font-bold leading-snug text-foreground [overflow-wrap:anywhere]">
+        {row.label}
+        <span className={TAG + " bg-orange-500/15 text-orange-700 dark:text-orange-300"}>{MARKET_ROW_TAG}</span>
+      </p>
+      {row.moved && <p data-swap-market-moved className="text-[11.5px] font-semibold text-amber-700 dark:text-amber-400">{row.moved}</p>}
+      <p data-swap-market-meta className={"text-[11.5px] font-medium tabular-nums " + (row.freshness === "STALE" ? "text-muted-foreground/70" : "text-muted-foreground")}>
+        {marketRowMeta(row, formatAmericanOdds)}
+      </p>
+      {row.outcome && <p className="text-[11.5px] font-semibold text-[#15803D] dark:text-[#4ADE80]">{row.outcome}</p>}
+      <p className="text-[10.5px] font-medium text-muted-foreground">{MARKET_ROW_NOTE}</p>
+    </div>
+  );
+}
 const MODAL_BUTTON = "inline-flex min-h-[40px] items-center justify-center rounded-full px-4 text-[13px] font-semibold transition disabled:cursor-not-allowed disabled:opacity-45";
 
 function PriceText({ view, tone }: { view: PriceView; tone?: string }) {
@@ -336,9 +362,28 @@ export function SwapModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per open
   }, []);
 
+  // A prop leg's book line on its exact opposite: asked for only once the Hedge tab is opened (it may cost an Odds API
+  // credit when the server's cap allows), once per open of the modal.
+  const [propHedge, setPropHedge] = useState<"idle" | "loading" | PropHedgeAnswer | "failed">("idle");
+  const propQuery = options?.propHedge;
+  useEffect(() => {
+    if (tab !== "HEDGE" || !propQuery || propHedge !== "idle") return;
+    setPropHedge("loading");
+    fetch("/api/parlay/swap-prop-hedge", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(propQuery) })
+      .then((r) => (r.ok ? (r.json() as Promise<PropHedgeAnswer>) : Promise.reject(new Error("HTTP " + r.status))))
+      .then((a) => setPropHedge(a))
+      .catch(() => setPropHedge("failed"));
+  }, [tab, propQuery, propHedge]);
+  const propQuote = typeof propHedge === "object" ? propHedge.quote : null;
+  const marketRow: MarketRowView | null = options?.hedgeMarket ?? propQuote ?? null;
+
   const rows = options ? tabRows(options, tab, league) : [];
   // The same-game tabs: the rows that clear the gate, then "Below your gate" (collapsed).
   const groups = gateGroups(rows);
+  // Other games: its rows on the leg's own game first, under "Same game", then the other games.
+  const sameGameRows = groups.clears.filter((o) => o.sameGameSection);
+  const sectioned = tab === "OTHER_GAMES" && sameGameRows.length > 0;
+  const hedgeMarketShown = tab === "HEDGE" && (marketRow !== null || propHedge === "loading");
   const [showBelow, setShowBelow] = useState(false);
   // The leg's game has started: a disabled "Game started" row in place of an empty tab.
   const startedRow = Boolean(options?.gameStarted) && tab !== "OTHER_GAMES";
@@ -359,7 +404,7 @@ export function SwapModal({
             {tab === "OTHER_GAMES" && <GameLine pick={o.pick} gameLabel={o.gameLabel} gameTime={o.gameTime} />}
             {tab === "OTHER_GAMES" && <StartedLine game={o.pick} className="mt-0.5" />}
             <p className="flex flex-wrap items-center gap-1.5 text-sm font-bold leading-snug text-foreground [overflow-wrap:anywhere]">
-              {o.pick.betDetail}
+              {swapBetLabel(o.pick)}
               {o.current && (
                 <span data-current-badge className={TAG + " bg-banner text-white"}>
                   Current
@@ -432,7 +477,7 @@ export function SwapModal({
           <span className="shrink-0 rounded-full bg-banner px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.08em] text-white">Now</span>
           <div className="min-w-0 flex-1">
             <GameLine pick={leg.pick} gameLabel={leg.gameLabel} gameTime={leg.gameTime} />
-            <p className="text-sm font-bold leading-snug text-foreground [overflow-wrap:anywhere]">{leg.pick.betDetail}</p>
+            <p className="text-sm font-bold leading-snug text-foreground [overflow-wrap:anywhere]">{swapBetLabel(leg.pick)}</p>
             <p className="text-[11.5px] font-medium text-muted-foreground">
               {leg.pick.capperName}
               {capperLine(leg.pick)}
@@ -452,7 +497,7 @@ export function SwapModal({
           >
             {SWAP_TAB_KEYS.map((key) => {
               const on = key === tab;
-              const count = options ? options[key].length : 0;
+              const count = options ? tabCount(options, key) + (key === "HEDGE" && !options.hedgeMarket && propQuote ? 1 : 0) : 0;
               return (
                 <button
                   key={key}
@@ -517,19 +562,40 @@ export function SwapModal({
             <p data-swap-loading className="py-6 text-center text-sm font-medium text-muted-foreground">
               Loading alternatives…
             </p>
-          ) : rows.length === 0 && !startedRow ? (
+          ) : rows.length === 0 && !startedRow && !hedgeMarketShown ? (
             <p data-swap-empty className="py-6 text-center text-sm font-medium text-muted-foreground">
               {SWAP_EMPTY[tab]}
             </p>
           ) : (
             <div role="radiogroup" aria-label={SWAP_TAB_LABELS[tab]}>
+              {tab === "HEDGE" && marketRow && <MarketHedgeRow row={marketRow} />}
+              {tab === "HEDGE" && !marketRow && propHedge === "loading" && (
+                <p data-swap-market-loading className="px-2 py-2 text-[11.5px] font-medium text-muted-foreground">
+                  {PROP_HEDGE_LOADING}
+                </p>
+              )}
               {groups.below.length > 0 && groups.clears.length > 0 && (
                 <p data-swap-group="clears" className="px-2 pt-1 text-[10.5px] font-bold uppercase tracking-[0.06em] text-muted-foreground">
                   {CLEARS_GATE_GROUP}
                 </p>
               )}
               <ul className="divide-y divide-[#0F1420]/[0.06] dark:divide-white/10">
-                {groups.clears.map(row)}
+                {sectioned ? (
+                  <>
+                    <li data-swap-section="same-game" className="px-2 pb-1 pt-2 text-[10.5px] font-bold uppercase tracking-[0.06em] text-muted-foreground">
+                      {SAME_GAME_SECTION}
+                    </li>
+                    {sameGameRows.map(row)}
+                    {groups.clears.length > sameGameRows.length && (
+                      <li data-swap-section="other-games" className="px-2 pb-1 pt-3 text-[10.5px] font-bold uppercase tracking-[0.06em] text-muted-foreground">
+                        {OTHER_GAMES_SECTION}
+                      </li>
+                    )}
+                    {groups.clears.filter((o) => !o.sameGameSection).map(row)}
+                  </>
+                ) : (
+                  groups.clears.map(row)
+                )}
                 {startedRow && (
                   <li data-swap-game-started>
                     <div aria-disabled="true" className="flex cursor-not-allowed items-center gap-3 rounded-xl px-2 py-2.5 opacity-60">
@@ -835,7 +901,7 @@ const BUILDING_TITLE = "Building your parlay";
 export const READY_TITLE = "Your parlay is ready";
 const scrollNearest = (el: HTMLElement | null) => el?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
 export const LEGS_HEADING = "Legs · strongest first";
-export const LEGS_HINT = "Swap any leg for Primary, Hedge, Over/Under, Props or Other-game picks";
+export const LEGS_HINT = "Swap any leg for Primary, Hedge, Partial coverage or Other-game picks";
 
 export function GeneratorResult({
   parlay,

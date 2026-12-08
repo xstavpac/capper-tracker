@@ -1,0 +1,262 @@
+// The Swap modal's tabs, by how a candidate relates to the leg it would replace. Pure and client-safe.
+//
+//   PRIMARY          the same bet: the same team (any line, market or period) for a side leg; the same direction of the
+//                    same total (other numbers); the same player, stat and direction (other lines).
+//   HEDGE            ONLY the exact opposite: the candidate wins exactly where the leg loses and pushes exactly where it
+//                    pushes (the other team's ML, the other side of the same spread number, the other direction of the
+//                    same total / team total / prop number, one period).
+//   PARTIAL          a same-game pick that wins in some of the outcomes where the leg loses (see "Partial" below).
+//   SAME_GAME_OTHER  every other pick on the leg's game, and any pick this can't read (shown in Other games' "Same game").
+//   OTHER_GAME       a pick on another game.
+//
+// Every bet is read as ONE quantity and a direction (betShape):
+//   MARGIN      ML / spread, as the HOME team's final margin m (whole numbers, never 0). A home bet at spread s wins when
+//               m > -s ("UP" at k = -s); an away bet when m < s ("DOWN" at k = s). An ML is a spread of 0.
+//   TOTAL       a GAME total: Over "UP", Under "DOWN" at its line. Never attached to a team, whatever the capper's text
+//               names ("Bulls under 230.5" is the game's Under 230.5). NRFI / YRFI is the first inning's total at 0.5.
+//   TEAM_TOTAL  one team's total.
+//   PLAYER      one player's stat (describeProp). A yes / no market (anytime TD) is an Over 0.5.
+// Each also has its period.
+//
+// Exactness and partial coverage are decided by outcomes, never by name: every whole-number result around the two
+// numbers is graded for both bets (win / push / lose).
+//
+// Partial: the candidate's direction pushes a quantity toward the leg's LOSING outcomes, on
+//   - the same quantity, the other direction, not exact (Nets +4.5 or Nets ML for Bulls -3.5; Over 232.5 for Under 230.5);
+//   - or a LINKED quantity (LINKS below): one that is part of the other or moves with it - a team total in the game
+//     total, a team total in the margin (home +, away -), a period in the full game, a player's linked stats
+//     (receptions / receiving yards ...). The candidate's direction is carried through the link's sign.
+//   - a side (MARGIN) and a game total, either way round, count in BOTH directions (the user's cross-market rule: a game
+//     O/U can be partial coverage for an ML / spread leg and vice versa).
+// A player prop is never partial coverage for a game-level leg or the reverse (v1): only the same player's own stats
+// link. Read literally, "wins in at least one outcome where the leg loses" holds for almost any same-game pick (the
+// Seahawks can cover while Javonte catches one ball), so only these structural links count.
+import { describePick, describeProp, sameGame, samePropPlayer, type ParlayCandidate, type PropDescription } from "@/lib/parlay/relationship-classifier";
+import { derivePickSide } from "@/lib/pick-side";
+import { gradeLine, sidesOpposition, overUnderOpposition, type Grade, type Opposition } from "@/lib/parlay/opposition";
+
+export type SwapRelation = "PRIMARY" | "HEDGE" | "PARTIAL" | "SAME_GAME_OTHER" | "OTHER_GAME";
+// The Partial tab's market tier: 1 moneylines, 2 spreads, 3 game over / unders, 4 team totals, 5 props and exotics.
+export type MarketTier = 1 | 2 | 3 | 4 | 5;
+export type SwapRelationResult = { rel: SwapRelation; tier: MarketTier; note?: string };
+
+type Orient = "UP" | "DOWN";
+type OkProp = Extract<PropDescription, { status: "OK" }>;
+type Team = "HOME" | "AWAY";
+type Quantity =
+  | { kind: "MARGIN"; period: string }
+  | { kind: "TOTAL"; period: string }
+  | { kind: "TEAM_TOTAL"; period: string; team: Team }
+  | { kind: "PLAYER"; period: string; market: string; prop: OkProp; team: Team | null; candidate: ParlayCandidate };
+export type BetShape = { q: Quantity; orient: Orient; k: number; side?: Team; spread?: number };
+
+// The period NRFI / YRFI is read at: the first inning, inside the first five (FIRST_HALF) and the game.
+const FIRST_INNING = "FIRST_INNING";
+
+export function marketTier(betType: string): MarketTier {
+  if (betType === "MONEYLINE") return 1;
+  if (betType === "SPREAD") return 2;
+  if (betType === "TOTAL") return 3;
+  if (betType === "TEAM_TOTAL") return 4;
+  return 5;
+}
+
+// The bet as one quantity and a direction, or null when it can't be read (never guessed).
+export function betShape(c: ParlayCandidate): BetShape | null {
+  const p = c.pick;
+  const g = c.game;
+  if (p.betType === "PLAYER_PROP") {
+    const d = describeProp(p, g.sportName);
+    if (d.status !== "OK") return null;
+    const side = derivePickSide({ betType: "MONEYLINE", betDetail: p.betDetail }, g, g.sportName);
+    return { q: { kind: "PLAYER", period: p.period, market: d.market, prop: d, team: side, candidate: c }, orient: d.direction === "OVER" ? "UP" : "DOWN", k: d.line ?? 0.5 };
+  }
+  if (p.betType === "MONEYLINE" || p.betType === "SPREAD") {
+    // A 3-way regulation ML can end level: not on the two-way margin scale.
+    if (p.period === "REGULATION") return null;
+    const side = derivePickSide({ betType: p.betType, betDetail: p.betDetail }, g, g.sportName);
+    if (!side) return null;
+    let s = 0;
+    if (p.betType === "SPREAD") {
+      const d = describePick(p, g);
+      if (d.line === null || !Number.isFinite(d.line)) return null;
+      s = d.line;
+    }
+    return side === "HOME" ? { q: { kind: "MARGIN", period: p.period }, orient: "UP", k: -s, side, spread: s } : { q: { kind: "MARGIN", period: p.period }, orient: "DOWN", k: s, side, spread: s };
+  }
+  if (p.betType === "TOTAL" || p.betType === "TEAM_TOTAL" || p.betType === "NRFI") {
+    const d = describePick(p, g);
+    if (d.status !== "OK" || (d.direction !== "OVER" && d.direction !== "UNDER")) return null;
+    const orient: Orient = d.direction === "OVER" ? "UP" : "DOWN";
+    if (p.betType === "NRFI") return { q: { kind: "TOTAL", period: FIRST_INNING }, orient, k: 0.5 };
+    if (d.line === null || !Number.isFinite(d.line)) return null;
+    if (p.betType === "TOTAL") return { q: { kind: "TOTAL", period: p.period }, orient, k: d.line };
+    const team: Team | null = d.teamTarget === g.homeTeam ? "HOME" : d.teamTarget === g.awayTeam ? "AWAY" : null;
+    if (!team) return null;
+    return { q: { kind: "TEAM_TOTAL", period: p.period, team }, orient, k: d.line };
+  }
+  return null;
+}
+
+// Whether one period lies inside the other (or they are the same): the full game holds every period, a half holds its
+// quarters, the first five innings (FIRST_HALF in baseball) hold the first inning.
+const INSIDE: Record<string, readonly string[]> = {
+  FIRST_HALF: ["FIRST_QUARTER", "SECOND_QUARTER", FIRST_INNING],
+  SECOND_HALF: ["THIRD_QUARTER", "FOURTH_QUARTER"],
+};
+export function periodsNested(a: string, b: string): boolean {
+  if (a === b || a === "FULL_GAME" || b === "FULL_GAME") return true;
+  return (INSIDE[a] ?? []).includes(b) || (INSIDE[b] ?? []).includes(a);
+}
+
+// One player's stats that rise and fall together: a count and its yards, a combo and its parts, a goal and its shots.
+// Unordered pairs, same player only.
+const LINKED_STATS: readonly [string, string][] = [
+  ["RECEPTIONS", "REC_YDS"],
+  ["RUSH_ATTEMPTS", "RUSH_YDS"],
+  ["PASS_COMPLETIONS", "PASS_YDS"],
+  ["PASS_ATTEMPTS", "PASS_YDS"],
+  ["PASS_TDS", "PASS_YDS"],
+  ["RUSH_REC_YDS", "RUSH_YDS"],
+  ["RUSH_REC_YDS", "REC_YDS"],
+  ["PASS_RUSH_YDS", "PASS_YDS"],
+  ["PASS_RUSH_YDS", "RUSH_YDS"],
+  ["TD", "TD_COUNT"],
+  ["POINTS_REBOUNDS_ASSISTS", "POINTS"],
+  ["POINTS_REBOUNDS_ASSISTS", "REBOUNDS"],
+  ["POINTS_REBOUNDS_ASSISTS", "ASSISTS"],
+  ["POINTS_REBOUNDS", "POINTS"],
+  ["POINTS_REBOUNDS", "REBOUNDS"],
+  ["POINTS_ASSISTS", "POINTS"],
+  ["POINTS_ASSISTS", "ASSISTS"],
+  ["REBOUNDS_ASSISTS", "REBOUNDS"],
+  ["REBOUNDS_ASSISTS", "ASSISTS"],
+  ["THREES_MADE", "POINTS"],
+  ["DEFENSIVE_REBOUNDS", "REBOUNDS"],
+  ["ANYTIME_GOAL", "SHOTS_ON_GOAL"],
+  ["ANYTIME_GOAL", "POINTS"],
+  ["HITS", "TOTAL_BASES"],
+  ["HOME_RUNS", "TOTAL_BASES"],
+  ["HOME_RUNS", "RBIS"],
+  ["HOME_RUNS", "RUNS"],
+  ["STRIKEOUTS", "OUTS_RECORDED"],
+];
+export function statsLinked(a: string, b: string): boolean {
+  return LINKED_STATS.some(([x, y]) => (x === a && y === b) || (x === b && y === a));
+}
+
+// Two props on one player: the names match and the teams don't say otherwise; overlapping names ("Williams" /
+// "Jalen Williams") need both teams known and equal. Anything less is two players (never guessed as one).
+function samePlayer(a: Extract<Quantity, { kind: "PLAYER" }>, b: Extract<Quantity, { kind: "PLAYER" }>): boolean {
+  if (!samePropPlayer(a.prop, b.prop)) return false;
+  if (a.team !== null && b.team !== null && a.team !== b.team) return false;
+  return a.prop.player === b.prop.player || (a.team !== null && a.team === b.team);
+}
+
+function sameQuantity(a: Quantity, b: Quantity): boolean {
+  if (a.kind !== b.kind || a.period !== b.period) return false;
+  if (a.kind === "TEAM_TOTAL" && b.kind === "TEAM_TOTAL") return a.team === b.team;
+  if (a.kind === "PLAYER" && b.kind === "PLAYER") return a.market === b.market && samePlayer(a, b);
+  return true;
+}
+
+// How the candidate's quantity moves the leg's: +1 with it, -1 against it, 0 not linked, BOTH (a side against a game
+// total: counted either way round).
+type Link = 1 | -1 | 0 | "BOTH";
+function link(a: Quantity, b: Quantity): Link {
+  if (!periodsNested(a.period, b.period)) return 0;
+  const kinds = new Set([a.kind, b.kind]);
+  if (a.kind === "PLAYER" || b.kind === "PLAYER") {
+    if (a.kind !== "PLAYER" || b.kind !== "PLAYER" || !samePlayer(a, b)) return 0;
+    return a.market === b.market || statsLinked(a.market, b.market) ? 1 : 0;
+  }
+  if (a.kind === b.kind) {
+    if (a.kind === "TEAM_TOTAL" && b.kind === "TEAM_TOTAL") return a.team === b.team ? 1 : 0;
+    return 1;
+  }
+  if (kinds.has("TEAM_TOTAL") && kinds.has("TOTAL")) return 1;
+  if (kinds.has("TEAM_TOTAL") && kinds.has("MARGIN")) {
+    const tt = a.kind === "TEAM_TOTAL" ? a : (b as Extract<Quantity, { kind: "TEAM_TOTAL" }>);
+    return tt.team === "HOME" ? 1 : -1;
+  }
+  if (kinds.has("MARGIN") && kinds.has("TOTAL")) {
+    const total = a.kind === "TOTAL" ? a : b;
+    return total.period === FIRST_INNING ? 0 : "BOTH";
+  }
+  return 0;
+}
+
+const graded = (b: BetShape, x: number): Grade => gradeLine(b.orient, b.k, x);
+// Every whole-number result that matters for two bets on one quantity: a margin is never 0, a count never negative.
+function results(q: Quantity, a: BetShape, b: BetShape): number[] {
+  const lo = Math.floor(Math.min(a.k, b.k)) - 3;
+  const hi = Math.ceil(Math.max(a.k, b.k)) + 3;
+  const out: number[] = [];
+  for (let x = lo; x <= hi; x++) {
+    if (q.kind === "MARGIN" ? x === 0 : x < 0) continue;
+    out.push(x);
+  }
+  return out;
+}
+const FLIP: Record<Grade, Grade> = { W: "L", P: "P", L: "W" };
+
+// The exact opposite: wins exactly where the leg loses, pushes exactly where it pushes.
+function exactOpposite(q: Quantity, leg: BetShape, cand: BetShape): boolean {
+  return results(q, leg, cand).every((x) => graded(cand, x) === FLIP[graded(leg, x)]);
+}
+function coversALoss(q: Quantity, leg: BetShape, cand: BetShape): boolean {
+  return results(q, leg, cand).some((x) => graded(leg, x) === "L" && graded(cand, x) === "W");
+}
+
+const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+// The pair's outcome in words (opposition.ts): "Middle if Bulls wins by 4", "Both lose if ...", "Push on ...".
+export function outcomeNote(o: Opposition): string | undefined {
+  return o.middle ? capital(o.middle) : undefined;
+}
+
+// The note on a same-quantity partial row.
+function sameQuantityNote(a: BetShape, b: BetShape, teamName: (side: Team) => string): string | undefined {
+  if (a.q.kind === "MARGIN" && a.side && b.side && a.side !== b.side) return outcomeNote(sidesOpposition(teamName(a.side), a.spread ?? 0, teamName(b.side), b.spread ?? 0));
+  const over = a.orient === "UP" ? a : b;
+  const under = a.orient === "UP" ? b : a;
+  const what = a.q.kind === "PLAYER" ? "the stat" : a.q.kind === "TEAM_TOTAL" ? "the team total" : "the total";
+  return outcomeNote(overUnderOpposition(over.k, under.k, what));
+}
+
+function onSameGame(a: ParlayCandidate, b: ParlayCandidate): boolean {
+  if (a.game.gameId && b.game.gameId) return a.game.gameId === b.game.gameId;
+  return sameGame(a.game, b.game);
+}
+
+// `leg` is the leg being swapped, `cand` any pick it could become. `teamName` names a side in notes (the short name).
+export function swapRelation(leg: ParlayCandidate, cand: ParlayCandidate, teamName: (side: Team, c: ParlayCandidate) => string = (side, c) => (side === "HOME" ? c.game.homeTeam : c.game.awayTeam)): SwapRelationResult {
+  const tier = marketTier(cand.pick.betType);
+  if (!onSameGame(leg, cand)) return { rel: "OTHER_GAME", tier };
+  const a = betShape(leg);
+  const b = betShape(cand);
+  if (!a || !b) return { rel: "SAME_GAME_OTHER", tier };
+
+  if (sameQuantity(a.q, b.q)) {
+    if (a.orient === b.orient) return { rel: "PRIMARY", tier };
+    if (exactOpposite(a.q, a, b)) return { rel: "HEDGE", tier };
+    if (!coversALoss(a.q, a, b)) return { rel: "SAME_GAME_OTHER", tier };
+    const note = sameQuantityNote(a, b, (side) => teamName(side, leg));
+    return note ? { rel: "PARTIAL", tier, note } : { rel: "PARTIAL", tier };
+  }
+  // A side leg: the same team in another market or period is the same bet.
+  if (a.q.kind === "MARGIN" && b.q.kind === "MARGIN" && a.side === b.side) return { rel: "PRIMARY", tier };
+
+  const l = link(a.q, b.q);
+  if (l === "BOTH") return { rel: "PARTIAL", tier };
+  if (l === 0) return { rel: "SAME_GAME_OTHER", tier };
+  const carried: Orient = l === 1 ? b.orient : b.orient === "UP" ? "DOWN" : "UP";
+  return carried !== a.orient ? { rel: "PARTIAL", tier } : { rel: "SAME_GAME_OTHER", tier };
+}
+
+// The Partial tab's order: market tier, full game before periods, then combined win % (best first). Stable.
+export function partialOrder<R extends { tier: MarketTier; period: string; combinedWinPct?: number }>(rows: readonly R[]): R[] {
+  return rows
+    .map((r, i) => ({ r, i }))
+    .sort((x, y) => x.r.tier - y.r.tier || Number(x.r.period !== "FULL_GAME") - Number(y.r.period !== "FULL_GAME") || (y.r.combinedWinPct ?? -1) - (x.r.combinedWinPct ?? -1) || x.i - y.i)
+    .map((x) => x.r);
+}

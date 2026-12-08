@@ -301,6 +301,14 @@ const NFL_SPORT_KEY = "americanfootball_nfl";
 // the whole event request, so NCAAF props keep only their main market.
 const propAltMarketKey = (sportKey: string, marketKey: string): string | undefined =>
   sportKey === NFL_SPORT_KEY || sportKey === NBA_SPORT_KEY || sportKey === NHL_SPORT_KEY ? marketKey + "_alternate" : undefined;
+// The Odds API market key of an Over/Under player prop in this league (the maps above), or undefined. Read by the Swap
+// modal's prop hedge price (prop-hedge.ts) as well as the send below.
+export function linePropMarketKey(sportKey: string, propMarket: string): string | undefined {
+  if (FOOTBALL_SPORT_KEYS.has(sportKey)) return FOOTBALL_LINE_PROP_KEYS[propMarket];
+  if (sportKey === NBA_SPORT_KEY) return NBA_LINE_PROP_KEYS[propMarket];
+  if (sportKey === NHL_SPORT_KEY) return NHL_LINE_PROP_KEYS[propMarket];
+  return undefined;
+}
 const ANYTIME_TD_KEY = "player_anytime_td";
 const ANYTIME_GOAL_KEY = "player_goal_scorer_anytime";
 const HOCKEY_THREE_WAY_KEY = "h2h_3_way";

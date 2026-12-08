@@ -45,6 +45,7 @@
 import {
   applyLegSwap,
   buildGeneratedParlay,
+  emptySwapOptions,
   generateVariation,
   historyGameKeysOf,
   legSwapOptions,
@@ -234,9 +235,9 @@ export function createGeneratorSession(deps: { generate: GenerateCall; now?: () 
       return { parlay, fetched };
     },
 
-    // Leg `legIndex`'s Swap modal: Primary / Hedge / Over/Under / Props / Other games, best first. Empty with no snapshot.
+    // Leg `legIndex`'s Swap modal: Primary / Hedge / Partial coverage / Other games. Empty with no snapshot.
     swapOptions(parlay: GeneratedParlay, legIndex: number, settings: GeneratorSettings): LegSwapOptions {
-      if (!snapshot) return { PRIMARY: [], HEDGE: [], OVER_UNDER: [], PROPS: [], OTHER_GAMES: [] };
+      if (!snapshot) return emptySwapOptions();
       return legSwapOptions(snapshot, settings, parlay.legs, legIndex, now());
     },
 

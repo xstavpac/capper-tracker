@@ -886,6 +886,30 @@ export const STATEMENT_LABELS: StatementLabel[] = [
     matches: (s) =>
       reads(s, "odds_prop_lines") && has(s, /"odds_prop_lines"\."fetchId" = \$\d+ AND "odds_prop_lines"\."side" = \$\d+ AND "odds_prop_lines"\."point" = \$\d+/),
   },
+  // ---- Swap modal Hedge lines (swap-market-lines.ts, swap-prop-hedge.ts) ----
+  {
+    // The import's newest pre-game listing trimmed in Postgres to one book's h2h / spreads / totals per upcoming game.
+    // Shared-cached per sport for 10 minutes, so at most ~6 reads an hour per sport fleet-wide.
+    label: "Swap market lines (fresh listing)",
+    source: "readTrimmed (swap-market-lines.ts), via addHedgeMarketLines in loadGeneratorSnapshot",
+    matches: (s) => has(s, /FROM \(SELECT data, "fetchedAt" FROM odds_fresh_fetches WHERE "sportKey" = \$\d+/),
+    rowBytes: 400,
+  },
+  {
+    // One player's rows of the newest stored purchase of one prop market; on a Hedge-tab open of a prop leg, once per
+    // shared-cache lifetime (5-30 min) per event + market + player.
+    label: "Swap prop hedge stored lines",
+    source: "readStored (swap-prop-hedge.ts), via POST /api/parlay/swap-prop-hedge",
+    matches: (s) => has(s, /FROM odds_prop_lines l JOIN \(SELECT id, "fetchedAt" FROM odds_prop_fetches/),
+    rowBytes: 80,
+  },
+  {
+    // The same player's outcomes in the day's snapshot row (the refresh-odds prop seed), extracted in Postgres.
+    label: "Swap prop hedge seeded props",
+    source: "readStored (swap-prop-hedge.ts), via POST /api/parlay/swap-prop-hedge",
+    matches: (s) => /FROM odds_snapshots s\b/.test(s.text) && /o\.oc->>(?:'description'|\$\d+) AS player/.test(s.text),
+    rowBytes: 80,
+  },
 ];
 
 // ---------------------------------------------------------------------------
@@ -943,6 +967,9 @@ const FIXED_LABELS = [
   "Odds API usage log insert",
   "Feature flag overrides",
   "Prop line exact read",
+  "Swap market lines (fresh listing)",
+  "Swap prop hedge stored lines",
+  "Swap prop hedge seeded props",
 ];
 
 const UNCLASSIFIABLE_LABELS = [

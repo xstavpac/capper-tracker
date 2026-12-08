@@ -16,8 +16,13 @@ export type OppositionKind = "MIDDLE" | "BOTH_LOSE" | "PUSH" | "NONE" | "PERIODS
 // `middle`: the note shown with the pair (null for NONE / PERIODS) - named for what it usually is.
 export type Opposition = { kind: OppositionKind; middle: string | null };
 
-type Grade = "W" | "P" | "L";
+export type Grade = "W" | "P" | "L";
 const gradeAt = (score: number): Grade => (score > 0 ? "W" : score === 0 ? "P" : "L");
+// One bet on a single quantity graded at the result x: "UP" wins above k (an Over, a home side at k = -spread),
+// "DOWN" below it. Used by swap-relation.ts to grade two bets result by result (the grading stays here).
+export function gradeLine(orient: "UP" | "DOWN", k: number, x: number): Grade {
+  return gradeAt(orient === "UP" ? x - k : k - x);
+}
 const range = (from: number, to: number) => (from === to ? String(from) : `${from}–${to}`);
 
 // Contiguous runs of a sorted list of integers.

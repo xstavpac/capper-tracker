@@ -107,13 +107,14 @@ export async function priceStartedGames(
   input: { games: GeneratorGame[]; slipPicks: GeneratorPick[]; includeLive: boolean; sportKeyOf: (league: string) => string | undefined },
   now: Date,
   deps: LivePriceDeps = productionLivePriceDeps
-): Promise<{ games: GeneratorGame[]; slipPicks: GeneratorPick[]; livePricing: LivePricing; priced: number }> {
+): Promise<{ games: GeneratorGame[]; slipPicks: GeneratorPick[]; livePricing: LivePricing; priced: number; listings: Map<string, LiveListingGame[]> }> {
   const leagues = leaguesNeedingLivePrices(input.games, input.includeLive, now).flatMap((league) => {
     const sportKey = input.sportKeyOf(league);
     return sportKey ? [{ league, sportKey }] : [];
   });
-  if (leagues.length === 0) return { games: input.games, slipPicks: input.slipPicks, livePricing: { asked: input.includeLive, leagues: {} }, priced: 0 };
+  if (leagues.length === 0) return { games: input.games, slipPicks: input.slipPicks, livePricing: { asked: input.includeLive, leagues: {} }, priced: 0, listings: new Map() };
   const { listings, status } = await loadLiveListings(leagues, now, deps);
   const priced = withLivePrices(input.games, input.slipPicks, listings, now);
-  return { games: priced.games, slipPicks: priced.slipPicks, livePricing: { asked: true, leagues: status }, priced: priced.priced };
+  // listings: per league, the in-play events (the Swap modal's live Hedge row reads them - market-lines.ts).
+  return { games: priced.games, slipPicks: priced.slipPicks, livePricing: { asked: true, leagues: status }, priced: priced.priced, listings };
 }

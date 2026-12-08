@@ -53,7 +53,7 @@ import { INCLUDE_LIVE_LABEL, readStoredIncludeLive, writeStoredIncludeLive } fro
 import { FAVORITES_MY_PICKS_TITLE, filterSlipPicks, MIN_WIN_RATE_MY_PICKS_TITLE, PICK_MIX_MY_PICKS_TITLE, skippedByFilterNote } from "@/lib/parlay/pick-filters";
 import { StarIcon } from "@/components/dashboard/star-icon";
 import { traceModeOf } from "@/lib/parlay/generator-trace";
-import type { FillFrom, GeneratedParlay, GeneratorSettings } from "@/lib/parlay/generator";
+import { emptySwapOptions, type FillFrom, type GeneratedParlay, type GeneratorSettings } from "@/lib/parlay/generator";
 
 const FILL_FROM_OPTIONS: { key: FillFrom; label: string }[] = FILL_FROM_ORDER.map((key) => ({ key, label: FILL_FROM_LABELS[key] }));
 const LINK = "text-xs font-semibold text-brand-600 hover:underline dark:text-brand-400";
@@ -755,7 +755,7 @@ export function GeneratorCard({ leagues, hasFavorites = true, onSummary }: { lea
           ticketMode={traceModeOf(inputs, settings)}
           // Swap one leg by hand: on the session's snapshot, never a request.
           legSwap={{
-            options: (i) => (parlay ? session.current.swapOptions(parlay, i, settings) : { PRIMARY: [], HEDGE: [], OVER_UNDER: [], PROPS: [], OTHER_GAMES: [] }),
+            options: (i) => (parlay ? session.current.swapOptions(parlay, i, settings) : emptySwapOptions()),
             apply: (i, pickId) => {
               const next = parlay && session.current.swapLeg(parlay, i, pickId, settings);
               if (!next) return false;

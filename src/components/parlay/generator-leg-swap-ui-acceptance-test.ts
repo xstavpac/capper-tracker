@@ -3,7 +3,7 @@
 // generator-favorites-ui-acceptance-test.ts). Pinned:
 //   - one Swap button per leg card, no Primary / Hedge / Contrarian tabs or Swap scope on the page;
 //     the legs heading and hint; cards strongest first; the banner's legs · games · leagues;
-//   - the modal: title, Now strip, five tabs (Primary | Hedge | Over/Under | Props | Other games) in one
+//   - the modal: title, Now strip, four tabs (Primary | Hedge | Partial coverage | Other games) in one
 //     sideways-scrolling row, counts equal to the rows, each tab's line, an empty tab's copy, the
 //     Current badge on the current pick (selected), Update Leg disabled until another pick;
 //     Other games' league chips and note, several picks per game; the empty-tab copy;
@@ -213,11 +213,11 @@ async function main() {
   const now = modal()!.querySelector("[data-swap-now]")?.textContent ?? "";
   check("Now strip: the current pick, its capper, its odds", now.includes(before[0].betDetail) && now.includes("Capper " + before[0].pickId) && now.includes(String(before[0].odds)) && now.includes(before[0].gameLabel));
   check(
-    "five tabs in order with counts",
-    modalTabs().map((t) => t.getAttribute("data-swap-tab")).join() === "PRIMARY,HEDGE,OVER_UNDER,PROPS,OTHER_GAMES" &&
+    "four tabs in order with counts",
+    modalTabs().map((t) => t.getAttribute("data-swap-tab")).join() === "PRIMARY,HEDGE,PARTIAL,OTHER_GAMES" &&
       modalTabs().every((t) => (t.textContent ?? "").startsWith(SWAP_TAB_LABELS[t.getAttribute("data-swap-tab") as "PRIMARY"]))
   );
-  check("the tab labels", modalTabs().map((t) => SWAP_TAB_LABELS[t.getAttribute("data-swap-tab") as "PRIMARY"]).join("|") === "Primary|Hedge|Over/Under|Props|Other games");
+  check("the tab labels", modalTabs().map((t) => SWAP_TAB_LABELS[t.getAttribute("data-swap-tab") as "PRIMARY"]).join("|") === "Primary|Hedge|Partial coverage|Other games");
   {
     // Phones: one row that scrolls sideways - never wrapped, never a cut label.
     const list = modal()!.querySelector("[data-swap-tablist]")!;
@@ -236,7 +236,7 @@ async function main() {
     rowIds()[0] === before[0].pickId && Boolean(modal()!.querySelector(`[data-swap-option="${before[0].pickId}"] [data-current-badge]`)) && radio(before[0].pickId)!.checked
   );
   check("Update Leg disabled while the current pick is selected", modalButton("Update Leg")!.disabled);
-  for (const key of ["PRIMARY", "HEDGE", "OVER_UNDER", "PROPS", "OTHER_GAMES"]) {
+  for (const key of ["PRIMARY", "HEDGE", "PARTIAL", "OTHER_GAMES"]) {
     await click(tabByKey(key));
     // The count is every row, the collapsed "Below your gate" group included.
     const hidden = Number((modal()!.querySelector("[data-below-gate-toggle]")?.textContent ?? "").match(/\((\d+)\)/)?.[1] ?? 0);
@@ -247,34 +247,37 @@ async function main() {
   const leg1 = before[0];
   const onLegGame = (id: string) => PICKS.find((p) => p.pickId === id)!.gameId === leg1.gameId;
   const betTypeOf = (id: string) => PICKS.find((p) => p.pickId === id)!.betType;
-  await click(tabByKey("OVER_UNDER"));
-  const ouIds = rowIds();
+  await click(tabByKey("PARTIAL"));
+  const partialIds = rowIds();
   check(
-    "Over/Under: totals on the leg's game only (an ML leg: the Over and the Under)",
-    ouIds.length > 0 && ouIds.every((id) => onLegGame(id) && betTypeOf(id) === "TOTAL") && (leg1.betType === "TOTAL" || ouIds.length === 2),
-    leg1.pickId + " -> " + ouIds.join(",")
+    "Partial coverage: picks on the leg's game only (an ML leg: the game's Over and Under)",
+    partialIds.every(onLegGame) && (leg1.betType === "TOTAL" || partialIds.filter((id) => betTypeOf(id) === "TOTAL").length === 2),
+    leg1.pickId + " -> " + partialIds.join(",")
   );
   await click(tabByKey("HEDGE"));
   const hedgeIds = rowIds();
   check(
-    "Hedge: the other side only (an Over leg: its Under and the game's ML; an ML leg: none here - no opposing pick)",
-    leg1.betType === "TOTAL"
-      ? hedgeIds.length === 2 && hedgeIds.every(onLegGame) && hedgeIds.filter((id) => betTypeOf(id) === "TOTAL").length === 1
-      : hedgeIds.length === 0,
+    "Hedge: the exact opposite only (an Over leg: its Under at the same number; an ML leg: none here - no opposing pick)",
+    leg1.betType === "TOTAL" ? hedgeIds.length === 1 && hedgeIds.every(onLegGame) && betTypeOf(hedgeIds[0]) === "TOTAL" : hedgeIds.length === 0,
     leg1.pickId + " -> " + hedgeIds.join(",")
   );
-  check("Hedge empty: the tab stays, count 0, with 'No Hedge picks for this game'", leg1.betType === "TOTAL" || (tabByKey("HEDGE") !== null && tabCount("HEDGE") === 0 && (modal()!.querySelector("[data-swap-empty]")?.textContent ?? "") === "No Hedge picks for this game"));
-  await click(tabByKey("PROPS"));
-  check("Props empty (no props in this fixture): the tab stays, count 0, with 'No Props picks for this game'", tabByKey("PROPS") !== null && tabCount("PROPS") === 0 && rowIds().length === 0 && (modal()!.querySelector("[data-swap-empty]")?.textContent ?? "") === "No Props picks for this game");
+  check("Hedge empty: the tab stays, count 0, with 'No hedge available'", leg1.betType === "TOTAL" || (tabByKey("HEDGE") !== null && tabCount("HEDGE") === 0 && (modal()!.querySelector("[data-swap-empty]")?.textContent ?? "") === "No hedge available"));
   await click(tabByKey("OTHER_GAMES"));
-  const og = rowIds().map((id) => PICKS.find((p) => p.pickId === id)!);
-  check("Other games: the gate only, no below-gate group", !og.some((p) => p.pickId.endsWith("low")) && modal()!.querySelector("[data-below-gate-toggle]") === null);
-  check("Other games: never a game in the parlay, several per game", og.length > 0 && og.every((p) => ["G3", "G4"].includes(p.gameId)) && new Set(og.map((p) => p.gameId)).size < og.length, og.map((p) => p.pickId).join(","));
+  const allOg = rowIds().map((id) => PICKS.find((p) => p.pickId === id)!);
+  const og = allOg.filter((p) => p.gameId !== leg1.gameId);
+  const sameGameShown = allOg.filter((p) => p.gameId === leg1.gameId);
+  check("Other games: the gate only, no below-gate group", !allOg.some((p) => p.pickId.endsWith("low")) && modal()!.querySelector("[data-below-gate-toggle]") === null);
+  check(
+    "Other games: the leg's own game only under 'Same game', first",
+    sameGameShown.length === 0 || (Boolean(modal()!.querySelector('[data-swap-section="same-game"]')) && allOg.slice(0, sameGameShown.length).every((p) => p.gameId === leg1.gameId)),
+    allOg.map((p) => p.pickId).join(",")
+  );
+  check("Other games: never another game in the parlay, several per game", og.length > 0 && og.every((p) => ["G3", "G4"].includes(p.gameId)) && new Set(og.map((p) => p.gameId)).size < og.length, og.map((p) => p.pickId).join(","));
   check(
     "Other games: league chips (All + MLB) with counts, and the note",
-    (modal()!.querySelector('[data-league-chip="ALL"]')?.textContent ?? "").replace(/\s/g, "") === "All" + og.length && Boolean(modal()!.querySelector('[data-league-chip="MLB"]')) && (modal()!.textContent ?? "").includes(OTHER_GAMES_NOTE)
+    (modal()!.querySelector('[data-league-chip="ALL"]')?.textContent ?? "").replace(/\s/g, "") === "All" + allOg.length && Boolean(modal()!.querySelector('[data-league-chip="MLB"]')) && (modal()!.textContent ?? "").includes(OTHER_GAMES_NOTE)
   );
-  check("Other games rows: league · matchup · time", (modal()!.querySelector("[data-swap-option]")?.textContent ?? "").includes(og[0].gameLabel));
+  check("Other games rows: league · matchup · time", (modal()!.querySelector("[data-swap-option]")?.textContent ?? "").includes(allOg[0].gameLabel));
 
   // Empty tabs: the copy, no rows - looked for on every leg (the fixture has some).
   let emptySeen = 0;
@@ -282,7 +285,7 @@ async function main() {
   await click(modalButton("Close"));
   for (let i = 0; i < 3; i++) {
     await click(swapButtons()[i]);
-    for (const key of ["HEDGE", "OVER_UNDER", "PROPS", "OTHER_GAMES"] as const) {
+    for (const key of ["HEDGE", "PARTIAL", "OTHER_GAMES"] as const) {
       if (tabCount(key) !== 0) continue;
       await click(tabByKey(key));
       emptySeen++;
@@ -336,7 +339,7 @@ async function main() {
   // ---- Motion on: the overlay and the status, then the swap ----
   (win as unknown as { matchMedia: unknown }).matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} });
   await click(swapButtons()[1]);
-  await click(tabByKey("OVER_UNDER"));
+  await click(tabByKey("PARTIAL"));
   const motionTarget = rowIds()[0];
   await choose(motionTarget);
   await click(modalButton("Update Leg"));
@@ -371,7 +374,7 @@ async function main() {
     await click(swapButtons()[0]);
     const low = `g${pickOf(0).gameId.slice(1)}low`;
     let lowTab: string | null = null;
-    for (const key of ["PRIMARY", "HEDGE", "OVER_UNDER", "PROPS"]) {
+    for (const key of ["PRIMARY", "HEDGE", "PARTIAL"]) {
       await click(tabByKey(key));
       if (modal()!.querySelector("[data-below-gate-toggle]")) {
         lowTab = key;

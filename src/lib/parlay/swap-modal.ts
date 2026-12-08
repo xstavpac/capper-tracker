@@ -5,25 +5,45 @@ import type { EngineLeg, LegSwapOptions, SwapOption, SwapTabKey } from "@/lib/pa
 import type { RankRecordSource } from "@/lib/parlay/pick-record";
 import { PICK_CATEGORY_MARKET_NOUN, type PickCategoryKey } from "@/server/data/stats";
 import { PROP_MARKET_LABELS, type PropMarketKey } from "@/lib/prop-market-key";
+import { asOfText } from "@/lib/parlay/market-lines";
 
 // ---- The modal's tabs ----------------------------------------------------------
-export const SWAP_TAB_LABELS: Record<SwapTabKey, string> = { PRIMARY: "Primary", HEDGE: "Hedge", OVER_UNDER: "Over/Under", PROPS: "Props", OTHER_GAMES: "Other games" };
+export const SWAP_TAB_LABELS: Record<SwapTabKey, string> = { PRIMARY: "Primary", HEDGE: "Hedge", PARTIAL: "Partial coverage", OTHER_GAMES: "Other games" };
 export const SWAP_TAB_HELP: Record<SwapTabKey, string> = {
-  PRIMARY: "Same side — alternate lines, and the same team in another market or period",
-  HEDGE: "Same game — the opposite side at any line, and the opposing team",
-  OVER_UNDER: "Same game — game, team and period totals",
-  PROPS: "Same game — player props",
-  OTHER_GAMES: "Replace this leg with a pick from a game not in your parlay",
+  PRIMARY: "The same bet — other lines and cappers",
+  HEDGE: "Only the exact opposite of this leg",
+  PARTIAL: "Same game — wins in some of the ways this leg loses",
+  OTHER_GAMES: "Other picks on this game, then games not in your parlay",
 };
-// The same-game tabs: "No [tab] picks for this game". Other games keeps its own line (it is never this game).
 export const SWAP_EMPTY: Record<SwapTabKey, string> = {
   PRIMARY: "No Primary picks for this game",
-  HEDGE: "No Hedge picks for this game",
-  OVER_UNDER: "No Over/Under picks for this game",
-  PROPS: "No Props picks for this game",
+  HEDGE: "No hedge available",
+  PARTIAL: "No partial coverage on this game",
   OTHER_GAMES: "No qualifying picks on games outside your parlay.",
 };
 export const OTHER_GAMES_NOTE = "Not in your parlay · clears your win-rate bar";
+// Other games' two sections.
+export const SAME_GAME_SECTION = "Same game";
+export const OTHER_GAMES_SECTION = "Other games";
+// The Hedge tab's book row: never a capper pick, never swappable.
+export const MARKET_ROW_TAG = "Market line";
+export const MARKET_ROW_NOTE = "Sportsbook line · no capper · not swappable";
+export const PROP_HEDGE_LOADING = "Checking the book's line…";
+
+// The Hedge tab's count: its capper rows plus the market row when there is one.
+export function tabCount(options: LegSwapOptions, tab: SwapTabKey): number {
+  return options[tab].length + (tab === "HEDGE" && options.hedgeMarket ? 1 : 0);
+}
+
+// "-110 · FanDuel · as of 7:42 PM" (no price when it is too old to show).
+export function marketRowMeta(row: { book: string; price: number | null; asOf: string; freshness: "FRESH" | "AGED" | "STALE"; live?: boolean }, fmt: (n: number) => string): string {
+  const parts: string[] = [];
+  if (row.price !== null) parts.push(fmt(row.price));
+  parts.push(row.book + (row.live ? " live" : ""));
+  if (row.freshness === "STALE") parts.push("opening line, " + asOfText(row.asOf));
+  else if (row.freshness === "AGED") parts.push(asOfText(row.asOf));
+  return parts.join(" · ");
+}
 
 // ---- Below your gate, game started, the combined win % -----------------------------
 export const BELOW_GATE_GROUP = "Below your gate";
