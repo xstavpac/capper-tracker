@@ -36,6 +36,11 @@ import {
   parseRowThreshold,
   rowThresholdAlerts,
   formatDuration,
+  scopeFor,
+  buildScopeBreakdown,
+  formatScopeReport,
+  formatLargeBytes,
+  PROJECTION_USERS,
   type RawSnapshot,
 } from "@/lib/db-monitor";
 import { STATEMENT_FIXTURES } from "@/lib/db-monitor-fixtures";
@@ -170,7 +175,25 @@ expect(
     "Tendency snapshot upsert",
     "Tendency upsert",
     "Zone model game results (removed feature)",
-  ]
+    // The seventeen from prod's "(unlabeled v1)" baselines, 2026-12-07.
+    "Picks Pulse rows",
+    "Pulse chart snapshots",
+    "Capper name decisions",
+    "Final-score team pairs",
+    "+EV claim (T-20)",
+    "+EV claim (T-2)",
+    "+EV write-back",
+    "Feed health upsert",
+    "Team profiles season finals",
+    "My Parlays tickets",
+    "My Parlays legs",
+    "Sent-leg grading (due legs)",
+    "Odds API usage log insert",
+    "Import duplicate check",
+    "Feature flag overrides",
+    "Active recipients (import fan-out)",
+    "Prop line exact read",
+  ].sort()
 );
 expect("label names are unique", new Set(STATEMENT_LABELS.map((l) => l.label)).size, STATEMENT_LABELS.length);
 expect("every label names its code path", STATEMENT_LABELS.filter((l) => !l.source.trim()).map((l) => l.label), []);
@@ -307,7 +330,7 @@ const fixture = (name: string) => {
   const lines = formatClaudeReport(view).split("\n");
   expect(
     "report: the expected note follows the label",
-    lines.some((l) => l.startsWith("1. Odds for tendencies [expected (daily cron, full history)] - queryid 1, calls 6, rows 9,881, avg 1,647 rows/call, ")),
+    lines.some((l) => l.startsWith("1. Odds for tendencies [expected (daily cron, full history)] - queryid 1, FIXED, calls 6, rows 9,881, avg 1,647 rows/call, ")),
     true
   );
   expect("report: over-ceiling reason", lines.includes("   [FLAG] Averages 6,000 rows/call, above its expected-read ceiling of 5,000"), true);
@@ -478,9 +501,9 @@ const fixture = (name: string) => {
     "2. Board window - ~4.87 MB (27,000 rows x 189 B/row), queryid 2",
     "3. Capper comparison - ~391.4 KB (2,400 rows x 167 B/row), queryid 3",
   ]);
-  expect("report: flagged statement line carries queryid and bytes", lines.includes("1. [FLAG] Unlabeled - queryid 1, calls 40, rows 120,000, avg 3,000 rows/call, ~318 B/row, est ~36.4 MB, exec 5,321 ms"), true);
+  expect("report: flagged statement line carries queryid and bytes", lines.includes("1. [FLAG] Unlabeled - queryid 1, UNCLASSIFIABLE, calls 40, rows 120,000, avg 3,000 rows/call, ~318 B/row, est ~36.4 MB, exec 5,321 ms"), true);
   expect("report: each flag reason on its own [FLAG] line", lines.filter((l) => l.startsWith("   [FLAG] ")).length, 3 + 1);
-  expect("report: unflagged statement has no [FLAG]", lines.includes("2. Board window - queryid 2, calls 900, rows 27,000, avg 30 rows/call, ~189 B/row, est ~4.87 MB, exec 812 ms"), true);
+  expect("report: unflagged statement has no [FLAG]", lines.includes("2. Board window - queryid 2, PER-USER, calls 900, rows 27,000, avg 30 rows/call, ~189 B/row, est ~4.87 MB, exec 812 ms"), true);
   expect("report: full FROM/WHERE/ORDER text, not the SELECT list", [report.includes('   FROM "picks" WHERE ("picks"."userId" = $1 AND "picks"."sportId" = $2 AND "picks"."gameTime" >= $3 AND "picks"."gameTime" <= $4) ORDER BY "picks"."gameTime" ASC, "picks"."createdAt" ASC, "picks"."id" ASC OFFSET $5'), /SELECT "picks"\."id"/.test(report)], [true, false]);
   const many: RawSnapshot = { ...raw, top: Array.from({ length: 12 }, (_, i) => ({ queryid: "q" + i, query: fixture("capper comparison"), calls: 1, rows: 100 + i, totalExecMs: 1 })) };
   const manyLines = formatClaudeReport(buildMonitorView(many, 500, new Date())).split("\n");
@@ -542,6 +565,91 @@ const fixture = (name: string) => {
 
   const migration = src("prisma/migrations/20261019120000_add_admin_ops_console_flag/migration.sql");
   expect("migration: flag seeded OFF, overrides for both admin emails", [/VALUES \('admin_ops_console', false/.test(migration), /'bishopdykes@gmail\.com'/.test(migration), /'xstavpac@gmail\.com'/.test(migration)], [true, true, true]);
+}
+
+// ---- F/I/J (2026-12-07): IN-list grouping, FIXED vs PER-USER, top by execution time ----
+{
+  // F. The SQL's grouping key, applied in JS the way Postgres applies it (same ARE features: \( \$ \d).
+  const data = readFileSync(join(process.cwd(), "src/server/data/db-monitor.ts"), "utf8");
+  expect(
+    "F: the monitor read groups on IN-lists collapsed and $n renumbered",
+    data.includes("regexp_replace(regexp_replace(query, 'IN \\\\((\\\\$\\\\d+(, ?)?)+\\\\)', 'IN ($...)', 'g'), '\\\\$\\\\d+', '$n', 'g') AS shape") && /FROM s0 GROUP BY shape/.test(data),
+    true
+  );
+  const shape = (q: string) => q.replace(/IN \((\$\d+(, ?)?)+\)/g, "IN ($...)").replace(/\$\d+/g, "$n");
+  const two = 'SELECT a FROM "sent_parlay_legs" WHERE "sentParlayId" IN ($1,$2) ORDER BY "legIndex" ASC OFFSET $3';
+  const three = 'SELECT a FROM "sent_parlay_legs" WHERE "sentParlayId" IN ($1,$2,$3) ORDER BY "legIndex" ASC OFFSET $4';
+  const spaced = 'SELECT a FROM "sent_parlay_legs" WHERE "sentParlayId" IN ($1, $2, $3, $4) ORDER BY "legIndex" ASC OFFSET $5';
+  expect("F: IN-list lengths 2, 3 and 4 (with or without spaces) share one key", new Set([shape(two), shape(three), shape(spaced)]).size, 1);
+  expect("F: a different statement keeps its own key", shape(two) === shape(two.replace("ASC", "DESC")), false);
+  expect("F: an IN of literal casts (not bare placeholders) is left alone", shape("WHERE s IN (CAST($1::text AS x),CAST($2::text AS x))"), "WHERE s IN (CAST($n::text AS x),CAST($n::text AS x))");
+  expect("F: the pool adds the top by execution time", [/UNION\s*\(SELECT \* FROM ranked ORDER BY total_exec_time DESC LIMIT \$\{EXEC_POOL\}\)/.test(data), /'variants', variants/.test(data)], [true, true]);
+  expect("F: active users come from live_snapshots since the reset's Eastern day", /count\(DISTINCT "userId"\) FROM live_snapshots\s+WHERE "slateDate" >= coalesce\(\(\(SELECT stats_reset FROM info\) AT TIME ZONE 'America\/New_York'\)::date/.test(data), true);
+
+  // I. Every label is placed. PER-USER is the default, so the list is pinned here: a new label lands on purpose.
+  const byScope = (sc: string) => STATEMENT_LABELS.map((l) => l.label).filter((l) => scopeFor(l) === sc).sort();
+  expect("I: every label is FIXED, PER-USER or UNCLASSIFIABLE", STATEMENT_LABELS.every((l) => ["fixed", "per-user", "unclassifiable"].includes(scopeFor(l.label))), true);
+  expect("I: an unlabeled statement is UNCLASSIFIABLE", scopeFor(null), "unclassifiable");
+  expect(
+    "I: the PER-USER labels",
+    byScope("per-user"),
+    [
+      "/picks", "/picks final scores", "/picks older", "Board window", "Capper all-time W-L", "Capper comparison", "Capper include", "Capper merge (pick read)",
+      "Capper names (import / find-or-create)", "Capper names (targeted, pick write)", "Capper roster", "Cappers with pick counts", "Category panel",
+      "Category panel (chip-set ANY)", "Day consensus", "Fuzzy grading", "Fuzzy regrade legs", "Grade-failure clear (graded pick)",
+      "Grade-failure reset (new/changed game data)", "Grade-failure write", "Grading pending", "Grading pending (page)", "Grading pending legs",
+      "Grading status write", "Heavy Consensus history (nightly / backfill)", "Heavy Consensus rate (per user)", "Odds events batch read",
+      "Odds events fallback read", "Record bundle", "Session user", "Slip id IN", "Sport lookup (board)", "Sports / leagues reference read",
+      "Picks Pulse rows", "Pulse chart snapshots", "Capper name decisions", "+EV claim (T-20)", "+EV claim (T-2)", "+EV write-back", "My Parlays tickets",
+      "My Parlays legs", "Sent-leg grading (due legs)", "Import duplicate check", "Active recipients (import fan-out)",
+    ].sort()
+  );
+  expect(
+    "I: the UNCLASSIFIABLE labels (one-offs)",
+    byScope("unclassifiable"),
+    ["Heavy Consensus history (manual all-history backfill)", "Migrate deploy (build-time)", "Pick uniqueKey backfill (cursor read)", "Pick uniqueKey write", "Zone model game results (removed feature)"].sort()
+  );
+
+  // A two-day window, two active users: one FIXED row, one PER-USER row, one unlabeled row, a grouped variant.
+  const now = new Date("2026-12-07T12:00:00Z");
+  const grading = fixture("grading pending findMany (due candidates, projected, #B)");
+  const raw: RawSnapshot = {
+    statsReset: new Date(now.getTime() - 2 * 86_400_000),
+    dealloc: 0,
+    totalRows: 2000,
+    statementCount: 40,
+    rowsAll: 2000,
+    execAll: 10_000,
+    activeUsers: 2,
+    top: [
+      { queryid: "fx", query: fixture("feed health upsert"), calls: 100, rows: 100, totalExecMs: 6000 },
+      { queryid: "pu", query: fixture("My Parlays legs by ticket ids"), calls: 50, rows: 1000, totalExecMs: 1000, variants: 24 },
+      { queryid: "gr", query: grading, calls: 10, rows: 500, totalExecMs: 2500 },
+      { queryid: "un", query: "SELECT x FROM picks WHERE y = $1", calls: 5, rows: 400, totalExecMs: 500 },
+    ],
+  };
+  const view = buildMonitorView(raw, 500, now);
+  const pu = view.rows.find((r) => r.queryid === "pu")!;
+  expect("F: a grouped row keeps its variant count", [pu.variants, view.rows.find((r) => r.queryid === "gr")!.variants], [24, 1]);
+  expect("F: the report names the grouped variants", formatClaudeReport(view).includes("queryid pu (+23 IN-list variants grouped), PER-USER, calls 50"), true);
+  expect("J: top by execution time, highest first", view.topByExec.map((r) => r.queryid), ["fx", "gr", "pu", "un"]);
+  const report = formatClaudeReport(view);
+  expect("J: the report lists it next to the bytes ranking, with its share", report.includes("Top 4 by total execution time (all public-table statements: 10,000 ms):") && report.includes("1. Feed health upsert - 6,000 ms (60%), 100 calls, 60 ms/call"), true);
+
+  const s = view.scopes;
+  expect("I: class counts", [s.fixed.statements, s.perUser.statements, s.unclassifiable.statements], [1, 2, 1]);
+  expect("I: class rows", [s.fixed.rows, s.perUser.rows, s.unclassifiable.rows], [100, 1500, 400]);
+  expect("I: the pool covers all rows here", s.rowCoverage, 1);
+  expect("I: FIXED bytes per day = bytes / 2 days (a write is 0 bytes)", s.fixedPerDay, 0);
+  const perUserBytes = pu.estBytes + view.rows.find((r) => r.queryid === "gr")!.estBytes;
+  expect("I: PER-USER per active user per day = bytes / 2 days / 2 users", s.perUserPerActiveUserPerDay, perUserBytes / 2 / 2);
+  expect("I: projection = FIXED + PER-USER x 10k, x30 a month", [s.projectedPerDay, s.projectedPerMonth], [(perUserBytes / 4) * PROJECTION_USERS, (perUserBytes / 4) * PROJECTION_USERS * 30]);
+  const lines = formatScopeReport(s);
+  expect("I: the report names the per-user source", lines.some((l) => l.includes("2 active users = distinct users with a live_snapshots row since the reset's Eastern day")), true);
+  expect("I: ...and the projection line", lines.some((l) => l.startsWith(`Projection at 10,000 active users: FIXED ~0 B/day + PER-USER `)), true);
+  const noReset = buildScopeBreakdown(view.rows, { rowsAll: undefined, activeUsers: undefined }, null);
+  expect("I: no reset time or users -> no projection, said plainly", [noReset.projectedPerDay, formatScopeReport(noReset).at(-1)], [null, "Projection: unavailable (stats reset time or active-user count unknown)."]);
+  expect("formatLargeBytes: GB above 1 GiB (the projection); formatBytes keeps MB", [formatLargeBytes(3.5 * 1024 ** 3), formatBytes(2 * 1024 ** 3)], ["3.5 GB", "2,048 MB"]);
 }
 
 if (failures > 0) {

@@ -13,7 +13,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import ts from "typescript";
-import { CANDIDATE_POOL, dbMonitorSql } from "@/server/data/db-monitor";
+import { CANDIDATE_POOL, EXEC_POOL, dbMonitorSql } from "@/server/data/db-monitor";
 import { READ_CURRENT_SQL } from "@/server/data/query-stat-snapshots";
 import { DEFAULT_ROW_BYTES } from "@/lib/db-monitor";
 
@@ -36,7 +36,8 @@ const PATTERN_TAIL = `')"?($|[^\\w"])'`;
   expect("monitor: select-list cut keeps \\s", sent.includes(`substring(s.query from '^(.*?)\\sFROM\\s')`), true);
   expect("monitor: column matcher keeps \\w and \\.", sent.includes(`'"(\\w+)"\\."(\\w+)"', 'g'`), true);
   expect("monitor: no regex lost its backslash", /'\^s\*\(|\[\^\.w"\]|\(w\+\)|sFROMs|DELETE\)M'/.test(sent), false);
-  expect("monitor: params are widths, default bytes, sort, pool", sql.values, ['{"picks.id":25}', DEFAULT_ROW_BYTES, "bytes", CANDIDATE_POOL]);
+  expect("monitor: params are widths, default bytes, sort, pool, exec-time pool", sql.values, ['{"picks.id":25}', DEFAULT_ROW_BYTES, "bytes", CANDIDATE_POOL, EXEC_POOL]);
+  expect("monitor: IN-list grouping keeps \\( \\$ \\d", sent.includes(`regexp_replace(regexp_replace(query, 'IN \\((\\$\\d+(, ?)?)+\\)', 'IN ($...)', 'g'), '\\$\\d+', '$n', 'g') AS shape`), true);
 
   const snap = READ_CURRENT_SQL.text;
   expect("snapshot: public-table pattern keeps \\w and \\.", [snap.includes(PATTERN_HEAD), snap.includes(PATTERN_TAIL)], [true, true]);

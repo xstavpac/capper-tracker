@@ -879,5 +879,124 @@ export const STATEMENT_FIXTURES: StatementFixture[] = [
     "sql": "SELECT \"public\".\"legs\".\"id\", \"public\".\"legs\".\"parlayBetId\", \"public\".\"legs\".\"legIndex\", \"public\".\"legs\".\"sportId\", \"public\".\"legs\".\"leagueId\", \"public\".\"legs\".\"homeTeam\", \"public\".\"legs\".\"awayTeam\", \"public\".\"legs\".\"betType\"::text, \"public\".\"legs\".\"betDetail\", \"public\".\"legs\".\"odds\", \"public\".\"legs\".\"line\", \"public\".\"legs\".\"period\"::text, \"public\".\"legs\".\"gameTime\", \"public\".\"legs\".\"status\"::text, \"public\".\"legs\".\"gradedAt\", \"public\".\"legs\".\"gradedViaFuzzyMatch\", \"public\".\"legs\".\"createdAt\", \"public\".\"legs\".\"updatedAt\" FROM \"public\".\"legs\" LEFT JOIN \"public\".\"sports\" AS \"j1\" ON (\"j1\".\"id\") = (\"public\".\"legs\".\"sportId\") WHERE ((\"j1\".\"id\" = $1 AND (\"j1\".\"id\" IS NOT NULL)) AND \"public\".\"legs\".\"status\" IN (CAST($2::text AS \"public\".\"PickStatus\"),CAST($3::text AS \"public\".\"PickStatus\"),CAST($4::text AS \"public\".\"PickStatus\")) AND \"public\".\"legs\".\"gradedViaFuzzyMatch\" = $5 AND \"public\".\"legs\".\"gameTime\" >= $6) ORDER BY \"public\".\"legs\".\"gameTime\" DESC LIMIT $7 OFFSET $8",
     "expectLabel": "Fuzzy regrade legs",
     "expectFlags": []
+  },
+  {
+    "name": "Picks Pulse rows (livePulseRowsQuery)",
+    "run": "prod pg_stat_statements 2026-12-07 (queryid -4383135479283435743)",
+    "sql": "SELECT p.id, p.units, p.odds, p.status::text AS status, p.\"gameTime\", CASE WHEN p.status = $4 THEN p.\"betType\"::text END AS \"betType\", CASE WHEN p.status = $5 THEN p.\"betDetail\" END AS \"betDetail\", CASE WHEN p.status = $6 THEN p.line END AS line, CASE WHEN p.status = $7 THEN p.period::text END AS period, CASE WHEN p.status = $8 THEN p.\"pickedSide\"::text END AS \"pickedSide\", CASE WHEN p.status = $9 THEN p.\"homeTeam\" END AS \"homeTeam\", CASE WHEN p.status = $10 THEN p.\"awayTeam\" END AS \"awayTeam\", CASE WHEN p.status = $11 THEN p.\"gameNumber\" END AS \"gameNumber\", CASE WHEN p.status = $12 THEN s.name END AS \"sportName\" FROM picks p JOIN sports s ON s.id = p.\"sportId\" WHERE p.\"userId\" = $1 AND p.\"gameTime\" >= $2 AND p.\"gameTime\" < $3 AND p.status <> $13",
+    "expectLabel": "Picks Pulse rows",
+    "expectFlags": []
+  },
+  {
+    "name": "Pulse chart snapshots (readLiveSnapshotRows)",
+    "run": "prod pg_stat_statements 2026-12-07 (queryid 4575155513146806498)",
+    "sql": "SELECT floor(extract($3 FROM s.ts) * $4)::float8 AS t, s.\"netCents\" AS c FROM live_snapshots s JOIN users u ON u.id = s.\"userId\" WHERE u.\"supabaseId\" = $1 AND s.\"slateDate\" = $2::date ORDER BY s.ts",
+    "expectLabel": "Pulse chart snapshots",
+    "expectFlags": []
+  },
+  {
+    "name": "capper name decisions (getCapperNameDecisions)",
+    "run": "prod pg_stat_statements 2026-12-07 (queryid 24658686463537773)",
+    "sql": "SELECT \"public\".\"capper_name_decisions\".\"id\", \"public\".\"capper_name_decisions\".\"rawKey\", \"public\".\"capper_name_decisions\".\"suggestedKey\", \"public\".\"capper_name_decisions\".\"decision\" FROM \"public\".\"capper_name_decisions\" WHERE \"public\".\"capper_name_decisions\".\"userId\" = $1 OFFSET $2",
+    "expectLabel": "Capper name decisions",
+    "expectFlags": []
+  },
+  {
+    "name": "final-score team pairs (fetchPendingPickTeamPairs)",
+    "run": "prod pg_stat_statements 2026-12-07 (queryid 5037850022312800834)",
+    "sql": "SELECT DISTINCT p.\"homeTeam\", p.\"awayTeam\" FROM picks p JOIN sports s ON s.id = p.\"sportId\" WHERE s.name = $1 AND p.status = $7 AND p.\"gameTime\" >= $2 AND p.\"gameTime\" < $3 UNION -- An MLP's legs (lib/mlp.ts) are graded off these same finals: a pending MLP leg keeps its game's final too.\nSELECT l.\"homeTeam\", l.\"awayTeam\" FROM legs l JOIN sports s ON s.id = l.\"sportId\" WHERE s.name = $4 AND l.\"pickId\" IS NOT NULL AND l.status = $8 AND l.\"gameTime\" >= $5 AND l.\"gameTime\" < $6",
+    "expectLabel": "Final-score team pairs",
+    "expectFlags": []
+  },
+  {
+    "name": "+EV claim T-20 (claimDuePicks)",
+    "run": "prod pg_stat_statements 2026-12-07 (queryid -3063394212367851690)",
+    "sql": "UPDATE \"picks\" p SET \"evT20DoneAt\" = $1 FROM \"sports\" s WHERE s.\"id\" = p.\"sportId\" AND p.\"evStatus\" IS NOT NULL AND p.\"evT2DoneAt\" IS NULL AND p.\"evT20DoneAt\" IS NULL AND p.\"status\" = $4 AND p.\"gameTime\" >= $2 AND p.\"gameTime\" <= $3 RETURNING p.\"id\", s.\"name\" AS \"sportName\", p.\"homeTeam\", p.\"awayTeam\", p.\"gameTime\", p.\"betType\"::text AS \"betType\", p.\"period\"::text AS \"period\", p.\"pickedSide\"::text AS \"pickedSide\", p.\"betDetail\", p.\"line\", p.\"odds\", p.\"evStatus\"",
+    "expectLabel": "+EV claim (T-20)",
+    "expectFlags": []
+  },
+  {
+    "name": "+EV claim T-2 (claimDuePicks)",
+    "run": "prod pg_stat_statements 2026-12-07 (queryid -8409789095338682788)",
+    "sql": "UPDATE \"picks\" p SET \"evT2DoneAt\" = $1, \"evT20DoneAt\" = COALESCE(p.\"evT20DoneAt\", $2) FROM \"sports\" s WHERE s.\"id\" = p.\"sportId\" AND p.\"evStatus\" IS NOT NULL AND p.\"evT2DoneAt\" IS NULL AND p.\"status\" = $5 AND p.\"gameTime\" >= $3 AND p.\"gameTime\" <= $4 RETURNING p.\"id\", s.\"name\" AS \"sportName\", p.\"homeTeam\", p.\"awayTeam\", p.\"gameTime\", p.\"betType\"::text AS \"betType\", p.\"period\"::text AS \"period\", p.\"pickedSide\"::text AS \"pickedSide\", p.\"betDetail\", p.\"line\", p.\"odds\", p.\"evStatus\"",
+    "expectLabel": "+EV claim (T-2)",
+    "expectFlags": []
+  },
+  {
+    "name": "+EV write-back (writeEvUpdate)",
+    "run": "prod pg_stat_statements 2026-12-07 (queryid -240369832874061526)",
+    "sql": "UPDATE \"picks\" SET \"evStatus\" = $1, \"evCurrentPct\" = $2, \"evFairProb\" = $3, \"evSource\" = $4, \"evSharpOdds\" = $5, \"evSharpLine\" = $6, \"evCheckedAt\" = $7, \"evClosePct\" = $8, \"evUnavailableReason\" = $9 WHERE \"id\" = $10 AND \"gameTime\" > now()",
+    "expectLabel": "+EV write-back",
+    "expectFlags": []
+  },
+  {
+    "name": "feed health upsert (feedSyncUpsertSql)",
+    "run": "prod pg_stat_statements 2026-12-07 (queryid -4754477526757689467; VALUES cut from 7 tuples to 2)",
+    "sql": "INSERT INTO feed_syncs (feed, \"sportKey\", \"lastSuccessAt\", \"lastErrorAt\", \"lastError\", \"updatedAt\") VALUES ($1, $2, $3::timestamp, $29::timestamp, $30::text, $4::timestamp),($5, $6, $7::timestamp, $31::timestamp, $32::text, $8::timestamp) ON CONFLICT (feed, \"sportKey\") DO UPDATE SET \"lastSuccessAt\" = COALESCE(EXCLUDED.\"lastSuccessAt\", feed_syncs.\"lastSuccessAt\"), \"lastErrorAt\" = COALESCE(EXCLUDED.\"lastErrorAt\", feed_syncs.\"lastErrorAt\"), \"lastError\" = CASE WHEN EXCLUDED.\"lastErrorAt\" IS NOT NULL THEN EXCLUDED.\"lastError\" ELSE feed_syncs.\"lastError\" END, \"updatedAt\" = EXCLUDED.\"updatedAt\"",
+    "expectLabel": "Feed health upsert",
+    "expectFlags": []
+  },
+  {
+    "name": "team profiles season finals (writeTeamProfiles)",
+    "run": "prod pg_stat_statements 2026-12-07 (queryid 3189451606214048759)",
+    "sql": "SELECT \"public\".\"team_game_lines\".\"id\", \"public\".\"team_game_lines\".\"espnEventId\", \"public\".\"team_game_lines\".\"gameDate\", \"public\".\"team_game_lines\".\"homeEspnId\", \"public\".\"team_game_lines\".\"awayEspnId\", \"public\".\"team_game_lines\".\"homeScore\", \"public\".\"team_game_lines\".\"awayScore\", \"public\".\"team_game_lines\".\"closeSpreadHome\", \"public\".\"team_game_lines\".\"closeTotal\", \"public\".\"team_game_lines\".\"closeMlHome\", \"public\".\"team_game_lines\".\"closeMlAway\" FROM \"public\".\"team_game_lines\" WHERE (\"public\".\"team_game_lines\".\"sportKey\" = $1 AND \"public\".\"team_game_lines\".\"season\" = $2 AND \"public\".\"team_game_lines\".\"seasonType\" = $3 AND \"public\".\"team_game_lines\".\"status\" = $4 AND \"public\".\"team_game_lines\".\"homeScore\" IS NOT NULL AND \"public\".\"team_game_lines\".\"awayScore\" IS NOT NULL) OFFSET $5",
+    "expectLabel": "Team profiles season finals",
+    "expectFlags": []
+  },
+  {
+    "name": "My Parlays tickets (readMyParlays)",
+    "run": "prod pg_stat_statements 2026-12-07 (queryid 7743512816890135491)",
+    "sql": "SELECT \"public\".\"sent_parlays\".\"id\", \"public\".\"sent_parlays\".\"number\", \"public\".\"sent_parlays\".\"sentAt\", \"public\".\"sent_parlays\".\"mode\"::text FROM \"public\".\"sent_parlays\" WHERE (\"public\".\"sent_parlays\".\"userId\" = $1 AND \"public\".\"sent_parlays\".\"sentAt\" >= $2) ORDER BY \"public\".\"sent_parlays\".\"number\" DESC LIMIT $3 OFFSET $4",
+    "expectLabel": "My Parlays tickets",
+    "expectFlags": []
+  },
+  {
+    "name": "My Parlays legs by ticket ids (readMyParlays, 13-id variant)",
+    "run": "prod pg_stat_statements 2026-12-07 (queryid -5873340329379052576)",
+    "sql": "SELECT \"public\".\"sent_parlay_legs\".\"id\", \"public\".\"sent_parlay_legs\".\"legIndex\", \"public\".\"sent_parlay_legs\".\"pickId\", \"public\".\"sent_parlay_legs\".\"eventId\", \"public\".\"sent_parlay_legs\".\"betKey\", \"public\".\"sent_parlay_legs\".\"leagueName\", \"public\".\"sent_parlay_legs\".\"homeTeam\", \"public\".\"sent_parlay_legs\".\"awayTeam\", \"public\".\"sent_parlay_legs\".\"gameTime\", \"public\".\"sent_parlay_legs\".\"betType\"::text, \"public\".\"sent_parlay_legs\".\"period\"::text, \"public\".\"sent_parlay_legs\".\"betDetail\", \"public\".\"sent_parlay_legs\".\"line\", \"public\".\"sent_parlay_legs\".\"odds\", \"public\".\"sent_parlay_legs\".\"lineAdjusted\", \"public\".\"sent_parlay_legs\".\"pickedSide\"::text, \"public\".\"sent_parlay_legs\".\"playerName\", \"public\".\"sent_parlay_legs\".\"propMarket\"::text, \"public\".\"sent_parlay_legs\".\"sentParlayId\" FROM \"public\".\"sent_parlay_legs\" WHERE \"public\".\"sent_parlay_legs\".\"sentParlayId\" IN ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) ORDER BY \"public\".\"sent_parlay_legs\".\"legIndex\" ASC OFFSET $14",
+    "expectLabel": "My Parlays legs",
+    "expectFlags": []
+  },
+  {
+    "name": "sent-leg grading due legs (readDueSentLegs)",
+    "run": "prod pg_stat_statements 2026-12-07 (queryid 3713720169839805077)",
+    "sql": "SELECT \"public\".\"sent_parlay_legs\".\"id\", \"public\".\"sent_parlay_legs\".\"gameTime\", \"public\".\"sent_parlay_legs\".\"homeTeam\", \"public\".\"sent_parlay_legs\".\"awayTeam\", \"public\".\"sent_parlay_legs\".\"leagueName\", \"public\".\"sent_parlay_legs\".\"betType\"::text, \"public\".\"sent_parlay_legs\".\"period\"::text, \"public\".\"sent_parlay_legs\".\"betDetail\", \"public\".\"sent_parlay_legs\".\"line\", \"public\".\"sent_parlay_legs\".\"lineAdjusted\", \"public\".\"sent_parlay_legs\".\"pickedSide\"::text, \"public\".\"sent_parlay_legs\".\"playerName\", \"public\".\"sent_parlay_legs\".\"propMarket\"::text FROM \"public\".\"sent_parlay_legs\" WHERE (\"public\".\"sent_parlay_legs\".\"status\" = CAST($1::text AS \"public\".\"PickStatus\") AND \"public\".\"sent_parlay_legs\".\"leagueName\" = $2 AND \"public\".\"sent_parlay_legs\".\"gameTime\" >= $3 AND \"public\".\"sent_parlay_legs\".\"gameTime\" <= $4 AND (\"public\".\"sent_parlay_legs\".\"pickId\" IS NULL OR \"public\".\"sent_parlay_legs\".\"lineAdjusted\" = $5)) ORDER BY \"public\".\"sent_parlay_legs\".\"gameTime\" ASC LIMIT $6 OFFSET $7",
+    "expectLabel": "Sent-leg grading (due legs)",
+    "expectFlags": []
+  },
+  {
+    "name": "odds API usage log insert (persistOddsApiUsage)",
+    "run": "prod pg_stat_statements 2026-12-07 (queryid 2628799302064558921)",
+    "sql": "INSERT INTO \"public\".\"odds_api_usage_log\" (\"id\",\"sportKey\",\"pollTimestamp\",\"creditsUsed\",\"creditsRemaining\",\"requestsToday\",\"requestsMonth\",\"marketsRequested\",\"eventsRequested\",\"httpStatus\",\"caller\",\"createdAt\") VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING \"public\".\"odds_api_usage_log\".\"id\", \"public\".\"odds_api_usage_log\".\"sportKey\", \"public\".\"odds_api_usage_log\".\"pollTimestamp\", \"public\".\"odds_api_usage_log\".\"creditsUsed\", \"public\".\"odds_api_usage_log\".\"creditsRemaining\", \"public\".\"odds_api_usage_log\".\"requestsToday\", \"public\".\"odds_api_usage_log\".\"requestsMonth\", \"public\".\"odds_api_usage_log\".\"marketsRequested\", \"public\".\"odds_api_usage_log\".\"eventsRequested\", \"public\".\"odds_api_usage_log\".\"httpStatus\", \"public\".\"odds_api_usage_log\".\"caller\", \"public\".\"odds_api_usage_log\".\"createdAt\"",
+    "expectLabel": "Odds API usage log insert",
+    "expectFlags": []
+  },
+  {
+    "name": "import duplicate check (existingPicksWhere)",
+    "run": "prod pg_stat_statements 2026-12-07 (queryid -7374009714121011375)",
+    "sql": "SELECT \"public\".\"picks\".\"id\", \"public\".\"picks\".\"capperId\", \"public\".\"picks\".\"sportId\", \"public\".\"picks\".\"homeTeam\", \"public\".\"picks\".\"awayTeam\", \"public\".\"picks\".\"gameTime\", \"public\".\"picks\".\"period\"::text, \"public\".\"picks\".\"betType\"::text, \"public\".\"picks\".\"betDetail\", \"public\".\"picks\".\"odds\", \"public\".\"picks\".\"oddsSource\"::text, \"public\".\"picks\".\"line\", \"public\".\"picks\".\"pickedSide\"::text, \"public\".\"picks\".\"mlFavoredSide\"::text, \"public\".\"picks\".\"propMarket\"::text, \"public\".\"picks\".\"playerName\" FROM \"public\".\"picks\" WHERE (\"public\".\"picks\".\"userId\" = $1 AND \"public\".\"picks\".\"capperId\" IN ($2) AND \"public\".\"picks\".\"sportId\" IN ($3) AND \"public\".\"picks\".\"gameTime\" >= $4 AND \"public\".\"picks\".\"gameTime\" <= $5) ORDER BY \"public\".\"picks\".\"id\" ASC OFFSET $6",
+    "expectLabel": "Import duplicate check",
+    "expectFlags": []
+  },
+  {
+    "name": "feature flag overrides (loadFeatureFlagSnapshot)",
+    "run": "prod pg_stat_statements 2026-12-07 (queryid -8238085463054961480)",
+    "sql": "SELECT \"public\".\"feature_flag_user_overrides\".\"id\", \"public\".\"feature_flag_user_overrides\".\"userId\", \"public\".\"feature_flag_user_overrides\".\"flagKey\" FROM \"public\".\"feature_flag_user_overrides\" WHERE (\"public\".\"feature_flag_user_overrides\".\"enabled\" = $1 AND \"public\".\"feature_flag_user_overrides\".\"flagKey\" IN ($2,$3,$4)) OFFSET $5",
+    "expectLabel": "Feature flag overrides",
+    "expectFlags": []
+  },
+  {
+    "name": "active recipients (getActiveRecipientIds)",
+    "run": "prod pg_stat_statements 2026-12-07 (queryid 8329266611920643981)",
+    "sql": "SELECT \"public\".\"pick_recipients\".\"id\", \"public\".\"pick_recipients\".\"recipientUserId\" FROM \"public\".\"pick_recipients\" WHERE (\"public\".\"pick_recipients\".\"sourceUserId\" = $1 AND \"public\".\"pick_recipients\".\"status\" = CAST($2::text AS \"public\".\"PickRecipientStatus\")) OFFSET $3",
+    "expectLabel": "Active recipients (import fan-out)",
+    "expectFlags": []
+  },
+  {
+    "name": "prop line exact read (exactLine)",
+    "run": "prod pg_stat_statements 2026-12-07 (queryid -781405454036284821)",
+    "sql": "SELECT \"public\".\"odds_prop_lines\".\"id\", \"public\".\"odds_prop_lines\".\"bookOrder\", \"public\".\"odds_prop_lines\".\"bookKey\", \"public\".\"odds_prop_lines\".\"playerName\", \"public\".\"odds_prop_lines\".\"price\" FROM \"public\".\"odds_prop_lines\" WHERE (\"public\".\"odds_prop_lines\".\"fetchId\" = $1 AND \"public\".\"odds_prop_lines\".\"side\" = $2 AND \"public\".\"odds_prop_lines\".\"point\" = $3) ORDER BY \"public\".\"odds_prop_lines\".\"bookOrder\" ASC OFFSET $4",
+    "expectLabel": "Prop line exact read",
+    "expectFlags": []
   }
 ];

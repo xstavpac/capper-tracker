@@ -5,6 +5,7 @@ import { loadQueryStatTrend } from "@/server/data/query-stat-snapshots";
 import { buildTrends, formatTrendReport } from "@/lib/query-stat-snapshots";
 import { QueryTrendPanel } from "@/components/admin/query-trend-panel";
 import {
+  SCOPE_LABEL,
   SORT_LABEL,
   buildMonitorView,
   formatAvg,
@@ -13,6 +14,8 @@ import {
   formatDuration,
   formatMb,
   formatNumber,
+  formatPct,
+  formatScopeReport,
   parseMonitorSort,
   parseRowThreshold,
   type MonitorSort,
@@ -113,6 +116,10 @@ export default async function DbMonitorPage({
                 <tr key={r.queryid} className={`border-b border-border-subtle align-top ${r.flags.length ? "bg-[#FDECEC] dark:bg-[#DC2626]/15" : ""}`}>
                   <td className="py-2 pr-3">
                     <div className="font-medium text-foreground">{r.label ?? <span className="text-muted-foreground">Unlabeled</span>}</div>
+                    <div className="mt-0.5 text-xs text-muted-foreground">
+                      {SCOPE_LABEL[r.scope]}
+                      {r.variants > 1 && ` · ${r.variants} IN-list variants grouped`}
+                    </div>
                     {r.expected && <div className="mt-0.5 text-xs text-muted-foreground">{r.expected}</div>}
                     {r.wide.length > 0 && (
                       <div className="mt-0.5 text-xs font-medium text-[#B4470F] dark:text-[#F29A6B]">Wide column: {r.wide.join(", ")}</div>
@@ -135,6 +142,47 @@ export default async function DbMonitorPage({
             </tbody>
           </table>
         </div>
+      )}
+
+      <section className="space-y-2">
+        <h2 className="text-lg font-semibold text-foreground">Fixed vs per-user</h2>
+        <ul className="space-y-1 text-sm text-foreground">
+          {formatScopeReport(view.scopes).map((l) => (
+            <li key={l}>{l}</li>
+          ))}
+        </ul>
+      </section>
+
+      {view.topByExec.length > 0 && (
+        <section className="space-y-2">
+          <h2 className="text-lg font-semibold text-foreground">Top {view.topByExec.length} by total execution time</h2>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[640px] text-sm">
+              <thead>
+                <tr className="border-b border-border text-left text-xs uppercase tracking-wide text-muted-foreground">
+                  <th className="py-2 pr-3 font-medium">Statement</th>
+                  <th className="py-2 pr-3 text-right font-medium">Exec ms</th>
+                  <th className="py-2 pr-3 text-right font-medium">Share</th>
+                  <th className="py-2 pr-3 text-right font-medium">Calls</th>
+                  <th className="py-2 pr-3 text-right font-medium">ms/call</th>
+                  <th className="py-2 text-right font-medium">Est. bytes</th>
+                </tr>
+              </thead>
+              <tbody>
+                {view.topByExec.map((r) => (
+                  <tr key={r.queryid} className="border-b border-border-subtle">
+                    <td className="py-2 pr-3 text-foreground">{r.label ?? <span className="text-muted-foreground">Unlabeled</span>}</td>
+                    <td className="py-2 pr-3 text-right tabular-nums text-foreground">{formatNumber(r.totalExecMs)}</td>
+                    <td className="py-2 pr-3 text-right tabular-nums text-foreground">{view.execAll ? formatPct(r.totalExecMs / view.execAll) : "–"}</td>
+                    <td className="py-2 pr-3 text-right tabular-nums text-foreground">{formatNumber(r.calls)}</td>
+                    <td className="py-2 pr-3 text-right tabular-nums text-foreground">{formatAvg(r.calls > 0 ? r.totalExecMs / r.calls : 0)}</td>
+                    <td className="py-2 text-right tabular-nums text-foreground">{formatBytes(r.estBytes)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
       )}
 
       <QueryTrendPanel trends={trends} unavailable={trendRows === null} />

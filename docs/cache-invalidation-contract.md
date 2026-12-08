@@ -59,7 +59,7 @@ the string the cache registers are the same `cacheKeys.*(userId)` call.
 | P5b | `toggleFavoriteCapperAction` → `toggleFavoriteCapper` (`capper.isFavorite`) | 0 picks (capper row) | ✅ `revalidatePickStats(user.id)` — favorites sort first in the roster, which breaks ties between equally-ranked cappers in the capper panels |
 | P6 | `deleteCapperAction` → `deleteCapper` (`capper.delete` → `Pick.onDelete: Cascade`) | N picks deleted | ✅ `revalidatePickStats(user.id)` in the action |
 | **P7** | **`deletePickAction` → `deletePick` (`pick.deleteMany { id, userId }`)** | **1 pick deleted** | **✅ `revalidatePickStats(user.id)` in the action** |
-| P8 | Cron `GET /api/cron/grade-picks` → `gradeAllPendingPicks` + `regradeAllFuzzyMatchedPicks` (`pick.update` ×N, all users) | N picks | ✅ per-`changedUserId` `revalidateTag` loop in the route — only users whose pick status actually changed, never a global flush |
+| P8 | Cron `GET /api/cron/grade-picks` → `gradeAllPendingPicks` + `regradeAllFuzzyMatchedPicks` (`pick.update` ×N, all users) | N picks | ✅ one batch per run through grading.ts's `invalidateGradedUserCaches` (picks + dashboard per distinct changed user) — only users whose pick status actually changed, never a global flush |
 | P9 | On-view grading: `/picks` + `/live/[gameId]` mount `GradeDuePicks` when a loaded pending pick's game is over (`lib/gradeable-picks.ts`) → `gradeDuePicksAction` → `gradeUserPagePicks` → `gradePendingPicks` | few picks | ✅ `revalidateTag` in the action, only when a status actually changed. Not part of the render any more. |
 | P10 | `prisma/seed-dev.ts` (`pick.deleteMany` + `pick.create`) | — | N/A — local dev script, never prod, no running server |
 | P11 | `.scratch-reinsert-recovery.mjs` (`pick.createMany`) | — | N/A — historical one-off operator script |
@@ -213,7 +213,7 @@ the board and /picks rows, in no dashboard entry.
 | Imports through `importPicksForUser` (bulk, catalog, Telegram, bot API, screenshot drop), MLP import, review-queue approval, parlay import | dashboard (`revalidateTag(cacheKeys.dashboard(..))`, clears these entries) |
 | Recipient copies (`fanOutImportedPicks`), recipient-copy cleanup delete | picks + dashboard, per recipient |
 | Capper create / rename / favorite / merge / delete (`actions/cappers.ts`) | picks + dashboard + roster |
-| Grading: grade-picks cron | picks + dashboard, ONE batch per run over the distinct changed users |
+| Grading: grade-picks cron | picks + dashboard, ONE batch per run over the distinct changed users: grading.ts's hook `invalidateGradedUserCaches(results.map(r => r.changedUserIds))` (every sport, pick and MLP-leg passes) |
 | Grading: page-view (`gradeDuePicksAction`), ingest-review grade-if-started, manual MLP leg grade | picks + dashboard |
 | ev-check cron | picks only, once per run, only users whose VISIBLE badge changed (appears, disappears, state, number, struck number, tooltip lines; never the checked-at time alone). A write that would change no stored value is skipped. |
 | `pick-unique-key.ts` (uniqueKey) | none: in no cached read |
