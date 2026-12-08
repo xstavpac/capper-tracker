@@ -19,7 +19,7 @@
 import { prisma } from "@/lib/prisma";
 import type { GameResult } from "@prisma/client";
 import { FUZZY_REGRADE_PICK_SELECT, readNewFinalTimes, REGRADE_LOOKBACK_DAYS } from "@/server/data/grading";
-import { fuzzyRecheckGate, gradeSportRun, loadFuzzyRecheckGate, type FuzzyRecheckGate } from "@/server/data/grading-run";
+import { fuzzyRecheckGate, gradeSportRun, loadGradeRunGates, type FuzzyRecheckGate } from "@/server/data/grading-run";
 import { fakeGameResultFindMany, type GameResultRead } from "@/server/data/__fixtures__/fake-game-result-reads";
 
 let failures = 0;
@@ -163,8 +163,8 @@ async function main() {
       return { startedAt: new Date("2026-12-01T11:45:00Z") };
     });
     const now = new Date("2026-12-01T12:00:00Z");
-    const gate = await loadFuzzyRecheckGate(now);
-    expect("loadFuzzyRecheckGate: since = previous OK start - 5 min", gate.mode === "since" ? gate.since.toISOString() : gate, "2026-12-01T11:40:00.000Z");
+    const { fuzzyGate: gate } = await loadGradeRunGates(now);
+    expect("loadGradeRunGates: fuzzy since = previous OK start - 5 min", gate.mode === "since" ? gate.since.toISOString() : gate, "2026-12-01T11:40:00.000Z");
     expect("cron_runs read: the latest OK grade-picks run before now, startedAt only", cronReads, [
       { where: { name: "grade-picks", status: "OK", startedAt: { lt: now.toISOString() } }, orderBy: { startedAt: "desc" }, select: { startedAt: true } },
     ].map((r) => JSON.parse(JSON.stringify(r))));

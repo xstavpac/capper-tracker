@@ -130,14 +130,21 @@ const SUMMARIZE: Record<CronName, (b: any) => { rowsTouched: number; summary: Re
       finalsPersisted: sum(r, (x) => num(x.persisted)),
       graded: sum(r, (x) => num(x.grading?.graded)),
       notMatched: sum(r, (x) => num(x.grading?.notMatched)),
-      remaining: sum(r, (x) => num(x.grading?.remaining)),
+      // Picks a stored final could grade that the 500 cap left over (on a
+      // sweep run, every due pick left over).
+      gradeableBacklog: sum(r, (x) => num(x.grading?.remaining)),
       fuzzyUpgraded: sum(r, (x) => num(x.regrading?.upgraded)),
       legsGraded: sum(r, (x) => num(x.legGrading?.graded)),
       legsUpgraded: sum(r, (x) => num(x.legRegrading?.upgraded)),
     };
     return {
       rowsTouched: summary.finalsPersisted + summary.graded + summary.fuzzyUpgraded + summary.legsGraded + summary.legsUpgraded,
-      summary: { ...summary, ...gameResultChangeSummary(r) },
+      summary: {
+        ...summary,
+        // "sweep" or "finals-first": which pending-picks read the run used.
+        ...(typeof b.pendingRead === "string" ? { pendingRead: b.pendingRead } : {}),
+        ...gameResultChangeSummary(r),
+      },
     };
   },
   "refresh-scores": (b) => {

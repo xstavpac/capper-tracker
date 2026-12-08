@@ -146,6 +146,8 @@ const GAME_TIME_GTE = /"picks"\."gameTime" >= /;
 const GAME_TIME_LT = /"picks"\."gameTime" <=? /;
 // grading.ts dueCandidateSql's retry-backoff probe (pg_stat_statements swaps the 1 for $n).
 const DUE_BACKOFF_PROBE = /NOT EXISTS \(SELECT (?:1|\$\d+) FROM pick_grade_failures f WHERE f\."pickId" = p\.id AND f\."nextAttemptAt" > /;
+// grading.ts matchingFinalSql: the finals-first gate's probe of game_results.
+const FINALS_FIRST_PROBE = /FROM game_results r WHERE r\."sportKey" = \$\d+/;
 const ORDER_GAME_TIME = /ORDER BY "picks"\."gameTime"/;
 const ORDER_GAME_TIME_ASC = /ORDER BY "picks"\."gameTime" ASC/;
 const ORDER_GAME_TIME_DESC = /ORDER BY "picks"\."gameTime" DESC/;
@@ -211,20 +213,33 @@ export const STATEMENT_LABELS: StatementLabel[] = [
     matches: (s) => touchesPicks(s) && has(s, /"picks"\."gradedViaFuzzyMatch" = /),
   },
   {
-    // The read and its count() - both cross-user, sport + PENDING + lookback.
-    // The count only runs when a batch overflows maxPicks (remainingAfterBatch).
-    // Today's SQL (readDueCandidatePicks: one NOT EXISTS backoff probe), and the
-    // retired Prisma findMany / count (two LEFT JOINs of pick_grade_failures).
-    label: "Grading pending",
-    source: "gradeAllPendingPicks (grade-picks cron): picks due a grading attempt - game started, outside any retry backoff",
+    // The cron's gated read and its count(): the due read plus the finals-first
+    // EXISTS on game_results (grading.ts finalsFirstSql).
+    label: "Grading pending (finals-first)",
+    source:
+      "readDuePendingPicks (grade-picks cron): due picks a stored final could grade, or whose game started 8 h+ ago; its count is the gradeable backlog, run only when the 500 cap overflows",
     matches: (s) =>
       touchesPicks(s) &&
-      ((has(s, DUE_BACKOFF_PROBE) && has(s, /WHERE p\."sportId" = \$\d+ AND /)) ||
+      has(s, DUE_BACKOFF_PROBE) &&
+      has(s, /WHERE p\."sportId" = \$\d+ AND /) &&
+      has(s, FINALS_FIRST_PROBE),
+  },
+  {
+    // The ungated read and its count() - both cross-user, sport + PENDING +
+    // lookback. Today's SQL (readDueCandidatePicks: one NOT EXISTS backoff
+    // probe), and the retired Prisma findMany / count (two LEFT JOINs of
+    // pick_grade_failures), which read the same set.
+    label: "Grading pending (sweep)",
+    source:
+      "readDuePendingPicks (grade-picks cron, the 3-hourly sweep): every pick due a grading attempt - game started, outside any retry backoff",
+    matches: (s) =>
+      touchesPicks(s) &&
+      ((has(s, DUE_BACKOFF_PROBE) && has(s, /WHERE p\."sportId" = \$\d+ AND /) && !has(s, FINALS_FIRST_PROBE)) ||
         (has(s, SPORT_EQ) && has(s, STATUS_EQ) && has(s, GAME_TIME_GTE) && !has(s, USER_EQ))),
   },
   {
     label: "Grading pending (page)",
-    source: "gradePendingPicks (page-load grading, one user's sport): the same due read as the cron's",
+    source: "gradePendingPicks (page-load grading, one user's sport): the same due read as the cron's sweep",
     matches: (s) => touchesPicks(s) && has(s, DUE_BACKOFF_PROBE) && has(s, /WHERE p\."userId" = \$\d+ AND p\."sportId" = \$\d+ AND /),
   },
   {
@@ -416,7 +431,8 @@ export const STATEMENT_LABELS: StatementLabel[] = [
   },
   {
     label: "Fuzzy gate: last OK run",
-    source: "loadFuzzyRecheckGate (grading-run.ts): the previous OK grade-picks run's start, once per cron run",
+    source:
+      "loadGradeRunGates (grading-run.ts): the previous OK grade-picks run's start, once per cron run (fuzzy re-check gate and finals-first sweep)",
     matches: (s) => reads(s, "cron_runs") && has(s, /"cron_runs"\."name" = \$\d+ AND "cron_runs"\."status" = /) && has(s, /"cron_runs"\."startedAt" < \$\d+/),
   },
   {

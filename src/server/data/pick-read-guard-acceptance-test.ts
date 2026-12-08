@@ -96,8 +96,8 @@ const ALLOWLIST: Record<string, string[]> = {
 const RAW_ALLOWLIST: Record<string, string[]> = {
   "src/server/data/grading.ts": [
     "fetchPendingPickTeamPairs: DISTINCT homeTeam/awayTeam, one sport, PENDING, a [from, to) gameTime window",
-    "dueCandidateReadSql (was the PENDING findMany for one sport / one user + sport): PENDING, gameTime in [lookback, now + 6h], not in backoff; the cron passes LIMIT maxPicks + 1",
-    "dueCandidateCountSql: count(*) only, the same predicate, run only when the capped read overflows",
+    "dueCandidateReadSql (was the PENDING findMany for one sport / one user + sport): PENDING, gameTime in [lookback, now + 6h], not in backoff; the cron passes LIMIT maxPicks + 1, and outside its sweeps the finals-first gate (finalsFirstSql), which only narrows",
+    "dueCandidateCountSql: count(*) only, the same predicate (gate included), run only when the capped read overflows",
   ],
 };
 
@@ -218,6 +218,14 @@ async function checkDueReadBounds() {
   check("due read (cron): ORDER BY gameTime with a LIMIT, bound to maxPicks + 1", /ORDER BY p\."gameTime" ASC LIMIT \$\d+/.test(capped.text) && capped.values.at(-1) === 501);
   check("due read (page): scoped to one user AND one sport", /WHERE p\."userId" = \$1 AND p\."sportId" = \$2 AND /.test(page.text));
   check("due count: count(*) only, no row columns", /^SELECT count\(\*\)::int AS n FROM picks p WHERE /.test(count.text));
+
+  // The finals-first gate: the same bounds plus the game_results probe, ANDed on.
+  const gated = dueCandidateReadSql(scope, now, 501, "baseball_mlb");
+  const gatedCount = dueCandidateCountSql(scope, now, "baseball_mlb");
+  const probe = /\) AND \(EXISTS \(SELECT 1 FROM game_results r WHERE r\."sportKey" = \$\d+\s+AND r\."gameDate" BETWEEN /;
+  check("finals-first read and count keep PENDING + the gameTime range, and AND the gate on", [gated, gatedCount].every((s) => bounded(s) && probe.test(s.text)));
+  check("finals-first read keeps ORDER BY gameTime with LIMIT maxPicks + 1", /ORDER BY p\."gameTime" ASC LIMIT \$\d+/.test(gated.text) && gated.values.at(-1) === 501);
+  check("the ungated read and count carry no gate", [capped, page, count].every((s) => !s.text.includes("game_results")));
 }
 
 checkDueReadBounds()
