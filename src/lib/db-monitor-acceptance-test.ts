@@ -195,8 +195,6 @@ expect(
     "Active recipients (import fan-out)",
     "Prop line exact read",
     "Swap market lines (fresh listing)",
-    "Swap prop hedge stored lines",
-    "Swap prop hedge seeded props",
     // The 2026-12-08 DB CPU investigation: the three page bundles and the three odds_snapshots summaries.
     "Dashboard summary bundle",
     "Dashboard capper panels",

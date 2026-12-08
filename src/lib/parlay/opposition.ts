@@ -7,7 +7,8 @@
 // pair is reported as:
 //   MIDDLE     results where BOTH win            "middle if Miami Hurricanes wins by 6" / "... by 8–9"
 //   BOTH_LOSE  results where BOTH lose           "both lose if Miami Hurricanes wins by 1–5"
-//   PUSH       only a push overlaps (no result wins or loses both)   "push on Miami Hurricanes by 6"
+//   PUSH       only a push overlaps (no result wins or loses both)   bet by bet, see below: "No total wins both: Under
+//              pushes at 151 (Over loses), Over pushes at 152 (Under loses)"
 //   NONE       every result: one wins, the other loses               (no note: "they can't both win")
 //   PERIODS    opposite sides in different periods (R6): not on one scale, no note
 // For two opposite bets only one of MIDDLE / BOTH_LOSE can exist. A margin of 0 (a tie) is left out: no league
@@ -72,7 +73,7 @@ export function sidesOpposition(teamA: string, a: number, teamB: string, b: numb
   };
   if (c.both.length > 0) return { kind: "MIDDLE", middle: `middle if ${byTeam(c.both, " wins")}` };
   if (c.lose.length > 0) return { kind: "BOTH_LOSE", middle: `both lose if ${byTeam(c.lose, " wins")}` };
-  if (c.push.length > 0) return { kind: "PUSH", middle: `push on ${byTeam(c.push, "")}` };
+  if (c.push.length > 0) return { kind: "PUSH", middle: sidesPushClauses(teamA, a, teamB, b) };
   return { kind: "NONE", middle: null };
 }
 
@@ -86,18 +87,19 @@ export function overUnderOpposition(over: number, under: number, what: string): 
   const lands = (ts: number[]) => runs(ts).map(([from, to]) => range(from, to)).join(" or ");
   if (c.both.length > 0) return { kind: "MIDDLE", middle: `middle if ${what} lands ${lands(c.both)}` };
   if (c.lose.length > 0) return { kind: "BOTH_LOSE", middle: `both lose if ${what} lands ${lands(c.lose)}` };
-  if (c.push.length > 0) return { kind: "PUSH", middle: `push if ${what} lands ${lands(c.push)}` };
+  if (c.push.length > 0) return { kind: "PUSH", middle: overUnderPushClauses(over, under, what === "the stat" ? "result" : "total") };
   return { kind: "NONE", middle: null };
 }
 
-// ---- A push-only pair, bet by bet (the Swap modal's note) ------------------------------------------------------
+// ---- A push-only pair, bet by bet (the Swap modal's notes and My Parlays' Hedges entries) ----------------------
 // "push if the total lands 151–152" reads as if both bets push there; for Under 151 / Over 152 the Under pushes at 151
-// while the Over loses, and the Over pushes at 152 while the Under loses. These say, per result, which bet pushes and
-// what the other does, led by what the pair can't do: "No total wins both: Under pushes at 151 (Over loses), Over
-// pushes at 152 (Under loses)". null when the pair isn't PUSH-only (MIDDLE / BOTH_LOSE / NONE keep their own words).
+// while the Over loses, and the Over pushes at 152 while the Under loses. A PUSH-only pair's `middle` says, per result,
+// which bet pushes and what the other does, led by what the pair can't do: "No total wins both: Under pushes at 151
+// (Over loses), Over pushes at 152 (Under loses)". Both screens read this one wording (the push notes below, and
+// outcomeText), so they can't drift apart. The *PushNote functions are null when the pair isn't PUSH-only (MIDDLE /
+// BOTH_LOSE / NONE keep their own words).
 type PushClause = { text: string; other: Grade | "P" };
-function pushNote(clauses: PushClause[], noun: string): string | null {
-  if (clauses.length === 0) return null;
+function pushNote(clauses: PushClause[], noun: string): string {
   const others = clauses.map((c) => c.other);
   const lead = others.every((g) => g === "L") ? `No ${noun} wins both: ` : others.every((g) => g === "W") ? `No ${noun} loses both: ` : "";
   const s = lead + clauses.map((c) => c.text).join(", ");
@@ -107,7 +109,9 @@ const fate = (g: Grade) => (g === "W" ? "wins" : "loses");
 
 // An over at `over` and an under at `under`; `noun` names a result ("total", "result").
 export function overUnderPushNote(over: number, under: number, noun: string): string | null {
-  if (overUnderOpposition(over, under, "").kind !== "PUSH") return null;
+  return overUnderOpposition(over, under, "").kind === "PUSH" ? overUnderPushClauses(over, under, noun) : null;
+}
+function overUnderPushClauses(over: number, under: number, noun: string): string {
   const lo = Math.max(0, Math.floor(Math.min(over, under)) - 2);
   const hi = Math.ceil(Math.max(over, under)) + 2;
   const clauses: PushClause[] = [];
@@ -123,7 +127,9 @@ export function overUnderPushNote(over: number, under: number, noun: string): st
 
 // Two side bets on opposite teams (spreads; an ML is 0), as sidesOpposition takes them.
 export function sidesPushNote(teamA: string, a: number, teamB: string, b: number): string | null {
-  if (sidesOpposition(teamA, a, teamB, b).kind !== "PUSH") return null;
+  return sidesOpposition(teamA, a, teamB, b).kind === "PUSH" ? sidesPushClauses(teamA, a, teamB, b) : null;
+}
+function sidesPushClauses(teamA: string, a: number, teamB: string, b: number): string {
   const bet = (team: string, s: number) => team + " " + (s === 0 ? "ML" : s > 0 ? "+" + s : String(s));
   const betA = bet(teamA, a);
   const betB = bet(teamB, b);
@@ -144,10 +150,10 @@ export function sidesPushNote(teamA: string, a: number, teamB: string, b: number
   return pushNote(clauses, "result");
 }
 
-// A pair's outcome in words, as My Parlays' Hedges entries say it.
+// A pair's outcome in words, as My Parlays' Hedges entries say it. A push-only pair reads exactly as the Swap modal's
+// note does ("No total wins both: Under pushes at 151 (Over loses), Over pushes at 152 (Under loses)").
 export function outcomeText(o: Opposition): string {
-  if (o.kind === "MIDDLE" || o.kind === "BOTH_LOSE") return o.middle!;
-  if (o.kind === "PUSH") return `${o.middle}, otherwise one side loses`;
+  if (o.kind === "MIDDLE" || o.kind === "BOTH_LOSE" || o.kind === "PUSH") return o.middle!;
   if (o.kind === "PERIODS") return "different periods";
   return "they can't both win";
 }

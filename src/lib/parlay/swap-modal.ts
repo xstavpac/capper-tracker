@@ -1,11 +1,11 @@
 // What the Parlay Generator's leg cards and Swap modal show, as pure functions
 // (generator-result.tsx renders them). Client-safe, no React.
 import { combineOdds, payoutOn, type CombineLeg } from "@/lib/parlay/combine-odds";
-import type { EngineLeg, LegSwapOptions, SwapOption, SwapTabKey } from "@/lib/parlay/generator";
+import type { EngineLeg, HedgeMarketOption, LegSwapOptions, SwapOption, SwapTabKey } from "@/lib/parlay/generator";
 import type { RankRecordSource } from "@/lib/parlay/pick-record";
 import { PICK_CATEGORY_MARKET_NOUN, type PickCategoryKey } from "@/server/data/stats";
 import { PROP_MARKET_LABELS, type PropMarketKey } from "@/lib/prop-market-key";
-import { asOfText } from "@/lib/parlay/market-lines";
+import { asOfText, hedgeMarketEligible } from "@/lib/parlay/market-lines";
 
 // ---- The modal's tabs ----------------------------------------------------------
 export const SWAP_TAB_LABELS: Record<SwapTabKey, string> = { PRIMARY: "Primary", HEDGE: "Hedge", PARTIAL: "Partial coverage", OTHER_GAMES: "Other games" };
@@ -32,13 +32,19 @@ export const MARKET_SECTION_NOTE = "Not a site pick · Not backed by any capper 
 export const MARKET_ROW_TAG = "Market line";
 // Under a row that can't be swapped in: its price is older than 3 h (the line alone is shown).
 export const MARKET_ROW_STALE_NOTE = "Too old to swap in";
-// Under a prop leg's book line (asked from the server): shown, never swapped in.
-export const MARKET_ROW_DISPLAY_NOTE = "Shown for reference · not swappable";
-export const PROP_HEDGE_LOADING = "Checking the book's line…";
+
+// The market row a tab shows, or null: only the Hedge tab, and only for a full-game moneyline, spread or game total
+// leg (hedgeMarketEligible). A player prop, team total, NRFI or other market never gets the "Unendorsed Hedge Options"
+// section; its Hedge tab is capper picks on the exact opposite, or "No hedge available".
+export function shownHedgeMarket(options: LegSwapOptions | null, leg: { pick: { betType: string; period: string } }, tab: SwapTabKey): HedgeMarketOption | null {
+  if (tab !== "HEDGE" || !options?.hedgeMarket || !hedgeMarketEligible(leg.pick)) return null;
+  return options.hedgeMarket;
+}
 
 // The Hedge tab's count: its capper rows plus the market row when there is one.
-export function tabCount(options: LegSwapOptions, tab: SwapTabKey): number {
-  return options[tab].length + (tab === "HEDGE" && options.hedgeMarket ? 1 : 0);
+export function tabCount(options: LegSwapOptions, tab: SwapTabKey, leg?: { pick: { betType: string; period: string } }): number {
+  const market = leg ? shownHedgeMarket(options, leg, tab) : tab === "HEDGE" ? options.hedgeMarket : null;
+  return options[tab].length + (market ? 1 : 0);
 }
 
 // "FanDuel · -110 · as of 7:42 PM" (no price when it is too old to show).

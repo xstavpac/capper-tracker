@@ -1,20 +1,20 @@
 // Proof for the Swap modal's four tabs as the user defined them (swapRelation in swap-relation.ts, through
 // legSwapOptions in generator.ts), the Hedge tab's market row (hedgeMarketRow / freshnessOf in market-lines.ts),
-// the +1000 live filter, the game-level total label, and the prop hedge price path (getSwapPropHedge with mocked
-// deps: cap 0 never buys, the 95% gate, a started game, the claim, reuse).
+// the +1000 live filter, the game-level total label, and the sportsbook row's limits: ML / spread / game total legs
+// only - a prop, team total or NRFI leg never gets "Unendorsed Hedge Options", and no swap path can buy prop prices.
 // The three examples from the request:
 //   - Bulls under 230.5 (a game total)
 //   - Javonte Williams over 2.5 receptions (a prop)
 //   - Bulls -3.5 (a spread)
-// Pure - no DB, no network. Run with:
+// Pure - no DB, no network (reads the repo's source files for the static check). Run from the repo root with:
 //   node --require ./scripts/server-only-stub.cjs --import tsx src/lib/parlay/swap-relation-acceptance-test.ts
 import { legSwapOptions, type EngineLeg, type GeneratorSettings, type GeneratorSnapshot, type LegSwapOptions } from "@/lib/parlay/generator";
 import type { GeneratorGame, GeneratorPick } from "@/lib/parlay/auto-generate";
 import { swapRelation, partialOrder, periodsNested, statsLinked } from "@/lib/parlay/swap-relation";
-import { freshnessOf, hedgeMarketRow, liveTooLong, swapBetLabel, SWAP_LIVE_MAX_PRICE, type MarketLines } from "@/lib/parlay/market-lines";
-import { pickPropHedge, propHedgeQuery, propHedgeTtlSeconds, type PropOutcome } from "@/lib/parlay/prop-hedge";
-import { getSwapPropHedge, swapPropDailyCreditCap, type SwapPropHedgeDeps } from "@/server/data/swap-prop-hedge";
-import { tabCount } from "@/lib/parlay/swap-modal";
+import { freshnessOf, hedgeMarketEligible, hedgeMarketRow, liveTooLong, swapBetLabel, SWAP_LIVE_MAX_PRICE, type MarketLines } from "@/lib/parlay/market-lines";
+import { shownHedgeMarket, tabCount } from "@/lib/parlay/swap-modal";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
 import { toParlayCandidate, toParlayLeg } from "@/lib/parlay/qualification-core";
 
 let failures = 0;
@@ -169,73 +169,55 @@ function main() {
   check("tabCount: Hedge counts the market row", tabCount({ ...b, hedgeMarket: exactSpread! }, "HEDGE") === b.HEDGE.length + 1 && tabCount(b, "HEDGE") === b.HEDGE.length);
   check("legSwapOptions: no market row without marketLines on the snapshot", b.hedgeMarket === undefined);
 
-  // ---- Prop hedge ------------------------------------------------------------------------------------
-  const pq = propHedgeQuery(byId.get("jw25")!, "americanfootball_nfl");
-  eq("Javonte prop query: the opposite Under 2.5 in player_receptions", pq && [pq.player, pq.side, pq.line, pq.marketKey], ["javonte williams", "Under", 2.5, "player_receptions"]);
-  check("prop query: none for a side", propHedgeQuery(byId.get("bulls35")!, "basketball_nba") === null);
-  eq("prop hedge cache lifetime: 30 min while > 3 h out, 5 min after", [propHedgeTtlSeconds(4 * 3600_000), propHedgeTtlSeconds(2 * 3600_000)], [1800, 300]);
-  const outcomes: PropOutcome[] = [
-    { book: "fanduel", player: "Javonte Williams", side: "Over", point: 3.5, price: 120 },
-    { book: "fanduel", player: "Javonte Williams", side: "Under", point: 3.5, price: -150 },
-  ];
-  const movedQuote = pickPropHedge(outcomes, pq!, at(5), NOW, "receptions");
-  check("prop quote, book at 3.5: labelled as moved with the outcome", movedQuote?.moved === "Book line now Under 3.5 (your leg Over 2.5)" && movedQuote.exact === false && Boolean(movedQuote.outcome), JSON.stringify(movedQuote));
-  eq("prop quote: the exact number when a book hangs it", pickPropHedge([...outcomes, { book: "draftkings", player: "Javonte Williams", side: "Under", point: 2.5, price: 105 }], pq!, at(5), NOW)?.exact, true);
-  eq("prop quote: two different book players matching the name is ambiguous -> none", pickPropHedge([...outcomes, { book: "draftkings", player: "Javonte Williams Jr", side: "Under", point: 2.5, price: 105 }], pq!, at(5), NOW), null);
-  eq("SWAP_PROP_DAILY_CREDIT_CAP: unset or junk is 0, a number is that number", [swapPropDailyCreditCap(undefined), swapPropDailyCreditCap("abc"), swapPropDailyCreditCap("-3"), swapPropDailyCreditCap("25")], [0, 0, 0, 25]);
+  // ---- Sportsbook rows: ML, spread and game total only - never a prop, team total or NRFI -------------------
+  check(
+    "hedgeMarketEligible: full-game ML, spread, game total",
+    ["MONEYLINE", "SPREAD", "TOTAL"].every((betType) => hedgeMarketEligible({ betType, period: "FULL_GAME" })),
+  );
+  eq(
+    "hedgeMarketEligible: never a player prop, team total, NRFI or MLP",
+    ["PLAYER_PROP", "TEAM_TOTAL", "NRFI", "MLP"].map((betType) => hedgeMarketEligible({ betType, period: "FULL_GAME" })),
+    [false, false, false, false]
+  );
+  eq("NRFI leg: no market row even with lines", hedgeMarketRow({ ...byId.get("bullsml")!, betType: "NRFI" } as GeneratorPick, lines(), false, NOW), null);
+  eq("team total leg: no market row even with lines", hedgeMarketRow(byId.get("bullsTTo")!, lines(), false, NOW), null);
+  // A snapshot whose games all carry the book's lines: only the ML / spread / total legs get the row.
+  const linedSnap: GeneratorSnapshot = { ...snap, games: games.map((g) => ({ ...g, marketLines: lines() })) };
+  const linedFor = (legId: string) => legSwapOptions(linedSnap, base, [asLeg(legId), asLeg("anchor")], 0, NOW);
+  eq(
+    "legSwapOptions with lines: ML, spread, game total legs get the market row",
+    ["bullsml", "bulls35", "bullsU2305"].map((id) => linedFor(id).hedgeMarket?.label ?? null),
+    ["Brooklyn Nets ML", "Brooklyn Nets +3.5", "Brooklyn Nets @ Chicago Bulls Over 230.5"]
+  );
+  const propLined = linedFor("jw25");
+  check("legSwapOptions with lines: a prop leg has no market row", propLined.hedgeMarket === undefined && !("propHedge" in propLined), JSON.stringify(Object.keys(propLined)));
+  eq("...its Hedge tab is the capper pick on the exact opposite only", ids(propLined.HEDGE), ["jwu25"]);
+  check("legSwapOptions with lines: a team total leg has no market row", linedFor("bullsTTo").hedgeMarket === undefined);
+  // The modal's gate (shownHedgeMarket): even a market row on the options never shows on a prop leg.
+  const mlLined = linedFor("bullsml");
+  const forced = { ...propLined, hedgeMarket: mlLined.hedgeMarket! };
+  eq("shownHedgeMarket: a prop leg never shows the Unendorsed section", shownHedgeMarket(forced, asLeg("jw25"), "HEDGE"), null);
+  eq("...nor counts it in the Hedge tab", tabCount(forced, "HEDGE", asLeg("jw25")), forced.HEDGE.length);
+  eq("shownHedgeMarket: an ML leg's Hedge tab shows it", shownHedgeMarket(mlLined, asLeg("bullsml"), "HEDGE")?.label, "Brooklyn Nets ML");
+  eq("shownHedgeMarket: never on another tab", shownHedgeMarket(mlLined, asLeg("bullsml"), "PRIMARY"), null);
+  eq("shownHedgeMarket: a prop leg with no capper hedge has nothing (the tab reads 'No hedge available')", [shownHedgeMarket(linedFor("jwRush"), asLeg("jwRush"), "HEDGE"), linedFor("jwRush").HEDGE.length], [null, 0]);
 
-  const run = async () => {
-    const mkDeps = (over: Partial<SwapPropHedgeDeps>) => {
-      const calls = { fetch: 0, claim: 0, logs: [] as Record<string, unknown>[] };
-      const deps: SwapPropHedgeDeps = {
-        now: () => NOW,
-        cap: () => 0,
-        cached: (_k, _t, fn) => fn(),
-        readStored: async () => null,
-        apiKey: () => "key",
-        creditLevel: async () => "normal" as never,
-        callsToday: async () => 0,
-        claim: async () => (calls.claim++, { id: "claim1" }),
-        release: async () => undefined,
-        fetchMarket: async () => (calls.fetch++, outcomes),
-        save: async () => undefined,
-        log: (l) => calls.logs.push(l),
-        ...over,
-      };
-      return { deps, calls };
-    };
-    const zero = mkDeps({});
-    const a0 = await getSwapPropHedge(pq!, zero.deps);
-    check("cap 0 (the default): never calls the fetch, never claims, answers NONE", zero.calls.fetch === 0 && zero.calls.claim === 0 && a0.source === "NONE" && a0.quote === null, JSON.stringify(zero.calls));
-    check("cap 0: logged CAPPED", zero.calls.logs.some((l) => l.outcome === "CAPPED"));
-    const storedOld = { outcomes, asOf: at(120) };
-    const zeroStored = mkDeps({ readStored: async () => storedOld });
-    const a1 = await getSwapPropHedge(pq!, zeroStored.deps);
-    check("cap 0 with a stored line: the stored price with its as-of, no fetch", zeroStored.calls.fetch === 0 && a1.source === "STORED" && a1.quote?.asOf === storedOld.asOf, JSON.stringify(a1));
-    const reuse = mkDeps({ cap: () => 10, readStored: async () => ({ outcomes, asOf: at(1) }) });
-    await getSwapPropHedge(pq!, reuse.deps);
-    check("a stored line younger than the cache lifetime is reused, no fetch", reuse.calls.fetch === 0 && reuse.calls.logs.some((l) => l.outcome === "REUSE"));
-    const gate = mkDeps({ cap: () => 10, creditLevel: async () => "stop_lower_priority" as never });
-    await getSwapPropHedge(pq!, gate.deps);
-    check("credits at 95%: no fetch", gate.calls.fetch === 0);
-    const started = mkDeps({ cap: () => 10, now: () => new Date(Date.parse(LATER) + 60_000) });
-    await getSwapPropHedge(pq!, started.deps);
-    check("a started game: never bought", started.calls.fetch === 0);
-    const daily = mkDeps({ cap: () => 2, callsToday: async () => 2 });
-    await getSwapPropHedge(pq!, daily.deps);
-    check("the day's cap reached: no fetch", daily.calls.fetch === 0);
-    const taken = mkDeps({ cap: () => 10, claim: async () => "taken" });
-    await getSwapPropHedge(pq!, taken.deps);
-    check("another request holds the claim: no fetch (de-duplicated)", taken.calls.fetch === 0);
-    const buy = mkDeps({ cap: () => 10 });
-    const a2 = await getSwapPropHedge(pq!, buy.deps);
-    check("cap raised by env only: one fetch, BOUGHT", buy.calls.fetch === 1 && buy.calls.claim === 1 && a2.source === "BOUGHT" && a2.quote !== null, JSON.stringify(a2));
+  // ---- No swap path can buy prop prices from the Odds API -----------------------------------------------
+  const srcFiles = (dir: string, out: string[] = []): string[] => {
+    for (const name of readdirSync(dir)) {
+      const full = join(dir, name);
+      if (statSync(full).isDirectory()) {
+        if (name !== "node_modules") srcFiles(full, out);
+      } else if (/\.tsx?$/.test(name) && !/-test\.ts$/.test(name)) out.push(full);
+    }
+    return out;
   };
+  const offenders = srcFiles(join(process.cwd(), "src")).filter((f) => /swap-prop-hedge|SWAP_PROP_DAILY_CREDIT_CAP|prop-hedge/.test(readFileSync(f, "utf8")));
+  eq("no source file names the swap prop hedge route, its cap or its module", offenders, []);
+  check("the /api/parlay/swap-prop-hedge route is gone", !existsSync(join(process.cwd(), "src/app/api/parlay/swap-prop-hedge")));
 
-  run().then(() => {
-    console.log(failures === 0 ? "\nAll checks passed." : `\n${failures} check(s) FAILED.`);
-    process.exit(failures === 0 ? 0 : 1);
-  });
+  console.log(failures === 0 ? "\nAll checks passed." : `\n${failures} check(s) FAILED.`);
+  process.exit(failures === 0 ? 0 : 1);
 }
 
 main();

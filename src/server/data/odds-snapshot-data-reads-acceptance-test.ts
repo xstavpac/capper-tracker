@@ -27,8 +27,6 @@ const RAW_SQL: Record<string, string> = {
   "src/server/data/recent-swings.ts": "stored lines: one ~150 B row per game (event id, teams, two lines), projected in SQL",
   "src/server/data/league-savant.ts": "per-league aggregates over the latest in-season row, computed in SQL",
   "src/server/data/feed-health.ts": "per-row game counts / freshness, aggregated in SQL",
-  "src/server/data/swap-prop-hedge.ts":
-    "the Swap modal's prop hedge: one event + market + player's seeded outcomes (<= 60 rows of ~80 B), extracted in SQL; only on a Hedge-tab open of a prop leg, behind a 5-30 min shared cache",
 };
 
 function stripComments(input: string): string {

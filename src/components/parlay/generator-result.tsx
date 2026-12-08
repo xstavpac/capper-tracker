@@ -38,7 +38,6 @@ import { SWAP_TAB_KEYS, type BelowGate, type EngineLeg, type GeneratedParlay, ty
 import type { PropMarketKey } from "@/lib/prop-market-key";
 import { shortNames, swapBetLabel } from "@/lib/parlay/market-lines";
 import { TeamMatchup } from "@/components/teams/team-matchup";
-import type { PropHedgeAnswer } from "@/lib/parlay/prop-hedge";
 import { SELECTION_MODES, type SelectionMode } from "@/lib/parlay/selection";
 import { boardBet, type ExposureBet } from "@/lib/parlay/exposure";
 import { BadgeLegend, ExposureTags, HeavyIfSentNotice, ParlaySummary } from "@/components/parlay/exposure-tags";
@@ -56,7 +55,6 @@ import {
   leagueChips,
   leagueTagClass,
   legRecordLabel,
-  MARKET_ROW_DISPLAY_NOTE,
   MARKET_ROW_STALE_NOTE,
   MARKET_ROW_TAG,
   MARKET_SECTION_NOTE,
@@ -66,8 +64,8 @@ import {
   OUTSIDE_BET_TYPES_GROUP,
   OTHER_GAMES_NOTE,
   OTHER_GAMES_SECTION,
-  PROP_HEDGE_LOADING,
   SAME_GAME_SECTION,
+  shownHedgeMarket,
   strengthOrder,
   SWAP_EMPTY,
   SWAP_STAKE,
@@ -322,7 +320,7 @@ const TAB_COUNT_OFF: Record<SwapTabKey, string> = {
 // The Hedge tab's book row: the sportsbook's line on the exact opposite, no capper. With `leg` (a price, not stale) it
 // is a radio like any other row and Update Leg swaps it in as a MARKET leg; without, it is shown and can't be chosen.
 type MarketRowView = { label: string; book: string; price: number | null; asOf: string; freshness: "FRESH" | "AGED" | "STALE"; live?: boolean; moved?: string; outcome?: string; leg?: SwapOption };
-function MarketHedgeRow({ row, index, selected, onSelect, displayOnly }: { row: MarketRowView; index: number; selected: string; onSelect: (id: string) => void; displayOnly?: boolean }) {
+function MarketHedgeRow({ row, index, selected, onSelect }: { row: MarketRowView; index: number; selected: string; onSelect: (id: string) => void }) {
   const id = row.leg?.pick.pickId;
   const on = id !== undefined && selected === id;
   const body = (
@@ -336,7 +334,7 @@ function MarketHedgeRow({ row, index, selected, onSelect, displayOnly }: { row: 
         {marketRowMeta(row, formatAmericanOdds)}
       </p>
       {row.outcome && <p className="text-[11.5px] font-semibold text-[#15803D] dark:text-[#4ADE80]">{row.outcome}</p>}
-      {!id && <p data-swap-market-disabled className="text-[10.5px] font-medium text-muted-foreground">{displayOnly ? MARKET_ROW_DISPLAY_NOTE : MARKET_ROW_STALE_NOTE}</p>}
+      {!id && <p data-swap-market-disabled className="text-[10.5px] font-medium text-muted-foreground">{MARKET_ROW_STALE_NOTE}</p>}
     </div>
   );
   return (
@@ -348,7 +346,7 @@ function MarketHedgeRow({ row, index, selected, onSelect, displayOnly }: { row: 
         </label>
       ) : (
         <div aria-disabled="true" className="flex cursor-not-allowed items-center gap-3 rounded-xl px-2 py-2.5 opacity-70">
-          <input type="radio" disabled aria-label={row.label + " - " + (displayOnly ? MARKET_ROW_DISPLAY_NOTE : MARKET_ROW_STALE_NOTE)} className="h-4 w-4 shrink-0" />
+          <input type="radio" disabled aria-label={row.label + " - " + MARKET_ROW_STALE_NOTE} className="h-4 w-4 shrink-0" />
           {body}
         </div>
       )}
@@ -429,20 +427,8 @@ export function SwapModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per open
   }, []);
 
-  // A prop leg's book line on its exact opposite: asked for only once the Hedge tab is opened (it may cost an Odds API
-  // credit when the server's cap allows), once per open of the modal.
-  const [propHedge, setPropHedge] = useState<"idle" | "loading" | PropHedgeAnswer | "failed">("idle");
-  const propQuery = options?.propHedge;
-  useEffect(() => {
-    if (tab !== "HEDGE" || !propQuery || propHedge !== "idle") return;
-    setPropHedge("loading");
-    fetch("/api/parlay/swap-prop-hedge", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(propQuery) })
-      .then((r) => (r.ok ? (r.json() as Promise<PropHedgeAnswer>) : Promise.reject(new Error("HTTP " + r.status))))
-      .then((a) => setPropHedge(a))
-      .catch(() => setPropHedge("failed"));
-  }, [tab, propQuery, propHedge]);
-  const propQuote = typeof propHedge === "object" ? propHedge.quote : null;
-  const marketRow: MarketRowView | null = options?.hedgeMarket ?? propQuote ?? null;
+  // The sportsbook row: Hedge tab only, and only on a full-game ML / spread / game total leg (never a prop).
+  const marketRow: MarketRowView | null = shownHedgeMarket(options, leg, tab);
 
   const rows = options ? tabRows(options, tab, league) : [];
   // The same-game tabs: the rows that clear the gate, then "Below your gate" (collapsed).
@@ -450,7 +436,7 @@ export function SwapModal({
   // Other games: its rows on the leg's own game first, under "Same game", then the other games.
   const sameGameRows = groups.clears.filter((o) => o.sameGameSection);
   const sectioned = tab === "OTHER_GAMES" && sameGameRows.length > 0;
-  const hedgeMarketShown = tab === "HEDGE" && (marketRow !== null || propHedge === "loading");
+  const hedgeMarketShown = marketRow !== null;
   const [showBelow, setShowBelow] = useState(false);
   const [showOutside, setShowOutside] = useState(false);
   // Open by default: on a leg with no capper hedge it is the tab's only row.
@@ -578,7 +564,7 @@ export function SwapModal({
           >
             {SWAP_TAB_KEYS.map((key) => {
               const on = key === tab;
-              const count = options ? tabCount(options, key) + (key === "HEDGE" && !options.hedgeMarket && propQuote ? 1 : 0) : 0;
+              const count = options ? tabCount(options, key, leg) : 0;
               return (
                 <button
                   key={key}
@@ -714,15 +700,9 @@ export function SwapModal({
                   {showOutside && <ul className="divide-y divide-[#0F1420]/[0.06] dark:divide-white/10">{groups.outside.map(row)}</ul>}
                 </div>
               )}
-              {tab === "HEDGE" && (marketRow || propHedge === "loading") && (
-                <MarketHedgeSection count={marketRow ? 1 : 0} open={showMarket} onToggle={() => setShowMarket((v) => !v)}>
-                  {marketRow ? (
-                    <MarketHedgeRow row={marketRow} index={index} selected={selected} onSelect={setSelected} displayOnly={!options.hedgeMarket} />
-                  ) : (
-                    <li data-swap-market-loading className="px-2 py-2 text-[11.5px] font-medium text-muted-foreground">
-                      {PROP_HEDGE_LOADING}
-                    </li>
-                  )}
+              {marketRow && (
+                <MarketHedgeSection count={1} open={showMarket} onToggle={() => setShowMarket((v) => !v)}>
+                  <MarketHedgeRow row={marketRow} index={index} selected={selected} onSelect={setSelected} />
                 </MarketHedgeSection>
               )}
             </div>

@@ -65,7 +65,7 @@ export type GeneratorGame = {
   // The book's main lines (market-lines.ts) for the Swap modal's Hedge row: pre-game from the board and the import's
   // newer listing, a started game from FanDuel's live listing only. Absent when none / on older snapshots.
   marketLines?: MarketLines;
-  // The Odds API sport key the game lists under (the prop hedge price asks under it). Absent on older snapshots.
+  // The Odds API sport key the game lists under (the Hedge row's market lines are read under it). Absent on older snapshots.
   sportKey?: string;
 };
 
