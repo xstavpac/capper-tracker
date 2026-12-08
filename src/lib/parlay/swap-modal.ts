@@ -25,9 +25,15 @@ export const OTHER_GAMES_NOTE = "Not in your parlay · clears your win-rate bar"
 // Other games' two sections.
 export const SAME_GAME_SECTION = "Same game";
 export const OTHER_GAMES_SECTION = "Other games";
-// The Hedge tab's book row: never a capper pick, never swappable.
+// The Hedge tab's book row: never a capper pick. It sits in its own section at the bottom of the Hedge tab, after
+// "Clears your gate" and "Below your gate"; a row with a price can be swapped in (a MARKET leg), one without can't.
+export const MARKET_SECTION_TITLE = "Unendorsed Hedge Options";
+export const MARKET_SECTION_NOTE = "Not a site pick · Not backed by any capper · No record";
 export const MARKET_ROW_TAG = "Market line";
-export const MARKET_ROW_NOTE = "Sportsbook line · no capper · not swappable";
+// Under a row that can't be swapped in: its price is older than 3 h (the line alone is shown).
+export const MARKET_ROW_STALE_NOTE = "Too old to swap in";
+// Under a prop leg's book line (asked from the server): shown, never swapped in.
+export const MARKET_ROW_DISPLAY_NOTE = "Shown for reference · not swappable";
 export const PROP_HEDGE_LOADING = "Checking the book's line…";
 
 // The Hedge tab's count: its capper rows plus the market row when there is one.
@@ -35,14 +41,18 @@ export function tabCount(options: LegSwapOptions, tab: SwapTabKey): number {
   return options[tab].length + (tab === "HEDGE" && options.hedgeMarket ? 1 : 0);
 }
 
-// "-110 · FanDuel · as of 7:42 PM" (no price when it is too old to show).
+// "FanDuel · -110 · as of 7:42 PM" (no price when it is too old to show).
 export function marketRowMeta(row: { book: string; price: number | null; asOf: string; freshness: "FRESH" | "AGED" | "STALE"; live?: boolean }, fmt: (n: number) => string): string {
-  const parts: string[] = [];
+  const parts: string[] = [row.book + (row.live ? " live" : "")];
   if (row.price !== null) parts.push(fmt(row.price));
-  parts.push(row.book + (row.live ? " live" : ""));
   if (row.freshness === "STALE") parts.push("opening line, " + asOfText(row.asOf));
-  else if (row.freshness === "AGED") parts.push(asOfText(row.asOf));
+  else parts.push(asOfText(row.asOf));
   return parts.join(" · ");
+}
+
+// A MARKET leg's card line, in place of the capper: "FanDuel · as of 7:42 PM" (or "FanDuel live").
+export function marketLegMeta(m: { book: string; asOf: string; live: boolean }): string {
+  return m.live ? m.book + " live" : m.book + " · " + asOfText(m.asOf);
 }
 
 // ---- Below your gate, game started, the combined win % -----------------------------
@@ -66,10 +76,15 @@ export const belowGateText = (b: { combinedWinPct: number; gate: number }) => `$
 export const BELOW_GATE_TAG = "Below your gate";
 export const belowGateSwapNote = (b: { combinedWinPct: number; gate: number }) => `below your gate (${belowGateText(b)})`;
 
-// A tab's rows in its two groups: the rows that clear (every row not marked belowGate,
-// your own slip picks included - they are never gated) and the rows below the gate.
-export function gateGroups<R extends { belowGate?: unknown }>(rows: readonly R[]): { clears: R[]; below: R[] } {
-  return { clears: rows.filter((r) => !r.belowGate), below: rows.filter((r) => Boolean(r.belowGate)) };
+// A tab's rows in its groups: the rows that clear (every row not marked belowGate or outsideBetTypes, your own slip
+// picks included - they are never gated), the rows below the gate, and Partial coverage's rows outside your Bet Types.
+export const OUTSIDE_BET_TYPES_GROUP = "Outside your Bet Types";
+export function gateGroups<R extends { belowGate?: unknown; outsideBetTypes?: unknown }>(rows: readonly R[]): { clears: R[]; below: R[]; outside: R[] } {
+  return {
+    clears: rows.filter((r) => !r.belowGate && !r.outsideBetTypes),
+    below: rows.filter((r) => Boolean(r.belowGate) && !r.outsideBetTypes),
+    outside: rows.filter((r) => Boolean(r.outsideBetTypes)),
+  };
 }
 
 // The Other games tab's league chips: All, then each league present, in the order

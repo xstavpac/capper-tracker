@@ -33,7 +33,7 @@
 // Seahawks can cover while Javonte catches one ball), so only these structural links count.
 import { describePick, describeProp, sameGame, samePropPlayer, type ParlayCandidate, type PropDescription } from "@/lib/parlay/relationship-classifier";
 import { derivePickSide } from "@/lib/pick-side";
-import { gradeLine, sidesOpposition, overUnderOpposition, type Grade, type Opposition } from "@/lib/parlay/opposition";
+import { gradeLine, sidesOpposition, overUnderOpposition, overUnderPushNote, sidesPushNote, type Grade, type Opposition } from "@/lib/parlay/opposition";
 
 export type SwapRelation = "PRIMARY" | "HEDGE" | "PARTIAL" | "SAME_GAME_OTHER" | "OTHER_GAME";
 // The Partial tab's market tier: 1 moneylines, 2 spreads, 3 game over / unders, 4 team totals, 5 props and exotics.
@@ -214,13 +214,17 @@ export function outcomeNote(o: Opposition): string | undefined {
   return o.middle ? capital(o.middle) : undefined;
 }
 
-// The note on a same-quantity partial row.
+// The note on a same-quantity partial row. A push-only pair says bet by bet who pushes where (opposition.ts
+// overUnderPushNote / sidesPushNote): Under 151 and Over 152 never push together.
 function sameQuantityNote(a: BetShape, b: BetShape, teamName: (side: Team) => string): string | undefined {
-  if (a.q.kind === "MARGIN" && a.side && b.side && a.side !== b.side) return outcomeNote(sidesOpposition(teamName(a.side), a.spread ?? 0, teamName(b.side), b.spread ?? 0));
+  if (a.q.kind === "MARGIN" && a.side && b.side && a.side !== b.side) {
+    const [ta, sa, tb, sb] = [teamName(a.side), a.spread ?? 0, teamName(b.side), b.spread ?? 0] as const;
+    return sidesPushNote(ta, sa, tb, sb) ?? outcomeNote(sidesOpposition(ta, sa, tb, sb));
+  }
   const over = a.orient === "UP" ? a : b;
   const under = a.orient === "UP" ? b : a;
   const what = a.q.kind === "PLAYER" ? "the stat" : a.q.kind === "TEAM_TOTAL" ? "the team total" : "the total";
-  return outcomeNote(overUnderOpposition(over.k, under.k, what));
+  return overUnderPushNote(over.k, under.k, a.q.kind === "PLAYER" ? "result" : "total") ?? outcomeNote(overUnderOpposition(over.k, under.k, what));
 }
 
 function onSameGame(a: ParlayCandidate, b: ParlayCandidate): boolean {

@@ -12,6 +12,7 @@ import { dueSentLegsWhere, gradeSentLegPool, readDueSentLegs, SENT_LEG_GRADING_S
 import { gradeSportRun } from "@/server/data/grading-run";
 import { loadCandidatePool, matchAgainstPool } from "@/server/data/grading";
 import { textAtLine } from "@/lib/parlay/exposure";
+import { marketTicketLeg } from "@/lib/parlay/my-parlays";
 import { fakeGameResultFindMany, type GameResultRead } from "@/server/data/__fixtures__/fake-game-result-reads";
 
 let failures = 0;
@@ -102,6 +103,23 @@ async function main() {
     const r = await gradeSentLegPool([leg("again", { betType: "TOTAL", betDetail: "Over 43.5", line: 43.5 })], NFL_KEY, "NFL");
     check("a leg no longer PENDING isn't counted", r, { graded: 0, notMatched: 1 });
     writeCount = 1;
+  }
+  {
+    // A MARKET leg (a sportsbook line swapped in from the Swap modal) is stored with no pickId by marketTicketLeg and
+    // graded here like a Hybrid leg: Packers ML loses, Bears -3.5 covers, Under 44.5 wins (Bears 24, Packers 20).
+    writes.length = 0;
+    const game = { eventId: "ev-1", leagueName: "NFL", homeTeam: BEARS, awayTeam: PACKERS, gameTime: KICK.toISOString() };
+    const stored = [
+      marketTicketLeg({ kind: "MARKET", ...game, bet: { market: "h2h", side: "away", point: null }, odds: 150 }),
+      marketTicketLeg({ kind: "MARKET", ...game, bet: { market: "spreads", side: "home", point: -3.5 }, odds: -110 }),
+      marketTicketLeg({ kind: "MARKET", ...game, bet: { market: "totals", side: "under", point: 44.5 }, odds: -110 }),
+    ];
+    check("MARKET legs are stored pickless (the due-leg read picks them up)", stored.map((s) => s.pickId), [null, null, null]);
+    const due = stored.map((s, i) => leg("mkt-" + i, { betType: s.betType as DueSentLeg["betType"], betDetail: s.betDetail, line: s.line, pickedSide: s.pickedSide as DueSentLeg["pickedSide"] }));
+    const r = await gradeSentLegPool(due, NFL_KEY, "NFL");
+    const by = Object.fromEntries(writes.map((w) => [w.where.id, w.data.status]));
+    check("MARKET legs graded from the final: Packers ML, Bears -3.5, Under 44.5", [by["mkt-0"], by["mkt-1"], by["mkt-2"]], ["LOSS", "WIN", "WIN"]);
+    check("MARKET legs: counts", r, { graded: 3, notMatched: 0 });
   }
   {
     // The leg lists the teams the other way round (a neutral site): a fuzzy match, graded by team.

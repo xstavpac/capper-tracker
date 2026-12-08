@@ -14,6 +14,7 @@ import { betKeyOf } from "@/lib/parlay/selection";
 import { resolveParlayStatus, type LegGradeStatus } from "@/lib/parlay/parlay-status";
 import { normalizeName } from "@/lib/fuzzy-match";
 import { MAX_PARLAY_LEGS } from "@/lib/parlay/leg-cap";
+import { marketBetFields, marketPickId, parseMarketPickId, type MarketBet } from "@/lib/parlay/market-lines";
 
 export type TicketMode = "STANDARD" | "YOUR_PICKS" | "HYBRID";
 export type LegStatus = LegGradeStatus | "NOT_GRADED";
@@ -119,7 +120,11 @@ export type SavePickLeg = TicketGame & {
 export type HybridMarket = "alternate_spreads" | "alternate_totals" | "h2h";
 export type SaveHybridLeg = TicketGame & { kind: "HYBRID"; marketKey: HybridMarket; outcomeName: string; point: number | null; odds: number };
 
-export type SaveTicketInput = { mode: TicketMode; legs: (SavePickLeg | SaveHybridLeg)[] };
+// A MARKET leg (a sportsbook line swapped in on a Standard / Your picks parlay; market-lines.ts): no pick row, so its
+// bet travels as data and is stored with no pickId, graded like a Hybrid leg (sent-parlay-grading.ts).
+export type SaveMarketLeg = TicketGame & { kind: "MARKET"; bet: MarketBet; odds: number };
+
+export type SaveTicketInput = { mode: TicketMode; legs: (SavePickLeg | SaveHybridLeg | SaveMarketLeg)[] };
 
 const MAX_TEXT = 120;
 const MAX_ID = 64;
@@ -168,6 +173,14 @@ export function parseSaveTicketInput(raw: unknown): SaveTicketInput | null {
       if (!marketKey || !outcomeName || point === undefined) return null;
       if ((marketKey === "h2h") !== (point === null)) return null;
       legs.push({ kind: "HYBRID", ...game, marketKey, outcomeName, point, odds });
+    } else if (l.kind === "MARKET" && mode !== "HYBRID") {
+      // The bet as its market id spells it, so one strict reader checks it (parseMarketPickId), on the leg's own game.
+      const b = isObj(l.bet) ? l.bet : null;
+      const point = b && (b.point === null || typeof b.point === "number") ? b.point : undefined;
+      const id = b && point !== undefined && typeof b.market === "string" && typeof b.side === "string" ? marketPickId(game.eventId, { market: b.market, side: b.side, point } as MarketBet) : null;
+      const parsed = id ? parseMarketPickId(id) : null;
+      if (!parsed) return null;
+      legs.push({ kind: "MARKET", ...game, bet: parsed.bet, odds });
     } else return null;
   }
   const pickIds = legs.flatMap((l) => (l.kind === "PICK" ? [l.pickId] : []));
@@ -240,6 +253,14 @@ export function pickTicketLeg(leg: SavePickLeg, row: PickBetRow): NewTicketLeg {
 
 const signed = (n: number) => (n > 0 ? "+" + n : String(n));
 
+// A MARKET leg as a bet: full game, the side by team (the board's teams), no pick. The same fields a Hybrid leg gets,
+// so the grade-picks cron grades it the same way.
+export function marketTicketLeg(leg: SaveMarketLeg): NewTicketLeg {
+  const f = marketBetFields(leg.bet, leg.homeTeam, leg.awayTeam);
+  const base = { eventId: leg.eventId, leagueName: leg.leagueName, homeTeam: leg.homeTeam, awayTeam: leg.awayTeam, gameTime: leg.gameTime, betType: f.betType, period: "FULL_GAME", betDetail: f.betDetail };
+  return { ...base, pickId: null, betKey: betKeyAtLine(base, f.line, false), line: f.line, odds: leg.odds, lineAdjusted: false, pickedSide: f.pickedSide, playerName: null, propMarket: null };
+}
+
 // A Hybrid leg as a bet: full game, the outcome as FanDuel names it (a team, "Over" / "Under").
 export function hybridTicketLeg(leg: SaveHybridLeg): NewTicketLeg {
   const betType = leg.marketKey === "h2h" ? "MONEYLINE" : leg.marketKey === "alternate_spreads" ? "SPREAD" : "TOTAL";
@@ -256,6 +277,7 @@ export function buildTicketLegs(input: SaveTicketInput, rows: ReadonlyMap<string
   const out: NewTicketLeg[] = [];
   for (const l of input.legs) {
     if (l.kind === "HYBRID") out.push(hybridTicketLeg(l));
+    else if (l.kind === "MARKET") out.push(marketTicketLeg(l));
     else {
       const row = rows.get(l.pickId);
       if (row) out.push(pickTicketLeg(l, row));
@@ -272,13 +294,17 @@ export type SentFanDuelLeg = { pickId: string; status: string; fanDuelOdds: numb
 
 // legs: the answer's legs left in the slip (removed ones already out); games: pick id -> the game it was shown under.
 export function standardTicketInput(mode: "STANDARD" | "YOUR_PICKS", legs: readonly SentFanDuelLeg[], games: ReadonlyMap<string, TicketGame>): SaveTicketInput | null {
-  const out: SavePickLeg[] = [];
+  const out: (SavePickLeg | SaveMarketLeg)[] = [];
   for (const l of legs) {
     if (l.status !== "matched" && l.status !== "adjusted") continue;
     const game = games.get(l.pickId);
     const odds = l.fanDuelOdds ?? l.pickOdds;
     if (!game || odds === null) continue;
-    out.push({ kind: "PICK", ...game, pickId: l.pickId, odds, sentLine: l.status === "adjusted" && l.sentLine ? l.sentLine.fanDuel : null });
+    const sentLine = l.status === "adjusted" && l.sentLine ? l.sentLine.fanDuel : null;
+    // A MARKET leg: saved with no pickId, at the line FanDuel took.
+    const market = parseMarketPickId(l.pickId);
+    if (market) out.push({ kind: "MARKET", ...game, bet: sentLine !== null && market.bet.point !== null ? { ...market.bet, point: sentLine } : market.bet, odds });
+    else out.push({ kind: "PICK", ...game, pickId: l.pickId, odds, sentLine });
   }
   return out.length > 0 ? { mode, legs: out } : null;
 }

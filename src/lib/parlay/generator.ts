@@ -157,7 +157,7 @@ import { filterSlipPicks, skippedByFilterNote, skippedPickNote } from "@/lib/par
 import type { LivePricing } from "@/lib/parlay/live-price";
 import type { Rule } from "@/lib/parlay/relationship-classifier";
 import { partialOrder, swapRelation, type MarketTier } from "@/lib/parlay/swap-relation";
-import { hedgeMarketRow, liveTooLong, shortNames, type HedgeMarketRow } from "@/lib/parlay/market-lines";
+import { hedgeMarketRow, liveTooLong, marketSwapPick, shortNames, type HedgeMarketRow } from "@/lib/parlay/market-lines";
 import { propHedgeQuery, type PropHedgeQuery } from "@/lib/parlay/prop-hedge";
 import { clampManualSlots, defaultManualSlots, nextRotationUsed, rotationOrder, type CombinedRotation } from "@/lib/parlay/combined-fill";
 import type { SwapLegTrace, TraceCollector } from "@/lib/parlay/run-trace";
@@ -293,7 +293,11 @@ export type EngineLeg = {
   gameId: string;
   gameLabel: string;
   gameTime: string;
-  source: "SLIP" | "GENERATED";
+  // MARKET: a sportsbook line swapped in by hand from the Hedge tab's "Unendorsed Hedge Options" (market-lines.ts
+  // marketSwapPick): no capper, no record, never gated. Never set by a build.
+  source: "SLIP" | "GENERATED" | "MARKET";
+  // A MARKET leg's quote: the book, when its price was read, and whether it is the live listing.
+  market?: { book: string; asOf: string; live: boolean };
   // The record the card shows (shownRecord, pick-record.ts): the capper's real record
   // in the category across every league (OVERALL; LEAGUE only when there is no
   // all-leagues column), with `leagueSlice` its in-league part. Display only:
@@ -1299,7 +1303,11 @@ function rotationAfter(build: number, slipIds: readonly string[], used: Readonly
 // Game started: when the swapped leg's own game is past its progress cutoff (or kicked off
 // with no progress known) and isn't a target or a slip pick's game, thisGame is empty and
 // gameStarted is set, so the modal says so.
-export type LegAlternatives = { thisGame: SwapOption[]; otherGames: SwapOption[]; gameStarted?: true };
+// Outside your Bet Types: the swapped leg's own game also lists, in `outsideBetTypes`, every pick the Bet Types filter
+// alone keeps out that would otherwise clear (the gate included; a slip pick ungated as always). legSwapOptions keeps
+// only the ones that are Partial coverage, in their own collapsed group: Primary, Hedge and Other games still follow
+// Bet Types (rule 0b).
+export type LegAlternatives = { thisGame: SwapOption[]; otherGames: SwapOption[]; outsideBetTypes: SwapOption[]; gameStarted?: true };
 
 export function legAlternatives(
   snapshot: GeneratorSnapshot,
@@ -1309,7 +1317,7 @@ export function legAlternatives(
   now: Date
 ): LegAlternatives {
   snapshot = snapshotForFill(snapshot, settings.fillFrom);
-  const out: LegAlternatives = { thisGame: [], otherGames: [] };
+  const out: LegAlternatives = { thisGame: [], otherGames: [], outsideBetTypes: [] };
   const swapped = legs[legIndex];
   if (!swapped) return out;
   const maxPerGame = Math.min(MAX_LEGS_PER_GAME, Math.max(1, Math.floor(settings.maxLegsPerGame) || 1));
@@ -1330,16 +1338,23 @@ export function legAlternatives(
 
   // The slip picks not in the parlay (game not over), ungated, in the slip's order.
   const addUnusedSlipPicks = () => {
-    // Bet Types first (0b): a pick the filter skipped is never offered back by hand.
+    // Bet Types first (0b): a pick the filter skipped is never offered back by hand - except on the swapped leg's
+    // own game, where it is kept aside in outsideBetTypes (Partial coverage only, legSwapOptions).
     // A live price past SWAP_LIVE_MAX_PRICE (a blowout's dead side) is never offered, slip pick or not.
-    const unused = filterSlipPicks(snapshot.slipPicks, toIncludeSelection(settings.include)).kept.filter((p) => !inParlay.has(p.pickId) && slipPickUsable(p, settings, now) && !liveTooLong(p));
-    for (const p of rankSlip(unused, snapshot.leagueRecords, scoreOf)) {
-      const tab = tabOf(p.gameId);
-      if (!tab) continue;
+    const usable = (p: GeneratorPick) => !inParlay.has(p.pickId) && slipPickUsable(p, settings, now) && !liveTooLong(p);
+    const filtered = filterSlipPicks(snapshot.slipPicks, toIncludeSelection(settings.include));
+    const fits = (p: GeneratorPick) => {
       const onGame = legsOn(p.gameId);
-      if (onGame.length >= maxPerGame) continue;
-      if (onGame.some((l) => blocks(toBuildCandidate(p, snapshot.leagueRecords), toBuildCandidate(l, snapshot.leagueRecords)).blocked)) continue;
+      if (onGame.length >= maxPerGame) return false;
+      return !onGame.some((l) => blocks(toBuildCandidate(p, snapshot.leagueRecords), toBuildCandidate(l, snapshot.leagueRecords)).blocked);
+    };
+    for (const p of rankSlip(filtered.kept.filter(usable), snapshot.leagueRecords, scoreOf)) {
+      const tab = tabOf(p.gameId);
+      if (!tab || !fits(p)) continue;
       add(tab, { ...slipLegOf(p, snapshot), ...combinedOf(p) });
+    }
+    for (const p of rankSlip(filtered.skipped.filter((p) => usable(p) && p.gameId === swapped.gameId), snapshot.leagueRecords, scoreOf)) {
+      if (fits(p)) out.outsideBetTypes.push({ ...slipLegOf(p, snapshot), ...combinedOf(p), outsideBetTypes: true });
     }
   };
 
@@ -1375,6 +1390,9 @@ export function legAlternatives(
   if (swappedGame && !isGameOver(swappedGame, now) && !inPlay(swappedGame)) out.gameStarted = true;
   const found: { tab: Group; c: Candidate }[] = [];
   const below: Candidate[] = [];
+  const outside: Candidate[] = [];
+  // The same checks with every bet type let in: what the Bet Types filter alone keeps out.
+  const ctxAllTypes: QualifyContext = { ...ctx, include: "ALL" };
   for (const game of snapshot.games) {
     if (isGameOver(game, now)) continue;
     const tab = tabOf(game.gameId);
@@ -1385,11 +1403,14 @@ export function legAlternatives(
       if (inParlay.has(pick.pickId) || slipIds.has(pick.pickId) || slipBetKeys?.has(betKeyOf(pick))) continue;
       if (liveTooLong(pick)) continue;
       const q = qualifyPick(pick, game, ctx);
+      // Outside your Bet Types (the swapped leg's own game only): clears every other check, the gate included.
+      const outsideTypes = !q.ok && q.at === "INCLUDED" && tab === "THIS_GAME" && !keepsPick(ctx.include, pick) ? qualifyPick(pick, game, ctxAllTypes) : null;
       // Below the gate: kept for the swapped leg's own game only.
-      const c = q.ok ? q.candidate : q.at === "PASSES_GATE" && tab === "THIS_GAME" ? q.candidate : undefined;
+      const c = q.ok ? q.candidate : q.at === "PASSES_GATE" && tab === "THIS_GAME" ? q.candidate : outsideTypes?.ok ? outsideTypes.candidate : undefined;
       if (!c) continue;
       if (onGame.some((l) => !(sureOfGame(game, l) && sureOfGame(game, pick)) || sameGameConflict(asCandidate(pick), asCandidate(l)) !== null)) continue;
       if (q.ok) found.push({ tab, c });
+      else if (outsideTypes) outside.push(c);
       else below.push(c);
     }
   }
@@ -1400,6 +1421,9 @@ export function legAlternatives(
   // Then the swapped leg's game's picks below the gate, best first.
   below.sort(byRank);
   for (const c of below) add("THIS_GAME", { ...generatedLegOf(c), combinedWinPct: c.score, belowGate: { combinedWinPct: c.score, gate } });
+  // Outside your Bet Types: the generator's, best first, after any of your own (slip picks above).
+  outside.sort(byRank);
+  for (const c of outside) out.outsideBetTypes.push({ ...generatedLegOf(c), combinedWinPct: c.score, outsideBetTypes: true });
   return out;
 }
 
@@ -1407,7 +1431,8 @@ export function legAlternatives(
 // Every alternative above lands in exactly one tab:
 //   PRIMARY      the same bet (other lines / cappers; a side's same team in another market or period). The leg itself
 //                leads it, marked `current`.
-//   HEDGE        only the exact opposite. hedgeMarket (display-only) is the book's line on it, shown above them.
+//   HEDGE        only the exact opposite. hedgeMarket is the book's line on it, in its own "Unendorsed Hedge Options"
+//                section below them: swappable as a MARKET leg while it has a price, never one of the tab's rows.
 //   PARTIAL      same-game picks that win in some of the outcomes the leg loses, by market tier (ML, spreads, game
 //                totals, team totals, props / exotics), full game first, then combined win %.
 //   OTHER_GAMES  first "Same game" (sameGameSection: every other pick on the leg's game, and any it can't read), then
@@ -1420,12 +1445,18 @@ export const emptySwapOptions = (): LegSwapOptions => ({ PRIMARY: [], HEDGE: [],
 // record. belowGate: a same-game row under the user's gate (swappable; the modal lists it
 // in a collapsed "Below your gate" group after the rows that clear). sameGameSection: an
 // Other games row on the leg's own game (listed first, under "Same game").
-export type SwapOption = EngineLeg & { current?: true; note?: string; combinedWinPct?: number; sameGameSection?: true };
+// outsideBetTypes: a Partial coverage row the Bet Types filter alone keeps out (swappable; the modal lists it in a
+// collapsed "Outside your Bet Types" group after the other rows). Never travels onto the leg.
+export type SwapOption = EngineLeg & { current?: true; note?: string; combinedWinPct?: number; sameGameSection?: true; outsideBetTypes?: true };
+// The Hedge tab's market row, with `leg` - the MARKET leg it swaps in - when it can be swapped in (a price, not stale).
+export type HedgeMarketOption = HedgeMarketRow & { leg?: SwapOption };
 // gameStarted: the leg's game has kicked off since the snapshot and isn't a target or a
 // slip pick's game, so its same-game tabs hold nothing but the leg (the build's live rule).
-// hedgeMarket: the book's line on the leg's exact opposite (full-game ML / spread / game total; market-lines.ts).
+// hedgeMarket: the book's line on the leg's exact opposite (full-game ML / spread / game total; market-lines.ts), shown
+// in the Hedge tab's own "Unendorsed Hedge Options" section. It is never in a tab's rows: it never counts toward the
+// gate and never appears in Primary, Partial coverage or Other games.
 // propHedge: what to ask the server for a prop leg's book price (fetched only when its Hedge tab opens).
-export type LegSwapOptions = Record<SwapTabKey, SwapOption[]> & { gameStarted?: true; hedgeMarket?: HedgeMarketRow; propHedge?: PropHedgeQuery };
+export type LegSwapOptions = Record<SwapTabKey, SwapOption[]> & { gameStarted?: true; hedgeMarket?: HedgeMarketOption; propHedge?: PropHedgeQuery };
 
 export function legSwapOptions(snapshot: GeneratorSnapshot, settings: GeneratorSettings, legs: readonly EngineLeg[], legIndex: number, now: Date): LegSwapOptions {
   const out = emptySwapOptions();
@@ -1448,15 +1479,25 @@ export function legSwapOptions(snapshot: GeneratorSnapshot, settings: GeneratorS
     else if (r.rel === "PARTIAL") partial.push({ row, tier: r.tier, period: a.pick.period, combinedWinPct: a.combinedWinPct });
     else sameGame.push({ ...row, sameGameSection: true });
   }
-  // Tier order among the rows that clear the gate, then the below-gate rows in tier order (the modal folds those away).
-  out.PARTIAL = [...partialOrder(partial.filter((p) => !p.row.belowGate)), ...partialOrder(partial.filter((p) => p.row.belowGate))].map((p) => p.row);
+  // Outside your Bet Types: only Partial coverage (the cross-market rule reaches past the filter); the rest stay out.
+  const outside: typeof partial = [];
+  for (const a of alts.outsideBetTypes) {
+    const r = swapRelation(legC, asCandidate(a.pick), (side) => teamName(side));
+    if (r.rel === "PARTIAL") outside.push({ row: r.note ? { ...a, note: r.note } : a, tier: r.tier, period: a.pick.period, combinedWinPct: a.combinedWinPct });
+  }
+  // Tier order among the rows that clear the gate, then the below-gate rows in tier order (the modal folds those away),
+  // then the rows outside your Bet Types in tier order (folded away too).
+  out.PARTIAL = [...partialOrder(partial.filter((p) => !p.row.belowGate)), ...partialOrder(partial.filter((p) => p.row.belowGate)), ...partialOrder(outside)].map((p) => p.row);
   out.OTHER_GAMES = [...sameGame, ...alts.otherGames];
   // The book's line on the exact opposite (no request: the snapshot's lines). None when the game is past its cutoff.
   if (!alts.gameStarted) {
     const game = snapshot.games.find((g) => g.gameId === leg.gameId);
     const started = isStarted(leg.pick, now);
     const market = hedgeMarketRow(leg.pick, game?.marketLines, started, now);
-    if (market) out.hedgeMarket = market;
+    if (market) {
+      const pick = marketSwapPick(leg.pick, market);
+      out.hedgeMarket = pick ? { ...market, leg: marketLegOf(pick, market) } : market;
+    }
     const prop = started ? null : propHedgeQuery(leg.pick, game?.sportKey);
     if (prop) out.propHedge = prop;
   }
@@ -1471,6 +1512,22 @@ function slipLegOf(p: GeneratorPick, snapshot: GeneratorSnapshot): EngineLeg {
   if (shown) return { ...base, record: toLegRecord(shown.record), basis: shown.basis, leagueSlice: shown.leagueSlice, ...(shown.propMarket ? { propMarket: shown.propMarket } : {}) };
   const r = bestAvailableRecord(p, snapshot.leagueRecords);
   return { ...base, record: r ? { wins: r.wins, losses: r.losses, n: r.n, winPct: r.winPct } : null, basis: r?.source ?? null };
+}
+
+// A MARKET leg: the book's line, no capper and no record.
+function marketLegOf(pick: GeneratorPick, row: HedgeMarketRow): EngineLeg {
+  return {
+    pick,
+    gameId: pick.gameId,
+    gameLabel: pick.gameLabel,
+    gameTime: pick.gameTime,
+    source: "MARKET",
+    record: null,
+    basis: null,
+    wilsonLowerBound: null,
+    sameGame: false,
+    market: { book: row.book, asOf: row.asOf, live: row.live },
+  };
 }
 
 function generatedLegOf(c: Candidate): EngineLeg {
@@ -1508,7 +1565,8 @@ export function applyLegSwap(
 ): GeneratedParlay | null {
   snapshot = snapshotForFill(snapshot, settings.fillFrom);
   const options = legSwapOptions(snapshot, settings, parlay.legs, legIndex, now);
-  const chosen = SWAP_TAB_KEYS.flatMap((t) => options[t]).find((l) => !l.current && l.pick.pickId === pickId);
+  // A tab's row, or the Hedge tab's market row when it can be swapped in (its `leg`).
+  const chosen = [...SWAP_TAB_KEYS.flatMap((t) => options[t]), ...(options.hedgeMarket?.leg ? [options.hedgeMarket.leg] : [])].find((l) => !l.current && l.pick.pickId === pickId);
   if (!chosen) return null;
   const out = parlay.legs[legIndex];
   // The leg as the engine builds it: the modal's own fields (note, current) don't travel.
@@ -1516,6 +1574,7 @@ export function applyLegSwap(
   delete picked.note;
   delete picked.current;
   delete picked.combinedWinPct;
+  delete picked.outsideBetTypes;
   // belowGate travels: the leg card and the confirmation say the leg is below your gate.
   const legs: EngineLeg[] = parlay.legs.map((l, i) => (i === legIndex ? { ...picked, handSwapped: true as const } : { ...l }));
   const perGame = new Map<string, number>();
@@ -1705,7 +1764,8 @@ function buildSwap(
   const current = new Map<string, GeneratorPick>(legs.map((l) => [l.pick.pickId, l.pick]));
   const out: EngineSwapLeg[] = legs.map((leg) => {
     // A leg picked by hand from its swap tray counts as one of your picks.
-    if (!inSwapScope(scope, leg.handSwapped ? "SLIP" : leg.source)) return { original: leg, swap: null, unchangedReason: "OUT_OF_SCOPE" };
+    // A MARKET leg is always one picked by hand.
+    if (!inSwapScope(scope, leg.handSwapped || leg.source === "MARKET" ? "SLIP" : leg.source)) return { original: leg, swap: null, unchangedReason: "OUT_OF_SCOPE" };
     // The price floor (price-floor.ts) holds for alternates too: a capped pick is never one.
     const typePicks = (gameById.get(leg.gameId)?.picks ?? []).filter((p) => keepsPick(include, p) && !(priceFloor && belowPriceFloor(p)));
     // The star filters alternates the same way it filters generated legs.

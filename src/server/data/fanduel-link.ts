@@ -12,6 +12,8 @@ import { LIVE_SPORTS, ODDS_API_BASE_URL, readOddsApiCredits } from "@/server/dat
 import { persistOddsApiUsage } from "@/server/data/odds-api-usage";
 import { deferToPlatform } from "@/server/defer-work";
 import { getOwnedSlipPickRows, loadSlipBoards, offBoardSlipPick, picksOnBoards } from "@/server/data/parlay-slip-picks";
+import { marketFanDuelLegInput, type MarketLegRequest } from "@/lib/parlay/market-leg";
+import { isMarketPickId } from "@/lib/parlay/market-lines";
 import {
   buildFanDuelLink,
   type FanDuelDeps,
@@ -353,9 +355,15 @@ async function loadLegs(userId: string, pickIds: string[]): Promise<Map<string, 
   return legs;
 }
 
-export async function getFanDuelLink(userId: string, pickIds: string[], now: Date = new Date()): Promise<FanDuelLinkResponse> {
+// `marketLegs`: the MARKET legs among pickIds (market-leg.ts), built from the request with no DB read; the pick rows
+// are read for the other ids only. A market id with no entry there reads "no longer available".
+export async function getFanDuelLink(userId: string, pickIds: string[], now: Date = new Date(), marketLegs: readonly MarketLegRequest[] = []): Promise<FanDuelLinkResponse> {
   const startedAt = Date.now();
-  const legs = await loadLegs(userId, pickIds);
+  const legs = await loadLegs(userId, pickIds.filter((id) => !isMarketPickId(id)));
+  for (const m of marketLegs) {
+    const input = marketFanDuelLegInput(m, LIVE_SPORTS.find((s) => s.label === m.leagueName)?.key ?? null);
+    if (input) legs.set(m.pickId, input);
+  }
   const built = await buildFanDuelLink(
     pickIds.flatMap((id) => legs.get(id) ?? []),
     oddsApiDeps(now, startedAt)

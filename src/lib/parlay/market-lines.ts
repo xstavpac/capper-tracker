@@ -10,10 +10,12 @@
 //   <= 15 min  FRESH  the price as is
 //   <= 3 h     AGED   the price with "as of 7:42 PM"
 //   >  3 h     STALE  the line only, the price withheld ("opening line, as of ...")
-// The row is display-only: it has no capper and can't be swapped in (no MARKET leg type yet).
+// The row has no capper. It sits in the Hedge tab's own "Unendorsed Hedge Options" section, and a row with a price
+// (not STALE) can be swapped in as a MARKET leg (marketSwapPick below): a synthetic pick, id
+// "market:<event>:<market>:<side>:<point>", no capper, no record, never gated. A row without a price stays display-only.
 import type { GeneratorPick } from "@/lib/parlay/auto-generate";
 import { betShape, outcomeNote } from "@/lib/parlay/swap-relation";
-import { sidesOpposition, overUnderOpposition } from "@/lib/parlay/opposition";
+import { sidesOpposition, overUnderOpposition, overUnderPushNote, sidesPushNote } from "@/lib/parlay/opposition";
 import { periodLabel } from "@/lib/bet-line";
 import type { ParlayCandidate } from "@/lib/parlay/relationship-classifier";
 
@@ -119,9 +121,16 @@ export function swapBetLabel(pick: Pick<GeneratorPick, "betType" | "betDetail" |
 }
 
 // ---- The Hedge tab's market row --------------------------------------------------------------------------
+// The book's bet as data: which market, which outcome, at what number (null for a moneyline). A spread's point is the
+// named side's own ("away" at +3.5).
+export type MarketBetKey = "h2h" | "spreads" | "totals";
+export type MarketBetSide = "home" | "away" | "over" | "under";
+export type MarketBet = { market: MarketBetKey; side: MarketBetSide; point: number | null };
+
 export type HedgeMarketRow = {
   // The book's bet on the other side: "Nets +3.5", "Nets ML", "Nets @ Bulls Over 230.5".
   label: string;
+  bet: MarketBet;
   book: string;
   // null when STALE: the line is shown, the price is not.
   price: number | null;
@@ -153,27 +162,30 @@ export function hedgeMarketRow(leg: LegForRow, lines: MarketLines | undefined, s
   if (!shape) return null;
   const names = shortNames(leg.gameLabel) ?? { away: leg.awayTeam, home: leg.homeTeam };
   const nameOf = (side: "HOME" | "AWAY") => (side === "HOME" ? names.home : names.away);
-  const build = (q: MarketQuote, label: string, exact: boolean, moved?: string, outcome?: string): HedgeMarketRow | null => {
+  const build = (q: MarketQuote, label: string, bet: MarketBet, exact: boolean, moved?: string, outcome?: string): HedgeMarketRow | null => {
     if (lines.live && q.price > SWAP_LIVE_MAX_PRICE) return null;
     const freshness: Freshness = lines.live ? "FRESH" : freshnessOf(q.asOf, now);
-    const row: HedgeMarketRow = { label, book: q.book, price: freshness === "STALE" ? null : q.price, asOf: q.asOf, freshness, live: Boolean(lines.live), exact };
+    const row: HedgeMarketRow = { label, bet, book: q.book, price: freshness === "STALE" ? null : q.price, asOf: q.asOf, freshness, live: Boolean(lines.live), exact };
     if (moved) row.moved = moved;
     if (outcome) row.outcome = outcome;
     return row;
   };
+  const sideKey = (side: "HOME" | "AWAY"): MarketBetSide => (side === "HOME" ? "home" : "away");
 
   if (leg.betType === "MONEYLINE" && shape.side && lines.h2h) {
     const other = shape.side === "HOME" ? "AWAY" : "HOME";
-    return build(other === "HOME" ? lines.h2h.home : lines.h2h.away, nameOf(other) + " ML", true);
+    return build(other === "HOME" ? lines.h2h.home : lines.h2h.away, nameOf(other) + " ML", { market: "h2h", side: sideKey(other), point: null }, true);
   }
   if (leg.betType === "SPREAD" && shape.side && lines.spreads && shape.spread !== undefined) {
     const other = shape.side === "HOME" ? "AWAY" : "HOME";
     const q = other === "HOME" ? lines.spreads.home : lines.spreads.away;
     if (q.point === undefined) return null;
     const label = nameOf(other) + " " + signedLine(q.point);
-    if (q.point === -shape.spread) return build(q, label, true);
+    const bet: MarketBet = { market: "spreads", side: sideKey(other), point: q.point };
+    if (q.point === -shape.spread) return build(q, label, bet, true);
     const moved = `Book line now ${label} (your leg ${nameOf(shape.side)} ${signedLine(shape.spread)})`;
-    return build(q, label, false, moved, outcomeNote(sidesOpposition(nameOf(shape.side), shape.spread, nameOf(other), q.point)));
+    const [ta, tb] = [nameOf(shape.side), nameOf(other)];
+    return build(q, label, bet, false, moved, sidesPushNote(ta, shape.spread, tb, q.point) ?? outcomeNote(sidesOpposition(ta, shape.spread, tb, q.point)));
   }
   if (leg.betType === "TOTAL" && lines.totals) {
     const legOver = shape.orient === "UP";
@@ -181,12 +193,98 @@ export function hedgeMarketRow(leg: LegForRow, lines: MarketLines | undefined, s
     if (q.point === undefined) return null;
     const dir = legOver ? "Under" : "Over";
     const label = `${leg.gameLabel} ${dir} ${q.point}`;
-    if (q.point === shape.k) return build(q, label, true);
+    const bet: MarketBet = { market: "totals", side: legOver ? "under" : "over", point: q.point };
+    if (q.point === shape.k) return build(q, label, bet, true);
     const moved = `Book line now ${dir} ${q.point} (your leg ${legOver ? "Over" : "Under"} ${shape.k})`;
-    const o = legOver ? overUnderOpposition(shape.k, q.point, "the total") : overUnderOpposition(q.point, shape.k, "the total");
-    return build(q, label, false, moved, outcomeNote(o));
+    const [over, under] = legOver ? [shape.k, q.point] : [q.point, shape.k];
+    return build(q, label, bet, false, moved, overUnderPushNote(over, under, "total") ?? outcomeNote(overUnderOpposition(over, under, "the total")));
   }
   return null;
+}
+
+// ---- The MARKET leg: a sportsbook line swapped in ------------------------------------------------------------
+// Its pick id says the whole bet: "market:<event>:<market>:<side>:<point>" (point empty for a moneyline). An event id
+// holding ":" (an off-board game, "pick:<id>") never gets one.
+export const MARKET_PICK_PREFIX = "market:";
+export const isMarketPickId = (id: string): boolean => id.startsWith(MARKET_PICK_PREFIX);
+const MARKET_KEYS: readonly MarketBetKey[] = ["h2h", "spreads", "totals"];
+const SIDES_OF: Record<MarketBetKey, readonly MarketBetSide[]> = { h2h: ["home", "away"], spreads: ["home", "away"], totals: ["over", "under"] };
+
+export function marketPickId(eventId: string, bet: MarketBet): string | null {
+  if (!eventId || eventId.includes(":")) return null;
+  return [MARKET_PICK_PREFIX + eventId, bet.market, bet.side, bet.point === null ? "" : String(bet.point)].join(":");
+}
+
+// The id read back strictly; null for anything that isn't one marketPickId could have written.
+export function parseMarketPickId(id: string): { eventId: string; bet: MarketBet } | null {
+  if (!isMarketPickId(id)) return null;
+  const parts = id.slice(MARKET_PICK_PREFIX.length).split(":");
+  if (parts.length !== 4) return null;
+  const [eventId, m, s, p] = parts;
+  const market = MARKET_KEYS.find((k) => k === m);
+  if (!eventId || !market) return null;
+  const side = SIDES_OF[market].find((x) => x === s);
+  if (!side) return null;
+  if (market === "h2h") return p === "" ? { eventId, bet: { market, side, point: null } } : null;
+  const point = p === "" ? NaN : Number(p);
+  if (!Number.isFinite(point) || Math.abs(point) >= 1000) return null;
+  return { eventId, bet: { market, side, point } };
+}
+
+// The bet as the app stores one: its bet type, the text the graders and FanDuel matching read, its line and side.
+// Full team names ("Bucknell Bison ML"), as a pickless Hybrid leg is written (my-parlays.ts).
+export function marketBetFields(bet: MarketBet, homeTeam: string, awayTeam: string): { betType: "MONEYLINE" | "SPREAD" | "TOTAL"; betDetail: string; line: number | null; pickedSide: "HOME" | "AWAY" | null } {
+  if (bet.market === "totals") return { betType: "TOTAL", betDetail: `${bet.side === "over" ? "Over" : "Under"} ${bet.point}`, line: bet.point, pickedSide: null };
+  const pickedSide = bet.side === "home" ? "HOME" : "AWAY";
+  const team = pickedSide === "HOME" ? homeTeam : awayTeam;
+  if (bet.market === "h2h") return { betType: "MONEYLINE", betDetail: `${team} ML`, line: null, pickedSide };
+  return { betType: "SPREAD", betDetail: `${team} ${signedLine(bet.point ?? 0)}`, line: bet.point, pickedSide };
+}
+
+// A row can be swapped in only with a price: a STALE row (older than 3 h) shows the line alone and stays display-only.
+// A started game with no live listing, or a live price past SWAP_LIVE_MAX_PRICE, never makes a row at all.
+export const marketRowSelectable = (row: Pick<HedgeMarketRow, "price">): boolean => row.price !== null;
+
+// The synthetic pick a selectable row swaps in, on the leg's own game; null when the row can't be swapped in.
+// No capper, no category, no record: capperId is empty and the capper name is the book.
+export function marketSwapPick(leg: GeneratorPick, row: HedgeMarketRow): GeneratorPick | null {
+  if (!marketRowSelectable(row) || row.price === null) return null;
+  const pickId = marketPickId(leg.gameId, row.bet);
+  if (!pickId) return null;
+  const f = marketBetFields(row.bet, leg.homeTeam, leg.awayTeam);
+  const pick: GeneratorPick = {
+    pickId,
+    capperId: "",
+    capperName: row.book,
+    capperColorTag: null,
+    capperIsFavorite: false,
+    category: null,
+    leagueName: leg.leagueName,
+    gameId: leg.gameId,
+    gameLabel: leg.gameLabel,
+    betDetail: row.label,
+    odds: row.price,
+    units: 1,
+    status: "PENDING",
+    betType: f.betType,
+    period: "FULL_GAME",
+    rawBetDetail: f.betDetail,
+    line: f.line,
+    homeTeam: leg.homeTeam,
+    awayTeam: leg.awayTeam,
+    gameTime: leg.gameTime,
+    teamGroup: f.pickedSide ?? "TOTALS",
+    teamLabel: "",
+    teamColor: null,
+    datePosted: row.asOf,
+    oddsSource: "MARKET",
+  };
+  if (leg.gameStatus !== undefined) pick.gameStatus = leg.gameStatus;
+  if (leg.liveState !== undefined) pick.liveState = leg.liveState;
+  if (leg.gameNumber !== undefined) pick.gameNumber = leg.gameNumber;
+  // A live listing's price is a live price: the card marks it "live" and the price floor reads it as one.
+  if (row.live) pick.liveOdds = row.price;
+  return pick;
 }
 
 // "as of 7:42 PM" in the viewer's own time.

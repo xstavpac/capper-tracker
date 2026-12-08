@@ -90,6 +90,60 @@ export function overUnderOpposition(over: number, under: number, what: string): 
   return { kind: "NONE", middle: null };
 }
 
+// ---- A push-only pair, bet by bet (the Swap modal's note) ------------------------------------------------------
+// "push if the total lands 151–152" reads as if both bets push there; for Under 151 / Over 152 the Under pushes at 151
+// while the Over loses, and the Over pushes at 152 while the Under loses. These say, per result, which bet pushes and
+// what the other does, led by what the pair can't do: "No total wins both: Under pushes at 151 (Over loses), Over
+// pushes at 152 (Under loses)". null when the pair isn't PUSH-only (MIDDLE / BOTH_LOSE / NONE keep their own words).
+type PushClause = { text: string; other: Grade | "P" };
+function pushNote(clauses: PushClause[], noun: string): string | null {
+  if (clauses.length === 0) return null;
+  const others = clauses.map((c) => c.other);
+  const lead = others.every((g) => g === "L") ? `No ${noun} wins both: ` : others.every((g) => g === "W") ? `No ${noun} loses both: ` : "";
+  const s = lead + clauses.map((c) => c.text).join(", ");
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+const fate = (g: Grade) => (g === "W" ? "wins" : "loses");
+
+// An over at `over` and an under at `under`; `noun` names a result ("total", "result").
+export function overUnderPushNote(over: number, under: number, noun: string): string | null {
+  if (overUnderOpposition(over, under, "").kind !== "PUSH") return null;
+  const lo = Math.max(0, Math.floor(Math.min(over, under)) - 2);
+  const hi = Math.ceil(Math.max(over, under)) + 2;
+  const clauses: PushClause[] = [];
+  for (let t = lo; t <= hi; t++) {
+    const o = gradeAt(t - over);
+    const u = gradeAt(under - t);
+    if (o === "P" && u === "P") clauses.push({ text: `both push at ${t}`, other: "P" });
+    else if (o === "P") clauses.push({ text: `Over pushes at ${t} (Under ${fate(u)})`, other: u });
+    else if (u === "P") clauses.push({ text: `Under pushes at ${t} (Over ${fate(o)})`, other: o });
+  }
+  return pushNote(clauses, noun);
+}
+
+// Two side bets on opposite teams (spreads; an ML is 0), as sidesOpposition takes them.
+export function sidesPushNote(teamA: string, a: number, teamB: string, b: number): string | null {
+  if (sidesOpposition(teamA, a, teamB, b).kind !== "PUSH") return null;
+  const bet = (team: string, s: number) => team + " " + (s === 0 ? "ML" : s > 0 ? "+" + s : String(s));
+  const betA = bet(teamA, a);
+  const betB = bet(teamB, b);
+  const reach = Math.ceil(Math.max(Math.abs(a), Math.abs(b))) + 2;
+  const clauses: PushClause[] = [];
+  // Team B's wins (m < 0) first, largest margin last, as sidesOpposition lists them.
+  const margins: number[] = [];
+  for (let m = -1; m >= -reach; m--) margins.push(m);
+  for (let m = 1; m <= reach; m++) margins.push(m);
+  for (const m of margins) {
+    const ga = gradeAt(m + a);
+    const gb = gradeAt(-m + b);
+    const result = m > 0 ? `${teamA} wins by ${m}` : `${teamB} wins by ${-m}`;
+    if (ga === "P" && gb === "P") clauses.push({ text: `both push if ${result}`, other: "P" });
+    else if (ga === "P") clauses.push({ text: `${betA} pushes if ${result} (${betB} ${fate(gb)})`, other: gb });
+    else if (gb === "P") clauses.push({ text: `${betB} pushes if ${result} (${betA} ${fate(ga)})`, other: ga });
+  }
+  return pushNote(clauses, "result");
+}
+
 // A pair's outcome in words, as My Parlays' Hedges entries say it.
 export function outcomeText(o: Opposition): string {
   if (o.kind === "MIDDLE" || o.kind === "BOTH_LOSE") return o.middle!;
