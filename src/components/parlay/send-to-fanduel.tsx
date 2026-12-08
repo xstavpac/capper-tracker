@@ -28,6 +28,7 @@ import {
 } from "@/lib/parlay/fanduel-link";
 import { incompleteSameGameGroups } from "@/lib/parlay/same-game-display";
 import { standardTicketInput, type TicketGame } from "@/lib/parlay/my-parlays";
+import { fanDuelLinkRequest } from "@/lib/parlay/market-leg";
 import { saveSentParlayAction } from "@/server/actions/my-parlays";
 import { useMyParlays } from "@/components/parlay/my-parlays-context";
 import { SaveFooter } from "@/components/parlay/exposure-tags";
@@ -35,7 +36,9 @@ import { SaveFooter } from "@/components/parlay/exposure-tags";
 // gameId / gameLabel are what group legs by game for the same-game notice; a
 // leg without them is simply in no group.
 // ticket: the game the leg is shown under, for the My Parlays save; a leg without it is left out of the ticket.
-export type SendLeg = { pickId: string; betDetail: string; gameId?: string; gameLabel?: string; ticket?: TicketGame };
+// odds: the leg's price; read only for a MARKET leg (pick id "market:..."), which has no pick row - it is sent with
+// its game (`ticket`) and price as a marketLegs entry, the way a Hybrid leg names its event / market / outcome / point.
+export type SendLeg = { pickId: string; betDetail: string; odds?: number; gameId?: string; gameLabel?: string; ticket?: TicketGame };
 
 const SEND_TIMEOUT_MS = 35_000;
 
@@ -213,7 +216,7 @@ export function SendToFanDuel({
       const res = await fetch("/api/parlay/fanduel-link", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ pickIds: legs.map((l) => l.pickId) }),
+        body: JSON.stringify(fanDuelLinkRequest(legs)),
         signal: ac.signal,
       });
       if (!res.ok) throw new Error("request failed");
