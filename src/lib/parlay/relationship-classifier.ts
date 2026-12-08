@@ -12,7 +12,7 @@
 // relationship-classifier.mjs and scripts/t2-harness/lib/pick-matching.ts
 // (investigation-only - nothing here imports from scripts/).
 import { derivePickTeamName } from "@/lib/pick-side";
-import { extractLine, normalizeNPlusPlayerProp, nrfiSide, parseAnyPlayerProp, parsePlayerPropLine, type AnyPlayerPropMarket } from "@/lib/bet-line";
+import { extractLine, normalizeNPlusPlayerProp, nrfiSide, parseAnyPlayerProp, parsePlayerPropLine, totalSideFromText, type AnyPlayerPropMarket } from "@/lib/bet-line";
 import { normalizeName } from "@/lib/fuzzy-match";
 import { deriveTeamTotalTarget } from "@/lib/team-total-target";
 import { sameEasternDay } from "@/lib/dates";
@@ -69,18 +69,6 @@ const LEVEL_BY_BET_TYPE: Record<string, Level> = {
   TEAM_TOTAL: "TEAM",
   NRFI: "FIRST_INNING",
 };
-
-// TOTAL/TEAM_TOTAL direction, read straight from betDetail text - same
-// substring check the harness's overUnderSide used (not the o/u-shorthand
-// pattern parsePlayerPropLine recognizes for player props elsewhere in this
-// app; TOTAL/TEAM_TOTAL betDetail text in the real data is always spelled
-// out "Over"/"Under").
-function overUnderFromText(betDetail: string | null): "OVER" | "UNDER" | null {
-  const text = (betDetail ?? "").toLowerCase();
-  if (text.includes("over")) return "OVER";
-  if (text.includes("under")) return "UNDER";
-  return null;
-}
 
 function resolvedLine(pick: PickInput): number | null {
   if (pick.line !== null && pick.line !== undefined) return pick.line;
@@ -145,7 +133,8 @@ export function describePick(pick: PickInput, game: GameInput): PickDescription 
     direction = side === "YES_RUN" ? "OVER" : side === "NO_RUN" ? "UNDER" : null;
     if (!direction) reason = "betDetail doesn't match NRFI/YRFI text patterns";
   } else {
-    direction = overUnderFromText(pick.betDetail);
+    // The same reader grading and the records use, shorthand included ("U142", "o44.5").
+    direction = totalSideFromText(pick.betDetail);
     if (!direction) reason = 'betDetail has neither "over" nor "under" text';
   }
 

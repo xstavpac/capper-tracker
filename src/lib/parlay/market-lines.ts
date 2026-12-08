@@ -16,7 +16,7 @@
 import type { GeneratorPick } from "@/lib/parlay/auto-generate";
 import { betShape, outcomeNote } from "@/lib/parlay/swap-relation";
 import { sidesOpposition, overUnderOpposition, overUnderPushNote, sidesPushNote } from "@/lib/parlay/opposition";
-import { periodLabel } from "@/lib/bet-line";
+import { periodLabel, totalSideFromText } from "@/lib/bet-line";
 import type { ParlayCandidate } from "@/lib/parlay/relationship-classifier";
 
 // ---- Live prices too long to swap to -------------------------------------------------------------
@@ -114,8 +114,8 @@ const periodPrefix = (period: string, league: string) => (period === "FULL_GAME"
 // for "Bulls under 230.5". Every other bet keeps its own label. Display only: the stored pick is unchanged.
 export function swapBetLabel(pick: Pick<GeneratorPick, "betType" | "betDetail" | "rawBetDetail" | "line" | "period" | "gameLabel" | "leagueName">): string {
   if (pick.betType !== "TOTAL") return pick.betDetail;
-  const text = (pick.rawBetDetail ?? pick.betDetail ?? "").toLowerCase();
-  const dir = text.includes("over") ? "Over" : text.includes("under") ? "Under" : null;
+  const side = totalSideFromText(pick.rawBetDetail ?? pick.betDetail ?? "");
+  const dir = side === "OVER" ? "Over" : side === "UNDER" ? "Under" : null;
   if (!dir || pick.line == null || !pick.gameLabel) return pick.betDetail;
   return `${pick.gameLabel} ${periodPrefix(pick.period, pick.leagueName)}${dir} ${pick.line}`;
 }
