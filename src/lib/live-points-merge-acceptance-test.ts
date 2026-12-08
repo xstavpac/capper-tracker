@@ -16,7 +16,7 @@ function check(label: string, actual: unknown, expected: unknown) {
 const M = 60 * 1000;
 const T0 = Date.parse("2026-12-02T01:07:00Z");
 
-check("window is 3 minutes", LOCAL_NEAR_SERVER_MS, 3 * M);
+check("window is half a cron tick", LOCAL_NEAR_SERVER_MS, 2.5 * M);
 
 // Server rows at :07 and :22 (cron), local points around them.
 const server = [{ t: T0, v: -24 }, { t: T0 + 15 * M, v: -30 }];
@@ -25,21 +25,22 @@ const server = [{ t: T0, v: -24 }, { t: T0 + 15 * M, v: -30 }];
     { t: T0 - 10 * M, v: -10 }, // far from any server row: kept
     { t: T0 - 2 * M, v: -38 }, // 2 min before the :07 row: dropped (the -38 vs -24 stack)
     { t: T0 + 1 * M, v: -25 }, // 1 min after: dropped
-    { t: T0 + 3 * M, v: -26 }, // exactly 3 min: dropped (within +-3 min)
-    { t: T0 + 3 * M + 1, v: -27 }, // just past 3 min: kept
+    { t: T0 + 2.5 * M, v: -26 }, // exactly 2.5 min: dropped
+    { t: T0 + 2.5 * M + 1, v: -27 }, // just past: kept
     { t: T0 + 8 * M, v: -28 }, // kept
   ];
   check(
-    "local points within +-3 min of a server row are dropped, the rest kept, sorted with the server rows",
+    "local points within +-2.5 min of a server row are dropped, the rest kept, sorted with the server rows",
     mergeServerAndLocal(server, local).map((p) => p.v),
     [-10, -24, -27, -28, -30]
   );
 }
 {
-  // The newest local point 1 min after the newest server row carries the live net now: kept.
+  // A tick's server row wins over the tab's point for it, the newest included: the header's number is the
+  // chart's own "now" point (withCurrent), not a stored one.
   const local = [{ t: T0 + 10 * M, v: -29 }, { t: T0 + 16 * M, v: -31 }];
-  check("the newest local point, newer than every server row, is kept even near one", mergeServerAndLocal(server, local).map((p) => p.v), [-24, -29, -30, -31]);
-  // ...but not when a server row is newer (a device clock running behind).
+  check("a newest local point near a server row is that tick's: dropped", mergeServerAndLocal(server, local).map((p) => p.v), [-24, -29, -30]);
+  // Nor when a server row is newer (a device clock running behind).
   const behind = [{ t: T0 + 14 * M, v: -31 }];
   check("a newest local point older than the newest server row is dropped near it", mergeServerAndLocal(server, behind).map((p) => p.v), [-24, -30]);
 }

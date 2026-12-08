@@ -99,8 +99,8 @@ async function main() {
       .filter((l) => !/^\s*\/\//.test(l))
       .join("\n");
     check("no write of any kind", /INSERT|UPDATE|DELETE|\$executeRaw/i.test(code), false);
-    check("the today read selects two columns", /SELECT floor\(extract\(epoch FROM s\.ts\) \* 1000\)::float8 AS t, s\."netCents" AS c\n\s*FROM live_snapshots s/.test(sql), true);
-    check("the range read selects day, ts, netCents and a final flag only (no counts, no bySport)", /AS d, floor\(extract\(epoch FROM s\.ts\) \* 1000\)::float8 AS t, s\."netCents" AS c,\n\s*\(s\.source = \$\{SNAPSHOT_SOURCE\.final\}\) AS f\n\s*FROM live_snapshots s/.test(sql) && !/bySport|winning|pending/.test(code), true);
+    check("the today read selects ts, netCents, a live flag and the graded count", /SELECT floor\(extract\(epoch FROM s\.ts\) \* 1000\)::float8 AS t, s\."netCents" AS c,\n\s*\(s\.winning \+ s\.losing \+ s\.tied > 0\)::int AS o, s\.graded AS g\n\s*FROM live_snapshots s/.test(sql), true);
+    check("the range read selects day, ts, netCents, a final flag and the live flag only (no bySport)", /AS d, floor\(extract\(epoch FROM s\.ts\) \* 1000\)::float8 AS t, s\."netCents" AS c,\n\s*\(s\.winning \+ s\.losing \+ s\.tied > 0\)::int AS o, \(s\.source = \$\{SNAPSHOT_SOURCE\.final\}\) AS f\n\s*FROM live_snapshots s/.test(sql) && !/bySport|pending/.test(code), true);
     check("the range read is bounded by slateDate on both ends (the (userId, slateDate, ts) index)", /s\."slateDate" >= \$\{fromKey\}::date AND s\."slateDate" <= \$\{toKey\}::date/.test(sql), true);
     check("no users read: the session's Supabase id is joined in SQL", (sql.match(/u\."supabaseId" = \$\{supabaseId\}/g) ?? []).length, 2);
   }

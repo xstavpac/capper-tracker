@@ -881,10 +881,10 @@ export const STATEMENT_FIXTURES: StatementFixture[] = [
     "expectFlags": []
   },
   {
-    "name": "Picks Pulse rows (livePulseRowsQuery)",
+    "name": "Market Pulse rows (livePulseRowsQuery)",
     "run": "prod pg_stat_statements 2026-12-07 (queryid -4383135479283435743)",
     "sql": "SELECT p.id, p.units, p.odds, p.status::text AS status, p.\"gameTime\", CASE WHEN p.status = $4 THEN p.\"betType\"::text END AS \"betType\", CASE WHEN p.status = $5 THEN p.\"betDetail\" END AS \"betDetail\", CASE WHEN p.status = $6 THEN p.line END AS line, CASE WHEN p.status = $7 THEN p.period::text END AS period, CASE WHEN p.status = $8 THEN p.\"pickedSide\"::text END AS \"pickedSide\", CASE WHEN p.status = $9 THEN p.\"homeTeam\" END AS \"homeTeam\", CASE WHEN p.status = $10 THEN p.\"awayTeam\" END AS \"awayTeam\", CASE WHEN p.status = $11 THEN p.\"gameNumber\" END AS \"gameNumber\", CASE WHEN p.status = $12 THEN s.name END AS \"sportName\" FROM picks p JOIN sports s ON s.id = p.\"sportId\" WHERE p.\"userId\" = $1 AND p.\"gameTime\" >= $2 AND p.\"gameTime\" < $3 AND p.status <> $13",
-    "expectLabel": "Picks Pulse rows",
+    "expectLabel": "Market Pulse rows",
     "expectFlags": []
   },
   {

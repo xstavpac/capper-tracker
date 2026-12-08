@@ -5,8 +5,9 @@
 //   1. readGate: per feed sport, is there a started, ungraded pick that could still be in play
 //      (PENDING, not an MLP, started within LIVE_WINDOW_MS, today's slate), or a pick graded in the
 //      last FINAL_LOOKBACK_MS? Returns only the sports where either is true; none -> the run ends.
-//   2. The score feeds of the sports with a started pick (getLiveScoresForSport: the shared,
-//      cached feed the Live board reads). No database.
+//   2. The score feeds of the sports with a started pick (readCronScores: the shared cache the Live board
+//      reads when it is fresh, else the free feed directly - the cache serves expired entries, which put
+//      every row one run behind). No database.
 //   3. readBetKeys: the DISTINCT bet keys (BetKey, lib/live-portfolio.ts) of every user's PENDING
 //      picks near a started feed game, one row per game with its markets as a JSON array. The app
 //      values each key ONCE (valueBetKey, the same function the /picks page runs per pick). Egress
@@ -22,7 +23,11 @@
 // handled picks has started. Handled = what grading handles: a league the score feed carries, not an
 // MLP. MLP picks, other leagues, and picks the feed can't value (no feed match once started, a live
 // game with no settle spec, postponed / cancelled) count as Pending but never keep a user writing.
-// Final-but-ungraded picks (AWAITING_GRADE) don't either: no more flat tails.
+// Final-but-ungraded picks (AWAITING_GRADE) don't either: no more flat tails. But when the last movable
+// pick ends and a grade is still owed, ONE more row records that step (net, awaiting or graded changed
+// from the user's last row), so the line ends where the page's number does.
+// Delayed or missing scores hold: a league whose feed can't be read (keyUnreadable, lib/live-portfolio.ts)
+// gets a user no row when their last row valued a pick of it - a row there would drop that value to 0.
 // The final row (source 4, FINAL_SOURCE): exactly one when every handled pick of the slate is graded,
 // for a user who wrote a live row since their last final row. Unhandled pending picks don't hold it.
 //
@@ -36,7 +41,8 @@ import { prisma } from "@/lib/prisma";
 import { addDaysToDateKey, easternDateRange, easternDefaultDayKey } from "@/lib/dates";
 import { MAX_GAME_TIME_DRIFT_MS } from "@/lib/game-time-drift";
 import { LIVE_WINDOW_MS } from "@/lib/pick-display";
-import { valueBetKey, type BetKeyValue, type ScoresBySport } from "@/lib/live-portfolio";
+import { keyUnreadable, valueBetKey, type BetKey, type BetKeyValue, type ScoresBySport } from "@/lib/live-portfolio";
+import { FREE_SCORE_FEEDS, readFreshLiveScores } from "@/server/data/fresh-live-scores";
 import { BY_SPORT_FIELDS, BY_SPORT_VERSION, type BySportField } from "@/lib/live-snapshot-by-sport";
 import { SNAPSHOT_SOURCE } from "@/lib/live-points";
 import type { SettleSpec } from "@/lib/settle";
@@ -62,9 +68,10 @@ const KEY_BY_NAME = new Map<string, string>(LIVE_SPORTS.map((s) => [s.label, s.k
 //   P             pending, can still move                     (movable)
 //   X             pending, can't move: the feed can't value it
 //   AW/AL/AP/AN   final, awaiting grade: settles WIN / LOSS / PUSH / doesn't settle
+//   H             pending, score delayed or missing (keyUnreadable): holds the user's row
 // Set in SQL, never sent: G (graded), U (unhandled: MLP or a league the feed doesn't carry), and, for a
 // pending pick whose key wasn't read (no started feed game near it), P when it starts later, else X.
-export type KeyCode = "W" | "L" | "T" | "P" | "X" | "AW" | "AL" | "AP" | "AN";
+export type KeyCode = "W" | "L" | "T" | "P" | "X" | "H" | "AW" | "AL" | "AP" | "AN";
 
 export function codeOf(v: BetKeyValue): KeyCode {
   switch (v.state) {
@@ -239,12 +246,8 @@ export function specForKey(k: BetKeyColumns, sportKey: string | null): SettleSpe
 export function valueKeys(keys: BetKeyColumns[], sportKeyById: Map<string, string>, scores: ScoresBySport, now: Date): KeyCode[] {
   return keys.map((k) => {
     const sportKey = sportKeyById.get(k.sportId) ?? null;
-    const v = valueBetKey(
-      { sportKey, homeTeam: k.homeTeam, awayTeam: k.awayTeam, gameTimeIso: new Date(k.gameTimeMs).toISOString(), gameNumber: k.gameNumber, spec: specForKey(k, sportKey) },
-      scores,
-      now
-    );
-    return codeOf(v);
+    const key: BetKey = { sportKey, homeTeam: k.homeTeam, awayTeam: k.awayTeam, gameTimeIso: new Date(k.gameTimeMs).toISOString(), gameNumber: k.gameNumber, spec: specForKey(k, sportKey) };
+    return keyUnreadable(key, scores, now) ? "H" : codeOf(valueBetKey(key, scores, now));
   });
 }
 
@@ -263,6 +266,9 @@ const BY_SPORT_SQL: Record<BySportField, Prisma.Sql> = {
 };
 export const BY_SPORT_ARRAY_SQL = Prisma.sql`jsonb_build_array(${Prisma.join(BY_SPORT_FIELDS.map((f) => BY_SPORT_SQL[f]))})`;
 
+// The fields of a stored bySport entry that mean a pick of that sport had a value to hold.
+const VALUED_FIELDS: BySportField[] = ["winning", "losing", "tied", "awaitingGrade"];
+
 // JS's Math.round(Math.round(x * 100) / 100 * 100) (computeLivePortfolio's round2, then the old
 // snapshot's cents): Math.round is floor(x + 0.5), never Postgres' round().
 const cents = (x: Prisma.Sql) => Prisma.sql`floor(floor((${x}) * 100 + 0.5) / 100 * 100 + 0.5)::int`;
@@ -276,6 +282,8 @@ export type WriteParams = {
   now: Date;
   liveSportIds: string[];
   gradedSportIds: string[];
+  // Leagues whose feed couldn't be read this run: their started pending picks hold.
+  heldSportIds: string[];
   keys: BetKeyColumns[];
   codes: KeyCode[];
 };
@@ -307,6 +315,8 @@ export async function writeSnapshots(w: WriteParams): Promise<WriteResult> {
     sp AS (
       SELECT p."userId", s.name AS sport, p.units, p.odds,
         (p."gameTime" <= ${now} AND p."betType" <> 'MLP' AND s.name = ANY(${FEED_SPORT_NAMES}::text[])) AS started,
+        (p.status = 'PENDING' AND p."betType" <> 'MLP' AND p."gameTime" >= ${liveLo} AND p."gameTime" <= ${now}
+          AND (p."sportId" = ANY(${w.heldSportIds}::text[]) OR COALESCE(o.code = 'H', false))) AS held,
         CASE
           WHEN p.status <> 'PENDING' THEN 'G' || p.status::text
           WHEN p."betType" = 'MLP' OR NOT (s.name = ANY(${FEED_SPORT_NAMES}::text[])) THEN 'U'
@@ -320,27 +330,28 @@ export async function writeSnapshots(w: WriteParams): Promise<WriteResult> {
     ps AS (
       SELECT x.*, ${cents(Prisma.sql`x.net`)} AS cents FROM (
         SELECT p."userId", p.sport,
-          COALESCE(sum(floor(${WIN_UNITS} * 100 + 0.5)) FILTER (WHERE p.code = 'GWIN' AND p.odds <> 0), 0)::float8 AS win_cents,
+          COALESCE(sum(${WIN_UNITS}) FILTER (WHERE p.code = 'GWIN' AND p.odds <> 0), 0)::float8 AS win_units,
           COALESCE(sum(p.units) FILTER (WHERE p.code = 'GLOSS'), 0)::float8 AS loss_units,
           COALESCE(sum(${WIN_UNITS}) FILTER (WHERE p.code IN ('W', 'AW') AND p.odds <> 0), 0)::float8 AS live_win,
           COALESCE(sum(p.units) FILTER (WHERE p.code IN ('L', 'AL')), 0)::float8 AS live_loss,
           (count(*) FILTER (WHERE p.code = 'W'))::int AS w,
           (count(*) FILTER (WHERE p.code = 'L'))::int AS l,
           (count(*) FILTER (WHERE p.code = 'T'))::int AS t,
-          (count(*) FILTER (WHERE p.code IN ('P', 'X', 'U')))::int AS pending,
+          (count(*) FILTER (WHERE p.code IN ('P', 'X', 'H', 'U')))::int AS pending,
           (count(*) FILTER (WHERE p.code LIKE 'A%'))::int AS awaiting,
           (count(*) FILTER (WHERE p.code LIKE 'G%'))::int AS graded,
           (count(*) FILTER (WHERE p.code IN ('W', 'L', 'T', 'P')))::int AS movable,
           (count(*) FILTER (WHERE p.code NOT LIKE 'G%' AND p.code <> 'U'))::int AS blocking,
-          bool_or(p.started) AS started
+          bool_or(p.started) AS started,
+          bool_or(p.held) AS held
         FROM sp p
         GROUP BY p."userId", p.sport
       ) y
-      CROSS JOIN LATERAL (SELECT y.*, y.win_cents / 100 - y.loss_units + y.live_win - y.live_loss AS net) x
+      CROSS JOIN LATERAL (SELECT y.*, y.win_units - y.loss_units + y.live_win - y.live_loss AS net) x
     ),
     pu AS (
       SELECT ps."userId",
-        ${cents(Prisma.sql`sum(ps.win_cents) / 100 - sum(ps.loss_units) + sum(ps.live_win) - sum(ps.live_loss)`)} AS cents,
+        ${cents(Prisma.sql`sum(ps.win_units) - sum(ps.loss_units) + sum(ps.live_win) - sum(ps.live_loss)`)} AS cents,
         sum(ps.w)::int AS w, sum(ps.l)::int AS l, sum(ps.t)::int AS t, sum(ps.pending)::int AS pending,
         sum(ps.awaiting)::int AS awaiting, sum(ps.graded)::int AS graded,
         sum(ps.movable)::int AS movable, sum(ps.blocking)::int AS blocking, bool_or(ps.started) AS started,
@@ -352,15 +363,25 @@ export async function writeSnapshots(w: WriteParams): Promise<WriteResult> {
       INSERT INTO live_snapshots ("userId", "slateDate", ts, "netCents", winning, losing, tied, pending, "awaitingGrade", graded, "bySport", source)
       SELECT u."userId", ${w.slateDate}::date, (now() AT TIME ZONE 'UTC')::timestamp(3), u.cents,
         u.w, u.l, u.t, u.pending, u.awaiting, u.graded, u."bySport",
-        CASE WHEN u.movable > 0 THEN ${LIVE_SOURCE}::smallint ELSE ${FINAL_SOURCE}::smallint END
+        CASE WHEN u.movable > 0 OR u.blocking > 0 THEN ${LIVE_SOURCE}::smallint ELSE ${FINAL_SOURCE}::smallint END
       FROM pu u
-      WHERE (u.movable > 0 AND u.started)
-         OR (u.movable = 0 AND u.blocking = 0 AND EXISTS (
+      LEFT JOIN LATERAL (
+        SELECT s."netCents", s."awaitingGrade", s.graded, s."bySport" FROM live_snapshots s
+        WHERE s."userId" = u."userId" AND s."slateDate" = ${w.slateDate}::date
+        ORDER BY s.ts DESC LIMIT 1) prev ON true
+      WHERE NOT EXISTS (
+          SELECT 1 FROM ps h
+          WHERE h."userId" = u."userId" AND h.held
+            AND (${Prisma.join(VALUED_FIELDS.map((f) => Prisma.sql`COALESCE((prev."bySport" -> 's' -> h.sport ->> ${BY_SPORT_FIELDS.indexOf(f)}::int)::int, 0)`), " + ")}) > 0)
+        AND ((u.movable > 0 AND u.started)
+          OR (u.movable = 0 AND u.blocking > 0 AND prev."netCents" IS NOT NULL
+              AND (prev."netCents", prev."awaitingGrade", prev.graded) IS DISTINCT FROM (u.cents, u.awaiting, u.graded))
+          OR (u.movable = 0 AND u.blocking = 0 AND EXISTS (
               SELECT 1 FROM live_snapshots s
               WHERE s."userId" = u."userId" AND s."slateDate" = ${w.slateDate}::date AND s.source = ${LIVE_SOURCE}
                 AND NOT EXISTS (
                   SELECT 1 FROM live_snapshots f
-                  WHERE f."userId" = u."userId" AND f."slateDate" = ${w.slateDate}::date AND f.source = ${FINAL_SOURCE} AND f.ts >= s.ts)))
+                  WHERE f."userId" = u."userId" AND f."slateDate" = ${w.slateDate}::date AND f.source = ${FINAL_SOURCE} AND f.ts >= s.ts))))
       RETURNING source
     )
     SELECT (SELECT count(*) FROM pu)::int AS users,
@@ -398,7 +419,15 @@ export type LiveSnapshotDeps = {
   getScores: (sportKey: string) => Promise<ScoreGame[]>;
 };
 
-const defaultDeps: LiveSnapshotDeps = { getScores: getLiveScoresForSport };
+// Never an expired cache entry for a free feed; a feed that can't be read throws (its picks hold).
+async function readCronScores(sportKey: string): Promise<ScoreGame[]> {
+  if (!FREE_SCORE_FEEDS.has(sportKey)) return getLiveScoresForSport(sportKey);
+  const read = await readFreshLiveScores(sportKey, new Date());
+  if (read.kind === "UNAVAILABLE") throw new Error("score feed unavailable");
+  return read.scores;
+}
+
+const defaultDeps: LiveSnapshotDeps = { getScores: readCronScores };
 
 export async function runLiveSnapshots(now: Date, deps: LiveSnapshotDeps = defaultDeps): Promise<LiveSnapshotRunSummary> {
   const t0 = Date.now();
@@ -443,6 +472,7 @@ export async function runLiveSnapshots(now: Date, deps: LiveSnapshotDeps = defau
     const scores: ScoresBySport = {};
     const sportKeyById = new Map<string, string>();
     const windows: KeyWindow[] = [];
+    const heldSportIds: string[] = [];
     await Promise.all(
       live.map(async (g) => {
         const sportKey = KEY_BY_NAME.get(g.name);
@@ -452,10 +482,13 @@ export async function runLiveSnapshots(now: Date, deps: LiveSnapshotDeps = defau
           const games = toClientScores(await deps.getScores(sportKey));
           scores[sportKey] = games;
           summary.feeds[g.name] = games.length;
+          // No game at all on the slate: that date's request failed (it reads as "no events").
+          if (!games.some((x) => Date.parse(x.commenceTime) >= slateStart.getTime() && Date.parse(x.commenceTime) < slateEnd.getTime())) heldSportIds.push(g.sportId);
           const win = keyWindow(games, now, slateStart, slateEnd);
           if (win) windows.push({ sportId: g.sportId, ...win });
         } catch (err) {
           summary.feedErrors.push(g.name);
+          heldSportIds.push(g.sportId);
           console.error("[live-snapshots] score feed failed:", g.name, err instanceof Error ? err.message : String(err));
         }
       })
@@ -480,6 +513,7 @@ export async function runLiveSnapshots(now: Date, deps: LiveSnapshotDeps = defau
       now,
       liveSportIds: live.map((g) => g.sportId),
       gradedSportIds: graded.map((g) => g.sportId),
+      heldSportIds,
       keys,
       codes,
     });

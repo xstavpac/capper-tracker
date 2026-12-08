@@ -2,11 +2,11 @@
 // and the parameter checks are tested without a database
 // (live-snapshots-response-acceptance-test.ts).
 //
-//   GET ?day=YYYY-MM-DD[&since=<epoch ms>]  -> { rows: [[tsMs, netCents], ...] }
+//   GET ?day=YYYY-MM-DD[&since=<epoch ms>]  -> { rows: [[tsMs, netCents, on, graded], ...] }
 //       Today's slate only (the existing Live line): a `day` that isn't the current default /picks
 //       day (easternDefaultDayKey) reads nothing, so a page left open across the 4 AM ET rollover
 //       can't mix two slates.
-//   GET ?from=YYYY-MM-DD&to=YYYY-MM-DD      -> { slates: [{ day, finalAt, rows: [[tsMs, netCents], ...] }] }
+//   GET ?from=YYYY-MM-DD&to=YYYY-MM-DD      -> { slates: [{ day, finalAt, rows: [[tsMs, netCents, on], ...] }] }
 //       The multi-day chart: at most MAX_RANGE_SLATES slates (from..to inclusive), none after today.
 //       Slates with no rows are left out.
 //   POST                                    -> 410 Gone. The browser no longer writes snapshots: the
@@ -15,12 +15,14 @@
 // The session is enough (no users read here); the SQL maps the Supabase id to the app user itself.
 import { addDaysToDateKey } from "@/lib/dates";
 
-export type SlateRows = { day: string; finalAt: number | null; rows: [number, number][] };
+import type { SnapshotRow } from "@/lib/live-points";
+
+export type SlateRows = { day: string; finalAt: number | null; rows: SnapshotRow[] };
 
 export type LiveSnapshotsDeps = {
   requireSession: () => Promise<{ id: string }>;
   currentDayKey: () => string;
-  read: (supabaseId: string, dayKey: string, sinceMs: number | null) => Promise<[number, number][]>;
+  read: (supabaseId: string, dayKey: string, sinceMs: number | null) => Promise<SnapshotRow[]>;
   readRange: (supabaseId: string, fromKey: string, toKey: string) => Promise<SlateRows[]>;
 };
 

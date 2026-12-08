@@ -259,7 +259,8 @@ async function main() {
     check("A: the normalization held - Under 85.5 ('85.50') losing, both Lakers MLs (NULL / '' detail) winning", [a[0]?.losing, a[0]?.winning], [2, 3]);
     const b = await ownRows(B);
     check("B: the same markets, its own stakes: its row == its page value", b[0] && rowValue(b[0]), await pageValue(B));
-    check("C: only a final awaiting its grade: no row (no flat tail)", (await ownRows(C)).length, 1);
+    check("C: only a final awaiting its grade: one row for the step it made", (await ownRows(C)).map((r) => [r.source, r.awaitingGrade]), [[LIVE_SOURCE, 0], [LIVE_SOURCE, 1]]);
+    check("...equal to the page's value", rowValue((await ownRows(C))[1]), await pageValue(C));
     check("D: an MLP pending + graded: the final row (the MLP doesn't hold it)", (await ownRows(D)).map((r) => r.source), [LIVE_SOURCE, FINAL_SOURCE]);
     check("...the final row still counts the MLP as pending", (await ownRows(D))[1]?.pending, 1);
     check("E: an EPL pick pending + graded: the final row", (await ownRows(E)).map((r) => r.source), [LIVE_SOURCE, FINAL_SOURCE]);
@@ -271,10 +272,19 @@ async function main() {
   {
     await run();
     const c = await ownRows(C);
-    check("C graded: one final row with the official net", [c.map((r) => r.source), c[1]?.netCents], [[LIVE_SOURCE, FINAL_SOURCE], await pageValue(C).then((v) => v.netCents)]);
+    check("C graded: one final row with the official net", [c.map((r) => r.source), c[2]?.netCents], [[LIVE_SOURCE, LIVE_SOURCE, FINAL_SOURCE], await pageValue(C).then((v) => v.netCents)]);
     await run();
-    check("the next run: still one final row each for C, D, E (no flat rows all evening)", [(await ownRows(C)).length, (await ownRows(D)).length, (await ownRows(E)).length], [2, 2, 2]);
+    check("the next run: still one final row each for C, D, E (no flat rows all evening)", [(await ownRows(C)).length, (await ownRows(D)).length, (await ownRows(E)).length], [3, 2, 2]);
     check("F: still nothing", (await ownRows(F)).length, 0);
+  }
+
+  // ---- a delayed score holds: no row for a user whose last row valued that league
+  {
+    const before = (await ownRows(A)).length;
+    await runLiveSnapshots(now, { getScores: async () => { throw new Error("feed down"); } });
+    check("feed down: A (last row had NBA picks winning) gets no row, so its value stands", (await ownRows(A)).length, before);
+    await run();
+    check("the feed back: A writes again", (await ownRows(A)).length, before + 1);
   }
 
   // ---- no cap: 600 live picks over 60 users

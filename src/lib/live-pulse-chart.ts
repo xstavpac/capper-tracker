@@ -1,26 +1,32 @@
-// Picks Pulse on the Live tab (components/live/live-pulse-chart.tsx): the chart's geometry and the status
+// Market Pulse on the Live tab (components/live/live-pulse-chart.tsx): the chart's geometry and the status
 // panel's numbers. Pure and client-safe: no DOM, no network.
 //
 // Three views, all built into one ChartModel (x in "plot units", y in net units) the card draws:
-//   Today      - today's live line (lib/live-points.ts points: the server's live_snapshots rows plus this
-//                tab's own), started at liveWindowCutoff with the folded net as "Earlier: +X.XXu".
+//   Today      - today's live line (lib/live-points.ts points), from the first live moment.
 //   Continuous - the last 3 slates side by side, each starting from the previous slate's settled result
 //                (its final row, source 4, else its last row), so the line is one running total.
 //   Overlay    - the same slates aligned by time of day; earlier slates as thin grey lines.
-// Dead hours are collapsed: each slate occupies only its active window (first point to last point).
-// Points are never invented: the only point added is the live net right now, at `now`, while games are live
-// (the header's own number). Consecutive points are always joined by the one solid line, however far apart.
-import type { LivePoint } from "@/lib/live-points";
-import { windowLivePoints } from "@/lib/live-chart-window";
+//
+// Idle time is collapsed (display only): a stretch longer than IDLE_GAP_MS with no pick live leaves the axis
+// and the line, marked "⋯ 6h idle"; the line is never drawn across it. A point is live when something was
+// winning, losing or tied, when its value moved, or while one of today's picks' games was due to be on.
+// Points are never invented: the only point added is the page's current net (the header's own number).
+import { SNAPSHOT_STEP_MS, type LivePoint, type SnapshotRow } from "@/lib/live-points";
 import { localParts, xTicksFor } from "@/lib/momentum";
 
-export type SlateRows = { day: string; finalAt: number | null; rows: [number, number][] };
+export type SlateRows = { day: string; finalAt: number | null; rows: SnapshotRow[] };
 
 // A line narrower than this (CSS px) gets no area fill: a fill that thin draws as a stray vertical bar.
 export const MIN_FILL_PX = 6;
 // The 3D view: today and the 2 slates before it (the API's MAX_RANGE_SLATES).
 export const RANGE_SLATES = 3;
-// Shortest active window a slate is drawn with, so a single point still has room.
+// A quiet stretch longer than this is collapsed.
+export const IDLE_GAP_MS = 20 * 60 * 1000;
+// Shortest width a live segment is drawn with, so a single point still has room.
+const MIN_SEGMENT_MS = SNAPSHOT_STEP_MS;
+// A break marker's width, as a share of the live time drawn.
+const BREAK_SHARE = 0.09;
+// Shortest active window a slate is drawn with on the 3-day view.
 const MIN_WINDOW_MS = 30 * 60 * 1000;
 // The Today view's shortest x span.
 const MIN_TODAY_SPAN_MS = 2 * 60 * 60 * 1000;
@@ -28,6 +34,64 @@ const MIN_TODAY_SPAN_MS = 2 * 60 * 60 * 1000;
 const DAY_START_HOUR = 4;
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
+
+// ---- idle time ----------------------------------------------------------------------------------
+
+// Stretches during which a game was due to be on, merged and in order.
+export type Busy = [number, number][];
+
+const HOUR = 60 * 60 * 1000;
+// About how long a game runs, by sport.
+const GAME_MS: Record<string, number> = {
+  americanfootball_nfl: 3.25 * HOUR,
+  americanfootball_ncaaf: 3.5 * HOUR,
+  baseball_mlb: 3 * HOUR,
+  basketball_nba: 2.5 * HOUR,
+  icehockey_nhl: 2.75 * HOUR,
+};
+const DEFAULT_GAME_MS = 2.25 * HOUR;
+
+export function busyWindows(rows: { sportKey: string | null; gameTimeIso: string }[], now: number): Busy {
+  const spans = rows
+    .flatMap((r): Busy => {
+      const a = Date.parse(r.gameTimeIso);
+      if (!r.sportKey || !Number.isFinite(a) || a > now) return [];
+      return [[a, Math.min(now, a + (GAME_MS[r.sportKey] ?? DEFAULT_GAME_MS))]];
+    })
+    .sort((x, y) => x[0] - y[0]);
+  const out: Busy = [];
+  for (const [a, b] of spans) {
+    const last = out[out.length - 1];
+    if (last && a <= last[1]) last[1] = Math.max(last[1], b);
+    else out.push([a, b]);
+  }
+  return out;
+}
+
+// The line's live segments, oldest first. With nothing live at all, the last point alone.
+export function liveSegments(points: LivePoint[], busy: Busy = []): LivePoint[][] {
+  if (points.length === 0) return [];
+  const inBusy = (t: number) => busy.some(([a, b]) => t >= a && t <= b);
+  const active = points.filter((p, i) => p.on !== false || (i > 0 && Math.round(p.v * 100) !== Math.round(points[i - 1].v * 100)) || inBusy(p.t));
+  if (active.length === 0) return [[points[points.length - 1]]];
+  const out: LivePoint[][] = [[active[0]]];
+  for (let i = 1; i < active.length; i++) {
+    const a = active[i - 1].t;
+    const b = active[i].t;
+    // A hole in the data while a game was on is not idle time.
+    if (b - a > IDLE_GAP_MS && !busy.some(([x, y]) => x <= a && y >= b)) out.push([]);
+    out[out.length - 1].push(active[i]);
+  }
+  return out;
+}
+
+// "⋯ 45m idle" / "⋯ 6h idle"
+export function idleLabel(ms: number): string {
+  const min = Math.round(ms / 60000);
+  return "⋯ " + (min < 60 ? min + "m" : Math.round(min / 60) + "h") + " idle";
+}
+
+// ---- the model ----------------------------------------------------------------------------------
 
 export type XPoint = { x: number; t: number; v: number };
 export type ChartLine = {
@@ -49,9 +113,9 @@ export type ChartModel = {
   // Continuous: a dashed vertical line between two slates, and each slate's date label over its window.
   dividers: number[];
   dayLabels: { x: number; label: string }[];
+  // Collapsed idle time: where the axis skips, and how long it skipped.
+  breaks: { x: number; label: string }[];
   lines: ChartLine[];
-  // Today: the net when the line starts (folded early part of the day), or null.
-  earlier: number | null;
 };
 
 // ---- y axis -------------------------------------------------------------------------------------
@@ -129,51 +193,95 @@ export function areaPath(p: { x: number; y: number }[], d: string, y0: number): 
   return d + " L" + b.toFixed(1) + " " + y0.toFixed(1) + " L" + a.toFixed(1) + " " + y0.toFixed(1) + " Z";
 }
 
+// ---- the current value --------------------------------------------------------------------------
+
+// The series with the page's current net as its newest point, so the line ends on the header number.
+// null (a score is delayed or missing): nothing is added - the line holds its last value. Live: at `now`.
+// Not live: only when the value moved, one tick after the last point (never a flat tail out to `now`).
+export function withCurrent(points: LivePoint[], now: number, current: number | null, live: boolean): LivePoint[] {
+  const last = points[points.length - 1];
+  if (!last || current === null) return points;
+  const v = round2(current);
+  if (!live && Math.round(last.v * 100) === Math.round(v * 100)) return points;
+  const t = live ? now : Math.min(now, last.t + SNAPSHOT_STEP_MS);
+  const point: LivePoint = { t: Math.max(t, last.t), v, on: true };
+  return t <= last.t ? [...points.slice(0, -1), point] : [...points, point];
+}
+
+// ---- laying segments out on a compressed axis ---------------------------------------------------
+
+type Laid = { pts: XPoint[]; from: number; to: number; a: number; b: number };
+
+const timeLabel = (t: number, tz: string) => new Date(t).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: tz }).replace(/\s/g, "");
+
+// Segments side by side, each as wide as its own live time, a break's width between them. The first starts at
+// its own time, so a day with no break keeps x = time.
+function layOut(segments: LivePoint[][], lift: (i: number) => number, minMs: number[]): { laid: Laid[]; gap: number } {
+  const widths = segments.map((s, i) => Math.max(s[s.length - 1].t - s[0].t, minMs[i]));
+  const gap = widths.reduce((a, b) => a + b, 0) * BREAK_SHARE;
+  const laid: Laid[] = [];
+  let offset = segments[0][0].t;
+  segments.forEach((s, i) => {
+    const a = s[0].t;
+    laid.push({
+      pts: s.map((p) => ({ x: offset + (p.t - a), t: p.t, v: round2(lift(i) + p.v) })),
+      from: offset,
+      to: offset + widths[i],
+      a,
+      b: s[s.length - 1].t,
+    });
+    offset += widths[i] + gap;
+  });
+  return { laid, gap };
+}
+
 // ---- Today --------------------------------------------------------------------------------------
 
 export type TodayInput = {
   points: LivePoint[];
   now: number;
-  // The live net right now (portfolio.netUnits): appended at `now` while games are live.
-  current: number;
-  // liveWindowCutoff (LivePortfolioCtx.chartFrom), or null for the whole series.
-  from: number | null;
+  // The page's current net, or null while a score is delayed or missing.
+  current: number | null;
+  busy?: Busy;
   live: boolean;
   tz: string;
 };
 
-// One slate's line on a real-time x axis, or null with no point. Inactive: the slate's own points, grey.
+// One slate's line from its first live moment, idle stretches collapsed, or null with no point.
 export function buildTodayModel(input: TodayInput): ChartModel | null {
-  const { points: w, earlier } = windowLivePoints(input.points, input.from);
-  if (w.length === 0) return null;
-  const pts: XPoint[] = w.map((p) => ({ x: p.t, t: p.t, v: round2(p.v) }));
-  if (input.live) withCurrent(pts, input.now, input.current, (t) => t);
-  const xMin = pts[0].x;
-  const xMax = Math.max(pts[pts.length - 1].x, xMin + MIN_TODAY_SPAN_MS);
-  const y = niceY(pts.map((p) => p.v));
+  const series = withCurrent(input.points, input.now, input.current, input.live);
+  const segments = liveSegments(series, input.busy);
+  if (segments.length === 0) return null;
+  const { laid, gap } = layOut(segments, () => 0, segments.map(() => MIN_SEGMENT_MS));
+  const xMin = laid[0].from;
+  const end = laid[laid.length - 1].pts.slice(-1)[0].x;
+  const xMax = Math.max(end, xMin + MIN_TODAY_SPAN_MS);
+  // Time labels per segment (its own clock), thinned so neighbours never collide.
+  const apart = (xMax - xMin) / 9;
+  const xTicks: { x: number; label: string }[] = [];
+  const addTick = (x: number, label: string) => {
+    if (xTicks.length === 0 || x - xTicks[xTicks.length - 1].x >= apart) xTicks.push({ x, label });
+  };
+  laid.forEach((s, i) => {
+    // The last (or only) segment's axis runs on to the end of the plot.
+    const upTo = i === laid.length - 1 ? s.a + (xMax - s.from) : s.b;
+    const hours = xTicksFor(s.a, upTo, input.tz).map((k) => ({ x: s.from + (k.t - s.a), label: k.label }));
+    if (laid.length > 1 && hours.length === 0) addTick(s.from, timeLabel(s.a, input.tz));
+    for (const k of hours) addTick(k.x, k.label);
+  });
+  const y = niceY(laid.flatMap((s) => s.pts.map((p) => p.v)));
   return {
     xMin,
     xMax,
     yMin: y.min,
     yMax: y.max,
     yTicks: y.ticks,
-    xTicks: xTicksFor(xMin, xMax, input.tz).map((k) => ({ x: k.t, label: k.label })),
+    xTicks,
     dividers: [],
     dayLabels: [],
-    lines: [{ key: "today", pts, tone: input.live ? "main" : "grey", dot: true }],
-    earlier,
+    breaks: laid.slice(1).map((s, i) => ({ x: s.from - gap / 2, label: idleLabel(s.a - laid[i].b) })),
+    lines: laid.map((s, i) => ({ key: "today:" + i, pts: s.pts, tone: input.live ? "main" : "grey", dot: i === laid.length - 1 })),
   };
-}
-
-// The live net right now as the line's last point (replacing a point stamped at the same instant or later).
-function withCurrent(pts: XPoint[], now: number, current: number, toX: (t: number) => number) {
-  const last = pts[pts.length - 1];
-  const v = round2(current);
-  if (now <= last.t) {
-    last.v = v;
-    return;
-  }
-  pts.push({ x: toX(now), t: now, v });
 }
 
 // ---- 3 days -------------------------------------------------------------------------------------
@@ -181,7 +289,7 @@ function withCurrent(pts: XPoint[], now: number, current: number, toX: (t: numbe
 export type Slate = { day: string; points: LivePoint[]; settled: number };
 
 // A slate's settled result: its final row (source 4, `finalAt`), else its last row; in units.
-export function slateSettled(rows: [number, number][], finalAt: number | null): number {
+export function slateSettled(rows: SnapshotRow[], finalAt: number | null): number {
   if (rows.length === 0) return 0;
   const fin = finalAt === null ? undefined : rows.find(([t]) => t === finalAt);
   return (fin ?? rows[rows.length - 1])[1] / 100;
@@ -195,7 +303,7 @@ export function slatesForRange(range: SlateRows[], todayKey: string, todayPoints
     if (s.day > todayKey) continue;
     if (s.day === todayKey && todayPoints.length > 0) continue;
     if (s.rows.length === 0) continue;
-    out.push({ day: s.day, points: s.rows.map(([t, c]) => ({ t, v: c / 100 })), settled: slateSettled(s.rows, s.finalAt) });
+    out.push({ day: s.day, points: s.rows.map(([t, c, on]) => ({ t, v: c / 100, ...(on === undefined ? {} : { on: on > 0 }) })), settled: slateSettled(s.rows, s.finalAt) });
   }
   if (todayPoints.length > 0) out.push({ day: todayKey, points: todayPoints, settled: todayNet ?? todayPoints[todayPoints.length - 1].v });
   out.sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0));
@@ -229,55 +337,66 @@ export function slateFinalLabel(day: string): string {
 
 const signed1 = (v: number) => (v > 0.05 ? "+" : v < -0.05 ? "−" : "") + Math.abs(v).toFixed(1) + "u";
 
-export type RangeInput = { slates: Slate[]; todayKey: string; now: number; current: number; live: boolean; tz: string };
+export type RangeInput = { slates: Slate[]; todayKey: string; now: number; current: number | null; busy?: Busy; live: boolean; tz: string };
 
-// Continuous: slates side by side on a compressed time axis (each takes only its active window, with a small
-// gap between), each slate's values lifted by the settled results of the slates before it. `total` is the
-// running total at the end: the earlier slates' settled results plus today's (or the last slate's) net.
+function slateSegments(input: RangeInput, s: Slate): LivePoint[][] {
+  const isToday = s.day === input.todayKey;
+  return liveSegments(isToday ? withCurrent(s.points, input.now, input.current, input.live) : s.points, isToday ? input.busy : []);
+}
+
+// Continuous: slates side by side on a compressed time axis (their live segments only, with a break between),
+// each slate's values lifted by the settled results of the slates before it. `total` is the running total at the
+// end: the earlier slates' settled results plus today's (or the last slate's) net.
 export function buildContinuousModel(input: RangeInput): (ChartModel & { total: number }) | null {
   const { slates } = input;
   if (slates.length === 0) return null;
-  const windows = slates.map((s) => {
-    const a = s.points[0].t;
-    let b = s.points[s.points.length - 1].t;
-    if (s.day === input.todayKey && input.live) b = Math.max(b, input.now);
-    return { a, b: Math.max(b, a + MIN_WINDOW_MS) };
-  });
-  const active = windows.reduce((sum, w) => sum + (w.b - w.a), 0);
-  const gap = active * 0.05;
-  const lines: ChartLine[] = [];
-  const dividers: number[] = [];
-  const dayLabels: { x: number; label: string }[] = [];
-  let offset = 0;
-  let base = 0;
+  const parts: { slate: number; points: LivePoint[] }[] = [];
+  const base: number[] = [];
+  let total = 0;
   slates.forEach((s, i) => {
-    const w = windows[i];
-    if (i > 0) {
-      dividers.push(offset - gap / 2);
-    }
-    const toX = (t: number) => offset + (t - w.a);
-    const pts: XPoint[] = s.points.map((p) => ({ x: toX(p.t), t: p.t, v: round2(base + p.v) }));
-    const isToday = s.day === input.todayKey;
-    if (isToday && input.live) withCurrent(pts, input.now, base + input.current, toX);
-    lines.push({ key: s.day, pts, tone: input.live ? "main" : "grey", dot: i === slates.length - 1 });
-    dayLabels.push({ x: offset + (w.b - w.a) / 2, label: slateDateLabel(s.day) });
-    const end = isToday && input.live ? input.current : s.settled;
-    base = round2(base + end);
-    offset += w.b - w.a + gap;
+    base.push(total);
+    for (const points of slateSegments(input, s)) parts.push({ slate: i, points });
+    const end = s.day === input.todayKey && input.live && input.current !== null ? input.current : s.settled;
+    total = round2(total + end);
   });
+  const alone = (i: number) => parts.filter((p) => p.slate === parts[i].slate).length === 1;
+  const { laid, gap } = layOut(
+    parts.map((p) => p.points),
+    (i) => base[parts[i].slate],
+    parts.map((_, i) => (alone(i) ? MIN_WINDOW_MS : MIN_SEGMENT_MS))
+  );
+  const dividers: number[] = [];
+  const breaks: { x: number; label: string }[] = [];
+  const dayLabels: { x: number; label: string }[] = [];
+  laid.forEach((s, i) => {
+    if (i === 0) return;
+    const x = s.from - gap / 2;
+    breaks.push({ x, label: idleLabel(s.a - laid[i - 1].b) });
+    if (parts[i].slate !== parts[i - 1].slate) dividers.push(x);
+  });
+  slates.forEach((s, i) => {
+    const mine = laid.filter((_, k) => parts[k].slate === i);
+    if (mine.length > 0) dayLabels.push({ x: (mine[0].from + mine[mine.length - 1].to) / 2, label: slateDateLabel(s.day) });
+  });
+  const lines: ChartLine[] = laid.map((s, i) => ({
+    key: slates[parts[i].slate].day + ":" + i,
+    pts: s.pts,
+    tone: input.live ? "main" : "grey",
+    dot: i === laid.length - 1,
+  }));
   const y = niceY(lines.flatMap((l) => l.pts.map((p) => p.v)));
   return {
-    xMin: 0,
-    xMax: offset - gap,
+    xMin: laid[0].from,
+    xMax: laid[laid.length - 1].to,
     yMin: y.min,
     yMax: y.max,
     yTicks: y.ticks,
     xTicks: [],
     dividers,
     dayLabels,
+    breaks,
     lines,
-    earlier: null,
-    total: base,
+    total,
   };
 }
 
@@ -292,18 +411,21 @@ function hourText(h: number): string {
 }
 
 // Overlay: every slate on one time-of-day axis (from its first to its last active minute across the slates).
-// Today in green / red (grey when inactive), earlier slates as thin grey lines labelled at their ends.
+// Today in green / red (grey when inactive), earlier slates as thin grey lines labelled at their ends. The axis
+// stays the clock (the slates are compared by time), so idle stretches only break the lines.
 export function buildOverlayModel(input: RangeInput): ChartModel | null {
   const { slates } = input;
   if (slates.length === 0) return null;
-  const lines: ChartLine[] = slates.map((s, i) => {
-    const isToday = s.day === input.todayKey;
-    const pts: XPoint[] = s.points.map((p) => ({ x: minuteOfSlate(p.t, input.tz), t: p.t, v: round2(p.v) }));
-    if (isToday && input.live) withCurrent(pts, input.now, input.current, (t) => minuteOfSlate(t, input.tz));
-    const main = isToday || i === slates.length - 1;
-    return main
-      ? { key: s.day, pts, tone: input.live ? "main" : "grey", dot: true }
-      : { key: s.day, pts, tone: "ghost", endLabel: slateWeekday(s.day) + " " + signed1(s.settled) };
+  const lines: ChartLine[] = slates.flatMap((s, i) => {
+    const main = s.day === input.todayKey || i === slates.length - 1;
+    const segments = slateSegments(input, s);
+    return segments.map((seg, k): ChartLine => {
+      const pts: XPoint[] = seg.map((p) => ({ x: minuteOfSlate(p.t, input.tz), t: p.t, v: round2(p.v) }));
+      const key = s.day + ":" + k;
+      const last = k === segments.length - 1;
+      if (main) return { key, pts, tone: input.live ? "main" : "grey", dot: last };
+      return { key, pts, tone: "ghost", ...(last ? { endLabel: slateWeekday(s.day) + " " + signed1(s.settled) } : {}) };
+    });
   });
   const xs = lines.flatMap((l) => l.pts.map((p) => p.x));
   const xMin = Math.min(...xs);
@@ -316,14 +438,21 @@ export function buildOverlayModel(input: RangeInput): ChartModel | null {
     if (h % step === 0) xTicks.push({ x: m, label: hourText(h) });
   }
   const y = niceY(lines.flatMap((l) => l.pts.map((p) => p.v)));
-  return { xMin, xMax, yMin: y.min, yMax: y.max, yTicks: y.ticks, xTicks, dividers: [], dayLabels: [], lines, earlier: null };
+  return { xMin, xMax, yMin: y.min, yMax: y.max, yTicks: y.ticks, xTicks, dividers: [], dayLabels: [], breaks: [], lines };
 }
 
 // ---- status panel -------------------------------------------------------------------------------
 
 export type PulseCounts = { winning: number; losing: number; tied: number; pending: number; awaitingGrade: number; settled: number };
+
+// The tiles' counts: a final that isn't graded yet counts as winning / losing / tied by the same provisional
+// result the line uses (it also stays in "Awaiting grade").
+export function tileCounts(counts: PulseCounts, awaiting: { won: number; lost: number; push: number }): PulseCounts {
+  return { ...counts, winning: counts.winning + awaiting.won, losing: counts.losing + awaiting.lost, tied: counts.tied + awaiting.push };
+}
+
 export type PulseStatus = {
-  // LIVE PICKS: winning + losing + pending (tied and awaiting grade have their own lines).
+  // LIVE PICKS: winning + losing + pending (tied has its own line).
   live: number;
   // The split bar's shares of `live`, in percent (0 each with nothing live).
   bar: { winning: number; losing: number; pending: number };

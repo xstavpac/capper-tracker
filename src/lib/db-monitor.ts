@@ -790,7 +790,7 @@ export const STATEMENT_LABELS: StatementLabel[] = [
   // ---- Labelled 2026-12-07 from prod's "(unlabeled v1)" baselines (pg_stat_statements texts) ----
   {
     // One user's slate (an Eastern day's gameTime window, VOID excluded) for the Picks Pulse counts and net.
-    label: "Picks Pulse rows",
+    label: "Market Pulse rows",
     source: "livePulseRowsQuery (live-pulse-rows.ts): the Live tab's Pulse card and the 5-min live-snapshots cron, per user",
     matches: (s) => /^SELECT p\.id, p\.units, p\.odds, p\.status::text AS status, p\."gameTime", CASE WHEN p\.status = /.test(s.text) && /FROM picks p JOIN sports s ON /.test(s.text),
   },

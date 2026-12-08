@@ -26,6 +26,7 @@ import { LIVE_WINDOW_MS, matchFeedGame } from "@/lib/pick-display";
 import { mirrorScoreGame } from "@/lib/score-orientation";
 import { provisionalOutcome, segmentFromLinescore, settleOutcome, winUnits, type SegmentScore, type SettleSpec } from "@/lib/settle";
 import { MAX_GAME_TIME_DRIFT_MS } from "@/lib/game-time-drift";
+import { easternDateKey } from "@/lib/dates";
 import type { ScoreGame } from "@/server/data/odds";
 
 // One of today's picks, as the server sends it (server/data/live-portfolio-rows.ts).
@@ -63,12 +64,17 @@ export type LivePortfolio = {
   inPlay: number;
   // Played picks by result: graded WIN / LOSS, plus final-but-ungraded picks by their provisional outcome.
   record: { won: number; lost: number };
+  // The final-but-ungraded picks by their provisional outcome (the same one netUnits counts). One that doesn't
+  // settle from the score (a player prop) is in none of the three.
+  awaiting: { won: number; lost: number; push: number };
+  // Pending picks that can still change value (BetKeyValue.movable): the cron keeps writing while there is one.
+  movable: number;
   perPick: Map<string, LivePickView>;
 };
 
 export type ScoresBySport = Record<string, ScoreGame[]>;
 
-// Scores older than this grey the panel out ("Scores delayed").
+// Scores older than this are delayed: the page takes no new point from them.
 export const STALE_SCORES_MS = 2 * 60 * 1000;
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -241,6 +247,54 @@ function specSettles(spec: SettleSpec): boolean {
   return settleOutcome(spec, 1, 0) !== null;
 }
 
+// ---------------------------------------------------------------------------
+// Delayed and missing scores: hold, never value as 0
+
+// A started pick the score should settle but can't be read right now: its league's feed didn't arrive, holds
+// no game at all on the pick's day (a failed date request reads as "no events"), or its game is live / final
+// with no score. Such a pick has no current value - the cron writes no row and the page keeps its last one.
+// A pick one game of a full feed doesn't match is not this: it never had a value.
+export function keyUnreadable(key: BetKey, scoresBySport: ScoresBySport, now: Date): boolean {
+  if (!key.sportKey || !key.spec || !specSettles(key.spec)) return false;
+  const start = new Date(key.gameTimeIso);
+  const since = now.getTime() - start.getTime();
+  if (since < 0 || since > LIVE_WINDOW_MS) return false;
+  const games = scoresBySport[key.sportKey];
+  if (!games) return true;
+  const g = feedGameForPick(key as LivePortfolioRow, scoresBySport);
+  if (g) return (g.status === "live" || g.status === "final") && !fullScore(g);
+  const day = easternDateKey(start);
+  return !games.some((x) => easternDateKey(new Date(x.commenceTime)) === day);
+}
+
+export function anyRowUnreadable(rows: LivePortfolioRow[], scoresBySport: ScoresBySport, now: Date): boolean {
+  return rows.some((r) => r.status === "PENDING" && keyUnreadable(r, scoresBySport, now));
+}
+
+const started = (s: ScoreGame["status"]) => s === "live" || s === "final";
+
+// The scores a tab goes by: the new read, except where it would lose what the tab already knows - a league or a
+// started game that dropped out, a score that went missing, a game back to "not started", or an older copy served
+// after a newer one (the shared score cache hands out expired entries). Those keep the last known game.
+export function holdScores(held: ScoresBySport, next: ScoresBySport): ScoresBySport {
+  const out: ScoresBySport = { ...held };
+  for (const [sport, games] of Object.entries(next)) {
+    const before = new Map((held[sport] ?? []).map((g) => [g.id, g]));
+    const merged = games.map((g) => {
+      const p = before.get(g.id);
+      before.delete(g.id);
+      if (!p) return g;
+      const older = !!g.fetchedAt && !!p.fetchedAt && Date.parse(g.fetchedAt) < Date.parse(p.fetchedAt);
+      const lostScore = started(p.status) && started(g.status) && !!p.scores && !g.scores;
+      const unstarted = started(p.status) && g.status === "preview";
+      return older || lostScore || unstarted ? p : g;
+    });
+    for (const p of Array.from(before.values())) if (started(p.status)) merged.push(p);
+    out[sport] = merged;
+  }
+  return out;
+}
+
 // The feed's own status, not the clock, decides winning / losing (a delayed start reads Pending, not
 // Winning); `now` only decides inPlay for a started pick the feed has not matched yet.
 // The live-snapshots cron values the same keys with valueBetKey and does this sum in SQL
@@ -252,6 +306,8 @@ export function computeLivePortfolio(rows: LivePortfolioRow[], scoresBySport: Sc
   const perPick = new Map<string, LivePickView>();
   let inPlay = 0;
   const record = { won: 0, lost: 0 };
+  const awaiting = { won: 0, lost: 0, push: 0 };
+  let movable = 0;
 
   for (const row of rows) {
     if (row.status === "WIN") record.won++;
@@ -265,8 +321,10 @@ export function computeLivePortfolio(rows: LivePortfolioRow[], scoresBySport: Sc
     }
     if (row.status !== "PENDING") continue;
 
-    const { state, settle, inPlay: playing, scoreLabel: label } = valueBetKey(row, scoresBySport, now);
+    const { state, settle, movable: moving, inPlay: playing, scoreLabel: label } = valueBetKey(row, scoresBySport, now);
     if (playing) inPlay++;
+    // The cron's rule: an MLP never keeps a user's line moving.
+    if (moving && row.betType !== "MLP") movable++;
     if (state === "PENDING") {
       counts.pending++;
       perPick.set(row.id, { state: "PENDING", scoreLabel: label });
@@ -280,9 +338,13 @@ export function computeLivePortfolio(rows: LivePortfolioRow[], scoresBySport: Sc
       if (settle === "WIN") {
         net += winUnits(row.units, row.odds);
         record.won++;
+        awaiting.won++;
       } else if (settle === "LOSS") {
         net -= row.units;
         record.lost++;
+        awaiting.lost++;
+      } else if (settle === "PUSH") {
+        awaiting.push++;
       }
       if (settle) risk += row.units;
       continue;
@@ -310,6 +372,8 @@ export function computeLivePortfolio(rows: LivePortfolioRow[], scoresBySport: Sc
     counts,
     inPlay,
     record,
+    awaiting,
+    movable,
     perPick,
   };
 }

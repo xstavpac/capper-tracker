@@ -7,8 +7,12 @@ import {
   buildContinuousModel,
   buildOverlayModel,
   buildTodayModel,
+  busyWindows,
   daysLoggedNote,
+  IDLE_GAP_MS,
   lastSlateBefore,
+  liveSegments,
+  tileCounts,
   MIN_FILL_PX,
   minuteOfSlate,
   monotonePath,
@@ -65,8 +69,9 @@ console.log("\n########## the Dec 6 shape: 15-minute history with holes, inactiv
   ts.push(noon + 150 * M, noon + 165 * M); // 2:30, 2:45 (between two holes)
   for (let t = noon + 210 * M; t <= noon + 11 * 60 * M; t += q) ts.push(t); // 3:30 - 11:00
   const pts = ts.map((t, i) => ({ t, v: Math.round(Math.sin(i / 4) * 800 + i * 40) / 100 }));
-  const m = buildTodayModel({ points: pts, now: noon + 12 * 60 * M, current: 17.04, from: null, live: false, tz: "America/New_York" })!;
-  expect("one grey line through every snapshot (no runs, no dashed joins)", [m.lines.length, m.lines[0].tone, m.lines[0].pts.length], [1, "grey", ts.length]);
+  // The picks' games were on all day (busy), so holes in the data are not idle time.
+  const m = buildTodayModel({ points: pts, now: noon + 12 * 60 * M, current: null, busy: [[noon, noon + 11 * 60 * M]], live: false, tz: "America/New_York" })!;
+  expect("one grey line through every snapshot (no runs, no dashed joins)", [m.lines.length, m.lines[0].tone, m.lines[0].pts.length, m.breaks.length], [1, "grey", ts.length, 0]);
   // The card's own pixel mapping at a phone-ish and a desktop width.
   for (const w of [320, 900]) {
     const L = 40;
@@ -111,16 +116,66 @@ console.log("\n########## Today ##########");
   const pts = [
     { t: T0, v: 0 },
     { t: T0 + 5 * M, v: 0.4 },
-    { t: T0 + 30 * M, v: 1.2 },
+    { t: T0 + 20 * M, v: 1.2 },
   ];
-  const live = buildTodayModel({ points: pts, now: T0 + 40 * M, current: 1.5, from: null, live: true, tz: CT })!;
-  expect("live: the current net is appended at now (the only point added)", live.lines[0].pts.map((p) => [p.t - T0, p.v]), [[0, 0], [5 * M, 0.4], [30 * M, 1.2], [40 * M, 1.5]]);
+  const live = buildTodayModel({ points: pts, now: T0 + 30 * M, current: 1.5, live: true, tz: CT })!;
+  expect("live: the current net is appended at now (the only point added)", live.lines[0].pts.map((p) => [p.t - T0, p.v]), [[0, 0], [5 * M, 0.4], [20 * M, 1.2], [30 * M, 1.5]]);
   expect("live: main tone with the end dot", [live.lines[0].tone, live.lines[0].dot], ["main", true]);
-  expect("...one line across the 25-minute hole", live.lines.length, 1);
   check("x axis in the viewer's zone (6PM CT on the 2-hour step)", live.xTicks.some((k) => k.label === "6PM" && k.x === T0));
-  const idle = buildTodayModel({ points: pts, now: T0 + 40 * M, current: 1.5, from: null, live: false, tz: CT })!;
-  expect("inactive: grey, nothing appended", [idle.lines[0].tone, idle.lines[0].pts.length], ["grey", 3]);
-  expect("no points: no model", buildTodayModel({ points: [], now: T0, current: 0, from: null, live: true, tz: CT }), null);
+  const idle = buildTodayModel({ points: pts, now: T0 + 90 * M, current: 1.2, live: false, tz: CT })!;
+  expect("inactive: grey, nothing appended when the value stands", [idle.lines[0].tone, idle.lines[0].pts.length], ["grey", 3]);
+  const stepped = buildTodayModel({ points: pts, now: T0 + 90 * M, current: 1.5, live: false, tz: CT })!;
+  expect("inactive, the number moved (a final): the line ends on it, one tick on, no flat tail to now", stepped.lines[0].pts.map((p) => [p.t - T0, p.v]).slice(-1), [[25 * M, 1.5]]);
+  const held = buildTodayModel({ points: pts, now: T0 + 30 * M, current: null, live: true, tz: CT })!;
+  expect("score delayed: the line holds its last value and stays in color", [held.lines[0].tone, held.lines[0].pts.map((p) => p.v)], ["main", [0, 0.4, 1.2]]);
+  expect("no points: no model", buildTodayModel({ points: [], now: T0, current: 0, live: true, tz: CT }), null);
+}
+
+console.log("\n########## idle time: noon game, 4 hours of nothing, evening slate ##########");
+{
+  const noon = Date.parse("2026-12-07T18:00:00Z"); // 12:00 CT
+  const evening = noon + 6.5 * 60 * M; // 6:30 PM CT
+  const run = (from: number, values: number[], on = true) => values.map((v, i) => ({ t: from + i * 5 * M, v, on }));
+  const points = [
+    ...run(noon - 60 * M, [0, 0, 0], false), // before the first game: nothing live
+    ...run(noon, [0, -1, 1.03, -1, -0.49, 2.21]),
+    ...run(noon + 30 * M, Array(70).fill(2.21), false), // finals in, evening not started: the cron's flat rows
+    ...run(evening, [2.21, 3, 1.5]),
+  ];
+  const m = buildTodayModel({ points, now: evening + 15 * M, current: 1.5, live: true, tz: CT })!;
+  expect("two live segments, one break marker", [m.lines.length, m.breaks.length], [2, 1]);
+  expect("the line starts at the first live moment, not before it", m.lines[0].pts[0].t, noon);
+  expect("the break is labelled with the idle time", m.breaks[0].label, "⋯ 6h idle");
+  const [a, b] = m.lines;
+  check("the line never draws across the break (each segment is its own path)", a.pts[a.pts.length - 1].x < m.breaks[0].x && b.pts[0].x > m.breaks[0].x);
+  check("the idle hours are gone from the axis", m.xMax - m.xMin < 3 * 60 * M);
+  expect("real swings keep their full height", a.pts.map((p) => p.v), [0, -1, 1.03, -1, -0.49, 2.21]);
+  check("time labels belong to their own segment", m.xTicks.every((k) => (k.x < m.breaks[0].x ? /12(:\d\d)?PM|1PM/.test(k.label) : /[6-9](:\d\d)?PM/.test(k.label))));
+  expect("a 20-minute pause is not collapsed", liveSegments([{ t: noon, v: 0 }, { t: noon + IDLE_GAP_MS, v: 0 }]).length, 1);
+  expect("busy windows merge overlapping games and stop at now", busyWindows([{ sportKey: "icehockey_nhl", gameTimeIso: new Date(noon).toISOString() }, { sportKey: "basketball_nba", gameTimeIso: new Date(noon + 60 * M).toISOString() }, { sportKey: null, gameTimeIso: new Date(noon).toISOString() }], noon + 90 * M), [[noon, noon + 90 * M]]);
+}
+
+console.log("\n########## the curve never leaves the data ##########");
+{
+  // Sample every Bezier segment: no value between two points may pass either of them.
+  const px = [0, 100, 3, 103, 103, 49, 221, 214].map((y, i) => ({ x: i * 40, y }));
+  const nums = monotonePath(px).replace(/[MC]/g, " ").trim().split(/\s+/).map(Number);
+  let outside = 0;
+  for (let i = 0; i < px.length - 1; i++) {
+    const [y0, y1, y2, y3] = [px[i].y, nums[2 + i * 6 + 1], nums[2 + i * 6 + 3], nums[2 + i * 6 + 5]];
+    for (let s = 0; s <= 1; s += 0.02) {
+      const q = 1 - s;
+      const y = q * q * q * y0 + 3 * q * q * s * y1 + 3 * q * s * s * y2 + s * s * s * y3;
+      if (y < Math.min(y0, y3) - 0.1 || y > Math.max(y0, y3) + 0.1) outside++;
+    }
+  }
+  expect("no sample of the curve is outside its two points", outside, 0);
+}
+
+console.log("\n########## tiles count a final that isn't graded yet ##########");
+{
+  const counts = { winning: 1, losing: 0, tied: 0, pending: 102, awaitingGrade: 8, settled: 0 };
+  expect("awaiting wins / losses / pushes join Winning / Losing / tied; awaiting grade stays", tileCounts(counts, { won: 5, lost: 1, push: 0 }), { ...counts, winning: 6, losing: 1 });
 }
 
 console.log("\n########## slates from the range read ##########");
@@ -144,20 +199,23 @@ console.log("\n########## slates from the range read ##########");
 
 const D = 24 * 60 * M;
 // Day 1 (Sat 12/05): 18:00-20:00 CT, settles +2.00. Day 2 (Sun 12/06): 19:00-21:00 CT, settles -1.00. Today: 18:00-19:00, live +0.50.
-const day1: Slate = { day: "2026-12-05", points: [{ t: T0 - 2 * D, v: 0 }, { t: T0 - 2 * D + 60 * M, v: 1 }, { t: T0 - 2 * D + 120 * M, v: 2 }], settled: 2 };
-const day2: Slate = { day: "2026-12-06", points: [{ t: T0 - D + 60 * M, v: 0 }, { t: T0 - D + 120 * M, v: -0.5 }, { t: T0 - D + 180 * M, v: -1 }], settled: -1 };
-const today: Slate = { day: "2026-12-07", points: [{ t: T0, v: 0 }, { t: T0 + 30 * M, v: 0.3 }], settled: 0.3 };
+// A point every 20 minutes from `from`.
+const every20 = (from: number, values: number[]) => values.map((v, i) => ({ t: from + i * 20 * M, v }));
+const day1: Slate = { day: "2026-12-05", points: every20(T0 - 2 * D, [0, 0.3, 0.6, 1, 1.4, 1.7, 2]), settled: 2 };
+const day2: Slate = { day: "2026-12-06", points: every20(T0 - D + 60 * M, [0, -0.2, -0.3, -0.5, -0.6, -0.8, -1]), settled: -1 };
+const today: Slate = { day: "2026-12-07", points: every20(T0, [0, 0.1, 0.2, 0.3]), settled: 0.3 };
 
 console.log("\n########## Continuous ##########");
 {
   const m = buildContinuousModel({ slates: [day1, day2, today], todayKey: "2026-12-07", now: T0 + 60 * M, current: 0.5, live: true, tz: CT })!;
   expect("each day starts from the previous days' settled results", m.lines.map((l) => [l.pts[0].v, l.pts[l.pts.length - 1].v]), [[0, 2], [2, 1], [1, 1.5]]);
   expect("running total = settled days + today's live net", m.total, 1.5);
-  // Active windows: 2 h, 2 h, 1 h (today runs to now) = 5 h; gap = 5% = 15 min.
-  expect("dead hours collapsed: day 2 starts right after day 1's window + the gap", m.lines[1].pts[0].x, 120 * M + 15 * M);
-  expect("...today after day 2", m.lines[2].pts[0].x, 120 * M + 15 * M + 120 * M + 15 * M);
-  expect("x spans only the active windows and the two gaps", m.xMax - m.xMin, 5 * 60 * M + 30 * M);
-  expect("a dashed divider between each pair of days, in the gap's middle", m.dividers, [127.5 * M, 262.5 * M]);
+  // Live windows: 2 h, 2 h, 1 h (today runs to now) = 5 h; a break = 9% = 27 min.
+  expect("dead hours collapsed: day 2 starts right after day 1's window + the break", m.lines[1].pts[0].x - m.xMin, 147 * M);
+  expect("...today after day 2", m.lines[2].pts[0].x - m.xMin, 294 * M);
+  expect("x spans only the live windows and the two breaks", m.xMax - m.xMin, 354 * M);
+  expect("a dashed divider between each pair of days, in the break's middle", m.dividers.map((x) => x - m.xMin), [133.5 * M, 280.5 * M]);
+  expect("...each overnight break labelled", m.breaks.map((b) => b.label), ["⋯ 23h idle", "⋯ 21h idle"]);
   expect("date labels per day", m.dayLabels.map((d) => d.label), ["Sat 12/5", "Sun 12/6", "Mon 12/7"]);
   expect("only the last line carries the end dot", m.lines.map((l) => !!l.dot), [false, false, true]);
   const idle = buildContinuousModel({ slates: [day1, day2], todayKey: "2026-12-07", now: T0, current: 0, live: false, tz: CT })!;
