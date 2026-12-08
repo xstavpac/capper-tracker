@@ -13,7 +13,7 @@ import { revalidatePath, revalidateTag } from "next/cache";
 import type { Period } from "@prisma/client";
 import { cacheKeys } from "@/lib/cache-keys";
 import { importRowCapError } from "@/lib/import-limits";
-import { extractLine, parseAnyPlayerProp } from "@/lib/bet-line";
+import { importLine, parseAnyPlayerProp } from "@/lib/bet-line";
 import { parseNbaProp } from "@/lib/nba-prop";
 import { isInvalidOdds } from "@/lib/pick-validation";
 import { MLP_AWAY_TEAM, MLP_BET_TYPE, MLP_DEFAULTED_ODDS, mlpHomeTeam, mlpLegOdds, mlpPrice } from "@/lib/mlp";
@@ -64,7 +64,7 @@ function legRow(leg: MlpImportLeg, r: Awaited<ReturnType<typeof resolveGameAndOd
     betDetail: leg.description,
     // NULL when no price was found at the leg's exact line and side - never the -110 placeholder.
     odds: mlpLegOdds(r.odds, r.oddsSource),
-    line: extractLine(leg.betType, leg.description) ?? leg.inferredLine ?? null,
+    line: importLine(leg.betType, leg.description) ?? leg.inferredLine ?? null,
     period: leg.period,
     gameTime: r.gameTime,
     pickedSide: r.pickedSide ?? null,

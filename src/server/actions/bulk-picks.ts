@@ -22,7 +22,7 @@ import { cacheKeys } from "@/lib/cache-keys";
 import { resolveOrCreateCapperId, resolveOrCreateSportId } from "@/server/data/import-refs";
 import { revalidateCapperRoster } from "@/server/data/capper-roster";
 import { LIVE_SPORTS, createRequestOddsLoader, findMarketPrice, findMarketSpreadLine, findMarketTotalLine, type OddsLoader } from "@/server/data/odds";
-import { extractLine } from "@/lib/bet-line";
+import { importLine } from "@/lib/bet-line";
 import { createParlayBet, type LegCreateInput } from "@/server/data/parlays";
 import type { Period } from "@prisma/client";
 import type { DuplicateFlag } from "@/lib/duplicate-pick-detection";
@@ -202,7 +202,7 @@ export async function bulkImportParlaysAction(items: BulkImportParlayItem[]): Pr
         const line =
           resolved.matched && !item.linesAsWritten && (legItem.betType === "SPREAD" || legItem.betType === "TOTAL")
             ? resolved.line
-            : extractLine(legItem.betType, legItem.description);
+            : importLine(legItem.betType, legItem.description);
 
         legsData.push({
           sportId,

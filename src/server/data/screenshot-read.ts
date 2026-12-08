@@ -159,7 +159,7 @@ export async function readScreenshotForUser(userId: string, image: Uint8Array, d
   // A cut-off reply is never shown: half a card of picks would look complete.
   const finished = reply.stop_reason === "end_turn" || reply.stop_reason === "stop_sequence";
   const reading = finished ? validateReading(text) : null;
-  const built = reading ? buildBlocks(reading) : { blocks: [], pickCount: 0, parlayCount: 0, legCount: 0 };
+  const built = reading ? buildBlocks(reading) : { blocks: [], pickCount: 0, parlayCount: 0, legCount: 0, checkLines: [] };
   const read = built.pickCount + built.parlayCount;
   const error =
     reply.stop_reason === "max_tokens"
@@ -179,5 +179,8 @@ export async function readScreenshotForUser(userId: string, image: Uint8Array, d
     inputTokens: reply.usage?.input_tokens,
     outputTokens: reply.usage?.output_tokens,
   });
-  return error ? { ok: false, error, left } : { ok: true, ...built, left };
+  if (error) return { ok: false, error, left };
+  // checkLines only when something is flagged.
+  const { checkLines, ...counted } = built;
+  return { ok: true, ...counted, ...(checkLines.length > 0 ? { checkLines } : {}), left };
 }

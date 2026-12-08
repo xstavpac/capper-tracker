@@ -52,6 +52,15 @@ export function extractLine(betType: BetTypeLike, rawText: string): number | nul
   return null;
 }
 
+// "PK" / "pick'em": a spread of 0, written without a number.
+export const PICK_EM_TOKEN = /\b(?:pk|pick[\s'-]?em)\b/i;
+
+// The line an IMPORT stores on a new pick: extractLine, plus 0 for a pick'em spread. Not used by grading or any
+// other reader of a stored pick - those read Pick.line, which this puts the 0 into.
+export function importLine(betType: BetTypeLike, text: string): number | null {
+  return extractLine(betType, text) ?? (betType === "SPREAD" && PICK_EM_TOKEN.test(text) ? 0 : null);
+}
+
 // Favorite/underdog for Spread comes from the line's sign (negative = laying
 // points = favorite). Not derivable for Total/Player Prop bets, which don't have
 // a favored side.

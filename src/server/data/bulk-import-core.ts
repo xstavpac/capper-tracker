@@ -36,7 +36,7 @@ import { resolvePickPrice, postedOddsCapture, unpricedReasonFor, type OddsNullRe
 import { createPricingOddsLoader, type PricingOddsLoader } from "@/server/data/fresh-odds";
 import { evImportFields } from "@/server/data/ev-check";
 import type { EvImportFields } from "@/lib/ev-stamp";
-import { extractLine, parsePlayerPropLine, parseAnyPlayerProp, isAnytimeTdPick } from "@/lib/bet-line";
+import { extractLine, importLine, parsePlayerPropLine, parseAnyPlayerProp, isAnytimeTdPick } from "@/lib/bet-line";
 import { nhlAnytimeGoalSide } from "@/lib/nhl-prop";
 import { normalizeNbaNPlus, parseNbaProp } from "@/lib/nba-prop";
 import { threeWayWording } from "@/lib/nhl-three-way";
@@ -570,7 +570,7 @@ export async function resolveGameAndOdds(
         // -110 default), same as before this bet type existed.
         // The pick's own line, same derivation the import stores on Pick.line -
         // the price has to be for that exact number (see findMarketPrice).
-        const line = extractLine(item.betType, item.description) ?? item.inferredLine ?? null;
+        const line = importLine(item.betType, item.description) ?? item.inferredLine ?? null;
         // Priced from the pricing loader: the same snapshot games, or - when that snapshot is older than the
         // freshness window - one shared fresh listing (fresh-odds.ts). A game that has already started is priced from
         // the newest retained listing fetched before its tip when that is newer (pricing.forGame). Game matching
@@ -621,7 +621,7 @@ export async function resolveGameAndOdds(
   const posted = postedOddsCapture({
     oddsSource,
     importedAt,
-    line: propPostedLine ?? extractLine(item.betType, item.description) ?? item.inferredLine ?? null,
+    line: propPostedLine ?? importLine(item.betType, item.description) ?? item.inferredLine ?? null,
     priced,
     // A started game outranks the NBA prop reason, as it does every other (unpricedReasonFor).
     unpricedReason:
@@ -641,7 +641,7 @@ export async function resolveGameAndOdds(
           period: item.period,
           pickedSide,
           totalSide: item.totalSide,
-          line: extractLine(item.betType, item.description) ?? item.inferredLine ?? null,
+          line: importLine(item.betType, item.description) ?? item.inferredLine ?? null,
           odds,
           loader: pricing.forGame({ homeTeam, awayTeam, commenceTime: gameTime.toISOString() }),
         })
@@ -875,7 +875,7 @@ export async function checkDuplicatePicksForUser(
       // both classify as FAV_ML and the real opposite-side pick gets wrongly
       // flagged here as a duplicate of the first.
       const period = item.period;
-      const line = extractLine(item.betType, item.description);
+      const line = importLine(item.betType, item.description);
       const category = pickCategory({
         betType: item.betType,
         period,
@@ -1163,7 +1163,7 @@ export async function importPicksForUser(
         continue;
       }
 
-      const extractedLine = extractLine(item.betType, item.description);
+      const extractedLine = importLine(item.betType, item.description);
       if (item.betType === "TOTAL" && extractedLine === null && item.inferredLine === undefined) {
         // No number anywhere in this pick's own text, and the client never
         // confirmed an auto-filled market line for it (either it bypassed
@@ -1422,7 +1422,7 @@ export function createPickRowResolver(
         };
       }
       if (isInvalidOdds(r.odds)) return { ok: false, reason: "Odds must be a valid non-zero number (resolved " + r.odds + ")" };
-      const extractedLine = extractLine(item.betType, item.description);
+      const extractedLine = importLine(item.betType, item.description);
       if (item.betType === "TOTAL" && extractedLine === null && item.inferredLine === undefined) {
         return { ok: false, reason: "TOTAL with no number and no confirmed inferred line" };
       }

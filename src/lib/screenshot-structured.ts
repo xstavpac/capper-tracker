@@ -3,6 +3,9 @@
 // from fields that passed the check - so no free text (reasoning, corrections, commentary) can reach it.
 // Pure and client-safe.
 import type { ScreenshotBlock } from "@/lib/screenshot-import";
+import { cleanCapperDisplayName } from "@/lib/capper-display-name";
+import { isNcaabSchoolKey, ncaabSchoolForMatchupCode } from "@/lib/college-teams";
+import { stripRotationNumber } from "@/lib/parse-catalog";
 import { parseSlipHeader, slipHeaderLine } from "@/lib/slip-import";
 
 export const SCREENSHOT_LEAGUES = ["NFL", "NBA", "MLB", "NHL", "NCAAF", "NCAAB", "WNBA"] as const;
@@ -131,13 +134,79 @@ function isSlipSummary(leg: ScreenshotLeg): boolean {
   return SLIP_SUMMARY_RE.test(clean(leg.selection));
 }
 
-function legLine(leg: ScreenshotLeg): string | null {
-  const selection = clean(leg.selection);
-  if (!selection) return null;
-  return [leg.league, selection, clean(leg.bet), odds(leg.odds)].filter((p) => p !== "").join(" ");
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+// A market line that repeats the selection ("Tyrese Haliburton" / "Over 6.5 Tyrese Haliburton - Assists"): the name
+// is taken out of the bet, so the line says it once and keeps the market ("Over 6.5 Assists"). The name is the whole
+// selection, or its first words when the selection carries the line too ("Tyrese Haliburton Over 6.5").
+function betWithoutName(selection: string, bet: string): string {
+  const words = selection.split(" ");
+  for (let k = words.length; k >= (words.length > 1 ? 2 : 1); k--) {
+    const name = new RegExp(`(?<![\\p{L}\\p{N}])${words.slice(0, k).map(escapeRe).join("\\s+")}(?![\\p{L}\\p{N}])`, "giu");
+    if (!name.test(bet)) continue;
+    return clean(bet.replace(name, " ")).replace(/^[-–—:,]\s*/, "").replace(/\s*[-–—:,]$/, "").replace(/(^|\s)[-–—](?=\s)/g, "$1").replace(/\s{2,}/g, " ").trim();
+  }
+  return bet;
 }
 
-export type BuiltReading = { blocks: ScreenshotBlock[]; pickCount: number; parlayCount: number; legCount: number };
+// "U143" / "O 140.5" on its own is written out, so the box reads "Under 143".
+const writtenOut = (bet: string) => bet.replace(/^([ou])\s*(\d+(?:\.\d+)?)$/i, (_m, side: string, n: string) => (side.toLowerCase() === "o" ? "Over " : "Under ") + n);
+
+// A college matchup with one side as a bare code ("UMKC/DEN"): the code is written as its school when the other side
+// is one (ncaabSchoolForMatchupCode). NCAAB only, so a pro team's code is never read as a school.
+function writtenMatchup(league: string, selection: string): string {
+  const sides = selection.split("/").map((s) => s.trim());
+  if (league !== "NCAAB" || sides.length !== 2) return selection;
+  const written = sides.map((side, i) => (isNcaabSchoolKey(sides[1 - i]) ? (ncaabSchoolForMatchupCode(side) ?? side) : side));
+  return written.join("/");
+}
+
+function legLine(leg: ScreenshotLeg): string | null {
+  const selection = writtenMatchup(leg.league, clean(leg.selection));
+  if (!selection) return null;
+  const bet = writtenOut(betWithoutName(selection, clean(leg.bet)));
+  // A sportsbook's rotation number in front of the team comes off here too, so the box shows the pick as it imports.
+  return stripRotationNumber([leg.league, selection, bet, odds(leg.odds)].filter((p) => p !== "").join(" "));
+}
+
+const isMatchup = (selection: string) => /\/|\s(?:vs\.?|@|at)\s/i.test(selection);
+const selectionKey = (leg: ScreenshotLeg) => clean(leg.selection).toLowerCase().replace(/^\d{3,6}\s+/, "").replace(/\s*\/\s*/g, "/");
+
+// The price of a "bet" that is nothing but a price: no market, no line ("UMKC/DEN" + "-110"). "" otherwise.
+function loosePrice(bet: ScreenshotBet): string {
+  if (bet.legs.length !== 1) return "";
+  const leg = bet.legs[0];
+  const market = clean(leg.bet);
+  const own = odds(leg.odds);
+  if (market === "") return own;
+  const asPrice = odds(market);
+  return asPrice !== "" && (own === "" || own === asPrice) ? asPrice : "";
+}
+
+// A graphic that shows the price apart from its line ("-110" large, "U143" under it) can be read as two bets. On a
+// matchup a price alone is no bet of its own (it names no side), so when the same matchup has exactly one bet with no
+// price, the price goes on that bet. Anything less certain is left as read and flagged: nothing is ever dropped.
+function attachLoosePrices(bets: ScreenshotBet[]): { bets: ScreenshotBet[]; flagged: Set<ScreenshotBet> } {
+  const out = [...bets];
+  const flagged = new Set<ScreenshotBet>();
+  for (const bet of bets) {
+    const price = loosePrice(bet);
+    if (!price) continue;
+    const key = selectionKey(bet.legs[0]);
+    const others = out.filter((b) => b !== bet && b.legs.length === 1 && selectionKey(b.legs[0]) === key);
+    const target = others.length === 1 && !loosePrice(others[0]) && clean(others[0].legs[0].bet) !== "" && odds(others[0].legs[0].odds) === "" ? others[0] : null;
+    if (target && isMatchup(key)) {
+      out[out.indexOf(target)] = { units: target.units || bet.units, legs: [{ ...target.legs[0], league: target.legs[0].league || bet.legs[0].league, odds: price }] };
+      out.splice(out.indexOf(bet), 1);
+    } else if (others.length > 0 || isMatchup(key)) {
+      flagged.add(bet);
+    }
+  }
+  return { bets: out, flagged };
+}
+
+// checkLines: lines in the blocks that may not be a bet as read (a price with no market) - the form names them.
+export type BuiltReading = { blocks: ScreenshotBlock[]; pickCount: number; parlayCount: number; legCount: number; checkLines: string[] };
 
 /**
  * The text box lines for a reading. A straight bet is one line ("NCAAB Lindenwood/Mizz St O140.5 -110"). A bet with
@@ -152,16 +221,19 @@ export function buildBlocks(reading: ScreenshotReading): BuiltReading {
   let pickCount = 0;
   let parlayCount = 0;
   let legCount = 0;
-  if (reading.status !== "ok") return { blocks, pickCount, parlayCount, legCount };
+  const checkLines: string[] = [];
+  if (reading.status !== "ok") return { blocks, pickCount, parlayCount, legCount, checkLines };
   for (const c of reading.cappers) {
-    const name = clean(c.name);
+    const name = cleanCapperDisplayName(clean(c.name));
     const lines: string[] = [];
-    for (const bet of c.bets) {
+    const { bets, flagged } = attachLoosePrices(c.bets);
+    for (const bet of bets) {
       const legs = bet.legs.filter((leg) => !isSlipSummary(leg)).map(legLine);
       if (legs.length === 0 || legs.some((l) => l === null)) continue;
       const u = units(bet.units);
       if (legs.length === 1) {
         lines.push(legs[0] + (u !== null ? " " + u + "u" : ""));
+        if (flagged.has(bet)) checkLines.push(lines[lines.length - 1]);
         pickCount++;
       } else {
         lines.push(slipHeaderLine(legs.length, u), ...(legs as string[]));
@@ -171,7 +243,7 @@ export function buildBlocks(reading: ScreenshotReading): BuiltReading {
     }
     if (lines.length > 0) blocks.push({ capper: name === "" || name === "?" ? null : name, picks: lines });
   }
-  return { blocks, pickCount, parlayCount, legCount };
+  return { blocks, pickCount, parlayCount, legCount, checkLines };
 }
 
 /** Bets in a block's lines: a straight line is one, a "N leg parlay" line and its N legs are one. */
