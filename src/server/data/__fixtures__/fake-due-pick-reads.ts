@@ -7,6 +7,11 @@
 // nextAttemptAt is ahead, oldest first, at most LIMIT; only the grading columns
 // come back. A bound value after SQL it doesn't know throws, so a new filter
 // can't be silently ignored. Every call is logged.
+//
+// A finals-first read (the cron's gate, grading.ts finalsFirstSql) keeps a row
+// only when `gate` says a final could be its game, or it is past the fallback.
+// The fake does not re-implement the SQL match: the real gate is tested against
+// Postgres in finals-first-gate-acceptance-test.ts.
 import { GRADING_PICK_SELECT } from "@/server/data/grading";
 
 type Row = Record<string, unknown> & { id: string; gameTime: Date; status?: string; betType?: string; sportId?: string; userId?: string };
@@ -18,12 +23,18 @@ export type DueRead = {
   lte: Date;
   now: Date;
   limit?: number;
+  // Set on a finals-first read only.
+  gateSportKey?: string;
+  fallbackLte?: Date;
 };
 
 const BINDS: [RegExp, keyof DueRead][] = [
   [/p\."sportId" = $/, "sportId"],
   [/p\."userId" = $/, "userId"],
   [/p\."gameTime" >= $/, "gte"],
+  [/r\."sportKey" = $/, "gateSportKey"],
+  // Before the plain upper bound: the gate's fallback ends the same way.
+  [/OR p\."gameTime" <= $/, "fallbackLte"],
   [/p\."gameTime" <= $/, "lte"],
   [/f\."nextAttemptAt" > $/, "now"],
   [/LIMIT $/, "limit"],
@@ -39,13 +50,18 @@ export function parseDueRead(sql: { strings: readonly string[]; values: readonly
     if (!bind) throw new Error("fake $queryRaw: unsupported bound value after: " + before.slice(-60));
     const [, key] = bind;
     // Timestamps are bound as ISO strings (grading.ts utc()).
-    out[key] = key === "gte" || key === "lte" || key === "now" ? new Date(v as string) : v;
+    out[key] = key === "gte" || key === "lte" || key === "now" || key === "fallbackLte" ? new Date(v as string) : v;
   });
   return out as DueRead;
 }
 
 // failures: pickId -> nextAttemptAt (null = a legacy row, due).
-export function fakeDuePickReads(rows: () => Row[], log: DueRead[] = [], failures: () => Map<string, Date | null> = () => new Map()) {
+export function fakeDuePickReads(
+  rows: () => Row[],
+  log: DueRead[] = [],
+  failures: () => Map<string, Date | null> = () => new Map(),
+  gate: (row: Row) => boolean = () => false
+) {
   return async (sql: { strings: readonly string[]; values: readonly unknown[] }) => {
     const q = parseDueRead(sql);
     log.push(q);
@@ -54,6 +70,7 @@ export function fakeDuePickReads(rows: () => Row[], log: DueRead[] = [], failure
       .filter((r) => (r.status ?? "PENDING") === "PENDING" && r.betType !== "MLP")
       .filter((r) => (q.sportId === undefined || r.sportId === q.sportId) && (q.userId === undefined || r.userId === q.userId))
       .filter((r) => t(r.gameTime) >= t(q.gte) && t(r.gameTime) <= t(q.lte))
+      .filter((r) => !q.fallbackLte || gate(r) || t(r.gameTime) <= t(q.fallbackLte))
       .filter((r) => {
         const next = failures().get(r.id);
         return !(next instanceof Date && t(next) > t(q.now));

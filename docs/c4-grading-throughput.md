@@ -361,7 +361,10 @@ operations/month included on all plans, then $0.60 per 1M.
 Act when **any** of these is true, using the new instrumentation:
 
 1. **`remaining > 0` for 3+ consecutive runs** during a peak window (backlog
-   is actually accumulating, not just a one-off).
+   is actually accumulating, not just a one-off). Since the finals-first pending
+   read, the pick figure is logged and shown as `gradeableBacklog`: picks a
+   stored final could grade that the cap left over (on the 3-hourly sweep runs,
+   `pendingRead: "sweep"`, every due pick left over).
 2. **`totalMs` consistently exceeds ~50% of the configured `maxDuration`**
    (headroom gone). Against the current 60 s cap that threshold is ~30 s;
    if `maxDuration` is later raised toward 800 s, re-anchor this to ~50% of

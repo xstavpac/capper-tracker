@@ -19,6 +19,7 @@
 // existing one whose teams / start time were just corrected. The cron re-reads
 // only those picks, not every fuzzy pick in the 14-day lookback every run.
 import { prisma } from "@/lib/prisma";
+import { APP_TIME_ZONE } from "@/lib/dates";
 import { getSportIdByName } from "@/server/data/sport-ids";
 import {
   gradePickPool,
@@ -78,15 +79,47 @@ export function fuzzyRecheckGate(lastOkStart: Date | null, now: Date): FuzzyRech
   return { mode: "since", since: new Date(lastOkStart.getTime() - FUZZY_GATE_OVERLAP_MS) };
 }
 
-// The route's gate for this run: one cron_runs read per run (this run's own row
-// is still RUNNING, so the latest OK row is the previous run).
-export async function loadFuzzyRecheckGate(now: Date = new Date(Date.now())): Promise<FuzzyRecheckGate> {
+// ---- Finals-first pending read (grading.ts finalsFirstSql) ----
+// Which pending picks this run reads: only those a stored final could grade
+// ("finals-first"), or every due pick ("sweep", the safety net).
+export type PendingRead = "finals-first" | "sweep";
+
+// A sweep runs once per 3-hour Eastern block (00, 03, ... 21 ET).
+export const PENDING_SWEEP_EVERY_HOURS = 3;
+
+// Pure: the run is a sweep when no OK grade-picks run has started since the
+// current block began - normally the :07 run of ET hours 0, 3, 6, ...; if that
+// run fails or never fires, the next one sweeps instead. No recent run at all
+// (an outage, broken run logging) sweeps too.
+export function pendingReadFor(lastOkStart: Date | null, now: Date): PendingRead {
+  if (!lastOkStart) return "sweep";
+  const etHour = Number(
+    new Intl.DateTimeFormat("en-US", { timeZone: APP_TIME_ZONE, hour: "numeric", hourCycle: "h23" })
+      .formatToParts(now)
+      .find((p) => p.type === "hour")?.value
+  );
+  // Eastern is a whole number of hours off UTC, so its hours start on UTC's.
+  const blockStart = Math.floor(now.getTime() / 3600_000) * 3600_000 - (etHour % PENDING_SWEEP_EVERY_HOURS) * 3600_000;
+  return lastOkStart.getTime() < blockStart ? "sweep" : "finals-first";
+}
+
+// The previous OK run's start: one cron_runs read (this run's own row is still
+// RUNNING, so the latest OK row is the previous run).
+async function lastOkGradeRunStart(now: Date): Promise<Date | null> {
   const last = await prisma.cronRun.findFirst({
     where: { name: "grade-picks", status: "OK", startedAt: { lt: now } },
     orderBy: { startedAt: "desc" },
     select: { startedAt: true },
   });
-  return fuzzyRecheckGate(last?.startedAt ?? null, now);
+  return last?.startedAt ?? null;
+}
+
+// The route's two gates for this run, off that one read.
+export async function loadGradeRunGates(
+  now: Date = new Date(Date.now())
+): Promise<{ fuzzyGate: FuzzyRecheckGate; pendingRead: PendingRead }> {
+  const lastOkStart = await lastOkGradeRunStart(now);
+  return { fuzzyGate: fuzzyRecheckGate(lastOkStart, now), pendingRead: pendingReadFor(lastOkStart, now) };
 }
 
 // The game times the gate re-checks fuzzy picks around, or undefined = all.
@@ -114,7 +147,9 @@ export async function gradeSportRun(
   // changes. Without a gate every fuzzy pick is re-checked.
   // `sentLegLeagues`: the leagues with a due My Parlays leg, read once for the whole run
   // (readLeaguesWithDueSentLegs); a sport not in it skips its sent-leg read. Without it every sport reads.
-  opts: { fuzzyGate?: FuzzyRecheckGate; changes?: GameResultChange[]; sentLegLeagues?: Set<string> } = {}
+  // `pendingRead`: "finals-first" gates the pending-picks read; without it (or
+  // "sweep") every due pick is read.
+  opts: { fuzzyGate?: FuzzyRecheckGate; changes?: GameResultChange[]; sentLegLeagues?: Set<string>; pendingRead?: PendingRead } = {}
 ): Promise<SportGradingRun> {
   let t = Date.now();
   const lap = () => {
@@ -136,7 +171,7 @@ export async function gradeSportRun(
     };
   }
 
-  const pending = await readDuePendingPicks(sportId, MAX_PICKS_PER_RUN);
+  const pending = await readDuePendingPicks(sportId, MAX_PICKS_PER_RUN, opts.pendingRead === "finals-first" ? sportKey : undefined);
   const fuzzy = await readFuzzyGradedPicks(sportId, await fuzzyRecheckTimes(sportKey, opts.fuzzyGate, opts.changes ?? []));
   const pendingLegs = await readDuePendingLegs(sportId, MAX_LEGS_PER_RUN);
   const fuzzyLegs = await readFuzzyGradedLegs(sportId);

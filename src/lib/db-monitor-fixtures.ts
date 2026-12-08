@@ -84,14 +84,14 @@ export const STATEMENT_FIXTURES: StatementFixture[] = [
     "name": "grading pending count()",
     "run": "52a3260",
     "sql": "SELECT COUNT(*) FROM (SELECT \"public\".\"picks\".\"id\" FROM \"public\".\"picks\" WHERE (\"public\".\"picks\".\"sportId\" = $1 AND \"public\".\"picks\".\"status\" = CAST($2::text AS \"public\".\"PickStatus\") AND \"public\".\"picks\".\"gameTime\" >= $3) OFFSET $4) AS \"sub\"",
-    "expectLabel": "Grading pending",
+    "expectLabel": "Grading pending (sweep)",
     "expectFlags": []
   },
   {
     "name": "grading pending findMany",
     "run": "52a3260",
     "sql": "SELECT \"public\".\"picks\".\"id\", \"public\".\"picks\".\"userId\", \"public\".\"picks\".\"capperId\", \"public\".\"picks\".\"sportId\", \"public\".\"picks\".\"leagueId\", \"public\".\"picks\".\"homeTeam\", \"public\".\"picks\".\"awayTeam\", \"public\".\"picks\".\"betType\"::text, \"public\".\"picks\".\"betDetail\", \"public\".\"picks\".\"odds\", \"public\".\"picks\".\"oddsSource\"::text, \"public\".\"picks\".\"line\", \"public\".\"picks\".\"period\"::text, \"public\".\"picks\".\"sportsbook\", \"public\".\"picks\".\"units\", \"public\".\"picks\".\"datePosted\", \"public\".\"picks\".\"gameTime\", \"public\".\"picks\".\"notes\", \"public\".\"picks\".\"status\"::text, \"public\".\"picks\".\"gradedAt\", \"public\".\"picks\".\"gradedViaFuzzyMatch\", \"public\".\"picks\".\"pickedSide\"::text, \"public\".\"picks\".\"mlFavoredSide\"::text, \"public\".\"picks\".\"playerName\", \"public\".\"picks\".\"propMarket\"::text, \"public\".\"picks\".\"gameNumber\", \"public\".\"picks\".\"category\", \"public\".\"picks\".\"categoryVersion\", \"public\".\"picks\".\"createdAt\", \"public\".\"picks\".\"updatedAt\" FROM \"public\".\"picks\" WHERE (\"public\".\"picks\".\"sportId\" = $1 AND \"public\".\"picks\".\"status\" = CAST($2::text AS \"public\".\"PickStatus\") AND \"public\".\"picks\".\"gameTime\" >= $3) ORDER BY \"public\".\"picks\".\"gameTime\" ASC LIMIT $4 OFFSET $5",
-    "expectLabel": "Grading pending",
+    "expectLabel": "Grading pending (sweep)",
     "expectFlags": []
   },
   {
@@ -548,28 +548,42 @@ export const STATEMENT_FIXTURES: StatementFixture[] = [
     "name": "grading pending count() (due candidates, #B)",
     "run": "egress/grade-failure-backoff (local capture 2026-10-26)",
     "sql": "SELECT COUNT(*) FROM (SELECT \"public\".\"picks\".\"id\" FROM \"public\".\"picks\" LEFT JOIN \"public\".\"pick_grade_failures\" AS \"j1\" ON (\"j1\".\"pickId\") = (\"public\".\"picks\".\"id\") LEFT JOIN \"public\".\"pick_grade_failures\" AS \"j2\" ON (\"j2\".\"pickId\") = (\"public\".\"picks\".\"id\") WHERE (\"public\".\"picks\".\"sportId\" = $1 AND \"public\".\"picks\".\"status\" = CAST($2::text AS \"public\".\"PickStatus\") AND \"public\".\"picks\".\"gameTime\" >= $3 AND \"public\".\"picks\".\"gameTime\" <= $4 AND ((\"j1\".\"pickId\" IS NULL) OR ((\"j2\".\"nextAttemptAt\" IS NULL OR \"j2\".\"nextAttemptAt\" <= $5) AND (\"j2\".\"pickId\" IS NOT NULL)))) OFFSET $6) AS \"sub\"",
-    "expectLabel": "Grading pending",
+    "expectLabel": "Grading pending (sweep)",
     "expectFlags": []
   },
   {
     "name": "grading pending findMany (due candidates, projected, #B)",
     "run": "egress/grade-failure-backoff (local capture 2026-10-26)",
     "sql": "SELECT \"public\".\"picks\".\"id\", \"public\".\"picks\".\"userId\", \"public\".\"picks\".\"gameTime\", \"public\".\"picks\".\"homeTeam\", \"public\".\"picks\".\"awayTeam\", \"public\".\"picks\".\"betDetail\", \"public\".\"picks\".\"betType\"::text, \"public\".\"picks\".\"period\"::text, \"public\".\"picks\".\"line\", \"public\".\"picks\".\"pickedSide\"::text, \"public\".\"picks\".\"gameNumber\", \"public\".\"picks\".\"propMarket\"::text, \"public\".\"picks\".\"playerName\" FROM \"public\".\"picks\" LEFT JOIN \"public\".\"pick_grade_failures\" AS \"j1\" ON (\"j1\".\"pickId\") = (\"public\".\"picks\".\"id\") LEFT JOIN \"public\".\"pick_grade_failures\" AS \"j2\" ON (\"j2\".\"pickId\") = (\"public\".\"picks\".\"id\") WHERE (\"public\".\"picks\".\"sportId\" = $1 AND \"public\".\"picks\".\"status\" = CAST($2::text AS \"public\".\"PickStatus\") AND \"public\".\"picks\".\"gameTime\" >= $3 AND \"public\".\"picks\".\"gameTime\" <= $4 AND ((\"j1\".\"pickId\" IS NULL) OR ((\"j2\".\"nextAttemptAt\" IS NULL OR \"j2\".\"nextAttemptAt\" <= $5) AND (\"j2\".\"pickId\" IS NOT NULL)))) ORDER BY \"public\".\"picks\".\"gameTime\" ASC LIMIT $6 OFFSET $7",
-    "expectLabel": "Grading pending",
+    "expectLabel": "Grading pending (sweep)",
     "expectFlags": []
   },
   {
     "name": "grading pending SQL read (due candidates, one NOT EXISTS backoff probe)",
     "run": "egress/grading-pending-slim (Prisma.Sql text, 2026-12-07)",
     "sql": "\n    SELECT p.id, p.\"userId\", p.\"gameTime\", p.\"homeTeam\", p.\"awayTeam\", p.\"betDetail\", p.\"betType\"::text AS \"betType\",\n           p.period::text AS period, p.line, p.\"pickedSide\"::text AS \"pickedSide\", p.\"gameNumber\",\n           p.\"propMarket\"::text AS \"propMarket\", p.\"playerName\"\n    FROM picks p\n    WHERE p.\"sportId\" = $1 AND p.status = 'PENDING'\n      AND p.\"gameTime\" >= $2::timestamp\n      AND p.\"gameTime\" <= $3::timestamp\n      AND p.\"betType\" <> 'MLP'\n      AND NOT EXISTS (SELECT 1 FROM pick_grade_failures f WHERE f.\"pickId\" = p.id AND f.\"nextAttemptAt\" > $4::timestamp)\n    ORDER BY p.\"gameTime\" ASC LIMIT $5\n  ",
-    "expectLabel": "Grading pending",
+    "expectLabel": "Grading pending (sweep)",
     "expectFlags": []
   },
   {
     "name": "grading pending SQL count (overflow only)",
     "run": "egress/grading-pending-slim (Prisma.Sql text, 2026-12-07)",
     "sql": "SELECT count(*)::int AS n FROM picks p WHERE p.\"sportId\" = $1 AND p.status = 'PENDING'\n      AND p.\"gameTime\" >= $2::timestamp\n      AND p.\"gameTime\" <= $3::timestamp\n      AND p.\"betType\" <> 'MLP'\n      AND NOT EXISTS (SELECT 1 FROM pick_grade_failures f WHERE f.\"pickId\" = p.id AND f.\"nextAttemptAt\" > $4::timestamp)",
-    "expectLabel": "Grading pending",
+    "expectLabel": "Grading pending (sweep)",
+    "expectFlags": []
+  },
+  {
+    "name": "grading pending SQL read, finals-first gate (constants as pg_stat_statements stores them)",
+    "run": "egress/finals-first (Prisma.Sql text, 2026-12-08)",
+    "sql": "\n    SELECT p.id, p.\"userId\", p.\"gameTime\", p.\"homeTeam\", p.\"awayTeam\", p.\"betDetail\", p.\"betType\"::text AS \"betType\",\n           p.period::text AS period, p.line, p.\"pickedSide\"::text AS \"pickedSide\", p.\"gameNumber\",\n           p.\"propMarket\"::text AS \"propMarket\", p.\"playerName\"\n    FROM picks p\n    WHERE p.\"sportId\" = $1 AND p.status = $8\n      AND p.\"gameTime\" >= $2::timestamp\n      AND p.\"gameTime\" <= $3::timestamp\n      AND p.\"betType\" <> $9\n      AND NOT EXISTS (SELECT $10 FROM pick_grade_failures f WHERE f.\"pickId\" = p.id AND f.\"nextAttemptAt\" > $4::timestamp) AND (EXISTS (SELECT $11 FROM game_results r WHERE r.\"sportKey\" = $5\n        AND r.\"gameDate\" BETWEEN p.\"gameTime\" - interval $12 AND p.\"gameTime\" + interval $13\n        AND ((r.\"homeTeam\" = p.\"homeTeam\" AND r.\"awayTeam\" = p.\"awayTeam\")\n          OR (strpos(lower(coalesce(p.\"betDetail\", $14) || $15 || p.\"homeTeam\" || $16 || p.\"awayTeam\"), lower(coalesce(substring(r.\"homeTeam\" from $17), $18))) > $19\n              AND strpos(lower(coalesce(p.\"betDetail\", $20) || $21 || p.\"homeTeam\" || $22 || p.\"awayTeam\"), lower(coalesce(substring(r.\"awayTeam\" from $23), $24))) > $25)))\n      OR p.\"gameTime\" <= $6::timestamp)\n    ORDER BY p.\"gameTime\" ASC LIMIT $7\n  ",
+    "expectLabel": "Grading pending (finals-first)",
+    "expectFlags": []
+  },
+  {
+    "name": "grading pending SQL count, finals-first gate (gradeable backlog, overflow only)",
+    "run": "egress/finals-first (Prisma.Sql text, 2026-12-08)",
+    "sql": "SELECT count(*)::int AS n FROM picks p WHERE p.\"sportId\" = $1 AND p.status = 'PENDING'\n      AND p.\"gameTime\" >= $2::timestamp\n      AND p.\"gameTime\" <= $3::timestamp\n      AND p.\"betType\" <> 'MLP'\n      AND NOT EXISTS (SELECT 1 FROM pick_grade_failures f WHERE f.\"pickId\" = p.id AND f.\"nextAttemptAt\" > $4::timestamp) AND (EXISTS (SELECT 1 FROM game_results r WHERE r.\"sportKey\" = $5\n        AND r.\"gameDate\" BETWEEN p.\"gameTime\" - interval '6 hours' AND p.\"gameTime\" + interval '6 hours'\n        AND ((r.\"homeTeam\" = p.\"homeTeam\" AND r.\"awayTeam\" = p.\"awayTeam\")))\n      OR p.\"gameTime\" <= $6::timestamp)",
+    "expectLabel": "Grading pending (finals-first)",
     "expectFlags": []
   },
   {

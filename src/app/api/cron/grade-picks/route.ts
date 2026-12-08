@@ -1,5 +1,5 @@
 import { persistFinalScores, invalidateGradedUserCaches, type GameResultChange } from "@/server/data/grading";
-import { gradeSportRun, loadFuzzyRecheckGate } from "@/server/data/grading-run";
+import { gradeSportRun, loadGradeRunGates } from "@/server/data/grading-run";
 import { readLeaguesWithDueSentLegs } from "@/server/data/sent-parlay-grading";
 import { RESOLVABLE_SPORT_KEYS, LIVE_SPORTS, scoreFeedFetches } from "@/server/data/odds";
 import { trackScoreSync, withFeedSyncs } from "@/server/data/feed-syncs";
@@ -62,9 +62,10 @@ async function run(): Promise<Response> {
 
   // Each league's score pull is recorded in feed_syncs (one statement after
   // the batch) for the ops console's Feed health tab.
-  // Which fuzzy-graded picks this run re-checks (grading-run.ts): one
-  // cron_runs read for the whole run, before any sport.
-  const fuzzyGate = await loadFuzzyRecheckGate();
+  // Which fuzzy-graded picks this run re-checks, and whether its pending-picks
+  // read is finals-first or the 3-hourly sweep (grading-run.ts): one cron_runs
+  // read for the whole run, before any sport.
+  const { fuzzyGate, pendingRead } = await loadGradeRunGates();
   // Which leagues have a due My Parlays leg at all: one grouped read for the run, so the other leagues skip theirs.
   const sentLegLeagues = await readLeaguesWithDueSentLegs();
 
@@ -87,7 +88,7 @@ async function run(): Promise<Response> {
         legRegrading,
         sentLegGrading,
         timing: { gradeMs, regradeMs, legGradeMs, legRegradeMs, sentLegGradeMs },
-      } = await gradeSportRun(sportKey, sportName, { fuzzyGate, changes: gameResultChanges, sentLegLeagues });
+      } = await gradeSportRun(sportKey, sportName, { fuzzyGate, changes: gameResultChanges, sentLegLeagues, pendingRead });
 
       return {
         sport: sportKey,
@@ -112,7 +113,7 @@ async function run(): Promise<Response> {
           legRegradeMs,
           graded: grading.graded,
           notMatched: grading.notMatched,
-          remaining: grading.remaining,
+          gradeableBacklog: grading.remaining,
           legRemaining: legGrading.remaining,
           sentLegGradeMs,
           sentLegsGraded: sentLegGrading.graded,
@@ -147,12 +148,14 @@ async function run(): Promise<Response> {
   revalidateLivePulseAfterGrading(changedUserIds);
 
   // Measurement only (see docs/c4-grading-throughput.md). One line per run so
-  // run duration, per-phase timing, and `remaining` (backlog left after the
-  // run) are queryable from Vercel runtime logs without opening each response
-  // body.
+  // run duration, per-phase timing, whether it was a sweep, and
+  // `gradeableBacklog` (picks a stored final could grade that the run's cap left
+  // over; on a sweep, every due pick left over) are queryable from Vercel
+  // runtime logs without opening each response body.
   console.log(
     JSON.stringify({
       tag: "grade-picks-run",
+      pendingRead,
       totalMs: Date.now() - runStart,
       invalidatedUsers: changedUserIds.size,
       sports: results.map((r) => (r.timing ? { sport: r.sport, ...r.timing } : { sport: r.sport, skipped: true })),
@@ -162,6 +165,7 @@ async function run(): Promise<Response> {
   return Response.json({
     ok: true,
     invalidatedUsers: changedUserIds.size,
+    pendingRead,
     results: results.map(({ changedUserIds: _o, timing: _t, grading, regrading, legGrading, legRegrading, ...rest }) => ({
       ...rest,
       ...(grading ? { grading: { graded: grading.graded, notMatched: grading.notMatched, remaining: grading.remaining } } : {}),

@@ -91,7 +91,9 @@ const T = (iso: string) => new Date(iso);
     ],
   });
   expect("grade-picks: OK, rows = finals + graded + upgrades + legs", [gp.status, gp.rowsTouched], ["OK", 4 + 6 + 1 + 1]);
-  expect("grade-picks: summary", gp.summary, { finalsPersisted: 4, graded: 6, notMatched: 3, remaining: 3, fuzzyUpgraded: 1, legsGraded: 1, legsUpgraded: 0 });
+  expect("grade-picks: summary", gp.summary, { finalsPersisted: 4, graded: 6, notMatched: 3, gradeableBacklog: 3, fuzzyUpgraded: 1, legsGraded: 1, legsUpgraded: 0 });
+  const swept = outcomeFromResponse("grade-picks", 200, { ok: true, pendingRead: "sweep", results: [] });
+  expect("grade-picks: the summary says which runs were sweeps", swept.summary?.pendingRead, "sweep");
 
   const rs = outcomeFromResponse("refresh-scores", 200, {
     ok: true,

@@ -821,6 +821,11 @@ function withinDrift<T extends { gameDate: Date }>(candidates: T[], reference: D
   return candidates.filter((c) => Math.abs(c.gameDate.getTime() - reference.getTime()) <= MAX_GAME_TIME_DRIFT_MS);
 }
 
+// MATCHER <-> GATE: any new matching path must also be added to the finals-first
+// SQL gate in grading.ts (finalsFirstSql / matchingFinalSql) and its pair test
+// (finals-first-gate-acceptance-test.ts), or the cron will not read the picks
+// that path would grade until the next sweep.
+//
 // Pure (no DB I/O) matching core, shared by findMatchingGameResult (single pick,
 // fetches its own ±2-day candidate pool) and gradeAllPendingPicks (many picks
 // against one pre-fetched pool spanning all of them) - same exact/fuzzy logic
@@ -1648,26 +1653,74 @@ export function dueCandidateSql(now: Date = new Date()): Prisma.Sql {
       AND NOT EXISTS (SELECT 1 FROM pick_grade_failures f WHERE f."pickId" = p.id AND f."nextAttemptAt" > ${utc(now)})`;
 }
 
+// ---- Finals-first gate (the cron's pending read) ----
+// Most due picks are for games with no final yet; reading them every 15
+// minutes only to miss was most of this read's rows. The gate keeps a pick
+// only when a stored final could be its game, or when it is old enough that its
+// miss has to be recorded (GRADE_NO_MATCH_AFTER_MS - so failure rows are
+// written exactly as before). A full ungated sweep every few hours
+// (grading-run.ts) is the safety net.
+//
+// The gate must stay a SUPERSET of matchGameResult: every (pick, final) the
+// matcher accepts must pass it (finals-first-gate-acceptance-test.ts). It
+// mirrors matchGameResult's two paths - exact team names, or both of the
+// final's nicknames in the pick's text - within the same +-6 h
+// (MAX_GAME_TIME_DRIFT_MS). The matcher's further conditions (gameNumber,
+// teamOrientation, scoreless MLB/NHL rows) only narrow, so they stay out.
+//
+// teamNickname() in SQL: the last run of non-whitespace, lowercased. The class
+// is JavaScript's \s spelled out - Postgres's own \s misses the no-break
+// spaces, which would make its nickname longer than the matcher's.
+// Written as code points (single, or [from, to]) and sent as escapes, so no
+// invisible character sits in this file or in the statement.
+const JS_SPACE_CODES: (number | [number, number])[] = [
+  [0x9, 0xd], 0x20, 0xa0, 0x1680, [0x2000, 0x200a], 0x2028, 0x2029, 0x202f, 0x205f, 0x3000, 0xfeff,
+];
+const sqlEscape = (code: number) => "\\" + "u" + code.toString(16).padStart(4, "0");
+const JS_SPACE = JS_SPACE_CODES.map((c) => (Array.isArray(c) ? sqlEscape(c[0]) + "-" + sqlEscape(c[1]) : sqlEscape(c))).join("");
+const LAST_WORD = Prisma.raw(`E'([^${JS_SPACE}]+)[${JS_SPACE}]*$'`);
+const nicknameSql = (column: Prisma.Sql) => Prisma.sql`lower(coalesce(substring(${column} from ${LAST_WORD}), ''))`;
+const SEARCH_TEXT = Prisma.sql`lower(coalesce(p."betDetail", '') || ' ' || p."homeTeam" || ' ' || p."awayTeam")`;
+
+// Whether `p` has a stored final that matchGameResult could match it to.
+// Served by game_results' (sportKey, gameDate) index.
+export function matchingFinalSql(sportKey: string): Prisma.Sql {
+  return Prisma.sql`EXISTS (SELECT 1 FROM game_results r WHERE r."sportKey" = ${sportKey}
+        AND r."gameDate" BETWEEN p."gameTime" - interval '6 hours' AND p."gameTime" + interval '6 hours'
+        AND ((r."homeTeam" = p."homeTeam" AND r."awayTeam" = p."awayTeam")
+          OR (strpos(${SEARCH_TEXT}, ${nicknameSql(Prisma.sql`r."homeTeam"`)}) > 0
+              AND strpos(${SEARCH_TEXT}, ${nicknameSql(Prisma.sql`r."awayTeam"`)}) > 0)))`;
+}
+
+export function finalsFirstSql(sportKey: string, now: Date): Prisma.Sql {
+  return Prisma.sql`(${matchingFinalSql(sportKey)}
+      OR p."gameTime" <= ${utc(new Date(now.getTime() - GRADE_NO_MATCH_AFTER_MS))})`;
+}
+
 // The due PENDING picks matching `scope` (a condition on `p`), with exactly the
 // GRADING_PICK_SELECT columns (enums as text, as Prisma returns them).
+// finalsFirst: a sport key turns the gate above on (the cron, outside its
+// sweeps); left out, every due pick is read (sweeps and page-load grading).
 // limit set: oldest gameTime first, at most `limit` rows. The statements are
 // exported for db-monitor-fixtures.ts; the read for
 // grading-failures-backoff-acceptance-test.ts.
-export function dueCandidateReadSql(scope: Prisma.Sql, now: Date, limit?: number): Prisma.Sql {
+const gateClause = (finalsFirst: string | undefined, now: Date) =>
+  finalsFirst === undefined ? Prisma.empty : Prisma.sql` AND ${finalsFirstSql(finalsFirst, now)}`;
+export function dueCandidateReadSql(scope: Prisma.Sql, now: Date, limit?: number, finalsFirst?: string): Prisma.Sql {
   return Prisma.sql`
     SELECT p.id, p."userId", p."gameTime", p."homeTeam", p."awayTeam", p."betDetail", p."betType"::text AS "betType",
            p.period::text AS period, p.line, p."pickedSide"::text AS "pickedSide", p."gameNumber",
            p."propMarket"::text AS "propMarket", p."playerName"
     FROM picks p
-    WHERE ${scope} AND ${dueCandidateSql(now)}
+    WHERE ${scope} AND ${dueCandidateSql(now)}${gateClause(finalsFirst, now)}
     ${limit === undefined ? Prisma.empty : Prisma.sql`ORDER BY p."gameTime" ASC LIMIT ${limit}`}
   `;
 }
-export function dueCandidateCountSql(scope: Prisma.Sql, now: Date): Prisma.Sql {
-  return Prisma.sql`SELECT count(*)::int AS n FROM picks p WHERE ${scope} AND ${dueCandidateSql(now)}`;
+export function dueCandidateCountSql(scope: Prisma.Sql, now: Date, finalsFirst?: string): Prisma.Sql {
+  return Prisma.sql`SELECT count(*)::int AS n FROM picks p WHERE ${scope} AND ${dueCandidateSql(now)}${gateClause(finalsFirst, now)}`;
 }
-export async function readDueCandidatePicks(scope: Prisma.Sql, now: Date, limit?: number): Promise<GradingPick[]> {
-  return prisma.$queryRaw<GradingPick[]>(dueCandidateReadSql(scope, now, limit));
+export async function readDueCandidatePicks(scope: Prisma.Sql, now: Date, limit?: number, finalsFirst?: string): Promise<GradingPick[]> {
+  return prisma.$queryRaw<GradingPick[]>(dueCandidateReadSql(scope, now, limit, finalsFirst));
 }
 
 // Per-user counterpart of gradeAllPendingPicks, run opportunistically when a
@@ -2063,9 +2116,15 @@ export async function gradeAllPendingPicks(
   return { graded, notMatched, remaining, changedUserIds };
 }
 
-// gradeAllPendingPicks' pick set: one sport's due PENDING picks, oldest first,
-// at most maxPicks, plus the due backlog left over.
-export async function readDuePendingPicks(sportId: string, maxPicks: number): Promise<{ toProcess: GradingPick[]; remaining: number }> {
+// The cron's pick set: one sport's due PENDING picks, oldest first, at most
+// maxPicks, plus the backlog left over. With finalsFirst (the sport's key) both
+// are gated (finalsFirstSql), so `remaining` is the GRADEABLE backlog; without
+// it (a sweep run) both cover every due pick.
+export async function readDuePendingPicks(
+  sportId: string,
+  maxPicks: number,
+  finalsFirst?: string
+): Promise<{ toProcess: GradingPick[]; remaining: number }> {
   // Picks older than the lookback are excluded from auto-grading: they stay
   // PENDING (visible, and manually gradeable via updatePickStatus), but an
   // unmatchable one (bad import: no game, gameTime = import time) can no
@@ -2081,11 +2140,11 @@ export async function readDuePendingPicks(sportId: string, maxPicks: number): Pr
   // feed `remaining` (DB Monitor 2026-11-30: 22.8k calls, the top exec time).
   const now = new Date();
   const scope = Prisma.sql`p."sportId" = ${sportId}`;
-  const fetched = await readDueCandidatePicks(scope, now, maxPicks + 1);
+  const fetched = await readDueCandidatePicks(scope, now, maxPicks + 1, finalsFirst);
   if (fetched.length === 0) return { toProcess: [], remaining: 0 };
   const toProcess = fetched.slice(0, maxPicks);
   const remaining = await remainingAfterBatch(fetched.length, maxPicks, async () => {
-    const [{ n }] = await prisma.$queryRaw<{ n: number }[]>(dueCandidateCountSql(scope, now));
+    const [{ n }] = await prisma.$queryRaw<{ n: number }[]>(dueCandidateCountSql(scope, now, finalsFirst));
     return n;
   });
   return { toProcess, remaining };
