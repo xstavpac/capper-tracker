@@ -292,6 +292,23 @@ async function main() {
       /if \(graded > 0\) \{\s*revalidateUserPickCaches\(user\.id\);[\s\S]*?revalidateLivePulse\(user\.id\);\s*\}/.test(action),
       true
     );
+    // Behavior, not just the call: the helper gradeDuePicksAction calls really clears dashboard:<userId> (and
+    // picks:<userId>), for that user only. next/cache's revalidateTag is swapped for a spy for the call.
+    {
+      const nextCache = require("next/cache") as { revalidateTag: (tag: string) => void };
+      const original = nextCache.revalidateTag;
+      const busted: string[] = [];
+      nextCache.revalidateTag = (tag: string) => {
+        busted.push(tag);
+      };
+      try {
+        const { revalidateUserPickCaches } = await import("@/server/data/pick-cache-invalidation");
+        revalidateUserPickCaches("viewer-1");
+      } finally {
+        nextCache.revalidateTag = original;
+      }
+      expect("gradeDuePicksAction's bust clears dashboard:<userId> (and picks:<userId>) for that user only", busted, ["picks:viewer-1", "dashboard:viewer-1"]);
+    }
   }
 
   // ---- 13. gradeUserPagePicks reports how many picks changed status ----

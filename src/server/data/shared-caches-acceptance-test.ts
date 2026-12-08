@@ -226,6 +226,28 @@ async function main() {
         /revalidateUserPickCaches\(users\)/.test(src("src/server/data/grading.ts")),
       true
     );
+    // Behavior, not just the call: the grading hook the cron calls clears dashboard:<userId> (and picks:<userId>)
+    // once for each distinct changed user across the run's sports, and nothing for anyone else.
+    {
+      const nextCache = require("next/cache") as { revalidateTag: (tag: string) => void };
+      const original = nextCache.revalidateTag;
+      const busted: string[] = [];
+      nextCache.revalidateTag = (tag: string) => {
+        busted.push(tag);
+      };
+      let returned: string[] = [];
+      try {
+        const { invalidateGradedUserCaches } = await import("@/server/data/grading");
+        returned = [...invalidateGradedUserCaches([new Set(["u1"]), new Set<string>(), new Set(["u2", "u1"])])];
+      } finally {
+        nextCache.revalidateTag = original;
+      }
+      expect(
+        "the grade-picks cron's hook clears dashboard:<userId> (and picks:<userId>) once per changed user, no one else",
+        { busted, returned },
+        { busted: ["picks:u1", "dashboard:u1", "picks:u2", "dashboard:u2"], returned: ["u1", "u2"] }
+      );
+    }
   }
 
   ff.findUnique = original.findUnique;
