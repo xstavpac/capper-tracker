@@ -10,6 +10,7 @@ import {
 import { sameEasternDay } from "@/lib/dates";
 import { shortTeamName } from "@/lib/pick-team-group";
 import { getTeamColor } from "@/lib/team-colors";
+import { scoreLogos } from "@/lib/team-logo";
 import { teamNamesMatch } from "@/lib/team-name-match";
 import { isTickerSportKey } from "@/lib/global-surface-sports";
 
@@ -28,8 +29,8 @@ export type TickerGame = {
   inningHalf: string | null;
   inningOrdinal: string | null;
   accentColor: string;
-  // Team logo URLs (ESPN CDN, from the matched score row) and each team's own colour, for the fallback mark
-  // when a logo is missing. Null when the game has no score row.
+  // Team logo URLs (ESPN CDN: the matched score row's, else the built-in pro-league list) and each team's own
+  // colour, for the fallback mark when a logo is missing. Null for a team with neither.
   homeLogoUrl: string | null;
   awayLogoUrl: string | null;
   homeColor: string;
@@ -63,6 +64,7 @@ export function buildTickerGamesForSport(
 
   return todaysOdds.map((game): TickerGame => {
     const score = matchScoreToGame(scores, game, sportKey);
+    const logos = scoreLogos(score, sportKey, game);
     return {
       id: game.id,
       sportKey,
@@ -78,8 +80,8 @@ export function buildTickerGamesForSport(
       inningHalf: score?.inningHalf ?? null,
       inningOrdinal: score?.inningOrdinal ?? null,
       accentColor: getTeamColor(sportKey, game.homeTeam) ?? "#64748B",
-      homeLogoUrl: score?.homeLogoUrl ?? null,
-      awayLogoUrl: score?.awayLogoUrl ?? null,
+      homeLogoUrl: logos.home,
+      awayLogoUrl: logos.away,
       homeColor: getTeamColor(sportKey, game.homeTeam) ?? "#64748B",
       awayColor: getTeamColor(sportKey, game.awayTeam) ?? "#64748B",
     };

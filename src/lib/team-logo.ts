@@ -3,8 +3,10 @@
 // (The logo images were removed once in cc1852a for licensing reasons; their
 // return is an explicit, accepted product decision.)
 //
-// Pure and dependency-free so both the server (score feed mapping) and client
-// components can import it.
+// Pure (no network, no DB, no node: imports) so both the server (score feed
+// mapping) and client components can import it.
+
+import { proTeamLogoUrl } from "@/lib/pro-team-logos";
 
 const ESPN_LOGO_PREFIX = "https://a.espncdn.com/i/teamlogos/";
 
@@ -65,12 +67,19 @@ export function mlbLogoUrl(statsApiTeamId: unknown): string | null {
   return abbr ? `${ESPN_LOGO_PREFIX}mlb/500/${abbr}.png` : null;
 }
 
-// The two logos of a matched score row, for an odds-spelled card. Home/away are
+// The two logos of a card. The matched score row's own logo wins. Home/away are
 // the same sides on both feeds (matchScoreToGame requires home-to-home and
-// away-to-away), so no per-name lookup is needed. Null/undefined score (a card
-// that did not match a game, or a game outside the score window) yields no logos.
+// away-to-away). A side with none (no matched row, a game outside the score
+// window) falls back to the built-in pro-league list by the card's team name;
+// college and unknown teams stay null.
 export function scoreLogos(
-  score: { homeLogoUrl?: string | null; awayLogoUrl?: string | null } | null | undefined
+  score: { homeLogoUrl?: string | null; awayLogoUrl?: string | null } | null | undefined,
+  sportKey?: string,
+  game?: { homeTeam: string; awayTeam: string }
 ): { home: string | null; away: string | null } {
-  return { home: score?.homeLogoUrl ?? null, away: score?.awayLogoUrl ?? null };
+  const byName = (team: string | undefined) => (sportKey && team ? proTeamLogoUrl(sportKey, team) : null);
+  return {
+    home: score?.homeLogoUrl ?? byName(game?.homeTeam),
+    away: score?.awayLogoUrl ?? byName(game?.awayTeam),
+  };
 }

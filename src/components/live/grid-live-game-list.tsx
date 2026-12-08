@@ -148,7 +148,7 @@ export function GridLiveGameList({
               <div className="min-w-0 flex-1">
                 <div className="flex items-center justify-between gap-2">
                   <span className="flex min-w-0 items-center gap-1.5">
-                    <TeamMark logoUrl={scoreLogos(score).away} fallback={<TeamColorBar color={getTeamColor(activeSport, game.awayTeam)} />} />
+                    <TeamMark logoUrl={scoreLogos(score, activeSport, game).away} fallback={<TeamColorBar color={getTeamColor(activeSport, game.awayTeam)} />} />
                     <TeamLink sportKey={activeSport} name={game.awayTeam} className="truncate text-[13px] font-semibold text-foreground" />
                   </span>
                   <span className="shrink-0 text-[13px] font-semibold tabular-nums text-foreground">
@@ -157,7 +157,7 @@ export function GridLiveGameList({
                 </div>
                 <div className="mt-1 flex items-center justify-between gap-2">
                   <span className="flex min-w-0 items-center gap-1.5">
-                    <TeamMark logoUrl={scoreLogos(score).home} fallback={<TeamColorBar color={getTeamColor(activeSport, game.homeTeam)} />} />
+                    <TeamMark logoUrl={scoreLogos(score, activeSport, game).home} fallback={<TeamColorBar color={getTeamColor(activeSport, game.homeTeam)} />} />
                     <TeamLink sportKey={activeSport} name={game.homeTeam} className="truncate text-[13px] font-semibold text-foreground" />
                   </span>
                   <span className="shrink-0 text-[13px] font-semibold tabular-nums text-foreground">

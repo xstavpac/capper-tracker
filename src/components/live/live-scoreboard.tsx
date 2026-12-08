@@ -196,7 +196,7 @@ export function LiveScoreboard({
                 <div className="grid grid-cols-2 gap-4">
                   <div className="flex items-center justify-between">
                     <span className="flex min-w-0 items-center gap-2">
-                      <TeamMark logoUrl={scoreLogos(score).away} fallback={<TeamColorBar color={getTeamColor(activeSport, game.awayTeam)} />} />
+                      <TeamMark logoUrl={scoreLogos(score, activeSport, game).away} fallback={<TeamColorBar color={getTeamColor(activeSport, game.awayTeam)} />} />
                       <TeamLink sportKey={activeSport} name={game.awayTeam} className="truncate text-sm font-medium" />
                     </span>
                     <span className="shrink-0 text-xs text-muted-foreground">
@@ -210,7 +210,7 @@ export function LiveScoreboard({
 
                   <div className="flex items-center justify-between">
                     <span className="flex min-w-0 items-center gap-2">
-                      <TeamMark logoUrl={scoreLogos(score).home} fallback={<TeamColorBar color={getTeamColor(activeSport, game.homeTeam)} />} />
+                      <TeamMark logoUrl={scoreLogos(score, activeSport, game).home} fallback={<TeamColorBar color={getTeamColor(activeSport, game.homeTeam)} />} />
                       <TeamLink sportKey={activeSport} name={game.homeTeam} className="truncate text-sm font-medium" />
                     </span>
                     <span className="shrink-0 text-xs text-muted-foreground">
@@ -230,7 +230,7 @@ export function LiveScoreboard({
                 )}
               </Link>
 
-              <GamePicksExpander picks={matchedPicks} heavyRate={heavyRate} teamLogos={scoreLogos(score)} teamRecords={boardTeamRecords(score, game, activeSport)} />
+              <GamePicksExpander picks={matchedPicks} heavyRate={heavyRate} teamLogos={scoreLogos(score, activeSport, game)} teamRecords={boardTeamRecords(score, game, activeSport)} />
             </div>
           );
         })}

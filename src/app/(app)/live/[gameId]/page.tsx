@@ -250,7 +250,7 @@ export default async function GameDetailPage({
   const overText = over ? `O/U ${over.point} (${formatOdds(over.price)})` : null;
   const isPregame = !isLive && !isFinal;
 
-  const logos = scoreLogos(score);
+  const logos = scoreLogos(score, sportMeta.key, game);
   const awaySide: HeadToHeadSide = {
     logoUrl: logos.away,
     fullName: game.awayTeam,
