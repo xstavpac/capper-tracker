@@ -35,7 +35,8 @@ import { isGameLive, LIVE_NOTE, type GameClock } from "@/lib/parlay/game-over";
 import { StartedLine } from "@/components/parlay/started-line";
 import { SWAP_TAB_KEYS, type BelowGate, type EngineLeg, type GeneratedParlay, type LeagueSlice, type LegRecord, type LegSwapOptions, type SwapOption, type SwapTabKey } from "@/lib/parlay/generator";
 import type { PropMarketKey } from "@/lib/prop-market-key";
-import { swapBetLabel } from "@/lib/parlay/market-lines";
+import { shortNames, swapBetLabel } from "@/lib/parlay/market-lines";
+import { TeamMatchup } from "@/components/teams/team-matchup";
 import type { PropHedgeAnswer } from "@/lib/parlay/prop-hedge";
 import { SELECTION_MODES, type SelectionMode } from "@/lib/parlay/selection";
 import { boardBet, type ExposureBet } from "@/lib/parlay/exposure";
@@ -120,12 +121,16 @@ function LeagueTag({ league }: { league: string }) {
   return <span className={"rounded px-1.5 py-px text-[10px] font-bold uppercase tracking-[0.04em] " + leagueTagClass(league)}>{league}</span>;
 }
 
-// "NBA  Bulls @ Pacers  ⏱ 7:30 PM"
-function GameLine({ pick, gameLabel, gameTime, children }: { pick: Pick<ExpanderPick, "leagueName">; gameLabel: string; gameTime: string; children?: ReactNode }) {
+// "NBA  Bulls @ Pacers  ⏱ 7:30 PM". With `teams` (a leg's card, not the Swap modal) each name opens its team
+// profile (TeamLink, resolved by the full name; college stays plain text).
+function GameLine({ pick, gameLabel, gameTime, teams, children }: { pick: Pick<ExpanderPick, "leagueName">; gameLabel: string; gameTime: string; teams?: Pick<ExpanderPick, "awayTeam" | "homeTeam">; children?: ReactNode }) {
+  const short = teams ? shortNames(gameLabel) : null;
   return (
     <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11.5px] font-medium text-muted-foreground">
       <LeagueTag league={pick.leagueName} />
-      <span className="[overflow-wrap:anywhere]">{gameLabel}</span>
+      <span className="[overflow-wrap:anywhere]">
+        {teams && short ? <TeamMatchup sportKey={pick.leagueName} away={teams.awayTeam} home={teams.homeTeam} awayLabel={short.away} homeLabel={short.home} /> : gameLabel}
+      </span>
       <span className="inline-flex items-center gap-0.5 whitespace-nowrap">
         <ClockIcon className="h-3 w-3" />
         {formatGameTime(gameTime)}
@@ -189,7 +194,7 @@ function LegCard({ n, leg, arrive, action, overlay, combined = false, siblings }
       {overlay}
       <span className="flex h-7 w-7 shrink-0 items-center justify-center self-start rounded-full bg-banner text-xs font-bold tabular-nums text-white">{n}</span>
       <div className="min-w-0 flex-1">
-        <GameLine pick={pick} gameLabel={leg.gameLabel} gameTime={leg.gameTime}>
+        <GameLine pick={pick} gameLabel={leg.gameLabel} gameTime={leg.gameTime} teams={pick}>
           {live && <span className={TAG + " bg-red-100 text-red-700 dark:bg-red-500/15 dark:text-red-300"}>Live</span>}
           {leg.sameGame && <span className={TAG + " bg-[#E6ECFF] text-brand-600 dark:bg-brand-500/15 dark:text-brand-400"}>SGP</span>}
           {leg.source === "SLIP" && combined && (

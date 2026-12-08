@@ -3,7 +3,6 @@ import { LocalGameTime } from "@/components/local-game-time";
 import { getTeamColor } from "@/lib/team-colors";
 import { TeamColorBar } from "@/components/live/team-color-bar";
 import { TeamMark } from "@/components/live/team-mark";
-import { TeamLink } from "@/components/teams/team-link";
 import { scoreLogos } from "@/lib/team-logo";
 import type { ExpanderPick } from "@/components/live/game-picks-expander";
 import { getLiveGameProgress } from "@/lib/live-game-progress";
@@ -108,11 +107,15 @@ export function GridLiveGameList({
                 : "hover:border-brand-300 dark:hover:border-brand-500/60")
             }
           >
+          {/* The whole tile is this one control: no links or buttons inside it, so a tap anywhere (team names
+              included) opens the game's picks. */}
           <button
             type="button"
+            data-game-tile={game.id}
+            aria-pressed={isSelected}
             onClick={() => onSelectGame(game.id)}
             onDoubleClick={() => onOpenGame(game.id)}
-            className="block w-full px-3 py-2.5 text-left"
+            className="block w-full rounded-xl px-3 py-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-600 dark:focus-visible:ring-brand-400"
           >
             <div className="mb-1.5 flex items-center justify-between text-[11px] font-medium text-[#5B6275] dark:text-muted-foreground">
               <span>
@@ -149,7 +152,7 @@ export function GridLiveGameList({
                 <div className="flex items-center justify-between gap-2">
                   <span className="flex min-w-0 items-center gap-1.5">
                     <TeamMark logoUrl={scoreLogos(score, activeSport, game).away} fallback={<TeamColorBar color={getTeamColor(activeSport, game.awayTeam)} />} />
-                    <TeamLink sportKey={activeSport} name={game.awayTeam} className="truncate text-[13px] font-semibold text-foreground" />
+                    <span className="truncate text-[13px] font-semibold text-foreground">{game.awayTeam}</span>
                   </span>
                   <span className="shrink-0 text-[13px] font-semibold tabular-nums text-foreground">
                     {teamScore(score, game.awayTeam, activeSport) ?? ""}
@@ -158,7 +161,7 @@ export function GridLiveGameList({
                 <div className="mt-1 flex items-center justify-between gap-2">
                   <span className="flex min-w-0 items-center gap-1.5">
                     <TeamMark logoUrl={scoreLogos(score, activeSport, game).home} fallback={<TeamColorBar color={getTeamColor(activeSport, game.homeTeam)} />} />
-                    <TeamLink sportKey={activeSport} name={game.homeTeam} className="truncate text-[13px] font-semibold text-foreground" />
+                    <span className="truncate text-[13px] font-semibold text-foreground">{game.homeTeam}</span>
                   </span>
                   <span className="shrink-0 text-[13px] font-semibold tabular-nums text-foreground">
                     {teamScore(score, game.homeTeam, activeSport) ?? ""}

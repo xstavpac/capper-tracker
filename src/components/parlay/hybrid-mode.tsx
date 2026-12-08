@@ -4,7 +4,8 @@
 // Thin on purpose - what to show and how to word it is lib/parlay/hybrid-view.ts,
 // the work is the server actions (parlay-hybrid.ts). Nothing here generates by
 // itself: the Generate button and the result's own buttons are the only callers.
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { TeamMatchup } from "@/components/teams/team-matchup";
 import Link from "next/link";
 import { hybridFanDuelLinkAction } from "@/server/actions/parlay-hybrid";
 import { saveSentParlayAction } from "@/server/actions/my-parlays";
@@ -42,7 +43,6 @@ import {
   deliveryView,
   FOOTER_NOTE,
   hybridFor,
-  hybridGames,
   isMultiBox,
   legViews,
   LINK_TOO_MANY_TEXT,
@@ -389,8 +389,15 @@ function StatusText({ kind, text }: { kind: "in" | "near" | "far"; text: string 
   return <span className={"text-[13px] font-semibold " + (kind === "in" ? GREEN : "text-muted-foreground")}>{text}</span>;
 }
 
-// bets: each leg's bet by its key (positionKey), for its My Parlays tags.
-function LegList({ legs, bets }: { legs: LegView[]; bets?: ReadonlyMap<string, ExposureBet> }) {
+type Matchup = { sport: string; awayTeam: string; homeTeam: string };
+
+// A leg's "Away @ Home", each name opening its team profile.
+function LegMatchup({ m }: { m: Matchup }) {
+  return <TeamMatchup sportKey={m.sport} away={m.awayTeam} home={m.homeTeam} />;
+}
+
+// bets: each leg's bet by its key (positionKey), for its My Parlays tags. matchups: its teams, by the same key.
+function LegList({ legs, bets, matchups }: { legs: LegView[]; bets?: ReadonlyMap<string, ExposureBet>; matchups: ReadonlyMap<string, Matchup> }) {
   return (
     <ol className="mt-3 divide-y divide-[#0F1420]/[0.06] dark:divide-white/10">
       {legs.map((l, i) => (
@@ -398,7 +405,11 @@ function LegList({ legs, bets }: { legs: LegView[]; bets?: ReadonlyMap<string, E
           <div className="flex items-baseline justify-between gap-3">
             <p className="min-w-0 text-[15px] font-semibold leading-snug text-foreground [overflow-wrap:anywhere]">
               {l.title}
-              {l.game && <span className="ml-2 text-xs font-medium text-muted-foreground">{l.game}</span>}
+              {l.game && (
+                <span className="ml-2 text-xs font-medium text-muted-foreground">
+                  <LegMatchup m={matchups.get(l.key)!} />
+                </span>
+              )}
             </p>
             <p className="shrink-0 text-sm font-semibold tabular-nums text-foreground">{l.price}</p>
           </div>
@@ -412,12 +423,13 @@ function LegList({ legs, bets }: { legs: LegView[]; bets?: ReadonlyMap<string, E
 }
 
 // One game's box in a multi-box parlay: its own price and its own in-target flag.
-function BoxSection({ box, n, bets }: { box: BoxView; n: number; bets?: ReadonlyMap<string, ExposureBet> }) {
+function BoxSection({ box, n, bets, matchups }: { box: BoxView; n: number; bets?: ReadonlyMap<string, ExposureBet>; matchups: ReadonlyMap<string, Matchup> }) {
+  const first = matchups.get(box.legs[0].key)!;
   return (
     <section aria-label={`Game ${n}: ${box.game}`} className="rounded-[12px] border border-[#E6E8EF] px-3.5 py-3 dark:border-border">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
         <p className="min-w-0 text-xs font-semibold text-muted-foreground [overflow-wrap:anywhere]">
-          {n} · {box.game}
+          {n} · {first.sport} · <LegMatchup m={first} />
         </p>
         <p className="flex flex-wrap items-baseline gap-x-2.5">
           <span className="text-lg font-semibold tabular-nums text-foreground" aria-label={`Game ${n} price`}>
@@ -427,7 +439,7 @@ function BoxSection({ box, n, bets }: { box: BoxView; n: number; bets?: Readonly
         </p>
       </div>
       <p className="mt-1 text-[15px] font-semibold leading-snug text-foreground [overflow-wrap:anywhere]">{box.description}</p>
-      <LegList legs={box.legs} bets={bets} />
+      <LegList legs={box.legs} bets={bets} matchups={matchups} />
     </section>
   );
 }
@@ -454,13 +466,15 @@ function HybridCard({
   const status = targetStatus(hybrid.combinedAmerican, settings);
   const price = combinedPrice(hybrid);
   const asOf = oddsAsOfText(hybrid.oddsAsOf, formatGameTime);
-  const games = hybridGames(hybrid, formatGameTime);
   const legs = legViews(hybrid);
   const multi = isMultiBox(hybrid);
   const boxes = multi ? boxViews(hybrid, settings) : [];
   const boxesStatus = multi ? boxesInTargetText(hybrid) : null;
   const delivery = cardKey === "primary" ? deliveryView(response.result.delivery) : null;
   const bets = new Map(hybrid.legs.map((l) => [l.positionKey, hybridBet(l)] as const));
+  const matchups = new Map<string, Matchup>(hybrid.legs.map((l) => [l.positionKey, l] as const));
+  // One entry per game, in leg order, for the one-card games line.
+  const firstByGame = hybrid.legs.filter((l, i) => hybrid.legs.findIndex((o) => o.eventId === l.eventId) === i);
   return (
     <div className="mt-1">
       <HeavyIfSentNotice className="mt-1" legs={hybrid.legs.map((l) => ({ bet: bets.get(l.positionKey)!, label: l.label }))} />
@@ -477,7 +491,16 @@ function HybridCard({
       )}
 
       <p className="mt-3 text-[18px] font-semibold leading-snug text-foreground [overflow-wrap:anywhere]">{boxText(hybrid)}</p>
-      {!multi && <p className="mt-1 text-xs font-medium text-muted-foreground">{games.map((g) => g.text).join("  ·  ")}</p>}
+      {!multi && (
+        <p className="mt-1 text-xs font-medium text-muted-foreground">
+          {firstByGame.map((l, i) => (
+            <Fragment key={l.eventId}>
+              {i > 0 && "  ·  "}
+              {l.sport} · <LegMatchup m={l} /> · {formatGameTime(l.commenceTime)}
+            </Fragment>
+          ))}
+        </p>
+      )}
 
       <div className="mt-3 flex flex-wrap items-baseline gap-x-4 gap-y-1">
         <p className="text-2xl font-semibold tabular-nums text-foreground" aria-label="Combined price">
@@ -496,11 +519,11 @@ function HybridCard({
       {multi ? (
         <div className="mt-3 space-y-2.5">
           {boxes.map((b, i) => (
-            <BoxSection key={b.key + i} box={b} n={i + 1} bets={bets} />
+            <BoxSection key={b.key + i} box={b} n={i + 1} bets={bets} matchups={matchups} />
           ))}
         </div>
       ) : (
-        <LegList legs={legs} bets={bets} />
+        <LegList legs={legs} bets={bets} matchups={matchups} />
       )}
 
       <HybridSend key={cardKey + "|" + response.generatedAt} hybrid={hybrid} settings={settings} eventSportKeys={eventSportKeys} linkable={response.linkable} onRegenerate={onGenerate} />

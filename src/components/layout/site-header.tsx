@@ -7,7 +7,7 @@ import { useParlayPool } from "@/components/parlay/parlay-pool-context";
 import { HeaderMenu, type HeaderUser } from "@/components/layout/header-menu";
 import { SHELL_CONTAINER } from "@/components/layout/shell";
 import { useNavHighlight } from "@/components/layout/use-nav-highlight";
-import { LiveDot, NAV_ITEMS, SlipBadge, isActiveHref } from "@/components/layout/nav-items";
+import { LiveDot, NAV_ITEMS, ParlayIcon, SlipBadge, isActiveHref } from "@/components/layout/nav-items";
 
 // Today's date under the greeting, e.g. "Monday, Nov 23", in the viewer's own timezone. Set after
 // mount: the server's timezone is not the user's, and rendering it there would mismatch on hydration.
@@ -57,6 +57,11 @@ const TAB_ICON = "h-4 w-4";
 const NAV_GAP = "gap-1 xl:gap-[22px]";
 const TAB_IDLE = "text-[#C9D3E6] hover:bg-white/5 hover:text-white";
 const TAB_ACTIVE = "bg-[#2563EB] text-white";
+
+// The header's purple buttons. Below 768px: 56x46, icon over a 10px label.
+const HEADER_ACTION =
+  "relative flex h-11 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-[10px] bg-[#7C3AED] px-3 text-[15px] font-bold text-white transition animate-glow-pulse-compact hover:bg-[#6D28D9] motion-reduce:animate-none max-md:h-[46px] max-md:w-14 max-md:flex-col max-md:gap-[3px] max-md:px-0";
+const HEADER_ACTION_LABEL = "whitespace-nowrap max-md:text-[10px] max-md:font-semibold max-md:leading-none";
 
 // The app's top bar: logo, the nav tabs (from 1024px), Drop Catalog and the
 // hamburger menu. Navy in both themes. Takes only what the (app) layout
@@ -112,15 +117,16 @@ export function SiteHeader({
 
   return (
     <header className="relative z-40 bg-[#0A1530]">
-    <div className={SHELL_CONTAINER + " relative flex flex-wrap items-center gap-x-6 gap-y-3 py-3 max-md:flex-nowrap max-md:gap-x-2 max-md:pb-3.5 max-md:pt-2.5 max-md:!pl-[max(12px,env(safe-area-inset-left))] max-md:!pr-[max(12px,env(safe-area-inset-right))] lg:flex-nowrap"}>
-      <Link href="/dashboard" onClick={onNavClick("/dashboard")} aria-label="BettingView" className="flex min-w-0 items-center gap-2.5 rounded-xl max-md:gap-2 max-lg:flex-1 sm:shrink-0">
+    <div className={SHELL_CONTAINER + " relative flex flex-wrap items-center gap-x-6 gap-y-3 py-3 max-md:flex-nowrap max-md:gap-x-2 max-md:pb-3.5 max-md:pt-2.5 max-md:!pl-[max(12px,env(safe-area-inset-left))] max-md:!pr-[max(12px,env(safe-area-inset-right))] max-[379px]:gap-x-1.5 max-[379px]:!pl-[max(10px,env(safe-area-inset-left))] max-[379px]:!pr-[max(10px,env(safe-area-inset-right))] lg:flex-nowrap"}>
+      <Link href="/dashboard" onClick={onNavClick("/dashboard")} aria-label="BettingView" className="flex min-w-0 items-center gap-2.5 rounded-xl max-md:gap-2 max-lg:flex-1 max-[379px]:gap-1.5 sm:shrink-0">
         <LogoMark />
-        {/* Below 1024px: the greeting on one line and today's date under it, in the room left beside Drop Catalog
-            and the avatar (both shrink-0). Below 768px the greeting is 16px/800. Only below 350px, narrower than
-            any phone we lay out for, does it truncate with an ellipsis instead of running into the button. From
-            1024px: the original wordmark, hidden at 1024-1279px where the tabs need the room. */}
+        {/* Below 1024px: the greeting on one line and today's date under it, in the room left beside the purple
+            buttons and the avatar (all shrink-0). Below 768px the greeting is 16px/800; below 380px it is 15px and
+            the header's gaps and side padding tighten, so both buttons fit. Only below 350px, narrower than any phone
+            we lay out for, does it truncate with an ellipsis instead of running into a button. From 1024px: the
+            original wordmark, hidden at 1024-1279px where the tabs need the room. */}
         <span className="flex min-w-0 flex-1 flex-col gap-px lg:hidden">
-          <span className="whitespace-nowrap text-[18px] font-bold leading-[1.2] text-white max-md:text-[16px] max-md:font-extrabold max-[349px]:overflow-hidden max-[349px]:text-ellipsis">Welcome back!</span>
+          <span className="whitespace-nowrap text-[18px] font-bold leading-[1.2] text-white max-md:text-[16px] max-md:font-extrabold max-[379px]:text-[15px] max-[349px]:overflow-hidden max-[349px]:text-ellipsis">Welcome back!</span>
           <LocalDate />
         </span>
         <span className="hidden whitespace-nowrap text-[18px] font-bold text-white xl:inline">BettingView</span>
@@ -145,30 +151,43 @@ export function SiteHeader({
         })}
       </nav>
 
-      <div className="ml-auto flex items-center gap-3 max-md:gap-2">
-        {/* Below 768px: 44px tall, 12px side padding, the bolt (hidden below 380px) and the full label at 13px/700 (plus the badge). 1024-1279px: the bolt and "Catalog", 14px.
-            From 1280px: 15px. The link's accessible name is always the full one. */}
+      <div className="ml-auto flex items-center gap-3 max-md:gap-2 max-[379px]:gap-1.5">
+        {/* Below 768px: a 56x46 square, the bolt over "Catalog" (the review badge on its corner). 768-1023px: the bolt and the full
+            label. 1024-1279px: the bolt and "Catalog", 14px. From 1280px: 15px. The link's accessible name is always the full one. */}
         <a
           href="/picks/import"
           aria-label={"Drop Catalog" + (reviewCount > 0 ? ", " + reviewCount + " to review" : "")}
-          className="flex h-11 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-[10px] bg-[#7C3AED] px-3 text-[15px] font-bold text-white transition animate-glow-pulse-compact hover:bg-[#6D28D9] motion-reduce:animate-none md:h-10 md:gap-2 md:px-4 lg:max-xl:px-3 lg:max-xl:text-[14px]"
+          className={HEADER_ACTION + " md:h-10 md:gap-2 md:px-4 lg:max-xl:px-3 lg:max-xl:text-[14px]"}
         >
-          {/* Hidden below 380px: at 360px the full greeting needs the 22px the bolt and its gap take (the review badge stays). */}
-          <span className="contents max-[379px]:hidden">
-            <LightningIcon />
-          </span>
-          <span aria-hidden="true" className="whitespace-nowrap text-[13px] md:text-[15px] lg:max-xl:text-[14px]">
-            <span className="lg:max-xl:hidden">Drop </span>Catalog
+          <LightningIcon />
+          <span aria-hidden="true" className={HEADER_ACTION_LABEL + " md:text-[15px] lg:max-xl:text-[14px]"}>
+            <span className="max-md:hidden lg:max-xl:hidden">Drop </span>Catalog
           </span>
           {reviewCount > 0 && (
             <span
               aria-hidden="true"
-              className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-white px-1.5 text-[11px] font-semibold text-[#6D28D9]"
+              className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-white px-1.5 text-[11px] font-semibold text-[#6D28D9] max-md:absolute max-md:-right-1.5 max-md:-top-1.5 max-md:shadow"
             >
               {reviewCount}
             </span>
           )}
         </a>
+
+        {/* Below 768px only: the Parlay Generator, Drop Catalog's twin. Not prefetched, so showing it costs no request.
+            Active is an outline, not a ring: the glow animation owns box-shadow. */}
+        <Link
+          href="/parlay"
+          prefetch={false}
+          onClick={onNavClick("/parlay")}
+          aria-label="Parlay Generator"
+          aria-current={isActiveHref(pathname, "/parlay") ? "page" : undefined}
+          className={HEADER_ACTION + " md:hidden" + (isActiveHref(shownPath, "/parlay") ? " outline outline-2 outline-white" : "")}
+        >
+          <ParlayIcon className="h-4 w-4" />
+          <span aria-hidden="true" className={HEADER_ACTION_LABEL}>
+            Parlay
+          </span>
+        </Link>
 
         <div ref={triggerWrapRef} className="contents">
         {/* Below 768px: the account avatar (the page links are in the bottom tab bar). */}
