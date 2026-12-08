@@ -1,9 +1,8 @@
-import { persistFinalScores, type GameResultChange } from "@/server/data/grading";
+import { persistFinalScores, invalidateGradedUserCaches, type GameResultChange } from "@/server/data/grading";
 import { gradeSportRun, loadFuzzyRecheckGate } from "@/server/data/grading-run";
 import { readLeaguesWithDueSentLegs } from "@/server/data/sent-parlay-grading";
 import { RESOLVABLE_SPORT_KEYS, LIVE_SPORTS, scoreFeedFetches } from "@/server/data/odds";
 import { trackScoreSync, withFeedSyncs } from "@/server/data/feed-syncs";
-import { revalidateUserPickCaches } from "@/server/data/pick-cache-invalidation";
 import { revalidateLivePulseAfterGrading } from "@/server/data/live-pulse-invalidation";
 import { runCronLogged } from "@/server/data/cron-runs";
 import { cleanupSettledParlays, stampSettledParlays } from "@/server/data/sent-parlay-settle";
@@ -141,9 +140,9 @@ async function run(): Promise<Response> {
   });
   console.log(JSON.stringify({ tag: "sent-parlays-settle", ms: sentParlays[1], ...sentParlays[0] }));
 
-  const changedUserIds = new Set<string>(results.flatMap((r) => [...r.changedUserIds]));
-  // One batch for the run: each distinct user whose picks changed, never per pick (dashboard + picks:<userId> tags).
-  revalidateUserPickCaches(changedUserIds);
+  // One batch for the run (grading.ts's hook): each distinct user whose picks changed, never per pick or per sport
+  // (dashboard + picks:<userId> tags).
+  const changedUserIds = invalidateGradedUserCaches(results.map((r) => r.changedUserIds));
   // The Live tab's Picks Pulse counts read the rows' stored status: the same users' current slate entry.
   revalidateLivePulseAfterGrading(changedUserIds);
 

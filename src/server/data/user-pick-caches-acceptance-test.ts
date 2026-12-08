@@ -156,6 +156,38 @@ async function main() {
     check("B: any other revalidateTag error is rethrown", rethrown);
   }
 
+  // ---- G. the grading hook (grading.ts invalidateGradedUserCaches) ----
+  {
+    const { invalidateGradedUserCaches } = await import("@/server/data/grading");
+    reset();
+    const params = "|||2026-12-07|2026-12-07";
+    for (const u of ["g1", "g2", "bystander"]) await cachedUserPickRead(u, cacheKeys.picksList(u, params), async () => [u]);
+    // Three sports' sets from one run: g1 changed in two of them, g2 in one, the bystander in none.
+    const users = invalidateGradedUserCaches([new Set(["g1"]), new Set<string>(), new Set(["g2", "g1"])]);
+    check("G: the hook returns the run's distinct changed users", JSON.stringify([...users].sort()) === JSON.stringify(["g1", "g2"]), JSON.stringify([...users]));
+    check(
+      "G: it busts picks:<u> and dashboard:<u> once per distinct user, nothing else",
+      JSON.stringify(busted) === JSON.stringify(["picks:g1", "dashboard:g1", "picks:g2", "dashboard:g2"]),
+      JSON.stringify(busted)
+    );
+    const by = await cachedUserPickRead("bystander", cacheKeys.picksList("bystander", params), async () => ["WRONG"]);
+    check("G: a user the run did not change keeps their entry (no cross-user bust)", JSON.stringify(by) === JSON.stringify(["bystander"]));
+    const g1 = await cachedUserPickRead("g1", cacheKeys.picksList("g1", params), async () => ["g1 graded"]);
+    check("G: a graded user reads fresh", JSON.stringify(g1) === JSON.stringify(["g1 graded"]));
+    reset();
+    const none = invalidateGradedUserCaches([new Set<string>(), []]);
+    check("G: a run that changed nobody busts nothing", none.size === 0 && busted.length === 0);
+    noStore = true;
+    let threw = false;
+    try {
+      invalidateGradedUserCaches([["g1"]]);
+    } catch {
+      threw = true;
+    }
+    noStore = false;
+    check("G: outside a Next context the hook is a no-op (no throw)", !threw);
+  }
+
   // ---- C. JSON round trip ----
   {
     reset();

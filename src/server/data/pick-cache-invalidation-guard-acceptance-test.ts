@@ -128,10 +128,16 @@ const PICK_WRITE_BUST = /\brevalidateUserPickCaches\s*\(|\brevalidateTag\(\s*cac
     check(`B: ${w.fn} (${w.what}) busts the user's pick caches`, body !== null && PICK_WRITE_BUST.test(body), body === null ? "function not found" : "");
   }
 
+  // The grading hook lives in grading.ts (invalidateGradedUserCaches); the cron hands it every sport's sets once.
+  const gradingSrc = read("src/server/data/grading.ts");
+  const hook = functionBody(gradingSrc, "invalidateGradedUserCaches") ?? "";
+  check("B: grading.ts invalidateGradedUserCaches unions every pass's users into one Set", /const users = new Set<string>\(\);/.test(hook) && /users\.add\(u\)/.test(hook), hook);
+  check("B: ...and busts them in ONE revalidateUserPickCaches call (both tags), after the loop", /\}\s*\n?\s*revalidateUserPickCaches\(users\);\s*\n\s*return users;/.test(hook) || /users\.add\(u\);\s*\n\s*revalidateUserPickCaches\(users\);/.test(hook), hook);
   const cron = read("src/app/api/cron/grade-picks/route.ts");
-  check("B: the grade-picks cron busts its distinct changed users in ONE batch", /revalidateUserPickCaches\(\s*changedUserIds\s*\)/.test(cron));
-  check("B: ...never per user in a loop", !/for \(const \w+ of changedUserIds\)[^;]*revalidate/.test(cron));
-  check("B: ...and collects distinct ids (a Set) across every sport's passes", /new Set<string>\(results\.flatMap/.test(cron));
+  check("B: the grade-picks cron calls the grading hook once with every sport's changed users", /const changedUserIds = invalidateGradedUserCaches\(results\.map\(\(r\) => r\.changedUserIds\)\);/.test(cron));
+  check("B: ...its per-sport set holds the pick AND leg passes' users", /changedUserIds: new Set\(\[\s*\.\.\.grading\.changedUserIds,\s*\.\.\.regrading\.changedUserIds,\s*\.\.\.legGrading\.changedUserIds,\s*\.\.\.legRegrading\.changedUserIds,?\s*\]\)/.test(cron));
+  check("B: ...never per user in a loop", !/for \(const \w+ of changedUserIds\)[^;]*revalidate/.test(cron) && !/revalidateUserPickCaches/.test(cron));
+  check("B: the grading hook runs before the Pulse bust, which uses the same set", /invalidateGradedUserCaches\([\s\S]*revalidateLivePulseAfterGrading\(changedUserIds\)/.test(cron));
 
   const ev = read("src/server/data/ev-check.ts");
   const run = functionBody(ev, "runEvChecks") ?? "";
@@ -148,7 +154,7 @@ const PICK_WRITE_BUST = /\brevalidateUserPickCaches\s*\(|\brevalidateTag\(\s*cac
   const PICK_WRITE = /\.pick\.(create|createMany|createManyAndReturn|update|updateMany|delete|deleteMany|upsert)\s*\(|\b(INSERT INTO|UPDATE|DELETE FROM)\s+"?picks"?\b/;
   const CAPPER_WRITE = /\.capper\.(create|createMany|update|updateMany|delete|deleteMany|upsert)\s*\(|\b(INSERT INTO|UPDATE|DELETE FROM)\s+"?cappers"?\b/;
   const KNOWN = new Map<string, string>([
-    ["src/server/data/grading.ts", "grading: its callers bust (grade-picks cron, gradeDuePicksAction, gradeIfStarted)"],
+    ["src/server/data/grading.ts", "grading: busts through its own hook invalidateGradedUserCaches (the cron, once per run) or its callers (gradeDuePicksAction, gradeIfStarted)"],
     ["src/server/data/parlay-grading.ts", "MLP pick from its legs: its callers bust (cron, updateLegStatusAction)"],
     ["src/server/data/picks.ts", "manual status / delete / carry-to-copies: under the actions in B"],
     ["src/server/data/subscriptions.ts", "the one pick insert, under insertPicksDeduped: its callers in B"],
