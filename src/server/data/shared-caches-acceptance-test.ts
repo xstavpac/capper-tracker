@@ -220,8 +220,10 @@ async function main() {
       true
     );
     expect(
-      "the grade-picks cron revalidates the dashboard tag per changed user",
-      /revalidateTag\(cacheKeys\.dashboard\(userId\)\)/.test(src("src/app/api/cron/grade-picks/route.ts")),
+      // grading.ts's hook: one revalidateUserPickCaches (dashboard:<u> + picks:<u>) over the run's distinct changed users.
+      "the grade-picks cron revalidates the dashboard tag per changed user (through grading.ts's invalidateGradedUserCaches)",
+      /invalidateGradedUserCaches\(results\.map\(\(r\) => r\.changedUserIds\)\)/.test(src("src/app/api/cron/grade-picks/route.ts")) &&
+        /revalidateUserPickCaches\(users\)/.test(src("src/server/data/grading.ts")),
       true
     );
   }

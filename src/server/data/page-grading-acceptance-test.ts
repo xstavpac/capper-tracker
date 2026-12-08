@@ -287,8 +287,9 @@ async function main() {
       true
     );
     expect(
-      "gradeDuePicksAction: busts the dashboard tag (and the Picks Pulse rows) only when a status changed",
-      /if \(graded > 0\) \{\s*revalidateTag\(cacheKeys\.dashboard\(user\.id\)\);[\s\S]*?revalidateLivePulse\(user\.id\);\s*\}/.test(action),
+      // revalidateUserPickCaches busts dashboard:<u> and picks:<u> (pick-cache-invalidation.ts).
+      "gradeDuePicksAction: busts the dashboard + picks tags (and the Picks Pulse rows) only when a status changed",
+      /if \(graded > 0\) \{\s*revalidateUserPickCaches\(user\.id\);[\s\S]*?revalidateLivePulse\(user\.id\);\s*\}/.test(action),
       true
     );
   }
