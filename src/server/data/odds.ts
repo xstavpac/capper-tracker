@@ -14,7 +14,7 @@ import { cachedByTag } from "@/server/data/cached";
 import { persistOddsApiUsage } from "@/server/data/odds-api-usage";
 import { mlbLogoUrl, normalizeEspnLogoUrl } from "@/lib/team-logo";
 import { espnCompetitorRecord, mlbLeagueRecord } from "@/lib/feed-team-record";
-import { getBoardGamesProjection, getYesterdayBoardGames, readOddsEvents, readSnapshotData, type OddsEventRow } from "@/server/data/odds-projections";
+import { getBoardGamesProjection, readOddsEvents, readSnapshotData, type OddsEventRow } from "@/server/data/odds-projections";
 import { OddsSnapshotMissingError, readSnapshotOrSeed, type OddsSeedDeps } from "@/server/data/odds-seed-claim";
 import { getStoredSchedule, getUpcomingScheduleGames } from "@/server/data/schedule-store";
 import { scheduleWindowKeys } from "@/lib/schedule-store";
@@ -1238,11 +1238,13 @@ async function getOddsForSportUncached(
 // still-live game would otherwise just vanish (see LiveScoreboard, which
 // drops these again the moment they go Final). Returns [] if last night's
 // snapshot is missing - same "nothing to show" outcome as any other day
-// with no cached odds.
+// with no cached odds. That missing-row [] is never cached (as in
+// getPastDayOddsForSport): a seed that straddles ET midnight can still write the
+// row, and the on-demand seed revalidates nothing.
 //
 // Egress: this used to findUnique the whole snapshot blob (70-320 kB, far more
 // for NFL with props) on EVERY /live load, per user. It now reads a Postgres-side
-// projection (getYesterdayBoardGames: every game's top-level fields plus only the
+// projection (getBoardGamesProjection:every game's top-level fields plus only the
 // bookmakers/markets /live can reach) through the shared Data Cache, so one read
 // per (sport, day) serves every user. Returned games are NOT full boards - callers
 // needing a full bookmaker x market payload must not use this (nothing else does).
@@ -1278,7 +1280,21 @@ export function yesterdayOddsDateKey(nowMs: number = Date.now()): string {
 export async function getYesterdayOddsForSport(sportKey: string): Promise<OddsGame[]> {
   const fetchDate = yesterdayOddsDateKey();
   const p = yesterdayOddsCacheParams(sportKey, fetchDate);
-  return cachedByTag(p.key, p.ttlSeconds, () => getYesterdayBoardGames(sportKey, fetchDate), p.tags);
+  try {
+    return await cachedByTag(
+      p.key,
+      p.ttlSeconds,
+      async () => {
+        const games = await getBoardGamesProjection(sportKey, fetchDate);
+        if (games === null) throw new PastDaySnapshotMissing();
+        return games;
+      },
+      p.tags
+    );
+  } catch (err) {
+    if (err instanceof PastDaySnapshotMissing) return [];
+    throw err;
+  }
 }
 
 // Runs periodically (see /api/cron/backfill-odds), well after the once-daily

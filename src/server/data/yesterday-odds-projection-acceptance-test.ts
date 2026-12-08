@@ -1,5 +1,5 @@
 // Proof for /live's slim, shared read of yesterday's odds snapshot
-// (getYesterdayOddsForSport -> getYesterdayBoardGames):
+// (getYesterdayOddsForSport -> getBoardGamesProjection):
 //   1. IDENTICAL FOR /LIVE: over fixture boards (several bookmakers; props-only first
 //      book; the first spreads/totals deep in the list; duplicate markets; a game with
 //      no / empty / marker-less bookmakers; price-less outcomes and an explicit null
@@ -21,8 +21,12 @@ import { prisma } from "@/lib/prisma";
 import { cacheKeys } from "@/lib/cache-keys";
 import { dropPhantomCards } from "@/lib/live-board-dedup";
 import { orderBoardGames, matchScoreToGame } from "@/components/live/live-scoreboard-ordering";
-import { getYesterdayBoardGames } from "@/server/data/odds-projections";
+import { getBoardGamesProjection } from "@/server/data/odds-projections";
 import { getYesterdayOddsForSport, yesterdayOddsCacheParams, type OddsGame, type ScoreGame } from "@/server/data/odds";
+
+// What getYesterdayOddsForSport returns for a (sport, day), uncached.
+const getYesterdayBoardGames = async (sportKey: string, fetchDate: string) =>
+  (await getBoardGamesProjection(sportKey, fetchDate)) ?? [];
 
 function hostIsLocal(): boolean {
   try {

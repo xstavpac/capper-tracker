@@ -306,11 +306,7 @@ export async function mergeOddsEventBookmakers(
 // NFL); the projection is a few kB.
 const LIVE_MARKET_KEYS = ["h2h", "spreads", "totals"] as const;
 
-export async function getYesterdayBoardGames(sportKey: string, fetchDate: string): Promise<OddsGame[]> {
-  return (await getBoardGamesProjection(sportKey, fetchDate)) ?? [];
-}
-
-// The same projection for any day's snapshot - also today's board
+// The projection works on any day's snapshot - also today's board
 // (getBoardOddsForSport, odds.ts), whose readers are the same LiveScoreboard plus
 // the game page (bookmakers[0].title, first h2h / spreads / totals). null when
 // the (sportKey, fetchDate) row doesn't exist, so a caller can tell "no snapshot
