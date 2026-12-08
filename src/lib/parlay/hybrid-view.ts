@@ -223,17 +223,6 @@ export function reasonLine(leg: HybridLeg): string {
   return text;
 }
 
-export function hybridGames(h: Hybrid, formatTime: (iso: string) => string): { eventId: string; text: string }[] {
-  const seen = new Set<string>();
-  const out: { eventId: string; text: string }[] = [];
-  for (const l of h.legs) {
-    if (seen.has(l.eventId)) continue;
-    seen.add(l.eventId);
-    out.push({ eventId: l.eventId, text: `${l.sport} · ${l.awayTeam} @ ${l.homeTeam} · ${formatTime(l.commenceTime)}` });
-  }
-  return out;
-}
-
 export type LegView = { key: string; title: string; price: string; consensus: string; reason: string; game: string | null };
 
 export function legViews(h: Hybrid): LegView[] {
