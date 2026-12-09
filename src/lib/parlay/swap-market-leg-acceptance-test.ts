@@ -103,6 +103,11 @@ async function main() {
   const swappedIn = applyLegSwap(snapshot(undefined), ML_ONLY, parlayOf("umbcML"), 0, "under151", NOW);
   check("...an outside-Bet-Types row swaps in, and the flag doesn't travel onto the leg", swappedIn?.legs[0].pick.pickId === "under151" && !("outsideBetTypes" in (swappedIn?.legs[0] ?? {})), JSON.stringify(swappedIn?.legs[0]?.pick.pickId));
 
+  // A full hedge the Bet Types filter keeps out stays in Hedge (its own group there), never in Partial.
+  const totalsOnly = legSwapOptions(snapshot(undefined), { ...ALL, include: ["TOTALS"] as never }, [asLeg("umbcML"), asLeg("anchor")], 0, NOW);
+  eq("Bet Types = Totals, UMBC ML leg: Bucknell ML is a Hedge only", tabOf(totalsOnly, "bucknellML"), "HEDGE");
+  eq("...in the Hedge tab's Outside your Bet Types group", ids(gateGroups(totalsOnly.HEDGE).outside), ["bucknellML"]);
+
   const u = legSwapOptions(snapshot(undefined), ALL, [asLeg("under151"), asLeg("anchor")], 0, NOW);
   eq("Under 151 leg: Partial = UMBC ML, Bucknell ML, Over 152 (ML tier first)", ids(u.PARTIAL), ["umbcML", "bucknellML", "over152"]);
   const uMl = legSwapOptions(snapshot(undefined), { ...ALL, include: ["TOTALS"] as never }, [asLeg("under151"), asLeg("anchor")], 0, NOW);

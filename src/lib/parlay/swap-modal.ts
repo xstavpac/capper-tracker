@@ -11,7 +11,7 @@ import { asOfText, hedgeMarketEligible } from "@/lib/parlay/market-lines";
 export const SWAP_TAB_LABELS: Record<SwapTabKey, string> = { PRIMARY: "Primary", HEDGE: "Hedge", PARTIAL: "Partial coverage", OTHER_GAMES: "Other games" };
 export const SWAP_TAB_HELP: Record<SwapTabKey, string> = {
   PRIMARY: "The same bet — other lines and cappers",
-  HEDGE: "Only the exact opposite of this leg",
+  HEDGE: "Same game — wins every way this leg loses",
   PARTIAL: "Same game — wins in some of the ways this leg loses",
   OTHER_GAMES: "Other picks on this game, then games not in your parlay",
 };
@@ -35,7 +35,7 @@ export const MARKET_ROW_STALE_NOTE = "Too old to swap in";
 
 // The market row a tab shows, or null: only the Hedge tab, and only for a full-game moneyline, spread or game total
 // leg (hedgeMarketEligible). A player prop, team total, NRFI or other market never gets the "Unendorsed Hedge Options"
-// section; its Hedge tab is capper picks on the exact opposite, or "No hedge available".
+// section; its Hedge tab is capper hedges, or "No hedge available".
 export function shownHedgeMarket(options: LegSwapOptions | null, leg: { pick: { betType: string; period: string } }, tab: SwapTabKey): HedgeMarketOption | null {
   if (tab !== "HEDGE" || !options?.hedgeMarket || !hedgeMarketEligible(leg.pick)) return null;
   return options.hedgeMarket;
@@ -83,7 +83,8 @@ export const BELOW_GATE_TAG = "Below your gate";
 export const belowGateSwapNote = (b: { combinedWinPct: number; gate: number }) => `below your gate (${belowGateText(b)})`;
 
 // A tab's rows in its groups: the rows that clear (every row not marked belowGate or outsideBetTypes, your own slip
-// picks included - they are never gated), the rows below the gate, and Partial coverage's rows outside your Bet Types.
+// picks included - they are never gated), the rows below the gate, and the Hedge / Partial coverage rows outside your
+// Bet Types.
 export const OUTSIDE_BET_TYPES_GROUP = "Outside your Bet Types";
 export function gateGroups<R extends { belowGate?: unknown; outsideBetTypes?: unknown }>(rows: readonly R[]): { clears: R[]; below: R[]; outside: R[] } {
   return {

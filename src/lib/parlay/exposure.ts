@@ -13,8 +13,8 @@
 //     props through contrarianMatch (the same player and stat, the other direction; any line gap).
 //     Every possible final margin / total is graded for both legs (a whole line landed on is a push), and the pair
 //     reads as a middle (both win), both lose, a push (the only overlap) or "they can't both win" (opposition).
-//     A tile splits them: Hedged = the exact opposite in the same market (exactOpposite); Partial hedge = any other,
-//     plus a side (ML / spread) against a game total on the same game, either way round (sideVsGameTotal) - a tile
+//     A tile splits them: Hedged = the other bet wins every way this one loses (isHedge, swap-relation.ts - the Swap
+//     modal's own rule); Partial hedge = any other, plus a side (ML / spread) against a game total on the same game, either way round (sideVsGameTotal) - a tile
 //     count only, never a Hedges entry.
 //   - One counting rule: every count here - most riding on, the slot bar and its legend, the summary lines - is
 //     perKeyCounts, keyed by that line-agnostic exposure key, and every ordering is `ranked`. A key's name lists every
@@ -32,6 +32,7 @@ import { betKeyOf } from "@/lib/parlay/selection";
 import { classifyPair, describePick, describeProp, sameGame, type ParlayCandidate, type PickDescription } from "@/lib/parlay/relationship-classifier";
 import { contrarianMatch } from "@/lib/parlay/contrarian-match";
 import { duplicateLine } from "@/lib/parlay/same-game-rules";
+import { isHedge } from "@/lib/parlay/swap-relation";
 import { ticketState, type StatusSource, type Ticket } from "@/lib/parlay/my-parlays";
 import { outcomeText, overUnderOpposition, sidesOpposition, type Opposition, type OppositionKind } from "@/lib/parlay/opposition";
 import { shortTeamName } from "@/lib/pick-team-group";
@@ -269,21 +270,6 @@ export function opposition(a: ExposureBet, b: ExposureBet): Opposition | null {
   return oppositionParsed(parseBet(a), parseBet(b));
 }
 
-// Two opposing bets (opposition is not null) that are the EXACT opposite in one market: the other team's ML, the
-// other side of the same spread line (-3.5 / +3.5), or the other direction of the same total line (Over / Under
-// 44.5) - one period, one total. Anything else that opposes (a middle, a push-only pair, another period, a prop) is a
-// partial hedge: it can still lose along with this leg.
-function exactOpposite(a: Parsed, b: Parsed): boolean {
-  const da = a.desc;
-  const db = b.desc;
-  if (!da || !db || da.status !== "OK" || db.status !== "OK" || !da.direction || !db.direction || da.direction === db.direction) return false;
-  const type = a.cand.pick.betType;
-  if (type !== b.cand.pick.betType || da.period !== db.period || da.level !== db.level || da.teamTarget !== db.teamTarget) return false;
-  if (type === "MONEYLINE") return true;
-  if (type === "SPREAD") return da.line !== null && db.line !== null && da.line === -db.line;
-  return da.line === db.line;
-}
-
 // A side bet (ML / spread, any period) and a game total (Over or Under, any period, any line) on one game: the Partial
 // hedge badge counts one against the other (legTags). A team total, NRFI or a prop is neither. Same-side bets
 // (Cubs ML + Cubs -1.5) never reach here: both are sides.
@@ -294,8 +280,6 @@ function sideVsGameTotal(a: Parsed, b: Parsed): boolean {
   const pair = (SIDE_TYPES.has(ta) && tb === "TOTAL") || (ta === "TOTAL" && SIDE_TYPES.has(tb));
   return pair && sameGame(a.cand.game, b.cand.game);
 }
-
-export const isExactOpposite =(a: ExposureBet, b: ExposureBet): boolean => opposition(a, b) !== null && exactOpposite(parseBet(a), parseBet(b));
 
 // ---------------------------------------------------------------------------
 // The exposure of a set of open tickets.
@@ -697,8 +681,8 @@ export type LegTags = {
   others: number;
   // This leg's side and the other parlays with any bet on it, in any market. null: no side read.
   side: (Side & { count: number; ticketNumbers: number[] }) | null;
-  // Other parlays holding the exact opposite (exactOpposite), and those holding only some other opposing bet on this
-  // game (a middle, a push-only pair, another period, a prop), or a game total against this side leg (a side against
+  // Other parlays holding a full hedge of this leg (isHedge), and those holding only some other opposing bet on this
+  // game (a line short of covering every loss, another period), or a game total against this side leg (a side against
   // this total leg). A parlay with both counts as hedged only.
   hedgedOn: number;
   hedgeTicketIds: string[];
@@ -747,7 +731,8 @@ export function legTags(exposure: Exposure, bet: ExposureBet, ownTicketId?: stri
     }
     kinds.add(o.kind);
     hedgeGameId ??= e.bet.eventId;
-    if (exactOpposite(p, e.p)) {
+    // Hedged: the other parlay's bet wins every way this one loses (the Swap modal's rule, swap-relation.ts).
+    if (isHedge(p.cand, e.p.cand)) {
       hedged.add(e.ticketId);
       partial.delete(e.ticketId);
     } else partial.add(e.ticketId);

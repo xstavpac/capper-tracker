@@ -108,10 +108,10 @@ function main() {
   check("the leg leads Primary, marked current", o.PRIMARY[0]?.pick.pickId === "leg" && o.PRIMARY[0].current === true && o.PRIMARY.filter((r) => r.current).length === 1);
   check("Primary: same-side alternate lines (+4.5, +6.5)", where("wm45") === "PRIMARY" && where("wm65") === "PRIMARY", `${where("wm45")} ${where("wm65")}`);
   check("Primary: the same team's ML for a spread leg (same side, another market)", where("wmml") === "PRIMARY", where("wmml"));
-  check("Hedge: ONLY the exact opposite (FAU -5.5 for W&M +5.5)", where("fau55") === "HEDGE" && ids(o.HEDGE).join() === "fau55", ids(o.HEDGE).join(","));
-  check("Partial: the opposing ML and the opposing spread at another number", where("fauml") === "PARTIAL" && where("fau125") === "PARTIAL", `${where("fauml")} ${where("fau125")}`);
+  check("Hedge: every opposing bet covering all of W&M +5.5's losses (FAU -5.5 and FAU ML)", where("fau55") === "HEDGE" && where("fauml") === "HEDGE" && o.HEDGE.length === 2, ids(o.HEDGE).join(","));
+  check("Partial: FAU -12.5 misses a FAU win by 6-12", where("fau125") === "PARTIAL", where("fau125"));
   check("Partial: the game total, both ways (a side against a game total counts either way)", where("over") === "PARTIAL" && where("under") === "PARTIAL", `${where("over")} ${where("under")}`);
-  eq("Partial order: ML tier, then spreads, then game totals (Over 32 before Under 30 by combined %)", ids(o.PARTIAL), ["fauml", "fau125", "over", "under"]);
+  eq("Partial order: spreads, then game totals (Over 32 before Under 30 by combined %)", ids(o.PARTIAL), ["fau125", "over", "under"]);
   const propRow = o.OTHER_GAMES.find((r) => r.pick.pickId === "prop");
   check("Same game: the player prop is under Other games' Same game section", where("prop") === "OTHER_GAMES" && propRow?.sameGameSection === true);
   const low = o.PRIMARY.find((r) => r.pick.pickId === "wmlow");
@@ -121,7 +121,7 @@ function main() {
   check("every same-game candidate is in exactly one tab (none dropped)", PICKS.filter((x) => x.gameId === "G0").every((x) => tabOf(o, x.pickId).length === 1));
   check("tab order: Primary, Hedge, Partial coverage, Other games", SWAP_TAB_KEYS.join() === "PRIMARY,HEDGE,PARTIAL,OTHER_GAMES");
   const notes = Object.fromEntries(SWAP_TAB_KEYS.flatMap((t) => o[t]).filter((r) => r.note).map((r) => [r.pick.pickId, r.note]));
-  eq("outcome notes on the same-quantity partials: a middle on the ML, both-lose gap on -12.5", notes, { fauml: "Middle if Florida Atlantic Owls wins by 1–5", fau125: "Both lose if Florida Atlantic Owls wins by 6–12" });
+  eq("outcome notes on the same-quantity rows: the ML hedge's middle, the -12.5 partial's both-lose gap", notes, { fauml: "Middle if Florida Atlantic Owls wins by 1–5", fau125: "Both lose if Florida Atlantic Owls wins by 6–12" });
   // Primary keeps the build's ranking (legAlternatives' thisGame order), clears before below-gate.
   const order = ids(legAlternatives(snap, base, p.legs, 0, NOW).thisGame);
   check("Hedge keeps the build's ranking order", ids(o.HEDGE).join() === order.filter((id) => tabOf(o, id)[0] === "HEDGE").join());
@@ -215,8 +215,7 @@ function main() {
   // Through legSwapOptions: a favorite-ML leg (FAU ML).
   const fo = legSwapOptions(snap, base, parlayOf(["fauml", "nyy"]).legs, 0, NOW);
   const fw = (id: string) => tabOf(fo, id).join("|") || "none";
-  eq("favorite-ML leg: the other team's ML is the only Hedge", ids(fo.HEDGE), ["wmml"]);
-  check("favorite-ML leg: underdog spreads (+4.5, +6.5, +5.5) are Partial", ["wm45", "wm65", "leg"].every((id) => fw(id) === "PARTIAL"), ["wm45", "wm65", "leg"].map(fw).join(","));
+  check("favorite-ML leg: the other team's ML and every plus spread are Hedge", ["wmml", "wm45", "wm65", "leg", "wmlow"].every((id) => fw(id) === "HEDGE") && fo.HEDGE.length === 5, ids(fo.HEDGE).join(","));
   check("favorite-ML leg: the totals are Partial", fw("over") === "PARTIAL" && fw("under") === "PARTIAL", `${fw("over")} ${fw("under")}`);
   check("favorite-ML leg: its own team's spreads (-5.5, -12.5) are Primary", fw("fau55") === "PRIMARY" && fw("fau125") === "PRIMARY", `${fw("fau55")} ${fw("fau125")}`);
   // A total leg: the Under at the same number is Hedge, every side Partial, the prop Same game.

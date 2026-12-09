@@ -1,28 +1,31 @@
-// The Swap modal's tabs, by how a candidate relates to the leg it would replace. Pure and client-safe.
+// How one bet relates to another on its game. The one hedge / partial rule: the Swap modal's tabs read swapRelation,
+// and My Parlays' Hedged / Partial coverage badges read isHedge (exposure.ts). Pure and client-safe.
 //
 //   PRIMARY          the same bet: the same team (any line, market or period) for a side leg; the same direction of the
 //                    same total (other numbers); the same player, stat and direction (other lines).
-//   HEDGE            ONLY the exact opposite: the candidate wins exactly where the leg loses and pushes exactly where it
-//                    pushes (the other team's ML, the other side of the same spread number, the other direction of the
-//                    same total / team total / prop number, one period).
+//   HEDGE            wins in EVERY final result where the leg loses, on the same quantity and period. A push is not a
+//                    win. Overlap beyond that (a middle) is fine: Alabama +11.5 hedges Houston -10.5, Under 143.5
+//                    hedges Over 140.5. A result the leg pushes on is not a loss: Alabama +10 hedges Houston -10.
 //   PARTIAL          a same-game pick that wins in some of the outcomes where the leg loses (see "Partial" below).
 //   SAME_GAME_OTHER  every other pick on the leg's game, and any pick this can't read (shown in Other games' "Same game").
 //   OTHER_GAME       a pick on another game.
 //
 // Every bet is read as ONE quantity and a direction (betShape):
-//   MARGIN      ML / spread, as the HOME team's final margin m (whole numbers, never 0). A home bet at spread s wins when
-//               m > -s ("UP" at k = -s); an away bet when m < s ("DOWN" at k = s). An ML is a spread of 0.
+//   MARGIN      ML / spread, as the HOME team's final margin m (whole numbers). A home bet at spread s wins when
+//               m > -s ("UP" at k = -s); an away bet when m < s ("DOWN" at k = s). An ML is a spread of 0. A level
+//               result (m = 0) is its own result wherever one can happen: any single period, and an NFL game. In a 3-way
+//               (REGULATION) moneyline it is not a push: both teams lose and the draw ("LEVEL") wins.
 //   TOTAL       a GAME total: Over "UP", Under "DOWN" at its line. Never attached to a team, whatever the capper's text
 //               names ("Bulls under 230.5" is the game's Under 230.5). NRFI / YRFI is the first inning's total at 0.5.
 //   TEAM_TOTAL  one team's total.
 //   PLAYER      one player's stat (describeProp). A yes / no market (anytime TD) is an Over 0.5.
 // Each also has its period.
 //
-// Exactness and partial coverage are decided by outcomes, never by name: every whole-number result around the two
+// Hedge and partial coverage are decided by outcomes, never by name: every whole-number result around the two
 // numbers is graded for both bets (win / push / lose).
 //
 // Partial: the candidate's direction pushes a quantity toward the leg's LOSING outcomes, on
-//   - the same quantity, the other direction, not exact (Nets +4.5 or Nets ML for Bulls -3.5; Over 232.5 for Under 230.5);
+//   - the same quantity, the other direction, short of a full hedge (Nets ML for Bulls -3.5; Over 232.5 for Under 230.5);
 //   - or a LINKED quantity (LINKS below): one that is part of the other or moves with it - a team total in the game
 //     total, a team total in the margin (home +, away -), a period in the full game, a player's linked stats
 //     (receptions / receiving yards ...). The candidate's direction is carried through the link's sign.
@@ -33,6 +36,7 @@
 // Seahawks can cover while Javonte catches one ball), so only these structural links count.
 import { describePick, describeProp, sameGame, samePropPlayer, type ParlayCandidate, type PropDescription } from "@/lib/parlay/relationship-classifier";
 import { derivePickSide } from "@/lib/pick-side";
+import { threeWayWording } from "@/lib/nhl-three-way";
 import { gradeLine, sidesOpposition, overUnderOpposition, overUnderPushNote, sidesPushNote, type Grade, type Opposition } from "@/lib/parlay/opposition";
 
 export type SwapRelation = "PRIMARY" | "HEDGE" | "PARTIAL" | "SAME_GAME_OTHER" | "OTHER_GAME";
@@ -40,7 +44,8 @@ export type SwapRelation = "PRIMARY" | "HEDGE" | "PARTIAL" | "SAME_GAME_OTHER" |
 export type MarketTier = 1 | 2 | 3 | 4 | 5;
 export type SwapRelationResult = { rel: SwapRelation; tier: MarketTier; note?: string };
 
-type Orient = "UP" | "DOWN";
+// LEVEL: the draw of a 3-way moneyline.
+type Orient = "UP" | "DOWN" | "LEVEL";
 type OkProp = Extract<PropDescription, { status: "OK" }>;
 type Team = "HOME" | "AWAY";
 type Quantity =
@@ -48,7 +53,8 @@ type Quantity =
   | { kind: "TOTAL"; period: string }
   | { kind: "TEAM_TOTAL"; period: string; team: Team }
   | { kind: "PLAYER"; period: string; market: string; prop: OkProp; team: Team | null; candidate: ParlayCandidate };
-export type BetShape = { q: Quantity; orient: Orient; k: number; side?: Team; spread?: number };
+// tie: a level margin is a possible result. threeWay: nothing pushes (a level result loses for both teams).
+export type BetShape = { q: Quantity; orient: Orient; k: number; side?: Team; spread?: number; tie?: true; threeWay?: true };
 
 // The period NRFI / YRFI is read at: the first inning, inside the first five (FIRST_HALF) and the game.
 const FIRST_INNING = "FIRST_INNING";
@@ -72,8 +78,10 @@ export function betShape(c: ParlayCandidate): BetShape | null {
     return { q: { kind: "PLAYER", period: p.period, market: d.market, prop: d, team: side, candidate: c }, orient: d.direction === "OVER" ? "UP" : "DOWN", k: d.line ?? 0.5 };
   }
   if (p.betType === "MONEYLINE" || p.betType === "SPREAD") {
-    // A 3-way regulation ML can end level: not on the two-way margin scale.
-    if (p.period === "REGULATION") return null;
+    // REGULATION is the 3-way moneyline only (as grading has it).
+    const threeWay = p.period === "REGULATION";
+    if (threeWay && p.betType !== "MONEYLINE") return null;
+    if (threeWay && threeWayWording(p.betDetail) === "DRAW") return { q: { kind: "MARGIN", period: p.period }, orient: "LEVEL", k: 0, tie: true, threeWay };
     const side = derivePickSide({ betType: p.betType, betDetail: p.betDetail }, g, g.sportName);
     if (!side) return null;
     let s = 0;
@@ -82,7 +90,10 @@ export function betShape(c: ParlayCandidate): BetShape | null {
       if (d.line === null || !Number.isFinite(d.line)) return null;
       s = d.line;
     }
-    return side === "HOME" ? { q: { kind: "MARGIN", period: p.period }, orient: "UP", k: -s, side, spread: s } : { q: { kind: "MARGIN", period: p.period }, orient: "DOWN", k: s, side, spread: s };
+    const shape: BetShape = { q: { kind: "MARGIN", period: p.period }, orient: side === "HOME" ? "UP" : "DOWN", k: side === "HOME" ? -s : s, side, spread: s };
+    if (p.period !== "FULL_GAME" || g.sportName.toUpperCase() === "NFL") shape.tie = true;
+    if (threeWay) shape.threeWay = true;
+    return shape;
   }
   if (p.betType === "TOTAL" || p.betType === "TEAM_TOTAL" || p.betType === "NRFI") {
     const d = describePick(p, g);
@@ -186,26 +197,29 @@ function link(a: Quantity, b: Quantity): Link {
   return 0;
 }
 
-const graded = (b: BetShape, x: number): Grade => gradeLine(b.orient, b.k, x);
-// Every whole-number result that matters for two bets on one quantity: a margin is never 0, a count never negative.
+function graded(b: BetShape, x: number): Grade {
+  if (b.orient === "LEVEL") return x === 0 ? "W" : "L";
+  const g = gradeLine(b.orient, b.k, x);
+  return b.threeWay && g === "P" ? "L" : g;
+}
+// Every whole-number result that matters for two bets on one quantity: a margin is 0 only where a level result can
+// happen, a count is never negative.
 function results(q: Quantity, a: BetShape, b: BetShape): number[] {
   const lo = Math.floor(Math.min(a.k, b.k)) - 3;
   const hi = Math.ceil(Math.max(a.k, b.k)) + 3;
   const out: number[] = [];
   for (let x = lo; x <= hi; x++) {
-    if (q.kind === "MARGIN" ? x === 0 : x < 0) continue;
+    if (q.kind === "MARGIN" ? x === 0 && !a.tie : x < 0) continue;
     out.push(x);
   }
   return out;
 }
-const FLIP: Record<Grade, Grade> = { W: "L", P: "P", L: "W" };
 
-// The exact opposite: wins exactly where the leg loses, pushes exactly where it pushes.
-function exactOpposite(q: Quantity, leg: BetShape, cand: BetShape): boolean {
-  return results(q, leg, cand).every((x) => graded(cand, x) === FLIP[graded(leg, x)]);
-}
-function coversALoss(q: Quantity, leg: BetShape, cand: BetShape): boolean {
-  return results(q, leg, cand).some((x) => graded(leg, x) === "L" && graded(cand, x) === "W");
+// How much of the leg's losing results the candidate wins: every one (a hedge), some (partial) or none.
+function coverage(q: Quantity, leg: BetShape, cand: BetShape): "ALL" | "SOME" | "NONE" {
+  const losses = results(q, leg, cand).filter((x) => graded(leg, x) === "L");
+  const won = losses.filter((x) => graded(cand, x) === "W").length;
+  return won === 0 ? "NONE" : won === losses.length ? "ALL" : "SOME";
 }
 
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -214,9 +228,11 @@ export function outcomeNote(o: Opposition): string | undefined {
   return o.middle ? capital(o.middle) : undefined;
 }
 
-// The note on a same-quantity partial row. A push-only pair says bet by bet who pushes where (opposition.ts
-// overUnderPushNote / sidesPushNote): Under 151 and Over 152 never push together.
+// The note on a same-quantity hedge or partial row (a middle, where both lose, who pushes). A push-only pair says bet
+// by bet who pushes where (opposition.ts overUnderPushNote / sidesPushNote): Under 151 and Over 152 never push together.
 function sameQuantityNote(a: BetShape, b: BetShape, teamName: (side: Team) => string): string | undefined {
+  // A 3-way pair has no middle and no push.
+  if (a.threeWay) return a.side && b.side ? "Both lose if it's level after regulation" : undefined;
   if (a.q.kind === "MARGIN" && a.side && b.side && a.side !== b.side) {
     const [ta, sa, tb, sb] = [teamName(a.side), a.spread ?? 0, teamName(b.side), b.spread ?? 0] as const;
     return sidesPushNote(ta, sa, tb, sb) ?? outcomeNote(sidesOpposition(ta, sa, tb, sb));
@@ -242,20 +258,25 @@ export function swapRelation(leg: ParlayCandidate, cand: ParlayCandidate, teamNa
 
   if (sameQuantity(a.q, b.q)) {
     if (a.orient === b.orient) return { rel: "PRIMARY", tier };
-    if (exactOpposite(a.q, a, b)) return { rel: "HEDGE", tier };
-    if (!coversALoss(a.q, a, b)) return { rel: "SAME_GAME_OTHER", tier };
+    const covers = coverage(a.q, a, b);
+    if (covers === "NONE") return { rel: "SAME_GAME_OTHER", tier };
+    const rel = covers === "ALL" ? "HEDGE" : "PARTIAL";
     const note = sameQuantityNote(a, b, (side) => teamName(side, leg));
-    return note ? { rel: "PARTIAL", tier, note } : { rel: "PARTIAL", tier };
+    return note ? { rel, tier, note } : { rel, tier };
   }
   // A side leg: the same team in another market or period is the same bet.
   if (a.q.kind === "MARGIN" && b.q.kind === "MARGIN" && a.side === b.side) return { rel: "PRIMARY", tier };
 
   const l = link(a.q, b.q);
   if (l === "BOTH") return { rel: "PARTIAL", tier };
-  if (l === 0) return { rel: "SAME_GAME_OTHER", tier };
+  // A draw has no direction to carry into another quantity or period.
+  if (l === 0 || a.orient === "LEVEL" || b.orient === "LEVEL") return { rel: "SAME_GAME_OTHER", tier };
   const carried: Orient = l === 1 ? b.orient : b.orient === "UP" ? "DOWN" : "UP";
   return carried !== a.orient ? { rel: "PARTIAL", tier } : { rel: "SAME_GAME_OTHER", tier };
 }
+
+// Whether `cand` is a full hedge of `leg` (the Swap Hedge tab's rule).
+export const isHedge = (leg: ParlayCandidate, cand: ParlayCandidate): boolean => swapRelation(leg, cand).rel === "HEDGE";
 
 // The Partial tab's order: market tier, full game before periods, then combined win % (best first). Stable.
 export function partialOrder<R extends { tier: MarketTier; period: string; combinedWinPct?: number }>(rows: readonly R[]): R[] {

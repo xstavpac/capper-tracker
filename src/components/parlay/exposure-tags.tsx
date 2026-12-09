@@ -7,7 +7,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useMyParlays } from "@/components/parlay/my-parlays-context";
 import { sameSideInParlay, type ExposureBet } from "@/lib/parlay/exposure";
-import { BADGE_LEGEND, LEGEND_ORDER, LEGEND_SAMPLE, heavyIfSent, parlaySummary, saveFooterText, summaryText, tagViews, type TagKind, type TagView } from "@/lib/parlay/exposure-ui";
+import { BADGE_LEGEND, LEGEND_ORDER, LEGEND_SAMPLE, heavyIfSent, parlaySummary, saveFooterText, summaryText, tagViews, viewsForTab, type TagKind, type TagView } from "@/lib/parlay/exposure-ui";
 
 // The badges' colors: the one place they are set (no theme tokens exist for chips). Light values are the spec's;
 // dark follows the site's dark: pattern for chips (a translucent tint, a light text).
@@ -55,11 +55,11 @@ function badgeBody(kind: TagKind, text: string): ReactNode {
 export const badgeClass = (kind: TagKind) => (kind === "NEW" ? NEW_CHIP : BADGE) + " " + BADGE_TONE[kind];
 
 // `siblings`: the other legs of the parlay this leg is in (or would be in: a Swap option's parlay without the leg it
-// replaces), for Heavy on one side. Absent: that badge is never shown.
-export function ExposureTags({ bet, ownTicketId, siblings, className = "" }: { bet: ExposureBet | null; ownTicketId?: string; siblings?: readonly ExposureBet[]; className?: string }) {
+// replaces), for Heavy on one side. Absent: that badge is never shown. `tab`: the Swap tab the row is in (viewsForTab).
+export function ExposureTags({ bet, ownTicketId, siblings, tab, className = "" }: { bet: ExposureBet | null; ownTicketId?: string; siblings?: readonly ExposureBet[]; tab?: "HEDGED" | "PARTIAL"; className?: string }) {
   const my = useMyParlays();
   if (!my.enabled || !bet) return null;
-  const views = tagViews(my.tagsFor(bet, ownTicketId), my.exposure.openTickets, siblings ? sameSideInParlay(bet, siblings) : false);
+  const views = viewsForTab(tagViews(my.tagsFor(bet, ownTicketId), my.exposure.openTickets, siblings ? sameSideInParlay(bet, siblings) : false), tab);
   if (views.length === 0) return null;
   return (
     <span data-exposure-tags className={"flex flex-wrap gap-2 " + className}>
