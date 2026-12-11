@@ -138,6 +138,10 @@ async function main() {
   const originalTuning = { ...fanDuelFetchTuning };
   try {
     fanDuelFetchTuning.retryDelayMs = 0;
+    // The pacing (8 starts a second) and the 2 s back-off after a 429 have their own test
+    // (fanduel-link-pacing-acceptance-test.ts); off here so these run at full speed.
+    fanDuelFetchTuning.maxStartsPerWindow = 0;
+    fanDuelFetchTuning.rateLimitBackoffMs = 0;
     const send = (s: ReturnType<typeof scenario>, startedAt = Date.now()) => drive(buildFanDuelLink(s.legs, oddsApiDeps(s.now, startedAt)));
     const realClock = fanDuelFetchTuning.now;
     const reset = () => {

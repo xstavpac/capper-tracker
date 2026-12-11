@@ -761,6 +761,9 @@ export type FanDuelDeps = {
   // Optional: true when the null for that listing (no eventId) or event came from a call that timed out, so its
   // legs say "took too long" and not "couldn't reach".
   timedOut?: (sportKey: string, eventId?: string) => boolean;
+  // Optional: true when that null came from the Odds API's own rate limit (a 429 that its one paced retry didn't
+  // clear), so its legs say the feed is busy - a re-tap in a few seconds will go through - and not "couldn't reach".
+  rateLimited?: (sportKey: string, eventId?: string) => boolean;
 };
 
 // How far a leg's kickoff may sit from the feed's own for the same two teams.
@@ -772,7 +775,9 @@ export const EVENT_TIME_WINDOW_MS = 2 * 60 * 60 * 1000;
 
 const FEED_DOWN = "Couldn't reach FanDuel's odds right now - try again.";
 const FEED_SLOW = "FanDuel's odds took too long to answer for this game - try again.";
-const feedProblem = (deps: FanDuelDeps, sportKey: string, eventId?: string) => (deps.timedOut?.(sportKey, eventId) ? FEED_SLOW : FEED_DOWN);
+const FEED_BUSY = "FanDuel's odds feed is busy right now - wait a few seconds and try again.";
+const feedProblem = (deps: FanDuelDeps, sportKey: string, eventId?: string) =>
+  deps.rateLimited?.(sportKey, eventId) ? FEED_BUSY : deps.timedOut?.(sportKey, eventId) ? FEED_SLOW : FEED_DOWN;
 
 type EventMatch = { event: FanDuelEvent } | { status: "not_found" | "ambiguous"; reason: string };
 

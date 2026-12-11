@@ -37,6 +37,10 @@ console.error = () => {};
 async function main() {
   const { oddsApiDeps, fanDuelFetchTuning } = await import("@/server/data/fanduel-link");
   fanDuelFetchTuning.retryDelayMs = 0;
+  // The pacing (8 starts a second) and the 2 s back-off after a 429 have their own test
+  // (fanduel-link-pacing-acceptance-test.ts); off here so these run at full speed.
+  fanDuelFetchTuning.maxStartsPerWindow = 0;
+  fanDuelFetchTuning.rateLimitBackoffMs = 0;
   const now = new Date("2026-11-09T12:00:00Z");
   const marketCalls = () => calls.filter((u) => u.includes("/odds?")).length;
   const eventCalls = () => calls.filter((u) => u.includes("/events?")).length;
