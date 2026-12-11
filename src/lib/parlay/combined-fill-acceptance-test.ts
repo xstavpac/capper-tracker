@@ -16,6 +16,7 @@ import {
   disabledFillFrom,
   effectiveFillFrom,
   fillFromAfterSlipChange,
+  fillFromOnSend,
   maxManualSlots,
   nextRotationUsed,
   rescaleManualSlots,
@@ -111,6 +112,7 @@ check(
   ["BEST_AVAILABLE", "BEST_AVAILABLE", "BEST_AVAILABLE"]
 );
 check("first pick makes Combined the default; later changes keep the choice", [fillFromAfterSlipChange(0, 1, "BEST_AVAILABLE"), fillFromAfterSlipChange(2, 3, "BEST_AVAILABLE")], ["COMBINED", "BEST_AVAILABLE"]);
+check("Send to generator opens on Your picks only with picks; with none the choice stays", [fillFromOnSend(3, "COMBINED"), fillFromOnSend(1, "BEST_AVAILABLE"), fillFromOnSend(2, "YOUR_PICKS_ONLY"), fillFromOnSend(0, "BEST_AVAILABLE")], ["YOUR_PICKS_ONLY", "YOUR_PICKS_ONLY", "YOUR_PICKS_ONLY", "BEST_AVAILABLE"]);
 check("rotation restart: 4 picks, 3 a build -> ABC, DAB, CDA, BCD, ABC", (() => {
   const elig = ["A", "B", "C", "D"];
   let used = new Set<string>();

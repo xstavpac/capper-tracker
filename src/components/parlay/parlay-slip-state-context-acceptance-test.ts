@@ -125,6 +125,7 @@ async function main() {
   await act(() => ctx.enterSlipMode());
   await act(() => ctx.sendToGenerator());
   check("Send to generator turns slip mode off, the slip kept", !ctx.slipMode && ctx.pool.length === 1);
+  check("...and opens the generator on Your picks only", ctx.generatorFilters.fillFrom === "YOUR_PICKS_ONLY", ctx.generatorFilters.fillFrom);
   await act(() => ctx.enterSlipMode());
   await act(() => ctx.exitSlipMode());
   check("Exit turns slip mode off too", !ctx.slipMode);
