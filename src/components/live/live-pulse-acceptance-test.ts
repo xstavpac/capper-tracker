@@ -12,7 +12,7 @@
 //   - states: live (green / red pill, Live pill, today's line), inactive with today's line (grey, Inactive tag),
 //     inactive with no line today (the last slate, grey, "<day> final" caption, "Today · N upcoming" panel with
 //     no split bar or Of decided), inactive with no slate at all (still a card);
-//   - 3D: Continuous (dividers between days) and Overlay (earlier days as labelled thin grey lines), and the
+//   - 3D: Continuous (one line, the 3-day total as the big number, day marks between the date labels) and Overlay (earlier days as labelled thin grey lines), and the
 //     "2 of 3 days logged" note with partial history;
 //   - the status panel: LIVE PICKS, the split bar, "Of decided" percentages without pending, the 4 tiles, tied
 //     and graded today.
@@ -270,14 +270,19 @@ async function main() {
   expect("choosing 3D reads the range once (today and the 2 slates before it)", rangeUrls(), ["/api/live/snapshots?from=" + PREV2 + "&to=" + DAY]);
   const c3 = card(a.container);
   expect("...Continuous by default", c3?.getAttribute("data-mode"), "continuous");
-  check("...a dashed divider between the two days, a date label per day", c3?.querySelectorAll("[data-divider]").length === 1 && text(c3).includes(slateWeekday(PREV1)));
+  check("...a short day mark between the two days, a date label per day", c3?.querySelectorAll("[data-divider]").length === 1 && text(c3).includes(slateWeekday(PREV1)));
+  check("...one unbroken line across both days, the night marked by a tick only (no idle text)", c3?.querySelectorAll("[data-line]").length === 1 && c3?.querySelectorAll("[data-break]").length === 1 && !/idle/.test(text(c3)));
+  check("...straight segments, no curves", !/[CQS]/.test(c3?.querySelector("[data-run]")?.getAttribute("d") ?? "C"));
   expect("...partial history: the note", text(c3?.querySelector("[data-days-note]")), "2 of 3 days logged");
-  check("...running-total subtitle (yesterday's +3.00 + today's live +1.82)", text(c3).includes("Running total, last 2 days: +4.82u"), text(c3));
+  check("...running-total subtitle", text(c3).includes("Running total, last 2 days · All sports"), text(c3));
+  expect("...the big number is that running total (yesterday's +3.00 + today's live +1.82), not today's", [text(c3?.querySelector("[data-net]")), c3?.getAttribute("data-tone")], ["+4.82u", "up"]);
   await click(button(a.container, "Overlay"));
   const co = card(a.container);
   expect("Overlay", co?.getAttribute("data-mode"), "overlay");
   check("...yesterday as a thin grey line labelled at its end", co?.querySelectorAll('[data-line="ghost"]').length === 1 && text(co).includes(slateWeekday(PREV1) + " +3.0u"), text(co));
   check("...today in the green / red style", co?.querySelectorAll('[data-line="main"]').length === 1);
+  expect("...the big number is today's net, the colored line's end", text(co?.querySelector("[data-net]")), "+1.82u");
+  check("...its own subtitle", text(co).includes("Each day by time of day · All sports"));
   await click(button(a.container, "Continuous"));
   await click(button(a.container, "Today"));
   await click(button(a.container, "3D"));
@@ -367,7 +372,7 @@ async function main() {
   expect("one range read for the fallback (today's read came back empty)", rangeUrls(), ["/api/live/snapshots?from=" + PREV2 + "&to=" + DAY]);
   expect("inactive", ec?.getAttribute("data-state"), "inactive");
   check("...the last slate's curve, greyed (never an empty card)", (ec?.querySelectorAll('[data-line="grey"]').length ?? 0) > 0 && !ec?.querySelector('[data-line="main"]'));
-  check("...its 6 idle hours before the final row collapsed into one break, the line not drawn across", ec?.querySelectorAll('[data-line="grey"]').length === 2 && ec?.querySelectorAll("[data-break]").length === 1 && text(ec).includes("idle"));
+  check("...its 6 idle hours before the final row cut out: one unbroken line, one axis tick, no idle text", ec?.querySelectorAll('[data-line="grey"]').length === 1 && ec?.querySelectorAll("[data-break]").length === 1 && !/idle/.test(text(ec)));
   expect("...the number is that slate's settled result (its final row)", text(ec?.querySelector("[data-net]")), "+6.10u");
   expect("...captioned with that slate's date", text(ec?.querySelector("[data-net-caption]")), slateFinalLabel(PREV1));
   expect("...in the neutral grey pill", ec?.querySelector("[data-net-pill]")?.getAttribute("data-net-pill"), "neutral");
@@ -378,7 +383,8 @@ async function main() {
   calls.length = 0;
   await click(button(e.container, "3D"));
   expect("3D after the fallback: the range is already held, no second read", rangeUrls().length, 0);
-  check("...Continuous starts day 2 from day 1's settled result (−1.00 + 6.10)", text(card(e.container)).includes("Running total, last 2 days: +5.10u"), text(card(e.container)));
+  expect("...Continuous starts day 2 from day 1's settled result (−1.00 + 6.10): the big number is the running total", text(card(e.container)?.querySelector("[data-net]")), "+5.10u");
+  check("...with no single-day final caption under it", !card(e.container)?.querySelector("[data-net-caption]"));
   await React.act(async () => e.root.unmount());
   e.container.remove();
 

@@ -1,5 +1,5 @@
 // The Live tab's Picks Pulse chart model (lib/live-pulse-chart.ts): Today, Continuous and Overlay geometry, the
-// area fill (no slivers), the smooth curve, the y axis, the slates read from the range, and the status panel's
+// area fill (no slivers), the straight line, idle time cut out (one unbroken line), the y axis, the slates read from the range, and the status panel's
 // numbers. Plus the live / inactive switch's input (computeLivePortfolio inPlay). Pure: no DOM, no database, no network.
 // Run: npx tsx src/lib/live-pulse-chart-acceptance-test.ts
 import {
@@ -9,13 +9,14 @@ import {
   buildTodayModel,
   busyWindows,
   daysLoggedNote,
+  CUT_MS,
   IDLE_GAP_MS,
   lastSlateBefore,
   liveSegments,
   tileCounts,
   MIN_FILL_PX,
   minuteOfSlate,
-  monotonePath,
+  linePath,
   niceY,
   pulseStatus,
   slateFinalLabel,
@@ -48,13 +49,13 @@ console.log("\n########## area fill: never a sliver ##########");
     { x: 140, y: 20 },
     { x: 240, y: 80 },
   ];
-  const d = monotonePath(px);
-  expect("a wide line: its curve closed down to the zero line", areaPath(px, d, 100), d + " L240.0 100.0 L40.0 100.0 Z");
+  const d = linePath(px);
+  expect("a wide line: its path closed down to the zero line", areaPath(px, d, 100), d + " L240.0 100.0 L40.0 100.0 Z");
   const thin = [
     { x: 300, y: 40 },
     { x: 300 + MIN_FILL_PX - 0.5, y: 45 },
   ];
-  expect("a line narrower than MIN_FILL_PX: no fill (it would draw as a stray vertical bar)", areaPath(thin, monotonePath(thin), 100), null);
+  expect("a line narrower than MIN_FILL_PX: no fill (it would draw as a stray vertical bar)", areaPath(thin, linePath(thin), 100), null);
   expect("one point: no fill", areaPath([{ x: 5, y: 5 }], "M5 5", 100), null);
 }
 
@@ -78,7 +79,7 @@ console.log("\n########## the Dec 6 shape: 15-minute history with holes, inactiv
     const pw = w - L - 14;
     const sx = (x: number) => L + ((x - m.xMin) / (m.xMax - m.xMin)) * pw;
     const px = m.lines[0].pts.map((p) => ({ x: sx(p.x), y: 100 - p.v }));
-    const area = areaPath(px, monotonePath(px), 100)!;
+    const area = areaPath(px, linePath(px), 100)!;
     check(w + "px: the fill spans the whole line, from its first point to its last (no fill pieces)", area !== null && area.endsWith(" L" + px[px.length - 1].x.toFixed(1) + " 100.0 L" + px[0].x.toFixed(1) + " 100.0 Z"));
     expect(w + "px: one closed fill shape", (area.match(/Z/g) ?? []).length, 1);
   }
@@ -88,21 +89,17 @@ console.log("\n########## the inactive number's caption ##########");
 expect("Sun Dec 6 final", slateFinalLabel("2026-12-06"), "Sun Dec 6 final");
 expect("Sat Nov 28 final", slateFinalLabel("2026-11-28"), "Sat Nov 28 final");
 
-console.log("\n########## the smooth curve never overshoots ##########");
+console.log("\n########## straight segments, never smoothed ##########");
 {
   const px = [
     { x: 0, y: 100 },
     { x: 50, y: 20 },
-    { x: 100, y: 20 },
+    { x: 55, y: 90 },
     { x: 150, y: 90 },
   ];
-  const d = monotonePath(px);
-  const nums = d.replace(/[MC]/g, " ").trim().split(/\s+/).map(Number);
-  const ys = nums.filter((_, i) => i % 2 === 1);
-  check("control points stay inside the data's y range (no invented highs / lows)", Math.min(...ys) >= 20 && Math.max(...ys) <= 100);
-  check("a flat stretch stays flat (both controls at y=20 between the two 20s)", d.includes("C66.7 20 83.3 20 100 20"));
-  expect("one point: a move only", monotonePath([{ x: 3, y: 4 }]), "M3 4");
-  check("passes through every point", px.every((p) => d.includes(p.x + " " + p.y)));
+  expect("one straight segment between each pair of snapshots", linePath(px), "M0 100 L50 20 L55 90 L150 90");
+  check("no curve commands (nothing can overshoot a peak)", !/[CQS]/.test(linePath(px)));
+  expect("one point: a move only", linePath([{ x: 3, y: 4 }]), "M3 4");
 }
 
 console.log("\n########## y axis ##########");
@@ -143,33 +140,28 @@ console.log("\n########## idle time: noon game, 4 hours of nothing, evening slat
     ...run(evening, [2.21, 3, 1.5]),
   ];
   const m = buildTodayModel({ points, now: evening + 15 * M, current: 1.5, live: true, tz: CT })!;
-  expect("two live segments, one break marker", [m.lines.length, m.breaks.length], [2, 1]);
-  expect("the line starts at the first live moment, not before it", m.lines[0].pts[0].t, noon);
-  expect("the break is labelled with the idle time", m.breaks[0].label, "⋯ 6h idle");
-  const [a, b] = m.lines;
-  check("the line never draws across the break (each segment is its own path)", a.pts[a.pts.length - 1].x < m.breaks[0].x && b.pts[0].x > m.breaks[0].x);
+  expect("one unbroken line, one cut marked on the axis", [m.lines.length, m.breaks.length], [1, 1]);
+  const line = m.lines[0].pts;
+  expect("the line starts at the first live moment, not before it", line[0].t, noon);
+  expect("the cut knows how long the idle stretch was (no label is drawn)", [m.breaks[0].ms / M, Object.keys(m.breaks[0])], [365, ["x", "ms"]]);
+  const k = line.findIndex((p) => p.t === evening);
+  check("the line joins straight across the cut: one snapshot step from the noon game's last point to the evening's first", k === 6 && line[k].x - line[k - 1].x === CUT_MS && line[k - 1].x < m.breaks[0].x && line[k].x > m.breaks[0].x);
   check("the idle hours are gone from the axis", m.xMax - m.xMin < 3 * 60 * M);
-  expect("real swings keep their full height", a.pts.map((p) => p.v), [0, -1, 1.03, -1, -0.49, 2.21]);
-  check("time labels belong to their own segment", m.xTicks.every((k) => (k.x < m.breaks[0].x ? /12(:\d\d)?PM|1PM/.test(k.label) : /[6-9](:\d\d)?PM/.test(k.label))));
-  expect("a 20-minute pause is not collapsed", liveSegments([{ t: noon, v: 0 }, { t: noon + IDLE_GAP_MS, v: 0 }]).length, 1);
+  expect("real swings keep their full height", line.slice(0, 6).map((p) => p.v), [0, -1, 1.03, -1, -0.49, 2.21]);
+  check("time labels belong to their own stretch", m.xTicks.every((t) => (t.x < m.breaks[0].x ? /12(:\d\d)?PM|1PM/.test(t.label) : /[6-9](:\d\d)?PM/.test(t.label))));
+  expect("a 40-minute pause is not idle", liveSegments([{ t: noon, v: 0 }, { t: noon + 40 * M, v: 0 }]).length, 1);
+  expect("...nor is a pause of exactly IDLE_GAP_MS", liveSegments([{ t: noon, v: 0 }, { t: noon + IDLE_GAP_MS, v: 0 }]).length, 1);
+  expect("...a longer one is", liveSegments([{ t: noon, v: 0 }, { t: noon + IDLE_GAP_MS + M, v: 0 }]).length, 2);
+  // 5:20 PM: early games final; 6:02 PM: the evening slate. 40 quiet minutes, kept with their real values.
+  const quiet = [
+    ...run(noon, [0, -1, -2]),
+    ...run(noon + 15 * M, [-2, -2, -2, -2, -2, -2, -2, -2], false),
+    ...run(noon + 55 * M, [-1.5, -3]),
+  ];
+  const q = buildTodayModel({ points: quiet, now: noon + 60 * M, current: -3, live: true, tz: CT })!;
+  expect("40 quiet minutes: one line on a plain clock axis, no cut", [q.lines.length, q.breaks.length, q.lines[0].pts.length], [1, 0, quiet.length]);
+  check("...the quiet stretch stays flat (no diagonal across it)", q.lines[0].pts.slice(2, 11).every((p) => p.v === -2));
   expect("busy windows merge overlapping games and stop at now", busyWindows([{ sportKey: "icehockey_nhl", gameTimeIso: new Date(noon).toISOString() }, { sportKey: "basketball_nba", gameTimeIso: new Date(noon + 60 * M).toISOString() }, { sportKey: null, gameTimeIso: new Date(noon).toISOString() }], noon + 90 * M), [[noon, noon + 90 * M]]);
-}
-
-console.log("\n########## the curve never leaves the data ##########");
-{
-  // Sample every Bezier segment: no value between two points may pass either of them.
-  const px = [0, 100, 3, 103, 103, 49, 221, 214].map((y, i) => ({ x: i * 40, y }));
-  const nums = monotonePath(px).replace(/[MC]/g, " ").trim().split(/\s+/).map(Number);
-  let outside = 0;
-  for (let i = 0; i < px.length - 1; i++) {
-    const [y0, y1, y2, y3] = [px[i].y, nums[2 + i * 6 + 1], nums[2 + i * 6 + 3], nums[2 + i * 6 + 5]];
-    for (let s = 0; s <= 1; s += 0.02) {
-      const q = 1 - s;
-      const y = q * q * q * y0 + 3 * q * q * s * y1 + 3 * q * s * s * y2 + s * s * s * y3;
-      if (y < Math.min(y0, y3) - 0.1 || y > Math.max(y0, y3) + 0.1) outside++;
-    }
-  }
-  expect("no sample of the curve is outside its two points", outside, 0);
 }
 
 console.log("\n########## tiles count a final that isn't graded yet ##########");
@@ -208,18 +200,20 @@ const today: Slate = { day: "2026-12-07", points: every20(T0, [0, 0.1, 0.2, 0.3]
 console.log("\n########## Continuous ##########");
 {
   const m = buildContinuousModel({ slates: [day1, day2, today], todayKey: "2026-12-07", now: T0 + 60 * M, current: 0.5, live: true, tz: CT })!;
-  expect("each day starts from the previous days' settled results", m.lines.map((l) => [l.pts[0].v, l.pts[l.pts.length - 1].v]), [[0, 2], [2, 1], [1, 1.5]]);
+  expect("one unbroken line across the three days", [m.lines.length, m.lines[0].pts.length], [1, 18]);
+  const pts = m.lines[0].pts;
+  expect("each day starts from the previous days' settled results", [[pts[0].v, pts[6].v], [pts[7].v, pts[13].v], [pts[14].v, pts[17].v]], [[0, 2], [2, 1], [1, 1.5]]);
   expect("running total = settled days + today's live net", m.total, 1.5);
-  // Live windows: 2 h, 2 h, 1 h (today runs to now) = 5 h; a break = 9% = 27 min.
-  expect("dead hours collapsed: day 2 starts right after day 1's window + the break", m.lines[1].pts[0].x - m.xMin, 147 * M);
-  expect("...today after day 2", m.lines[2].pts[0].x - m.xMin, 294 * M);
-  expect("x spans only the live windows and the two breaks", m.xMax - m.xMin, 354 * M);
-  expect("a dashed divider between each pair of days, in the break's middle", m.dividers.map((x) => x - m.xMin), [133.5 * M, 280.5 * M]);
-  expect("...each overnight break labelled", m.breaks.map((b) => b.label), ["⋯ 23h idle", "⋯ 21h idle"]);
+  // Live windows: 2 h, 2 h, 1 h (today runs to now); a cut is one snapshot step.
+  expect("the nights are cut out: day 2 starts one step after day 1 ends", pts[7].x - m.xMin, 125 * M);
+  expect("...today one step after day 2", pts[14].x - m.xMin, 250 * M);
+  expect("x spans only the live windows and the two cuts", m.xMax - m.xMin, 310 * M);
+  expect("a day divider in each overnight cut", m.dividers.map((x) => x - m.xMin), [122.5 * M, 247.5 * M]);
+  expect("...each cut knows its idle time", m.breaks.map((b) => b.ms / (60 * M)), [23, 21]);
   expect("date labels per day", m.dayLabels.map((d) => d.label), ["Sat 12/5", "Sun 12/6", "Mon 12/7"]);
-  expect("only the last line carries the end dot", m.lines.map((l) => !!l.dot), [false, false, true]);
+  check("the line carries the end dot", m.lines[0].dot === true);
   const idle = buildContinuousModel({ slates: [day1, day2], todayKey: "2026-12-07", now: T0, current: 0, live: false, tz: CT })!;
-  expect("inactive: grey lines, total = the settled results", [idle.lines.map((l) => l.tone), idle.total], [["grey", "grey"], 1]);
+  expect("inactive: one grey line, total = the settled results", [idle.lines.map((l) => l.tone), idle.total], [["grey"], 1]);
   expect("no slates: no model", buildContinuousModel({ slates: [], todayKey: "2026-12-07", now: T0, current: 0, live: true, tz: CT }), null);
 }
 
@@ -232,6 +226,22 @@ console.log("\n########## Overlay ##########");
   expect("earlier days are thin grey lines labelled at their ends", m.lines.map((l) => [l.tone, l.endLabel ?? null]), [["ghost", "Sat +2.0u"], ["ghost", "Sun −1.0u"], ["main", null]]);
   expect("x spans the union of active minutes only (6 PM to 9 PM)", [m.xMin, m.xMax], [840, 1020]);
   expect("hour ticks in the viewer's zone", m.xTicks.map((k) => k.label), ["6PM", "8PM"]);
+  expect("no cut when the days' live times overlap", m.breaks.length, 0);
+  // Day 1: 6-7 PM; today: 10:20-11 PM. The 3h20m with nothing live on either day is cut out.
+  const split = buildOverlayModel({
+    slates: [
+      { day: "2026-12-06", points: every20(T0 - D, [0, 1, 2, 2.5]), settled: 2.5 },
+      { day: "2026-12-07", points: every20(T0 + 260 * M, [0, -1, -2]), settled: -2 },
+    ],
+    todayKey: "2026-12-07",
+    now: T0 + 300 * M,
+    current: -2,
+    live: true,
+    tz: CT,
+  })!;
+  expect("an hour-plus with no day live is cut out of the clock axis (one tick)", [split.breaks.length, split.breaks[0].ms / M], [1, 200]);
+  expect("...the evening line starts one step after the earlier one ends", split.lines[1].pts[0].x - split.xMin, 65);
+  check("...each day is still one line", split.lines.length === 2 && split.lines.every((l) => l.pts.length >= 3));
   const late = buildOverlayModel({ slates: [{ day: "2026-12-06", points: [{ t: T0 + 5 * 60 * M, v: 1 }], settled: 1 }], todayKey: "2026-12-07", now: T0, current: 0, live: false, tz: CT })!;
   expect("a game past midnight stays on its night (11 PM CT -> 1140)", late.lines[0].pts[0].x, 1140);
 }
