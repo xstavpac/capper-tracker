@@ -22,6 +22,11 @@ import { ClientErrorListener } from "@/components/client-error-listener";
 export const metadata: Metadata = {
   title: "Bettingview",
   description: "Track the performance of every sports betting capper you follow.",
+  // <meta name="format-detection" content="telephone=no, date=no, address=no, email=no">. iPhone Safari otherwise
+  // rewrites text it reads as a phone number, date, address or email (records like "102-87-3", game times) into
+  // links before React hydrates, so the client's text no longer matches the server HTML: React errors #425/#422 on
+  // /live and /picks, iPhone only, and the page re-renders on the client.
+  formatDetection: { telephone: false, date: false, address: false, email: false },
 };
 
 // viewport-fit=cover so env(safe-area-inset-bottom) is non-zero on iPhones (the mobile tab bar pads by it).
