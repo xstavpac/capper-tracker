@@ -78,6 +78,33 @@ export function lineVerdict(
   return { kind: "resolved", sport: fNear ? "NCAAF" : "NCAAB" };
 }
 
+// The same comparison for a question across pro leagues, the one a city-only pick
+// asks ("Detroit -6.5": Lions, Pistons, Red Wings, Tigers). Applies when every
+// option is a different pro league and none is a whole game (a two-city matchup
+// names both teams already). Resolved when exactly one option's next posted line
+// sits within the tolerance and every option has a line posted: an option with
+// none cannot win, and the others must not win because of it.
+export function proOptionsForLine(shown: AmbiguousOption[]): AmbiguousOption[] | null {
+  if (shown.length < 2) return null;
+  if (shown.some((o) => o.opponent || o.playerName || o.sport === "NCAAF" || o.sport === "NCAAB")) return null;
+  return new Set(shown.map((o) => o.sport)).size === shown.length ? shown : null;
+}
+
+export function proLineVerdict(
+  pick: Pick<ParsedPick, "ambiguousBetType" | "ambiguousLine" | "ambiguousPartialGame">,
+  shown: AmbiguousOption[],
+  posted: PostedLinesByTeam
+): LineVerdict {
+  const options = proOptionsForLine(shown);
+  if (!options || !lineSignalApplies(pick)) return { kind: "not_applicable" };
+  const line = pick.ambiguousLine as number;
+  const market = pick.ambiguousBetType === "SPREAD" ? "spread" : "total";
+  const points = options.map((o) => posted[o.nickname + "|" + o.sport]?.[market] ?? null);
+  if (points.some((x) => x === null)) return { kind: "inconclusive" };
+  const near = options.filter((_, i) => Math.abs((points[i] as number) - line) <= COLLEGE_LINE_TOLERANCE + 1e-9);
+  return near.length === 1 ? { kind: "resolved", sport: near[0].sport } : { kind: "inconclusive" };
+}
+
 // The league a capper's history names, or null when it is thin or not lopsided.
 export function historyLeague(counts: CapperLeagueCounts | undefined): "NCAAF" | "NCAAB" | null {
   if (!counts) return null;

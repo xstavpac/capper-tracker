@@ -201,7 +201,9 @@ type TeamEntry = [string, string];
 // the prompt's wording) and, when the typed name was only a near-miss of it,
 // `typedName`: choosing that option then puts the roster's name in the
 // pick's text in place of the typed one (see resolveAmbiguousPick).
-export type AmbiguousOption = { label: string; sport: string; nickname: string; playerName?: string; typedName?: string };
+// opponent: a two-city matchup's question ("Detroit vs Chicago") offers whole games, one per league both cities
+// play in. nickname is the first-named city's team there, opponent the other city's; answering it matches both.
+export type AmbiguousOption = { label: string; sport: string; nickname: string; opponent?: string; playerName?: string; typedName?: string };
 
 const KNOWN_SPORTS = [
   "WNBA", "NCAAF", "NCAAB", "MLB", "NBA", "NHL", "NFL", "CFL", "MLS", "UFC", "MMA",
@@ -2468,7 +2470,7 @@ export function resolveAmbiguousPick(pick: ParsedPick, choice: AmbiguousOption):
       period: parsed.period,
       description: parsed.cleanDescription,
     }),
-    teamNicknames: [choice.nickname],
+    teamNicknames: choice.opponent ? [choice.nickname, choice.opponent] : [choice.nickname],
     ambiguous: undefined,
     ambiguousKey: undefined,
     ...(unresolvedReason ? { unresolvedReason } : {}),
@@ -2598,7 +2600,8 @@ export const NCAAB_SCHOOLS_ON_AMBIGUOUS_KEYS: Record<string, string[]> = (() => 
 // A static-table key's candidates with NCAAB added: the same school for every
 // NCAAF candidate that plays basketball, plus any school the key itself names.
 export function withCollegeBasketballOptions(key: string, options: AmbiguousOption[]): AmbiguousOption[] {
-  if (isPlayerAmbiguityKey(key)) return options;
+  // A two-city matchup's choices are whole games: a single school is never one of them.
+  if (isPlayerAmbiguityKey(key) || options.some((o) => o.opponent)) return options;
   const added = [
     ...options.filter((o) => o.sport === "NCAAF" && ncaabFootballLevel(o.nickname)).map((o) => o.nickname),
     ...(NCAAB_SCHOOLS_ON_AMBIGUOUS_KEYS[key] ?? []),
@@ -2715,6 +2718,8 @@ const SPORT_CONTEXT_SIGNALS: Record<string, RegExp[]> = {
     /\bf5\b/i,
     /\bfirst\s*five\b/i,
     /\b1st\s*5\b/i,
+    // "Over 8.5 runs". KBO scores in runs too: matchingSportsForPickContext drops this MLB match when KBO is a candidate.
+    /\bruns?\b/i,
   ],
   NFL: [
     /\bspread\b/i,
@@ -2725,7 +2730,8 @@ const SPORT_CONTEXT_SIGNALS: Record<string, RegExp[]> = {
     /\b(?:receiving\s+yards?|yards?\s+receiving)\b/i,
     /\bfirst[\s-]half\s+spread\b/i,
   ],
-  NHL: [/\bpuck\s*line\b/i, /\bpower\s*play\b/i, /\bperiod\b/i, /\bgoalie\b/i, /\bshots?\s+on\s+goal\b/i],
+  // "Goals": no other league these tables carry scores in goals ("Detroit over 6.5 goals" is the Red Wings).
+  NHL: [/\bpuck\s*line\b/i, /\bpower\s*play\b/i, /\bperiod\b/i, /\bgoalie\b/i, /\bshots?\s+on\s+goal\b/i, /\bgoals?\b/i],
   // Basketball stat vocabulary, long and short forms. "DD" is matched in
   // capitals only (like NFL's "TDs"). "points" / "pts" are not here: every
   // football and basketball league scores in points - see hasNbaPointsSignal.
@@ -2779,7 +2785,8 @@ export function matchingSportsForPickContext(text: string, candidateSports: stri
   let matches = candidateSports.filter((sport) => {
     const patterns = SPORT_CONTEXT_SIGNALS[sport] ?? [];
     if (patterns.some((re) => re.test(text))) return true;
-    if (sport === "MLB" && candidateSports.includes("NFL") && hasMlbTotalRangeSignal(text)) return true;
+    // A baseball-sized total says nothing once the line itself says goals.
+    if (sport === "MLB" && candidateSports.includes("NFL") && hasMlbTotalRangeSignal(text) && !/\bgoals?\b/i.test(text)) return true;
     if (sport === "NBA" && hasNbaPointsSignal(text, candidateSports)) return true;
     return false;
   });
@@ -2808,12 +2815,22 @@ export function inferSportFromPickContext(text: string, candidateSports: string[
   return matches.length === 1 ? matches[0] : null;
 }
 
+// Every AMBIGUOUS_NICKNAMES key the text names, once per place: a key sitting
+// inside a longer one's match is the same name ("tampa" in "Tampa Bay", "vegas"
+// in "Las Vegas", "st louis" against "st. louis"), not a second team.
 function findAllAmbiguousNicknames(text: string): string[] {
-  const found: string[] = [];
+  const hits: { key: string; start: number; end: number }[] = [];
   for (const nickname of Object.keys(AMBIGUOUS_NICKNAMES)) {
-    if (teamPhraseRegex(nickname).test(text)) found.push(nickname);
+    const m = teamPhraseRegex(nickname).exec(text);
+    if (m) hits.push({ key: nickname, start: m.index, end: m.index + m[0].length });
   }
-  return found;
+  return hits
+    .filter(
+      (h, i) =>
+        !hits.some((o, j) => j !== i && o.start <= h.start && o.end >= h.end && (o.end - o.start > h.end - h.start || j < i))
+    )
+    .sort((a, b) => a.start - b.start)
+    .map((h) => h.key);
 }
 
 function ambiguousSports(nickname: string): string[] {
@@ -2821,11 +2838,60 @@ function ambiguousSports(nickname: string): string[] {
   return options.map((o) => o.sport);
 }
 
+// The team's own name in a label: "Detroit Red Wings (NHL)" -> "Detroit Red Wings".
+const teamLabel = (o: AmbiguousOption) => o.label.replace(/\s*\([^)]*\)\s*$/, "");
+
+// Two names on a line where at least one is a bare city ("Anaheim vs Montreal",
+// "Detroit/Chicago o6.5"): a game between one team from each, in a league both
+// play in. The nicknames handed on are the teams' full names ("anaheim ducks"),
+// which is what the game matcher needs - a city word alone matches no game.
+//   - Market words narrow the leagues ("goals" is the NHL, "runs" MLB; see
+//     matchingSportsForPickContext). They never empty the list.
+//   - One league left with one team per city: that game, no question.
+//   - Otherwise one question whose choices are the games themselves ("Detroit
+//     Red Wings vs Chicago Blackhawks (NHL)"), for the schedule / season / line
+//     steps of the hierarchy (ambiguous-hierarchy.ts) and, last, the user.
+// undefined when the two names share no league.
+function cityMatchup(
+  text: string,
+  a: string,
+  b: string
+): { kind: "resolved"; sportName: string; teamNicknames: string[] } | { kind: "question"; key: string; options: AmbiguousOption[] } | undefined {
+  const games: { sport: string; first: AmbiguousOption; second: AmbiguousOption }[] = [];
+  for (const first of AMBIGUOUS_NICKNAMES[a] ?? []) {
+    for (const second of AMBIGUOUS_NICKNAMES[b] ?? []) {
+      if (first.sport === second.sport && first.nickname !== second.nickname) games.push({ sport: first.sport, first, second });
+    }
+  }
+  const allSports = [...new Set(games.map((g) => g.sport))];
+  if (allSports.length === 0) return undefined;
+  const signalled = matchingSportsForPickContext(text, allSports);
+  const sports = signalled.length > 0 ? signalled : allSports;
+  const left = games.filter((g) => sports.includes(g.sport));
+  if (left.length === 1) {
+    return { kind: "resolved", sportName: left[0].sport, teamNicknames: [left[0].first.nickname, left[0].second.nickname] };
+  }
+  return {
+    kind: "question",
+    key: a + " vs " + b + (signalled.length > 0 && signalled.length < allSports.length ? " (" + signalled.join("/") + ")" : ""),
+    options: left.map((g) => ({
+      label: teamLabel(g.first) + " vs " + teamLabel(g.second) + " (" + g.sport + ")",
+      sport: g.sport,
+      nickname: g.first.nickname,
+      opponent: g.second.nickname,
+    })),
+  };
+}
+
 // When a pick names two ambiguous-nickname teams (e.g. "Cardinals vs Panthers"),
 // their possible sports usually intersect at exactly one - "Panthers" isn't an
 // MLB team, so it narrows "Cardinals" down to NFL. Resolves cleanly instead of
-// blocking on ambiguity whenever that intersection is unambiguous.
-function resolveAmbiguousPair(text: string): { sportName: string; teamNicknames: string[] } | undefined {
+// blocking on ambiguity whenever that intersection is unambiguous. A pair with a
+// bare city in it goes through cityMatchup, which can also come back as a
+// question (the caller asks it like findAmbiguousNickname's).
+function resolveAmbiguousPair(
+  text: string
+): { sportName: string; teamNicknames: string[]; question?: undefined } | { question: { key: string; options: AmbiguousOption[] } } | undefined {
   const nicknames = findAllAmbiguousNicknames(text);
   if (nicknames.length !== 2) return undefined;
 
@@ -2837,6 +2903,11 @@ function resolveAmbiguousPair(text: string): { sportName: string; teamNicknames:
       AMBIGUOUS_NICKNAMES[b].some((y) => y.sport === x.sport && y.nickname === x.nickname)
     );
     if (shared.length === 1) return { sportName: shared[0].sport, teamNicknames: [shared[0].nickname] };
+  }
+  if (AMBIGUOUS_CITY_KEYS.has(a) || AMBIGUOUS_CITY_KEYS.has(b)) {
+    const matchup = cityMatchup(text, a, b);
+    if (!matchup) return undefined;
+    return matchup.kind === "resolved" ? matchup : { question: { key: matchup.key, options: matchup.options } };
   }
   const sportsA = new Set(ambiguousSports(a));
   const common = ambiguousSports(b).filter((s) => sportsA.has(s));
@@ -3506,6 +3577,44 @@ function hasBetContent(text: string): boolean {
   return text.split(/\s+/).some((token) => BET_NUMBER_TOKEN.test(token.replace(/^[([{:,]+|[)\]}:,]+$/g, "")));
 }
 
+// A pro league already settled ("NHL Anaheim vs Montreal o6.5"): a bare city on
+// the line is that league's team there when the city has exactly one, added to the
+// teams the lists found. A city already part of a found team ("Tampa Bay
+// Lightning") adds nothing, and neither does a player prop ("Dallas Goedert over
+// 4.5 receptions" is no Cowboys line) or a line already naming two teams.
+function withCityTeams(text: string, sportName: string, found: string[]): string[] {
+  if (found.length >= 2 || sportName === "NCAAF" || sportName === "NCAAB") return found;
+  if (parseNflNhlPlayerProp(text) ?? parseSupportedMlbProp(text) ?? parseSupportedNbaProp(text)) return found;
+  const out = [...found];
+  for (const key of findAllAmbiguousNicknames(text)) {
+    if (!AMBIGUOUS_CITY_KEYS.has(key)) continue;
+    const teams = (AMBIGUOUS_NICKNAMES[key] ?? []).filter((o) => o.sport === sportName);
+    if (teams.length !== 1) continue;
+    const team = teams[0].nickname;
+    const covered = out.some((n) => {
+      const name = TEAM_NICKNAME_CANONICAL[n] ?? n;
+      return name === team || team.endsWith(" " + name);
+    });
+    if (!covered) out.push(team);
+  }
+  return out.length > 2 ? found : out;
+}
+
+// The pick after a leading label ("Lightning locks - Anaheim vs Montreal Over 6.5
+// Goals" -> "Anaheim vs Montreal Over 6.5 Goals"), or null. Only when the label
+// has no bet content and no league code, and the text after the spaced dash is a
+// bet that names two sides on its own - so the label can't be one of them.
+function matchupAfterLabel(line: string): string | null {
+  const m = line.match(/^(\S.{0,39}?)\s+[-\u2013\u2014]\s+(\S.*)$/);
+  if (!m) return null;
+  const [, label, rest] = m;
+  if (hasBetContent(label) || !hasBetContent(rest) || detectSport(label, false).sportName) return null;
+  const pair = resolveAmbiguousPair(rest);
+  if (pair) return rest;
+  const { sportName } = detectSport(rest);
+  return sportName && findTeamNicknames(rest, sportName).length >= 2 ? rest : null;
+}
+
 // Does the text open with a team ("LaSalle PK", "Atlanta Hawks +5.5", "UMKC/Denver Under 143")?
 function startsWithTeam(text: string, feedTeams: FeedTeam[] = []): boolean {
   const words = text.split("/")[0].trim().split(/\s+/);
@@ -3760,7 +3869,7 @@ export function parseCatalog(
       // a pro team also answers to is that school here.
       return feedTeamHits(rest, basketballTeams).map((h) => h.team.name.toLowerCase());
     }
-    if (sportName !== "NCAAF" || !feedTeams) return findTeamNicknames(rest, sportName);
+    if (sportName !== "NCAAF" || !feedTeams) return withCityTeams(rest, sportName, findTeamNicknames(rest, sportName));
     const viaFeed = feedTeamNicknames(rest, footballTeams);
     if (viaFeed) return viaFeed;
     const listed = findTeamNicknames(rest, sportName);
@@ -4221,6 +4330,14 @@ export function parseCatalog(
       continue;
     }
 
+    // "Lightning locks - Anaheim vs Montreal Over 6.5 Goals": an unsaved label in
+    // front of a line that names its whole matchup itself. The label is dropped so
+    // a team word in it ("Lightning") is not read as one of the sides.
+    if (!bareTeamOwner && !sortedNames.some((name) => line.toLowerCase().startsWith(name.toLowerCase()))) {
+      const rest = matchupAfterLabel(line);
+      if (rest) line = rest;
+    }
+
     const lower = line.toLowerCase();
     const savedPrefix = (bareTeamOwner ? [...sortedNames, bareTeamOwner] : sortedNames).find((name) => {
       const nameLower = name.toLowerCase();
@@ -4309,7 +4426,8 @@ export function parseCatalog(
       }
       if (!detected.sportName) {
         const pairResolved = resolveAmbiguousPair(remainder);
-        if (pairResolved) {
+        const found = pairResolved?.question ?? (pairResolved ? undefined : findAmbiguousNickname(remainder, rosterFullNames));
+        if (pairResolved && !pairResolved.question) {
           const parsed = parsePickText(remainder, pairResolved.sportName);
           results.push({
             capperName: inlineMatch,
@@ -4328,7 +4446,6 @@ export function parseCatalog(
           continue;
         }
 
-        const found = findAmbiguousNickname(remainder, rosterFullNames);
         if (found) {
           const forPlausibility = lineForPlausibility(remainder);
           results.push({
@@ -4599,7 +4716,8 @@ export function parseCatalog(
     // A line with bet content that names a team pair, an ambiguous nickname, a
     // matchup or a tennis player.
     const pairResolved = resolveAmbiguousPair(pickText);
-    if (pairResolved) {
+    const found = pairResolved?.question ?? (pairResolved ? undefined : findAmbiguousNickname(pickText, rosterFullNames));
+    if (pairResolved && !pairResolved.question) {
       const parsed = parsePickText(pickText, pairResolved.sportName);
       results.push({
         capperName: currentCapper,
@@ -4618,7 +4736,6 @@ export function parseCatalog(
       continue;
     }
 
-    const found = findAmbiguousNickname(pickText, rosterFullNames);
     if (found) {
       const forPlausibility = lineForPlausibility(pickText);
       results.push({

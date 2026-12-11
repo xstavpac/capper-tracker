@@ -20,6 +20,8 @@ import {
   COLLEGE_LINE_TOLERANCE,
   HISTORY_WINDOW_DAYS,
   lineSignalApplies,
+  proLineVerdict,
+  proOptionsForLine,
   type PostedLinesByTeam,
 } from "@/lib/college-line-signal";
 
@@ -302,7 +304,29 @@ function collegePickSignals(deps: HierarchyDeps): CollegePickSignal[] {
       return fallback;
     }
   };
+  let proPosted: PostedLinesByTeam = {};
   return [
+    // Pro leagues first: a city-only pick ("Detroit -6.5") is the Lions when the
+    // Lions' posted spread is -6.5 and the Pistons' is -2. Same board reads as the
+    // college signal below (one per league, cached for the day).
+    {
+      method: "line_vs_posted",
+      reason: (sport) => "its line is within " + COLLEGE_LINE_TOLERANCE + " of " + sport + "'s posted line and not of the other leagues'",
+      prepare: async (open) => {
+        if (!deps.runCollegeLineCheck) return;
+        const queries = new Map<string, CollegeLineQuery>();
+        for (const { pick } of open) {
+          const options = proOptionsForLine(pick.ambiguous ?? []);
+          if (!options || !lineSignalApplies(pick)) continue;
+          for (const o of options) queries.set(o.nickname + "|" + o.sport, { nickname: o.nickname, sport: o.sport });
+        }
+        if (queries.size > 0) proPosted = await guarded("posted line lookup", () => deps.runCollegeLineCheck!([...queries.values()]), {});
+      },
+      league: (pick) => {
+        const verdict = proLineVerdict(pick, pick.ambiguous ?? [], proPosted);
+        return verdict.kind === "resolved" ? verdict.sport : null;
+      },
+    },
     {
       method: "line_vs_posted",
       reason: (sport) => "its line is within " + COLLEGE_LINE_TOLERANCE + " of " + sport + "'s posted line and not of the other league's",
@@ -364,6 +388,11 @@ function collegeOptionFor(options: AmbiguousOption[], league: string): Ambiguous
   if (!options.every((o) => o.sport === "NCAAF" || o.sport === "NCAAB")) return undefined;
   const inLeague = options.filter((o) => o.sport === league);
   return inLeague.length === 1 ? inLeague[0] : undefined;
+}
+
+// The one option in that league on a pro-only question (the pro posted-line signal's).
+function proOptionFor(options: AmbiguousOption[], league: string): AmbiguousOption | undefined {
+  return proOptionsForLine(options)?.find((o) => o.sport === league);
 }
 
 // The three cross-check states step 5 classifies another hierarchy step's
@@ -933,7 +962,7 @@ export async function runAmbiguousHierarchy(
       const shown = before[idx].ambiguous;
       if (!shown || !isOpen(p, idx)) continue;
       const league = signal.league(before[idx], before, idx);
-      const choice = league ? collegeOptionFor(shown, league) : undefined;
+      const choice = league ? collegeOptionFor(shown, league) ?? proOptionFor(shown, league) : undefined;
       if (!choice) continue;
       picks[idx] = resolveAmbiguousPick(before[idx], choice);
       const logKey = p.ambiguousKey! + "::" + choice.sport;

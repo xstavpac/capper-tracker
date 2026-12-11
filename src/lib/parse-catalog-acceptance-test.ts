@@ -202,16 +202,16 @@ function main() {
   // AMBIGUOUS_NICKNAMES keys (PART I below), so - rather than unresolved -
   // this surfaces ambiguous: their common sports (NHL + CFL, both cities
   // have a team in each) don't intersect to exactly one, so
-  // resolveAmbiguousPair can't narrow the pair either, and it falls through
-  // to findAmbiguousNickname picking up "ottawa" (checked first, insertion
-  // order) with its own 2 candidates - a real ambiguity prompt, not a guess.
+  // resolveAmbiguousPair can't narrow the pair to one league. It asks which
+  // game, Senators vs Jets or Redblacks vs Blue Bombers, so the answer matches
+  // both teams - a real ambiguity prompt, not a guess.
   {
     const { picks, unresolved } = parseCatalog(`Gridiron Capper\n\nOttawa vs Winnipeg Over 56.5\nBraves ML`, []);
     const ottawa = picks.find((p) => p.raw.startsWith("Ottawa"));
     check(
       "Ottawa/Winnipeg: surfaces ambiguous ('ottawa', not an MMA fighter match), no unresolved line",
       { unresolved, key: ottawa?.ambiguousKey, labels: ottawa?.ambiguous?.map((o) => o.label) },
-      { unresolved: [], key: "ottawa", labels: ["Ottawa Senators (NHL)", "Ottawa Redblacks (CFL)"] }
+      { unresolved: [], key: "ottawa vs winnipeg", labels: ["Ottawa Senators vs Winnipeg Jets (NHL)", "Ottawa Redblacks vs Winnipeg Blue Bombers (CFL)"] }
     );
     const braves = picks.find((p) => p.description.includes("Braves"));
     check("Ottawa/Winnipeg: following real pick still attributed to Gridiron Capper", braves?.capperName, "Gridiron Capper");

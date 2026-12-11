@@ -195,7 +195,8 @@ async function main() {
     check("game total 'Celtics @ Knicks o215.5 pts' unchanged", importLine("Celtics @ Knicks o215.5 pts"), { sport: "NBA", betType: "TOTAL", team: ["celtics", "knicks"] });
     check("game total 'Kings vs Lakers over 230.5 points' unchanged", importLine("Kings vs Lakers over 230.5 points"), { sport: "NBA", betType: "TOTAL", team: ["lakers"] });
     check("team total unchanged", importLine("Lakers Team Total over 110.5 points"), { sport: "NBA", betType: "TEAM_TOTAL", team: ["lakers"] });
-    check("'Boston vs New York over 220.5 points' still asks which Boston", (importLine("Boston vs New York over 220.5 points").asks ?? []).length, 3);
+    // Two cities name one game: the NBA is the only league where Boston and New York meet as Celtics vs Knicks (Brooklyn has the Nets).
+    check("'Boston vs New York over 220.5 points' is Celtics vs Knicks, no question", importLine("Boston vs New York over 220.5 points"), { sport: "NBA", betType: "TOTAL", team: ["celtics", "new york knicks"] });
     check("NHL 'Connor McDavid over 1.5 points' unchanged", importLine("Connor McDavid over 1.5 points").sport, "NHL");
     // A team-prefixed player line with an opponent is a player prop on that game (main: "Game stat totals aren't supported yet").
     check("'Lakers LeBron vs Nuggets o7.5 reb' -> player prop on that game", importLine("Lakers LeBron vs Nuggets o7.5 reb"), { sport: "NBA", betType: "PLAYER_PROP", team: ["nuggets", "lakers"] });
