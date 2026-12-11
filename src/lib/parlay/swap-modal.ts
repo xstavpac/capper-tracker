@@ -26,7 +26,9 @@ export const OTHER_GAMES_NOTE = "Not in your parlay · clears your win-rate bar"
 export const SAME_GAME_SECTION = "Same game";
 export const OTHER_GAMES_SECTION = "Other games";
 // The Hedge tab's book row: never a capper pick. It sits in its own section at the bottom of the Hedge tab, after
-// "Clears your gate" and "Below your gate"; a row with a price can be swapped in (a MARKET leg), one without can't.
+// "Clears your gate" and "Below your gate", collapsed until tapped open (it is not a vetted pick, so choosing it takes
+// a deliberate tap), and never counted in the tab's count. A row with a price can be swapped in (a MARKET leg), one
+// without can't.
 export const MARKET_SECTION_TITLE = "Unendorsed Hedge Options";
 export const MARKET_SECTION_NOTE = "Not a site pick · Not backed by any capper · No record";
 export const MARKET_ROW_TAG = "Market line";
@@ -41,11 +43,13 @@ export function shownHedgeMarket(options: LegSwapOptions | null, leg: { pick: { 
   return options.hedgeMarket;
 }
 
-// The Hedge tab's count: its capper rows plus the market row when there is one.
-export function tabCount(options: LegSwapOptions, tab: SwapTabKey, leg?: { pick: { betType: string; period: string } }): number {
-  const market = leg ? shownHedgeMarket(options, leg, tab) : tab === "HEDGE" ? options.hedgeMarket : null;
-  return options[tab].length + (market ? 1 : 0);
+// A tab's count: capper picks only - every row in the tab, "Below your gate" and "Outside your Bet Types" included.
+// The Hedge tab's sportsbook row is never a pick (no capper, no record), so it is never counted.
+export function tabCount(options: LegSwapOptions, tab: SwapTabKey): number {
+  return options[tab].length;
 }
+// Shown in the Hedge tab when no capper pick hedges the leg but the sportsbook row does (collapsed under it).
+export const NO_CAPPER_HEDGE = "No capper hedge for this leg";
 
 // "FanDuel · -110 · as of 7:42 PM" (no price when it is too old to show).
 export function marketRowMeta(row: { book: string; price: number | null; asOf: string; freshness: "FRESH" | "AGED" | "STALE"; live?: boolean }, fmt: (n: number) => string): string {

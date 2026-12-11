@@ -167,7 +167,7 @@ function main() {
   eq("a live line past +1000: no row", hedgeMarketRow(byId.get("bullsml")!, { live: true, h2h: { home: q(-5000, undefined), away: q(2500, undefined) } }, true, NOW), null);
   const liveOk = hedgeMarketRow(byId.get("bullsml")!, { live: true, h2h: { home: q(-900, undefined), away: q(600, undefined) } }, true, NOW);
   eq("a live line at +600: the row, marked live", [liveOk?.label, liveOk?.price, liveOk?.live], ["Brooklyn Nets ML", 600, true]);
-  check("tabCount: Hedge counts the market row", tabCount({ ...b, hedgeMarket: exactSpread! }, "HEDGE") === b.HEDGE.length + 1 && tabCount(b, "HEDGE") === b.HEDGE.length);
+  check("tabCount: Hedge counts capper picks only, never the market row", tabCount({ ...b, hedgeMarket: exactSpread! }, "HEDGE") === b.HEDGE.length && tabCount(b, "HEDGE") === b.HEDGE.length);
   check("legSwapOptions: no market row without marketLines on the snapshot", b.hedgeMarket === undefined);
 
   // ---- Sportsbook rows: ML, spread and game total only - never a prop, team total or NRFI -------------------
@@ -198,7 +198,7 @@ function main() {
   const mlLined = linedFor("bullsml");
   const forced = { ...propLined, hedgeMarket: mlLined.hedgeMarket! };
   eq("shownHedgeMarket: a prop leg never shows the Unendorsed section", shownHedgeMarket(forced, asLeg("jw25"), "HEDGE"), null);
-  eq("...nor counts it in the Hedge tab", tabCount(forced, "HEDGE", asLeg("jw25")), forced.HEDGE.length);
+  eq("...nor counts it in the Hedge tab", tabCount(forced, "HEDGE"), forced.HEDGE.length);
   eq("shownHedgeMarket: an ML leg's Hedge tab shows it", shownHedgeMarket(mlLined, asLeg("bullsml"), "HEDGE")?.label, "Brooklyn Nets ML");
   eq("shownHedgeMarket: never on another tab", shownHedgeMarket(mlLined, asLeg("bullsml"), "PRIMARY"), null);
   eq("shownHedgeMarket: a prop leg with no capper hedge has nothing (the tab reads 'No hedge available')", [shownHedgeMarket(linedFor("jwRush"), asLeg("jwRush"), "HEDGE"), linedFor("jwRush").HEDGE.length], [null, 0]);
