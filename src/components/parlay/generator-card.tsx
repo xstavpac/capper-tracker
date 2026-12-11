@@ -212,6 +212,9 @@ export function GeneratorCard({ leagues, hasFavorites = true, onSummary }: { lea
   // After a Regenerate: the legs that differ from the parlay shown before it (changed-legs.ts), the only
   // ones that land highlighted. Null after anything else (Generate, a rebuild, Reset all).
   const [changedPickIds, setChangedPickIds] = useState<ReadonlySet<string> | null>(null);
+  // The Total legs the shown parlay was built for: a rebuild for a higher count lands only its new legs
+  // with the build's arrival (the same slide-in and highlight), the legs already shown stay still.
+  const builtLegCount = useRef<number | null>(null);
   // The run log (run-trace.ts): the trace of a build made here is sent to the server, fire and forget. It is
   // diagnostics - a failure is ignored and never touches the parlay.
   const session = useRef(
@@ -312,7 +315,10 @@ export function GeneratorCard({ leagues, hasFavorites = true, onSummary }: { lea
       }
       if (animate && kind === "regenerate") seq = build.start();
       setNoAlternative(null);
-      setChangedPickIds(kind === "regenerate" && parlay ? changedLegPickIds(parlay.legs, res.parlay.legs) : null);
+      // A settings rebuild for more legs (Total legs raised): the legs it adds, as a Regenerate's changed legs.
+      const moreLegs = kind === "generate" && !animate && parlay !== null && builtFor === key && builtLegCount.current !== null && legCount > builtLegCount.current;
+      setChangedPickIds((kind === "regenerate" || moreLegs) && parlay ? changedLegPickIds(parlay.legs, res.parlay.legs) : null);
+      builtLegCount.current = legCount;
       setParlay(res.parlay);
       setAsBuilt(res.parlay);
       setBuiltFor(key);
