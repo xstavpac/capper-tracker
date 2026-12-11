@@ -3477,6 +3477,12 @@ const ROSTER_NAME_SHAPE = /^[A-Za-z][A-Za-z'.-]*(?:\s+[A-Za-z][A-Za-z'.-]*){1,3}
 // A name of any length, surname alone included ("Gibbs").
 const BARE_NAME_SHAPE = /^[A-Za-z][A-Za-z'.-]*(?:\s+[A-Za-z][A-Za-z'.-]*){0,3}$/;
 
+// Words that make the text after a league code a section label, not a new capper's name ("NBA Picks", "NFL Sunday
+// Plays", "NBA Player Props", "NHL Tonight"). A NEW capper whose name has one of these still needs "*Name" when a code
+// is written in front of it; a saved capper's name is matched before this is asked.
+const CODED_LABEL_WORD =
+  /\b(?:picks?|plays?|bets?|card|locks?|props?|parlays?|potd|leans?|slate|games?|today|tonight|tomorrow|day|night|week|weekend|morning|afternoon|evening|late|early|free|vip|max|bonus|whales?|sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/i;
+
 // A number standing as its own word: a line, odds or stake ("-6.5", "+120",
 // "0.5", "o10.5", "25+", "2u", "(-110)"). A digit inside a word ("P4D",
 // "49ers") is not one.
@@ -3967,6 +3973,40 @@ export function parseCatalog(
     }
   };
 
+  // A line that is a league code and then a capper's name ("NBA Source", "🏀 NBA: Source"), or null. The text after the
+  // code is read as the line would be read without it:
+  //   - a saved capper's name, alone or with a section label ("NBA Source Best Bets"), is that capper's header
+  //     whatever else it looks like (saved: true), the same as the name on its own line;
+  //   - any other name with no bet content heads a block (the no-bet-content rule, still holding with a code in front)
+  //     only where a block opens - the paste's first line or one after a blank line - and only when nothing in it
+  //     reads as a team, a player, a market or a section label ("NBA Picks", "NFL Sunday Plays"). Read through
+  //     readAsCapperHeader (saved: false), so an automated import's capper-name guard still decides on it, and a name
+  //     the account owner has set to a saved capper is filed under it afterwards, as it is without the code.
+  // A team after the code ("NBA Lakers") is not a name: it keeps its moneyline reading, as does every other line.
+  const codedCapperHeader = (line: string, opensBlock: boolean, index: number): { name: string; saved: boolean } | null => {
+    const stripped = stripLeadingSymbols(line);
+    const name = withoutLeadingLeagueCode(stripped).replace(/^[\s:.-]+/, "").trim();
+    if (!name || name === stripped || name.startsWith("*")) return null;
+    const saved =
+      savedCapper(name, knownCapperNames) ??
+      sortedNames.find(
+        (n) =>
+          name.toLowerCase().startsWith(n.toLowerCase()) && isBoilerplateLabel(name.slice(n.length).replace(/^[\s:.-]+/, ""))
+      );
+    if (saved) return { name: saved, saved: true };
+    if (hasBetContent(name)) return null;
+    if (!opensBlock || !BARE_NAME_SHAPE.test(name) || CODED_LABEL_WORD.test(name) || isBoilerplateLabel(name)) return null;
+    if (hasBetSignal(name) || startsWithTeam(name, feedTeams)) return null;
+    // A player's name over a line that is only the market ("NFL James Cook" / "Anytime TD") is that prop's subject.
+    const next = rawLines[index + 1];
+    if (next && !/\d/.test(next)) {
+      const joined = `${name} ${next}`;
+      const prop = parseNflNhlPlayerProp(joined) ?? parseSupportedMlbProp(joined) ?? parseSupportedNbaProp(joined)?.prop ?? null;
+      if (prop && normalizeName(prop.playerName) === normalizeName(name)) return null;
+    }
+    return { name, saved: false };
+  };
+
   // Marks the pick the previous line's bare-team read produced (if it produced one).
   let pendingBare: number | null = null;
   let pendingBareRaw = "";
@@ -4104,6 +4144,18 @@ export function parseCatalog(
     if (headerSport) {
       section = { sport: headerSport, capper: currentCapper };
       blockLeague = null;
+      continue;
+    }
+
+    // A league code in front of a capper's name ("NBA Source"): a reader that writes the league on every line puts it
+    // on the capper's line too. See codedCapperHeader. Without this the line read as an NBA moneyline on a team called
+    // "Source" with no capper, and every pick under it had no capper unless the name was written "*Source".
+    const codedCapper = codedCapperHeader(line, afterBlank, i);
+    if (codedCapper !== null) {
+      if (codedCapper.saved) {
+        currentCapper = codedCapper.name;
+        section = null;
+      } else readAsCapperHeader(codedCapper.name);
       continue;
     }
 
