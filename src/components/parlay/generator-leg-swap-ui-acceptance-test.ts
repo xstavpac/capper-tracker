@@ -238,9 +238,8 @@ async function main() {
   check("Update Leg disabled while the current pick is selected", modalButton("Update Leg")!.disabled);
   for (const key of ["PRIMARY", "HEDGE", "PARTIAL", "OTHER_GAMES"]) {
     await click(tabByKey(key));
-    // The count is every row, the collapsed "Below your gate" group included.
-    const hidden = Number((modal()!.querySelector("[data-below-gate-toggle]")?.textContent ?? "").match(/\((\d+)\)/)?.[1] ?? 0);
-    check(`${key}: the count is the rows shown plus the collapsed below-gate rows (${rowIds().length} + ${hidden})`, tabCount(key) === rowIds().length + hidden, `count=${tabCount(key)} rows=${rowIds().length} hidden=${hidden}`);
+    // The count is every capper row shown, the "Below your gate" group included (shown, greyed out).
+    check(`${key}: the count is the rows shown (${rowIds().length})`, tabCount(key) === rowIds().length, `count=${tabCount(key)} rows=${rowIds().length}`);
     check(`${key}: every row shows its combined win %`, rowIds().every((id) => /Combined \d+(\.\d)?%/.test(modal()!.querySelector(`[data-swap-option="${id}"] [data-combined-win]`)?.textContent ?? "")));
     check(`${key}: its line`, (modal()!.querySelector("[data-swap-subtitle]")?.textContent ?? "") === SWAP_TAB_HELP[key as "PRIMARY"]);
   }
@@ -249,9 +248,11 @@ async function main() {
   const betTypeOf = (id: string) => PICKS.find((p) => p.pickId === id)!.betType;
   await click(tabByKey("PARTIAL"));
   const partialIds = rowIds();
+  // "Below your gate" rows are shown too (greyed out); the gate-clearing rows are the game's Over and Under.
+  const clearsIds = partialIds.filter((id) => !modal()!.querySelector(`[data-swap-option="${id}"]`)!.hasAttribute("data-below-gate"));
   check(
-    "Partial coverage: picks on the leg's game only (an ML leg: the game's Over and Under)",
-    partialIds.every(onLegGame) && (leg1.betType === "TOTAL" || partialIds.filter((id) => betTypeOf(id) === "TOTAL").length === 2),
+    "Partial coverage: picks on the leg's game only (an ML leg: the game's Over and Under clear the gate)",
+    partialIds.every(onLegGame) && (leg1.betType === "TOTAL" || clearsIds.filter((id) => betTypeOf(id) === "TOTAL").length === 2),
     leg1.pickId + " -> " + partialIds.join(",")
   );
   await click(tabByKey("HEDGE"));
@@ -266,7 +267,7 @@ async function main() {
   const allOg = rowIds().map((id) => PICKS.find((p) => p.pickId === id)!);
   const og = allOg.filter((p) => p.gameId !== leg1.gameId);
   const sameGameShown = allOg.filter((p) => p.gameId === leg1.gameId);
-  check("Other games: the gate only, no below-gate group", !allOg.some((p) => p.pickId.endsWith("low")) && modal()!.querySelector("[data-below-gate-toggle]") === null);
+  check("Other games: the gate only, no below-gate group", !allOg.some((p) => p.pickId.endsWith("low")) && modal()!.querySelector("[data-below-gate-heading]") === null);
   check(
     "Other games: the leg's own game only under 'Same game', first",
     sameGameShown.length === 0 || (Boolean(modal()!.querySelector('[data-swap-section="same-game"]')) && allOg.slice(0, sameGameShown.length).every((p) => p.gameId === leg1.gameId)),
@@ -369,23 +370,23 @@ async function main() {
   );
   check("Reset all: disabled with nothing swapped; no request", (button("Reset all") as HTMLButtonElement).disabled && requests.length === requestsAfterBuild);
 
-  // ---- Below your gate: collapsed, dimmed, "NN% vs 55%", swappable and said so ----
+  // ---- Below your gate: shown, greyed out until chosen, "NN% vs 55%", swappable and said so ----
   {
     await click(swapButtons()[0]);
     const low = `g${pickOf(0).gameId.slice(1)}low`;
     let lowTab: string | null = null;
     for (const key of ["PRIMARY", "HEDGE", "PARTIAL"]) {
       await click(tabByKey(key));
-      if (modal()!.querySelector("[data-below-gate-toggle]")) {
+      if (modal()!.querySelector("[data-below-gate-heading]")) {
         lowTab = key;
         break;
       }
     }
-    check("below gate: the leg's game's 12-28 Under sits in one same-game tab's 'Below your gate' group, collapsed", lowTab !== null && !rowIds().includes(low) && modal()!.querySelector("[data-below-gate-toggle]")!.getAttribute("aria-expanded") === "false" && (modal()!.querySelector("[data-below-gate-toggle]")!.textContent ?? "").includes("Below your gate (1)"), String(lowTab));
-    await click(modal()!.querySelector("[data-below-gate-toggle]"));
-    const lowRow = modal()!.querySelector(`[data-swap-option="${low}"]`);
-    check("below gate: expanded, the row is dimmed and reads 'Combined NN% vs 55%'", lowRow !== null && lowRow.hasAttribute("data-below-gate") && Boolean(lowRow.closest(".opacity-60")) && /Combined \d+(\.\d)?% vs 55%/.test(lowRow.querySelector("[data-combined-win]")?.textContent ?? ""), lowRow?.textContent ?? "none");
+    check("below gate: the leg's game's 12-28 Under sits in one same-game tab's 'Below your gate' group, shown without a tap", lowTab !== null && rowIds().includes(low) && modal()!.querySelector("[data-below-gate-toggle]") === null && (modal()!.querySelector("[data-below-gate-heading]")!.textContent ?? "").includes("Below your gate (1)"), String(lowTab));
+    const lowRow = () => modal()!.querySelector(`[data-swap-option="${low}"]`);
+    check("below gate: the row is greyed out and reads 'Combined NN% vs 55%'", lowRow() !== null && lowRow()!.hasAttribute("data-below-gate") && lowRow()!.classList.contains("opacity-60") && /Combined \d+(\.\d)?% vs 55%/.test(lowRow()!.querySelector("[data-combined-win]")?.textContent ?? ""), lowRow()?.textContent ?? "none");
     await choose(low);
+    check("below gate: chosen, the row is no longer greyed out", !lowRow()!.classList.contains("opacity-60"));
     check("below gate: choosing it says so in the footer, Update Leg on", (modal()!.querySelector("[data-swap-below-gate-note]")?.textContent ?? "").includes("below your gate (") && !modalButton("Update Leg")!.disabled);
     await click(modalButton("Update Leg"));
     const status = el.querySelector("[data-swap-status]")?.textContent ?? "";

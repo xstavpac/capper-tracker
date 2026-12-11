@@ -59,6 +59,7 @@ import {
   MARKET_ROW_TAG,
   MARKET_SECTION_NOTE,
   MARKET_SECTION_TITLE,
+  NO_CAPPER_HEDGE,
   marketLegMeta,
   marketRowMeta,
   OUTSIDE_BET_TYPES_GROUP,
@@ -354,8 +355,8 @@ function MarketHedgeRow({ row, index, selected, onSelect }: { row: MarketRowView
   );
 }
 
-// The Hedge tab's bottom section, after "Clears your gate" and "Below your gate": the same collapsible header as
-// "Below your gate", its title and disclaimer wrapping onto at most two lines at 360px (never truncated).
+// The Hedge tab's bottom section, after "Clears your gate" and "Below your gate": collapsed until tapped open, so the
+// book's line is never chosen by accident. Its title and disclaimer wrap onto at most two lines at 360px.
 function MarketHedgeSection({ children, count, open, onToggle }: { children: ReactNode; count: number; open: boolean; onToggle: () => void }) {
   return (
     <div data-swap-group="market" className="mt-1 border-t border-[#0F1420]/[0.06] dark:border-white/10">
@@ -431,16 +432,15 @@ export function SwapModal({
   const marketRow: MarketRowView | null = shownHedgeMarket(options, leg, tab);
 
   const rows = options ? tabRows(options, tab, league) : [];
-  // The same-game tabs: the rows that clear the gate, then "Below your gate" (collapsed).
+  // The same-game tabs: the rows that clear the gate, then "Below your gate" (shown, greyed out until chosen).
   const groups = gateGroups(rows);
   // Other games: its rows on the leg's own game first, under "Same game", then the other games.
   const sameGameRows = groups.clears.filter((o) => o.sameGameSection);
   const sectioned = tab === "OTHER_GAMES" && sameGameRows.length > 0;
   const hedgeMarketShown = marketRow !== null;
-  const [showBelow, setShowBelow] = useState(false);
   const [showOutside, setShowOutside] = useState(false);
-  // Open by default: on a leg with no capper hedge it is the tab's only row.
-  const [showMarket, setShowMarket] = useState(true);
+  // Collapsed by default: the book's line is not a vetted pick, so picking it takes a deliberate tap.
+  const [showMarket, setShowMarket] = useState(false);
   // The leg's game has started: a disabled "Game started" row in place of an empty tab.
   const startedRow = Boolean(options?.gameStarted) && tab !== "OTHER_GAMES";
   // The parlay an option would join: every leg but the one it replaces (Heavy on one side).
@@ -453,7 +453,12 @@ export function SwapModal({
         <label
           data-swap-option={id}
           data-below-gate={o.belowGate ? "" : undefined}
-          className={"flex cursor-pointer items-center gap-3 rounded-xl px-2 py-2.5 transition " + (on ? "bg-brand-600/[0.06] dark:bg-brand-400/[0.08]" : "hover:bg-[#0F1420]/[0.025] dark:hover:bg-white/[0.04]")}
+          className={
+            "flex cursor-pointer items-center gap-3 rounded-xl px-2 py-2.5 transition " +
+            (on ? "bg-brand-600/[0.06] dark:bg-brand-400/[0.08]" : "hover:bg-[#0F1420]/[0.025] dark:hover:bg-white/[0.04]") +
+            // A below-gate row stays greyed out until it is the one chosen.
+            (o.belowGate && !on ? " opacity-60" : "")
+          }
         >
           <input type="radio" name={"swap-leg-" + index} value={id} checked={on} onChange={() => setSelected(id)} className="h-4 w-4 shrink-0 accent-brand-600" />
           <div className="min-w-0 flex-1">
@@ -564,7 +569,7 @@ export function SwapModal({
           >
             {SWAP_TAB_KEYS.map((key) => {
               const on = key === tab;
-              const count = options ? tabCount(options, key, leg) : 0;
+              const count = options ? tabCount(options, key) : 0;
               return (
                 <button
                   key={key}
@@ -668,19 +673,10 @@ export function SwapModal({
               </ul>
               {groups.below.length > 0 && (
                 <div data-swap-group="below" className="mt-1 border-t border-[#0F1420]/[0.06] dark:border-white/10">
-                  <button
-                    type="button"
-                    data-below-gate-toggle
-                    aria-expanded={showBelow}
-                    onClick={() => setShowBelow((v) => !v)}
-                    className="flex w-full items-center justify-between rounded-lg px-2 py-2 text-left text-[11.5px] font-semibold text-muted-foreground hover:bg-[#0F1420]/[0.025] dark:hover:bg-white/[0.04]"
-                  >
-                    <span>
-                      {BELOW_GATE_GROUP} <span className="tabular-nums">({groups.below.length})</span>
-                    </span>
-                    <span aria-hidden>{showBelow ? "▾" : "▸"}</span>
-                  </button>
-                  {showBelow && <ul className="divide-y divide-[#0F1420]/[0.06] opacity-60 dark:divide-white/10">{groups.below.map(row)}</ul>}
+                  <p data-below-gate-heading className="px-2 py-2 text-[11.5px] font-semibold text-muted-foreground">
+                    {BELOW_GATE_GROUP} <span className="tabular-nums">({groups.below.length})</span>
+                  </p>
+                  <ul className="divide-y divide-[#0F1420]/[0.06] dark:divide-white/10">{groups.below.map(row)}</ul>
                 </div>
               )}
               {groups.outside.length > 0 && (
@@ -699,6 +695,11 @@ export function SwapModal({
                   </button>
                   {showOutside && <ul className="divide-y divide-[#0F1420]/[0.06] dark:divide-white/10">{groups.outside.map(row)}</ul>}
                 </div>
+              )}
+              {marketRow && rows.length === 0 && !startedRow && (
+                <p data-swap-no-capper-hedge className="py-3 text-center text-sm font-medium text-muted-foreground">
+                  {NO_CAPPER_HEDGE}
+                </p>
               )}
               {marketRow && (
                 <MarketHedgeSection count={1} open={showMarket} onToggle={() => setShowMarket((v) => !v)}>
