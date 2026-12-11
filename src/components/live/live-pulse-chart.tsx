@@ -17,7 +17,9 @@
 //              Until one of today's games starts, the number is the last slate's final ("Sun Dec 6 final" under it)
 //              and the status panel reads "Today · N upcoming" with no split bar or "Of decided" line.
 // A delayed or missing score changes nothing here: the card stays in color and holds the last known value.
-// Idle time is collapsed into "⋯ 6h idle" breaks (lib/live-pulse-chart.ts); the line is never drawn across one.
+// Idle time is cut out of the axis like a stock chart's night (lib/live-pulse-chart.ts): one unbroken line, a
+// small tick on the time axis where each cut is. The big number matches the view: the 3-day running total on
+// 3D Continuous (the line's end), today's net otherwise.
 // Skin: frosted glass (live-skin.css .lv-pp-frost; inner panels .glass-card), every line solid.
 import { useEffect, useId, useMemo, useRef, useState, type ComponentType, type ReactNode, type RefObject } from "react";
 import { useLivePortfolio } from "@/components/picks/live-portfolio";
@@ -43,7 +45,7 @@ import {
   buildTodayModel,
   daysLoggedNote,
   lastSlateBefore,
-  monotonePath,
+  linePath,
   pulseStatus,
   RANGE_SLATES,
   slateFinalLabel,
@@ -158,16 +160,20 @@ export function LivePulseCard() {
 
   // The header number: the live net; with no play today and the last slate shown, that slate's result.
   const showingLastSlate = !lp.visible && !!fallback;
-  const shownNet = showingLastSlate ? fallback!.settled : net;
+  // 3D Continuous: the running total the line ends on.
+  const rangeTotal = view === "3d" && mode === "continuous" && continuous ? continuous.total : null;
+  const shownNet = rangeTotal ?? (showingLastSlate ? fallback!.settled : net);
   // Nothing of today's has started (or settled) yet: the status panel counts upcoming picks, not live ones.
   const upcoming = !lp.visible;
-  const tone = live && net > 0.005 ? "up" : live && net < -0.005 ? "down" : "neutral";
+  const tone = live && shownNet > 0.005 ? "up" : live && shownNet < -0.005 ? "down" : "neutral";
   const subtitle =
-    view === "3d" && mode === "continuous" && continuous
-      ? "Running total, last " + slates!.length + (slates!.length === 1 ? " day" : " days") + ": " + unitsLabel(continuous.total) + " · All sports"
-      : !live && view === "today"
-        ? "No games live · showing the last slate"
-        : "If every game ended at the current score · All sports";
+    rangeTotal !== null
+      ? "Running total, last " + slates!.length + (slates!.length === 1 ? " day" : " days") + " · All sports"
+      : view === "3d" && mode === "overlay"
+        ? "Each day by time of day · All sports"
+        : !live && view === "today"
+          ? "No games live · showing the last slate"
+          : "If every game ended at the current score · All sports";
 
   let body: ReactNode;
   let note: string | null = null;
@@ -244,7 +250,7 @@ export function LivePulseCard() {
       >
         <div className="pl-[38px]">
           <NetPill value={shownNet} tone={tone} />
-          {showingLastSlate && (
+          {showingLastSlate && rangeTotal === null && (
             <p data-net-caption="" className={"mt-1 pl-1 text-xs font-medium " + MUTED}>
               {slateFinalLabel(fallback!.day)}
             </p>
@@ -255,7 +261,7 @@ export function LivePulseCard() {
             <div className="flex items-center justify-between gap-3 px-1 pb-1">
               <span className="text-[12px] font-semibold text-foreground">Performance</span>
               <span data-legend="" className={"inline-flex items-center gap-1.5 text-[11px] font-medium " + MUTED}>
-                <span aria-hidden="true" className={"h-[2.5px] w-3.5 rounded-full " + (!live ? "bg-[#94A3B8]" : net < -0.005 ? "bg-[#dc2626]" : "bg-[#16a34a]")} />
+                <span aria-hidden="true" className={"h-[2.5px] w-3.5 rounded-full " + (!live ? "bg-[#94A3B8]" : shownNet < -0.005 ? "bg-[#dc2626]" : "bg-[#16a34a]")} />
                 Cumulative units
               </span>
             </div>
@@ -311,7 +317,7 @@ function useBoxSize<T extends HTMLElement>(): [RefObject<T>,{ w: number; h: numb
 
 const tickU = (v: number) => (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v) + "u";
 
-// The chart itself: an SVG in CSS px. One smooth (monotone) solid curve per line through all its snapshots,
+// The chart itself: an SVG in CSS px. One solid line of straight segments per line through all its snapshots,
 // however far apart; the area under it is filled only when the line is wide enough not to be a sliver.
 function Plot({ model: m, live }: { model: ChartModel; live: boolean }) {
   const uid = useId().replace(/:/g, "");
@@ -355,8 +361,9 @@ function Plot({ model: m, live }: { model: ChartModel; live: boolean }) {
             </text>
           </g>
         ))}
+        {/* Between two days: a short dashed mark in the date-label row only, never across the line. */}
         {m.dividers.map((x) => (
-          <line key={x} data-divider="" x1={sx(x)} x2={sx(x)} y1={T - 14} y2={T + ph} stroke="#B8C3D3" strokeWidth={1} strokeDasharray="3 4" />
+          <line key={x} data-divider="" x1={sx(x)} x2={sx(x)} y1={T - 15} y2={T - 3} stroke="#B8C3D3" strokeWidth={1} strokeDasharray="3 3" />
         ))}
         {m.dayLabels.map((d) => (
           <text key={d.label} x={sx(d.x)} y={T - 6} textAnchor="middle" fontSize={11} fontWeight={600} fill="currentColor" className="text-slate-500 dark:text-slate-400">
@@ -370,14 +377,9 @@ function Plot({ model: m, live }: { model: ChartModel; live: boolean }) {
         ))}
         {/* The zero line, emphasized. */}
         <line x1={L} x2={L + pw} y1={y0} y2={y0} stroke="#94A3B8" strokeWidth={1.5} />
-        {/* Collapsed idle time: a thin gap in the axis and how long it was. */}
+        {/* Idle time cut out of the axis: a small tick on the time axis, nothing across the plot. */}
         {m.breaks.map((b) => (
-          <g key={b.x} data-break="">
-            <line x1={sx(b.x)} x2={sx(b.x)} y1={T} y2={T + ph} stroke="#CBD5E1" strokeWidth={1} className="dark:stroke-white/15" />
-            <text x={sx(b.x)} y={T + 9} textAnchor="middle" fontSize={10} fill="currentColor" className="text-slate-400 dark:text-slate-500">
-              {b.label}
-            </text>
-          </g>
+          <line key={b.x} data-break="" x1={sx(b.x)} x2={sx(b.x)} y1={T + ph - 3} y2={T + ph + 3} stroke="#94A3B8" strokeWidth={1.5} strokeLinecap="round" className="dark:stroke-white/30" />
         ))}
         {m.lines.map((line) => {
           const ghost = line.tone === "ghost";
@@ -385,7 +387,7 @@ function Plot({ model: m, live }: { model: ChartModel; live: boolean }) {
           const stroke = ghost || grey ? GREY : "url(#" + grad + ")";
           const end = line.pts[line.pts.length - 1];
           const px = line.pts.map((p) => ({ x: sx(p.x), y: sy(p.v) }));
-          const d = monotonePath(px);
+          const d = linePath(px);
           const area = ghost ? null : areaPath(px, d, y0);
           return (
             <g key={line.key} data-line={line.tone} opacity={ghost ? 0.85 : 1}>
