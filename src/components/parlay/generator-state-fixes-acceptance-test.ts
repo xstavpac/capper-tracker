@@ -210,8 +210,8 @@ async function main() {
   for (const p of PICKS.slice(0, 5)) await act(() => ctx.togglePick(p as unknown as ExpanderPick));
   await act(() => ctx.sendToGenerator());
   await settle();
-  // The first picks make Combined the default (combined-fill.ts).
-  check("#7 · the first picks make Combined the default", fillFrom("Combined")?.getAttribute("aria-checked") === "true" && ctx.legCount === 3, `legs=${ctx.legCount}`);
+  // Send to generator opens on Your picks only (combined-fill.ts fillFromOnSend).
+  check("#7 · Send to generator opens on Your picks only", fillFrom("Your picks only")?.getAttribute("aria-checked") === "true" && ctx.legCount === 3, `legs=${ctx.legCount}`);
   await click(fillFrom("Best available"));
   check("#7 · Best available: the 5 sent picks set no floor - Total legs stays 3", ctx.legCount === 3 && legsShown() === "3", `legs=${ctx.legCount} shown=${legsShown()}`);
   check("#7 · Best available: More legs is usable right away", button("More legs")?.disabled === false);

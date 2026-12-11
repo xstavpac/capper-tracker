@@ -56,6 +56,13 @@ export function fillFromAfterSlipChange(prevSize: number, nextSize: number, curr
   return current;
 }
 
+// The stored choice when Send to generator on Live opens the generator: Your picks only with any
+// picks (the user just picked them to build from); with none (targeted games only) the choice stays.
+// Other ways into the generator keep fillFromAfterSlipChange's default.
+export function fillFromOnSend(slipSize: number, current: FillFrom): FillFrom {
+  return slipSize > 0 ? "YOUR_PICKS_ONLY" : current;
+}
+
 // ---------------------------------------------------------------------------
 // Rotation
 // ---------------------------------------------------------------------------

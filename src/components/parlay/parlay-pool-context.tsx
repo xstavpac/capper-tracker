@@ -32,7 +32,7 @@ import { getSlipPickStatesAction } from "@/server/actions/parlay-slip";
 import { reconcileSlip, type PrunedLeg } from "@/lib/parlay/slip-reconcile";
 import { MAX_PARLAY_LEGS, MAX_POOL_PICKS } from "@/lib/parlay/leg-cap";
 import type { FillFrom } from "@/lib/parlay/generator";
-import { fillFromAfterSlipChange, type ManualSplit } from "@/lib/parlay/combined-fill";
+import { fillFromAfterSlipChange, fillFromOnSend, type ManualSplit } from "@/lib/parlay/combined-fill";
 import type { IncludeSelection, PickMix } from "@/lib/parlay/include-picks";
 import { isGameOver } from "@/lib/parlay/game-over";
 import {
@@ -476,8 +476,16 @@ export function ParlayPoolProvider({ userId, children }: { userId: string; child
   }, []);
 
   // The picks are already in the slip (checkboxes write straight in); sending
-  // is just leaving slip mode.
-  const sendToGenerator = exitSlipMode;
+  // leaves slip mode and opens the generator on Your picks only (combined-fill.ts fillFromOnSend).
+  const sendToGenerator = useCallback(() => {
+    setOverCapBy(null);
+    setSlipMode(false);
+    const size = poolRef.current.length;
+    setGeneratorFilters((f) => {
+      const fillFrom = fillFromOnSend(size, f.fillFrom);
+      return fillFrom === f.fillFrom ? f : { ...f, fillFrom };
+    });
+  }, []);
 
   const clearSlip = useCallback(() => {
     if (poolRef.current.length > 0 || targetsRef.current.length > 0) setCleared({ picks: poolRef.current, targets: targetsRef.current });
