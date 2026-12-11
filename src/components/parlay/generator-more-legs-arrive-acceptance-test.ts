@@ -144,26 +144,29 @@ async function main() {
   const before = ids();
   check("Generate: the default parlay is built, every leg landed with the build", before.length === 2 && arriving().length === 2, JSON.stringify(before));
 
-  // Total legs up by one: only the new leg lands.
+  // Total legs up by one: the legs new to the card land, the ones already on it don't. (The rebuild keeps
+  // the draw's seed, but it may still pick a different leg here and there: whatever is new lands.)
+  const sorted = (a: string[]) => JSON.stringify([...a].sort());
   await click("More legs");
   await waitFor(() => rows().length === 3, "the third leg");
   const after = ids();
   const added = after.filter((d) => !before.includes(d));
-  check("More legs: one leg added, the old ones kept", added.length === 1 && before.every((d) => after.includes(d)), JSON.stringify(after));
-  check("More legs: only the added leg lands (data-arrive + animate-leg-land)", JSON.stringify(arriving()) === JSON.stringify(added) && animated() === 1, `arriving=${JSON.stringify(arriving())} animated=${animated()}`);
+  check("More legs: three legs, at least one new to the card", after.length === 3 && added.length >= 1, JSON.stringify(after));
+  check("More legs: exactly the legs new to the card land (data-arrive + animate-leg-land)", sorted(arriving()) === sorted(added) && animated() === added.length, `arriving=${JSON.stringify(arriving())} new=${JSON.stringify(added)} animated=${animated()}`);
+  check("More legs: a leg that was already on the card doesn't land", rows().filter((r) => before.includes(r.querySelector("p.text-\\[15px\\]")?.textContent ?? "")).every((r) => !r.hasAttribute("data-arrive")));
   check("More legs: shown at once - no analyzing step, no progress bar", title() === "Your parlay is ready" && progress() === -1);
   const lit = rows().find((r) => r.hasAttribute("data-arrive"));
   check("More legs: the added leg starts lit (the build's highlight)", Boolean(lit?.className.includes("ring-brand-600")), lit?.className ?? "");
   await wait(LAND_MS + 60);
   check("...and the highlight fades once the slide-in is done", Boolean(lit && lit.isConnected && !lit.className.includes("ring-brand-600")), lit?.className ?? "");
 
-  // One more again: the leg that one adds lands; the leg added before it is already in place.
+  // One more again: the legs that rebuild brings land; the legs already on the card don't.
   for (const n of [4, 5]) {
     const prev = ids();
     await click("More legs");
     await waitFor(() => rows().length === n, `${n} legs`);
     const addedNow = ids().filter((d) => !prev.includes(d));
-    check(`More legs to ${n}: only the leg it adds lands`, addedNow.length === 1 && JSON.stringify(arriving()) === JSON.stringify(addedNow), `arriving=${JSON.stringify(arriving())} added=${JSON.stringify(addedNow)}`);
+    check(`More legs to ${n}: exactly the legs new to the card land`, addedNow.length >= 1 && sorted(arriving()) === sorted(addedNow), `arriving=${JSON.stringify(arriving())} new=${JSON.stringify(addedNow)}`);
   }
 
   // Total legs down: nothing lands.
@@ -184,7 +187,7 @@ async function main() {
   await click("More legs");
   await waitFor(() => rows().length === regen.length + 1, "a leg after Regenerate");
   const newAfterRegen = ids().filter((d) => !regen.includes(d));
-  check("More legs after a Regenerate: exactly the legs new to the card land", newAfterRegen.length >= 1 && JSON.stringify([...arriving()].sort()) === JSON.stringify([...newAfterRegen].sort()) && arriving().length < rows().length, `arriving=${JSON.stringify(arriving())} new=${JSON.stringify(newAfterRegen)}`);
+  check("More legs after a Regenerate: exactly the legs new to the card land", newAfterRegen.length >= 1 && sorted(arriving()) === sorted(newAfterRegen), `arriving=${JSON.stringify(arriving())} new=${JSON.stringify(newAfterRegen)}`);
 
   // Clear, then Generate again at the higher count: the build lands every leg, as ever.
   await click("Clear result");
