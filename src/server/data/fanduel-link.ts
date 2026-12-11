@@ -30,8 +30,11 @@ const LOG_TAG = "[fanduel-link]";
 // credits again. Per serverless instance - a tap that lands on another
 // instance fetches once more, which is the worst case, not a wrong answer.
 const CACHE_TTL_MS = 60 * 1000;
+// The event listings are free and change rarely (a new game, a moved start), so they are kept longer: the Odds API's
+// own rate-limit guide suggests caching /events for minutes. Still per instance; an empty listing is never kept.
+const EVENTS_CACHE_TTL_MS = 5 * 60 * 1000;
 
-type Cached<T> = { expires: number; value: Promise<T | null>; state: { timedOut: boolean } };
+type Cached<T> = { expires: number; value: Promise<T | null>; state: { timedOut: boolean; rateLimited: boolean } };
 
 const eventListings = new Map<string, Cached<FanDuelEvent[]>>();
 // Per event: each fetch with the market keys it asked for. A later request is
@@ -51,13 +54,22 @@ function dropExpired(now: number) {
 
 // The url carries the API key, so it is never logged - only what was asked for.
 //
-// Two guards against the Odds API's burst rate limit (prod: every 429 on this path came in a second with 5+ calls
-// from one send; credits were never the cause):
+// Guards against the Odds API's frequency limit (429 EXCEEDED_FREQ_LIMIT, "Requests are too frequent" - 30 requests
+// a second on paid plans; credits were never the cause). Capping calls in flight alone did not hold it: FanDuel's
+// answers come back in 10-30 ms, so 4 at a time still started ~70 calls a second, and a 30-game send (Dec 10) drew
+// 429s on its alternate-lines calls and again on their retries, all inside the same second.
 //   - at most maxConcurrent calls in flight per serverless instance, the rest wait their turn;
-//   - one retry, after a short pause, of a call that threw, got a 429, or got a 5xx. A second failure is returned
-//     as it is (the leg then reads "Unavailable"). Each attempt is passed to onResponse, so every response, the
-//     429s included, is still written to the usage log. The slot is released while waiting to retry.
-// Tunable (and zeroed in the test) through fanDuelFetchTuning.
+//   - at most maxStartsPerWindow calls started in any rolling rateWindowMs (8 a second: well under the limit, with room
+//     for the crons and other sends that share the key). The events listings count too: the limit counts requests;
+//   - one retry of a call that threw, got a 429, or got a 5xx. A 5xx or a throw waits retryDelayMs. A 429 waits the
+//     Retry-After it sent, or rateLimitBackoffMs, whichever is longer, and pauses every call on this instance for
+//     that long, not only its own - a 429 means the window is full for the whole key. A 429 whose wait would run
+//     past the send's deadline is not retried. A second failure is returned as it is (a 429 reads "busy - try again",
+//     anything else "Unavailable"). Each attempt is passed to onResponse, so every response, the 429s included, is
+//     still written to the usage log. The slot is released while waiting to retry.
+// A 429 is not charged (its credit headers come back empty), so the pacing changes no credit count by itself: what it
+// saves is the retried calls, and the re-tap of a whole send that a rate-limited one used to need.
+// Tunable (and zeroed in the tests) through fanDuelFetchTuning.
 //
 // Two time bounds, so a send always ends (a stalled upstream used to hold the whole send, and its cached promise,
 // until the platform killed the function): callTimeoutMs per call - the abort covers the body read too - and
@@ -72,9 +84,21 @@ function dropExpired(now: number) {
 // that gives up without fetching. One SendDeadline per send (oddsApiDeps): another send's never touches it.
 // now() is the clock the deadline is read against - Date.now in production, swapped by the test to recreate a clock
 // that still reads just short of the deadline when the timers due at it fire.
-export const fanDuelFetchTuning = { maxConcurrent: 4, retryDelayMs: 500, callTimeoutMs: 8000, deadlineMs: 25000, now: (): number => Date.now() };
+export const fanDuelFetchTuning = {
+  maxConcurrent: 4,
+  maxStartsPerWindow: 8,
+  rateWindowMs: 1000,
+  retryDelayMs: 500,
+  rateLimitBackoffMs: 2000,
+  callTimeoutMs: 8000,
+  deadlineMs: 25000,
+  now: (): number => Date.now(),
+};
 const TIMEOUT = "timeout" as const;
 type Timeout = typeof TIMEOUT;
+// A call whose last answer was the Odds API's 429: its legs read "busy - try again", not "couldn't reach".
+const RATE_LIMITED = "rate-limited" as const;
+type RateLimited = typeof RATE_LIMITED;
 type SendDeadline = { at: number; passed: boolean };
 let inFlight = 0;
 const waiting: (() => void)[] = [];
@@ -93,10 +117,50 @@ function releaseSlot() {
 }
 const retryableStatus = (status: number) => status === 429 || status >= 500;
 
+// The pacing. Start times are reserved in order (never earlier than the last one reserved), so the list stays sorted
+// and "the start maxStartsPerWindow back" is the one that bounds the window. Real clock: the pacing is about the
+// upstream's window, not the send's deadline clock (which the test pins). A reservation that is not used - its send's
+// deadline came first - is simply spent, which only errs on the side of fewer calls.
+let starts: number[] = [];
+let pausedUntil = 0;
+function reserveStart(): number {
+  const now = Date.now();
+  const { maxStartsPerWindow: max, rateWindowMs: windowMs } = fanDuelFetchTuning;
+  starts = starts.filter((t) => t > now - windowMs);
+  let at = Math.max(now, pausedUntil, starts.length > 0 ? starts[starts.length - 1] : 0);
+  if (max > 0 && starts.length >= max) at = Math.max(at, starts[starts.length - max] + windowMs);
+  starts.push(at);
+  return at;
+}
+// Waits for this call's turn. false: the turn comes at or after the send's deadline, so the call must not fire.
+// A 429 seen while waiting moves pausedUntil past the turn; the call then takes a new one.
+async function pacedStart(deadline: SendDeadline): Promise<boolean> {
+  for (;;) {
+    const at = reserveStart();
+    if (at >= deadline.at) return false;
+    const wait = at - Date.now();
+    if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+    if (Date.now() >= pausedUntil) return true;
+  }
+}
+// The wait before retrying a 429: its Retry-After (seconds), if longer than the floor, capped so a bad header can't
+// hold a send. Zeroed in the tests through rateLimitBackoffMs.
+function rateLimitWaitMs(res: Response): number {
+  const floor = fanDuelFetchTuning.rateLimitBackoffMs;
+  if (floor === 0) return 0;
+  const header = Number(res.headers.get("retry-after"));
+  const asked = Number.isFinite(header) && header > 0 ? header * 1000 : 0;
+  return Math.min(Math.max(floor, asked), 10_000) + Math.random() * 250;
+}
+
 async function fetchOnce(url: string, ctx: Record<string, unknown>, deadline: SendDeadline): Promise<Response | Timeout | null> {
   await acquireSlot();
   try {
-    // The wait for a slot counts against the deadline, so what is left is what this call may use.
+    // The wait for a slot and for its turn count against the deadline, so what is left is what this call may use.
+    if (!(await pacedStart(deadline))) {
+      console.error(LOG_TAG + " deadline passed before the call's turn", JSON.stringify(ctx));
+      return TIMEOUT;
+    }
     const left = deadline.at - fanDuelFetchTuning.now();
     if (deadline.passed || left <= 0) {
       console.error(LOG_TAG + " deadline passed before the call", JSON.stringify(ctx));
@@ -157,19 +221,35 @@ async function oddsApiGet(
     if (res === TIMEOUT) return TIMEOUT;
     if (res) await onResponse?.(res);
     if ((res !== null && !retryableStatus(res.status)) || attempt >= 1) return res;
-    console.warn(LOG_TAG + " retrying once", JSON.stringify({ ...ctx, status: res?.status ?? null }));
+    const rateLimited = res !== null && res.status === 429;
+    const delay = rateLimited
+      ? rateLimitWaitMs(res)
+      : fanDuelFetchTuning.retryDelayMs === 0
+        ? 0
+        : fanDuelFetchTuning.retryDelayMs + Math.random() * 250;
+    if (rateLimited) {
+      // Every call on this instance holds off, not just this one: the window is full for the whole key.
+      pausedUntil = Math.max(pausedUntil, Date.now() + delay);
+      // Retrying after the deadline would only come back as "took too long"; the 429 says more.
+      if (deadline.at - fanDuelFetchTuning.now() <= delay) {
+        console.warn(LOG_TAG + " rate limited, no time left to retry", JSON.stringify({ ...ctx, delay: Math.round(delay) }));
+        return res;
+      }
+    }
+    console.warn(LOG_TAG + " retrying once", JSON.stringify({ ...ctx, status: res?.status ?? null, delay: Math.round(delay) }));
     await res?.body?.cancel().catch(() => {});
-    await new Promise((resolve) => setTimeout(resolve, fanDuelFetchTuning.retryDelayMs === 0 ? 0 : fanDuelFetchTuning.retryDelayMs + Math.random() * 250));
+    await new Promise((resolve) => setTimeout(resolve, delay));
   }
 }
 
-async function fetchEvents(sportKey: string, apiKey: string, deadline: SendDeadline): Promise<FanDuelEvent[] | Timeout | null> {
+async function fetchEvents(sportKey: string, apiKey: string, deadline: SendDeadline): Promise<FanDuelEvent[] | Timeout | RateLimited | null> {
   const ctx = { sportKey, call: "events" };
   const res = await oddsApiGet(ODDS_API_BASE_URL + "/sports/" + sportKey + "/events?apiKey=" + apiKey, ctx, deadline);
   if (!res || res === TIMEOUT) return res;
   if (!res.ok) {
     console.error(LOG_TAG + " events listing failed", JSON.stringify({ sportKey, status: res.status }));
-    return null;
+    await res.body?.cancel().catch(() => {});
+    return res.status === 429 ? RATE_LIMITED : null;
   }
   const raw = await readBody<unknown>(() => res.json(), ctx);
   if (raw === TIMEOUT) return TIMEOUT;
@@ -178,7 +258,7 @@ async function fetchEvents(sportKey: string, apiKey: string, deadline: SendDeadl
   return raw.map((e) => ({ id: String(e.id), sportKey, homeTeam:String(e.home_team), awayTeam: String(e.away_team), commenceTime: String(e.commence_time) }));
 }
 
-async function fetchEventMarkets(sportKey: string, eventId: string, marketKeys: string[], apiKey: string, deadline: SendDeadline): Promise<FanDuelMarket[] | Timeout | null> {
+async function fetchEventMarkets(sportKey: string, eventId: string, marketKeys: string[], apiKey: string, deadline: SendDeadline): Promise<FanDuelMarket[] | Timeout | RateLimited | null> {
   const params = new URLSearchParams({
     apiKey,
     regions: "us",
@@ -214,7 +294,7 @@ async function fetchEventMarkets(sportKey: string, eventId: string, marketKeys: 
   if (!res.ok) {
     const body = await res.text().catch(() => "<unreadable body>");
     console.error(LOG_TAG + " event odds failed", JSON.stringify({ ...ctx, status: res.status, body: body.slice(0, 300) }));
-    return null;
+    return res.status === 429 ? RATE_LIMITED : null;
   }
   const raw = await readBody<any>(() => res.json(), ctx);
   if (raw === TIMEOUT) return TIMEOUT;
@@ -241,11 +321,16 @@ function logThinResponse(ctx: { sportKey: string; eventId: string; marketKeys: s
 // CACHE_TTL_MS made a re-check inside the window read the same thin answer. The next tap tries again.
 // A timed-out call resolves to null, so it is dropped here like any failed one - a re-tap fetches afresh instead of
 // sharing a stuck promise. `state.timedOut` is read by whoever got that null, to say "took too long" for its legs.
-type CallState = { timedOut: boolean };
-function remember<T>(raw: Promise<T | Timeout | null>, state: CallState, forget: () => void): Promise<T | null> {
+// A rate-limited one likewise, with `state.rateLimited` set so its legs say the feed is busy.
+type CallState = { timedOut: boolean; rateLimited: boolean };
+function remember<T>(raw: Promise<T | Timeout | RateLimited | null>, state: CallState, forget: () => void): Promise<T | null> {
   const value = raw.then((v) => {
     if (v === TIMEOUT) {
       state.timedOut = true;
+      return null;
+    }
+    if (v === RATE_LIMITED) {
+      state.rateLimited = true;
       return null;
     }
     return v;
@@ -268,9 +353,12 @@ export function oddsApiDeps(now: Date, startedAt: number = Date.now()): FanDuelD
   dropExpired(at);
   // What this send's callers got a timeout for: "<sportKey>|events" and "<sportKey>|<eventId>".
   const timedOut = new Set<string>();
+  // Likewise, what they got a rate-limit (429) answer for.
+  const rateLimited = new Set<string>();
   return {
     now,
     timedOut: (sportKey, eventId) => timedOut.has(sportKey + "|" + (eventId ?? "events")),
+    rateLimited: (sportKey, eventId) => rateLimited.has(sportKey + "|" + (eventId ?? "events")),
     async getEvents(sportKey) {
       if (!apiKey) {
         console.error(LOG_TAG + " no ODDS_API_KEY configured");
@@ -278,9 +366,9 @@ export function oddsApiDeps(now: Date, startedAt: number = Date.now()): FanDuelD
       }
       let entry = eventListings.get(sportKey);
       if (!entry) {
-        const state: CallState = { timedOut: false };
+        const state: CallState = { timedOut: false, rateLimited: false };
         const created: Cached<FanDuelEvent[]> = {
-          expires: at + CACHE_TTL_MS,
+          expires: at + EVENTS_CACHE_TTL_MS,
           state,
           value: remember(fetchEvents(sportKey, apiKey, deadline), state, () => {
             if (eventListings.get(sportKey) === created) eventListings.delete(sportKey);
@@ -291,6 +379,7 @@ export function oddsApiDeps(now: Date, startedAt: number = Date.now()): FanDuelD
       }
       const result = await entry.value;
       if (result === null && entry.state.timedOut) timedOut.add(sportKey + "|events");
+      if (result === null && entry.state.rateLimited) rateLimited.add(sportKey + "|events");
       return result;
     },
     async getEventMarkets(sportKey, eventId, marketKeys) {
@@ -298,7 +387,7 @@ export function oddsApiDeps(now: Date, startedAt: number = Date.now()): FanDuelD
       const key = sportKey + "|" + eventId;
       let entry = (eventMarkets.get(key) ?? []).find((e) => marketKeys.every((k) => e.marketKeys.includes(k)));
       if (!entry) {
-        const state: CallState = { timedOut: false };
+        const state: CallState = { timedOut: false, rateLimited: false };
         const created: Cached<FanDuelMarket[]> & { marketKeys: string[] } = {
           expires: at + CACHE_TTL_MS,
           marketKeys,
@@ -312,6 +401,7 @@ export function oddsApiDeps(now: Date, startedAt: number = Date.now()): FanDuelD
       }
       const result = await entry.value;
       if (result === null && entry.state.timedOut) timedOut.add(key);
+      if (result === null && entry.state.rateLimited) rateLimited.add(key);
       return result;
     },
   };
