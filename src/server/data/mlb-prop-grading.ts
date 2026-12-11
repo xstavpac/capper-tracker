@@ -27,12 +27,13 @@
 //     Anything else stays PENDING with the "couldn't find" reason.
 // Position-aware: a hitter named on a K/outs line (batter strikeouts are not a market) and a pitcher
 // named on a hitter market stay PENDING with an explicit reason - never graded as the wrong stat.
-import { parsePlayerPropLine } from "@/lib/bet-line";
+import { betScope, parsePlayerPropLine, periodLabel } from "@/lib/bet-line";
 import { stripTeamNamesFromPlayerName } from "@/lib/parse-catalog";
 import {
   isMlbPaGatedMarket,
   isMlbPitcherMarket,
   isMlbPropMarket,
+  MLB_INNING_SCOPED_RE,
   mlbPositionFitsMarket,
   normalizeMlbNPlus,
   parseMlbPlayerProp,
@@ -48,6 +49,8 @@ export type MlbPropPick = {
   betDetail: string | null;
   homeTeam: string;
   awayTeam: string;
+  // The stored Period. Optional: no period reads as FULL_GAME.
+  period?: string | null;
 };
 
 export type MlbPropResolution = { outcome: "WIN" | "LOSS" | "PUSH" } | { outcome: null; reason: string };
@@ -67,6 +70,17 @@ function gradeAgainstLine(actual: number, line: number, direction: "OVER" | "UND
 }
 
 export async function gradeMlbPlayerProp(pick: MlbPropPick, gamePk: string, deps: MlbPropDeps = {}): Promise<MlbPropResolution> {
+  // Same guard as nhl-prop-grading.ts. This grader reads the full-game box score only, so a prop
+  // for part of the game (F5 / first half, a single inning, F3 / F7 - by the stored period, or a
+  // row stored FULL_GAME whose text names the segment) must never grade off those totals: there
+  // are no per-inning player stats here, so it stays PENDING for manual grading. Checked before
+  // the market, because a stored propMarket skips the parser that would otherwise decline the text.
+  const scope = pick.period && pick.period !== "FULL_GAME" ? pick.period : betScope(pick.betDetail, "MLB");
+  if (scope !== "FULL_GAME" || MLB_INNING_SCOPED_RE.test(pick.betDetail ?? "")) {
+    const label = scope === "FULL_GAME" || scope === "UNSUPPORTED_SEGMENT" ? "inning-scoped" : periodLabel(scope, "F5");
+    return { outcome: null, reason: "period player stats unavailable (" + label + " prop) - needs manual grading" };
+  }
+
   const parsed = pick.betDetail ? parseMlbPlayerProp(pick.betDetail) : null;
   const market: MlbPropMarket | null = isMlbPropMarket(pick.propMarket) ? pick.propMarket : (parsed?.propMarket ?? null);
   if (!market) return { outcome: null, reason: "this bet text isn't a recognized MLB prop market" };

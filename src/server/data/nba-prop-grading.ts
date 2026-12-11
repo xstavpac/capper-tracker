@@ -24,7 +24,7 @@
 // Anything else - a name-only miss, an ambiguous roster hit, a partial box
 // score, a DNP row the roster can't tie to one id - stays PENDING with a reason.
 import { isLikelyDuplicateName, normalizeName } from "@/lib/fuzzy-match";
-import { parsePlayerPropLine } from "@/lib/bet-line";
+import { betScope, parsePlayerPropLine, periodLabel } from "@/lib/bet-line";
 import { stripTeamNamesFromPlayerName } from "@/lib/parse-catalog";
 import { isNbaPropMarket, nbaDoubleDoubleSide, normalizeNbaNPlus, parseNbaProp, type NbaPropMarket } from "@/lib/nba-prop";
 import { fetchNbaBoxScore, type NbaBoxScore, type NbaPlayerRow } from "@/server/data/nba-boxscore";
@@ -36,6 +36,8 @@ export type NbaPropPick = {
   betDetail: string | null;
   homeTeam: string;
   awayTeam: string;
+  // The stored Period. Optional: no period reads as FULL_GAME.
+  period?: string | null;
 };
 
 export type NbaPropResolution = { outcome: "WIN" | "LOSS" | "PUSH" } | { outcome: null; reason: string };
@@ -125,6 +127,17 @@ export function isDoubleDouble(row: NbaPlayerRow): boolean {
 }
 
 export async function gradeNbaPlayerProp(pick: NbaPropPick, eventId: string, deps: NbaPropDeps = {}): Promise<NbaPropResolution> {
+  // Same guard as nhl-prop-grading.ts. This grader reads the full-game box score only, so a prop
+  // for one quarter or half (stored period, or a row stored FULL_GAME whose text names the
+  // segment) must never grade off those totals: there are no per-quarter player stats here, so it
+  // stays PENDING for manual grading. Checked before the market, because a stored propMarket skips
+  // the parser that would otherwise decline the scoped text.
+  const segment = pick.period && pick.period !== "FULL_GAME" ? pick.period : betScope(pick.betDetail, "NBA");
+  if (segment !== "FULL_GAME") {
+    const label = segment === "UNSUPPORTED_SEGMENT" ? "part-of-game" : periodLabel(segment, "1H");
+    return { outcome: null, reason: "period player stats unavailable (" + label + " prop) - needs manual grading" };
+  }
+
   const parsed = pick.betDetail ? parseNbaProp(pick.betDetail) : null;
   const market: NbaPropMarket | null = isNbaPropMarket(pick.propMarket) ? pick.propMarket : (parsed?.propMarket ?? null);
   if (!market) {

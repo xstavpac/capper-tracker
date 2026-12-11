@@ -104,6 +104,16 @@ const TOTAL_PREFIX = String.raw`(?:total\s+(?!bases\b))?`;
 const LINE_THEN_WORD = new RegExp(String.raw`(?<![\w.])(?:over|under|o|u)\s*(${NUM})\s*${TOTAL_PREFIX}(${WORD})\b`, "i");
 const WORD_THEN_LINE = new RegExp(String.raw`\b${TOTAL_PREFIX}(${WORD})\s+(?:over|under|o|u)\s*(${NUM})\b`, "i");
 
+// Inning / segment-scoped wording ("F5", "F3", "first 3 innings", "1st inning", "1H"). A stat
+// inside part of the game is a different market from the full-game one. Shared with
+// mlb-prop-grading.ts, whose period guard holds such a prop pending even when a stored market
+// let it past this parser.
+const INNING_SCOPED_PARTS = [
+  String.raw`\b(?:1st|first)\s+(?:5|five|inning|innings|3|three|6|six|7|seven)\b`,
+  String.raw`\b(?:f5|f3|f7|1h|first\s+half)\b`,
+];
+export const MLB_INNING_SCOPED_RE = new RegExp(INNING_SCOPED_PARTS.join("|"), "i");
+
 // Different markets that share stat words - never read as the plain market.
 const SCOPED_VARIANT = new RegExp(
   [
@@ -112,8 +122,7 @@ const SCOPED_VARIANT = new RegExp(
     String.raw`\bearned\s+runs?\b`,
     String.raw`\b(?:pitcher|pitching)\s+(?:hits?|walks?|runs?|earned|home\s?runs?)\b`,
     // inning / segment scoped
-    String.raw`\b(?:1st|first)\s+(?:5|five|inning|innings|3|three|6|six|7|seven)\b`,
-    String.raw`\b(?:f5|f3|f7|1h|first\s+half)\b`,
+    ...INNING_SCOPED_PARTS,
     String.raw`\b(?:1st|first|last|2nd|second)\s+(?:home\s?run|hr)\b`,
     // combo markets
     String.raw`\b(?:hits?|h)\s*\+\s*(?:runs?|r)\b`,
