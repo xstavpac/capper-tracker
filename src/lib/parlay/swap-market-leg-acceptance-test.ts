@@ -139,7 +139,7 @@ async function main() {
   eq("...its MARKET leg: synthetic id, no capper, no record", [row?.leg?.pick.pickId, row?.leg?.source, row?.leg?.pick.capperId, row?.leg?.record, row?.leg?.belowGate, row?.leg?.combinedWinPct], [id, "MARKET", "", null, undefined, undefined]);
   eq("...the bet the graders and FanDuel read", [row?.leg?.pick.betType, row?.leg?.pick.rawBetDetail, row?.leg?.pick.line, row?.leg?.pick.odds, row?.leg?.pick.oddsSource], ["MONEYLINE", "Bucknell Bison ML", null, 142, "MARKET"]);
   check("...never in Primary, Hedge, Partial or Other games", (["PRIMARY", "HEDGE", "PARTIAL", "OTHER_GAMES"] as const).every((t) => fresh[t].every((r) => !isMarketPickId(r.pick.pickId))));
-  check("...counted once in the Hedge tab (capper row + market row)", tabCount(fresh, "HEDGE") === fresh.HEDGE.length + 1);
+  check("...never counted in the Hedge tab (capper picks only)", tabCount(fresh, "HEDGE") === fresh.HEDGE.length);
   eq("row meta: FanDuel · price · as of", marketRowMeta(row!, (n) => (n > 0 ? "+" : "") + n).replace(/as of .*/, "as of <time>"), "FanDuel · +142 · as of <time>");
   eq("section title and disclaimer", [MARKET_SECTION_TITLE, MARKET_SECTION_NOTE], ["Unendorsed Hedge Options", "Not a site pick · Not backed by any capper · No record"]);
   check("title + disclaimer are short enough for two lines at 360px (<= 60 chars each)", MARKET_SECTION_TITLE.length + 4 <= 60 && MARKET_SECTION_NOTE.length <= 60);
