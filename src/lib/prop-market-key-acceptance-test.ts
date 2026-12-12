@@ -28,6 +28,8 @@ check("families of the live sports", LIVE_SPORTS.map((s) => [s.label, propSportF
   ["NCAAF", "FOOTBALL"],
   // NCAAB is a live sport now but player props stay out of scope: no family.
   ["NCAAB", null],
+  // MMA (UFC fights): no player props.
+  ["MMA", null],
 ]);
 check("sport name is case-insensitive", propSportFamily("nba"), "BASKETBALL");
 check("a sport with no family", propSportFamily("NCAAB"), null);
