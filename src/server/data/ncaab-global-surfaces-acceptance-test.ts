@@ -31,9 +31,9 @@ async function main() {
   check("NCAAB is a resolvable sport (so the exclusion below is doing something)", RESOLVABLE_SPORT_KEYS.includes(NCAAB), true);
   check("TICKER_SPORT_KEYS excludes NCAAB", TICKER_SPORT_KEYS.includes(NCAAB), false);
   check(
-    "TICKER_SPORT_KEYS is every other resolvable sport, in order",
+    "TICKER_SPORT_KEYS is every other resolvable sport except MMA (UFC fights stay off the ticker), in order",
     TICKER_SPORT_KEYS,
-    RESOLVABLE_SPORT_KEYS.filter((k) => k !== NCAAB)
+    RESOLVABLE_SPORT_KEYS.filter((k) => k !== NCAAB && k !== "mma_mixed_martial_arts")
   );
   check("NCAAF is still a ticker sport", TICKER_SPORT_KEYS.includes("americanfootball_ncaaf"), true);
   check("isTickerSportKey: NCAAB false, NBA true", [isTickerSportKey(NCAAB), isTickerSportKey("basketball_nba")], [false, true]);

@@ -1,6 +1,7 @@
 // The /picks ledger's row model, built from a loaded pick. Shared by the page
 // (its date window) and loadOlderPicksAction (older rows), so an older row
 // reads exactly like a row on the first page.
+import { finalMatchupText, matchupText } from "@/lib/matchup-label";
 import type { LedgerRow, MlpLedgerLeg } from "@/components/picks/pick-ledger";
 import { prisma } from "@/lib/prisma";
 import { buildPickLabel, capperInitials, formatLegOdds, formatOdds, marketTag, pickPhase, winUnits, type GameFeedStatus, type LedgerPickInput, type PickPhase } from "@/lib/pick-display";
@@ -84,7 +85,7 @@ export async function loadMlpLegs(picks: { id: string; betType: string }[]): Pro
       // The label never reads odds; a leg with no recorded price (null) is shown "—" in oddsText below.
       label: buildPickLabel({ ...l, odds: l.odds ?? 0, id: l.id, capperId: "", sportName: l.sport.name, category: null }),
       tag: marketTag({ betType: l.betType, period: l.period, sportName: l.sport.name, betDetail: l.betDetail }),
-      matchup: l.awayTeam + " @ " + l.homeTeam,
+      matchup: matchupText(l.sport.name, l.awayTeam, l.homeTeam),
       oddsText: formatLegOdds(l.odds),
       status: l.status,
     };
@@ -129,8 +130,8 @@ export function toLedgerRow(
     capperInitials: capperInitials(p.capper.name),
     capperRecord: rec ? rec.wins + "-" + rec.losses : null,
     matchup: score
-      ? p.awayTeam + " " + score.away + " @ " + p.homeTeam + " " + score.home + " (Final)"
-      : p.awayTeam + " @ " + p.homeTeam,
+      ? finalMatchupText(p.sport.name, p.awayTeam, p.homeTeam, score)
+      : matchupText(p.sport.name, p.awayTeam, p.homeTeam),
     teams: { away: p.awayTeam, home: p.homeTeam, score: score ? { away: score.away, home: score.home } : null },
     oddsText: formatOdds(p.odds),
     unitsText: fmtUnits(p.units) + "u",

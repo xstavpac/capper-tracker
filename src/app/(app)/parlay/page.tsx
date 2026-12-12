@@ -1,6 +1,6 @@
 import { requireUser } from "@/server/auth";
 import { getCapperRoster } from "@/server/data/capper-roster";
-import { LIVE_SPORTS } from "@/server/data/odds";
+import { PARLAY_SPORTS } from "@/server/data/odds";
 import { loadMyParlays } from "@/server/data/my-parlays";
 import { ThemedPage } from "@/components/dashboard/themed-page";
 import { ParlayBanner } from "@/components/parlay/parlay-banner";
@@ -26,9 +26,9 @@ export default async function ParlayPage() {
     <MyParlaysProvider initial={myParlays}>
       <ParlayBanner />
       <ThemedPage>
-        <ParlayWorkspace leagues={LIVE_SPORTS.map((s) => s.label)} hasFavorites={hasFavorites} />
+        <ParlayWorkspace leagues={PARLAY_SPORTS.map((s) => s.label)} hasFavorites={hasFavorites} />
       </ThemedPage>
-      <MyParlaysPanel leagues={LIVE_SPORTS.map((s) => s.label)} />
+      <MyParlaysPanel leagues={PARLAY_SPORTS.map((s) => s.label)} />
     </MyParlaysProvider>
   );
 }

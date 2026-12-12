@@ -1,3 +1,4 @@
+import { matchupText } from "@/lib/matchup-label";
 import Link from "next/link";
 import { requireUser } from "@/server/auth";
 import {
@@ -185,7 +186,7 @@ export default async function GameDetailPage({
   // exactly (classifyPickTeamGroup/shortTeamName/pickCategory/getTeamColor -
   // all pure, reused as-is), just applied to this one game's already-fetched
   // matchedPicks instead of a whole slate.
-  const gameLabel = shortTeamName(game.awayTeam, sportMeta.label) + " @ " + shortTeamName(game.homeTeam, sportMeta.label);
+  const gameLabel = matchupText(sportMeta.label, shortTeamName(game.awayTeam, sportMeta.label), shortTeamName(game.homeTeam, sportMeta.label));
   const expanderPicks: ExpanderPick[] =
     isMlb || isNfl
       ? matchedPicks.map((p) => {

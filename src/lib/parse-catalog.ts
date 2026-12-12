@@ -3503,7 +3503,7 @@ function findMatchupPlayerPick(text: string): { players: [string, string]; playe
   // matchup instead of leaving it unresolved. A real "vs" fight card always
   // names both people with at least a first+last name in these catalogs.
   const isPersonName = (s: string) =>
-    /^[A-Z][A-Za-z'.-]*(?:\s+[A-Z][A-Za-z'.-]*){1,3}$/.test(s.trim()) && !looksLikeTeamAbbreviation(s.trim());
+    /^[A-Z][A-Za-z'.-]*(?:\s+[A-Z][A-Za-z'.-]*){1,3}$/.test(foldDiacritics(s.trim())) && !looksLikeTeamAbbreviation(s.trim());
   const a = nameMatch[1].trim();
   const b = nameMatch[2].trim();
   if (!isPersonName(a) || !isPersonName(b)) return null;
@@ -4879,8 +4879,23 @@ export function parseCatalog(
 
   flushBare();
   settleSlipLeg();
+
+  // UFC is the app's MMA sport (the Sport row is "MMA", its league "UFC"). A line coded "UFC" reads as MMA, and an
+  // MMA line that names no fighter the parser could pin ("UFC Pereira ML") is handed to the recovery pass, which
+  // matches the name against the fights on ESPN's UFC card (lib/ufc-fights.ts matchFighterLine).
+  const placed: ParsedPick[] = [];
+  for (const pick of results) {
+    if (pick.sportName === "UFC") pick.sportName = "MMA";
+    if (pick.sportName === "MMA" && pick.teamNicknames.length === 0 && !pick.ambiguous) {
+      unresolved.push(pick.raw);
+      unresolvedCapperNames.push(pick.capperName);
+      continue;
+    }
+    placed.push(pick);
+  }
+
   return {
-    picks: results,
+    picks: placed,
     unresolved,
     unresolvedCapperNames,
     unresolvedLeagues,

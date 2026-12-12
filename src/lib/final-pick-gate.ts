@@ -14,7 +14,9 @@ import { teamNamesMatch } from "@/lib/team-name-match";
 export const NCAAB_SPORT_KEY = "basketball_ncaab";
 
 // Sports whose GameResult rows are written only for games with a pending pick.
-export const PICK_GATED_SPORT_KEYS: ReadonlySet<string> = new Set([NCAAB_SPORT_KEY]);
+// MMA too: a UFC card is ~13 fights and only the picked ones need a row.
+export const MMA_PICK_GATED_KEY = "mma_mixed_martial_arts";
+export const PICK_GATED_SPORT_KEYS: ReadonlySet<string> = new Set([NCAAB_SPORT_KEY, MMA_PICK_GATED_KEY]);
 
 export type PickTeamPair = { homeTeam: string; awayTeam: string };
 

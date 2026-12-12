@@ -1,3 +1,4 @@
+import { matchupText } from "@/lib/matchup-label";
 import { redirect } from "next/navigation";
 import { requireUser } from "@/server/auth";
 import { picksRedirectTarget } from "@/lib/picks-redirects";
@@ -260,7 +261,7 @@ export default async function PicksPage({
     key: [gameKey(r), r.betType, r.period, r.side].join("|"),
     label: sideLabel(r),
     tag: marketTag({ betType: r.betType, period: r.period, sportName: r.sportName, betDetail: r.side }),
-    matchup: r.awayTeam + " @ " + r.homeTeam,
+    matchup: matchupText(r.sportName, r.awayTeam, r.homeTeam),
     gameTimeIso: r.gameTime.toISOString(),
     cappers: r.cappers,
     href: gameHrefs.get(gameKey(r)) ?? null,

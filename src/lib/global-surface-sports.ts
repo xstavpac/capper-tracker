@@ -14,7 +14,8 @@
 // Pure: imported by server data modules, API routes and tests alike.
 import { NCAAB_SPORT_KEY } from "@/lib/final-pick-gate";
 
-export const TICKER_EXCLUDED_SPORT_KEYS: ReadonlySet<string> = new Set([NCAAB_SPORT_KEY]);
+// MMA too: a fight has no running score to show (lib/ufc-fights.ts), and a ticker cell of "1 - 0" reads as a score.
+export const TICKER_EXCLUDED_SPORT_KEYS: ReadonlySet<string> = new Set([NCAAB_SPORT_KEY, "mma_mixed_martial_arts"]);
 export const DEFAULT_TAB_DEPRIORITIZED_SPORT_KEYS: ReadonlySet<string> = new Set([NCAAB_SPORT_KEY]);
 
 // Whether a league takes part in the ticker and its public score feeds.

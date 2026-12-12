@@ -20,7 +20,7 @@
 // platform rates (shared Data Cache, a read at most about daily). Nothing about a pick or a game
 // is taken from the client: the request names picks and games by id.
 import { requireUser } from "@/server/auth";
-import { LIVE_SPORTS } from "@/server/data/odds";
+import { PARLAY_SPORTS } from "@/server/data/odds";
 import { loadGeneratorSnapshot } from "@/server/data/generator-snapshot";
 import { recordGeneratorRun } from "@/server/data/generator-runs";
 import { TraceCollector, standardScoringVersion } from "@/lib/parlay/run-trace";
@@ -60,7 +60,7 @@ export type GenerateResponse = { snapshot: GeneratorSnapshot; parlay: GeneratedP
 const INVALID_REQUEST = "That request isn't valid - refresh the page and try again.";
 const TOO_MANY = `Too many picks or games in one request - ${MAX_POOL_REQUEST_PICKS} at most.`;
 const MAX_ID_LENGTH = 64;
-const LIVE_LABELS = new Set(LIVE_SPORTS.map((s) => s.label));
+const LIVE_LABELS = new Set(PARLAY_SPORTS.map((s) => s.label));
 const okId = (v: unknown): v is string => typeof v === "string" && v.length > 0 && v.length <= MAX_ID_LENGTH;
 
 // Never trusted as sent: ids only, bounded, leagues from the Live list.

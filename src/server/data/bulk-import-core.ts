@@ -718,6 +718,8 @@ async function resolveInLeague(
         if (
           marketPrice === null &&
           altLines &&
+          // MMA: no alternate fight markets are bought (round totals aren't graded yet).
+          liveSportKey !== "mma_mixed_martial_arts" &&
           side &&
           line !== null &&
           item.period === "FULL_GAME" &&

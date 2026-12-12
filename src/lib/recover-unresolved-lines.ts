@@ -56,6 +56,8 @@ import { parseNhlPlayerProp } from "@/lib/nhl-prop";
 import { withRegulationPeriod } from "@/lib/nhl-three-way";
 import { UNSUPPORTED_PROP_REASONS } from "@/lib/unsupported-prop-vocab";
 import { teamNameEndsWith } from "@/lib/team-name-match";
+import { foldDiacritics } from "@/lib/fuzzy-match";
+import { matchFighterLine, MMA_LABEL, type FightOnSlate } from "@/lib/ufc-fights";
 import type { RosterPlayer } from "@/server/data/nfl-roster";
 
 // The reason an NBA player prop gets when the NBA roster could not be read (not loaded, or the read failed).
@@ -193,13 +195,20 @@ export function recoverUnresolvedLines(
     unresolved.filter((line) => !isPlayerProp.has(line) && !isNhlProp.has(line) && parseSupportedMlbProp(line) !== null)
   );
 
+  // UFC fighters are not teams: the team fallback matches unique word PREFIXES of a name, which for a fighter is the
+  // first name. Fighters are matched by matchFighterLine below instead, and kept out of the team slate.
+  const teamSlate = liveTeams.filter((t) => t.sport !== MMA_LABEL);
+  const fightSlate: FightOnSlate[] = liveTeams
+    .filter((t) => t.sport === MMA_LABEL && t.opponent)
+    .map((t) => ({ fighter: t.name, opponent: t.opponent!, commenceTime: t.commenceTime }));
+
   // Every non-player-prop unresolved line's own team-fallback resolution.
   // Pure and cheap (no network call - resolveLineAgainstLiveTeams only matches
   // against the liveTeams already fetched).
   const nonPlayerPropResolutions = new Map<string, LineResolution>();
   for (const line of unresolved) {
     if (isPlayerProp.has(line) || isNhlProp.has(line) || isMlbProp.has(line) || detectUnsupportedPropLine(line) || strictNba(line)) continue;
-    nonPlayerPropResolutions.set(line, resolveLineAgainstLiveTeams(line, liveTeams));
+    nonPlayerPropResolutions.set(line, resolveLineAgainstLiveTeams(line, teamSlate));
   }
 
   // `opponent`: the team an NBA line names after "@" / "vs" - when it reads as a team, the pick's game is
@@ -322,6 +331,66 @@ export function recoverUnresolvedLines(
     const code = lineCodes[i];
     const body = code ? withoutLeadingLeagueCode(line) : line;
     const { gameNumber, rest: lineForParsing } = extractGameNumber(body);
+
+    // A UFC fighter's moneyline ("Pereira ML -150"). Strict: the line must read as a moneyline and hold nothing but
+    // the fighter's name, the opponent's, the price and the stake (matchFighterLine), so a team line never lands here.
+    // A line that also names a team on tonight's slate ("Green ML" with King Green fighting and Green Bay playing) is
+    // left to the team matching, unless it writes the fighter's full name.
+    const teamRead = nonPlayerPropResolutions.get(line);
+    const namesATeam = teamRead !== undefined && teamRead.status !== "unresolved";
+    if (fightSlate.length > 0) {
+      const fightRead = matchFighterLine(lineForParsing, fightSlate);
+      const fullNameWritten = (f: string) => foldDiacritics(lineForParsing).toLowerCase().includes(foldDiacritics(f).toLowerCase());
+      const fight: typeof fightRead =
+        namesATeam && !(fightRead.status === "resolved" && fullNameWritten(fightRead.fighter)) ? { status: "none" } : fightRead;
+      if (fight.status === "resolved") {
+        const parsed = parsePickText(lineForParsing, MMA_LABEL);
+        recovered.push({
+          capperName,
+          sportName: MMA_LABEL,
+          description: withGameNumberSuffix(parsed.cleanDescription, gameNumber),
+          betType: "MONEYLINE",
+          odds: parsed.odds ?? -110,
+          hasExplicitOdds: parsed.odds !== null,
+          units: parsed.units,
+          period: "FULL_GAME",
+          raw: line,
+          teamNicknames: [fight.fighter.toLowerCase(), fight.opponent.toLowerCase()],
+          gameNumber,
+        });
+        continue;
+      }
+      if (fight.status === "ambiguous") {
+        const parsed = parsePickText(lineForParsing, MMA_LABEL);
+        recovered.push({
+          capperName,
+          sportName: MMA_LABEL,
+          description: withGameNumberSuffix(parsed.cleanDescription, gameNumber),
+          betType: "MONEYLINE",
+          odds: parsed.odds ?? -110,
+          hasExplicitOdds: parsed.odds !== null,
+          units: parsed.units,
+          period: "FULL_GAME",
+          raw: line,
+          ambiguous: fight.candidates.map((c) => ({
+            label: c.fighter + " (vs " + c.opponent + ")",
+            sport: MMA_LABEL,
+            nickname: c.fighter.toLowerCase(),
+            opponent: c.opponent.toLowerCase(),
+          })),
+          ambiguousKey: playerAmbiguityKey(
+            MMA_LABEL,
+            fight.typed,
+            fight.candidates.map((c) => c.fighter.toLowerCase() + " vs " + c.opponent.toLowerCase())
+          ),
+          ambiguousBetType: "MONEYLINE",
+          ambiguousLine: null,
+          teamNicknames: [],
+          gameNumber,
+        });
+        continue;
+      }
+    }
 
     const nba = code ? undefined : nbaProps.get(line);
     if (nba && nbaRoster.length > 0) {
