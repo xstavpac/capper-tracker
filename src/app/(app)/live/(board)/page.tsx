@@ -1,3 +1,4 @@
+import { leagueLabel } from "@/lib/league-label";
 import { requireUser } from "@/server/auth";
 import { matchScoreToGame, LIVE_SPORTS } from "@/server/data/odds";
 import { chipSetForLeague, DEFAULT_CHIP_SET, PICK_CATEGORY_LABELS } from "@/server/data/stats";
@@ -168,7 +169,7 @@ export default async function LivePage({
   );
   const emptyState = (filterEmpty || (odds.length === 0 && hasApiKey)) && (
     <div className={EMPTY}>
-      <p className="text-[13px] font-medium text-muted-foreground">{filterEmpty ? (statusFilter === "live" ? "No live games in " : "No games waiting to start in ") + sportLabel + " right now." : "No games found for this sport right now."}</p>
+      <p className="text-[13px] font-medium text-muted-foreground">{filterEmpty ? (statusFilter === "live" ? "No live games in " : "No games waiting to start in ") + leagueLabel(sportLabel) + " right now." : "No games found for this sport right now."}</p>
     </div>
   );
 

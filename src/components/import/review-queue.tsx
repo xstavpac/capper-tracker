@@ -1,5 +1,6 @@
 "use client";
 
+import { leagueLabel } from "@/lib/league-label";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -233,7 +234,7 @@ function ReviewRow({
           <span className="break-words text-[14px] font-semibold text-foreground">{card.lineText}</span>
           {card.league && (
             <span className="shrink-0 rounded-md border border-[#E2E6EE] px-1.5 py-0.5 text-[10.5px] font-semibold uppercase leading-none tracking-[0.05em] text-muted-foreground dark:border-white/10">
-              {card.league}
+              {leagueLabel(card.league)}
             </span>
           )}
         </div>
@@ -424,7 +425,7 @@ function OtherGameSearch({
             return (
               <div key={r.sportName + r.game.id} className="flex min-w-0 flex-wrap items-center gap-2">
                 <span className="min-w-0 break-words text-xs text-muted-foreground">
-                  {r.sportName} · {day ? day + " · " : ""}
+                  {leagueLabel(r.sportName)} · {day ? day + " · " : ""}
                   {r.game.awayShort} @ {r.game.homeShort}
                 </span>
                 <StatusPill status={r.game.status} text={status} />

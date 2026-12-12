@@ -1,3 +1,4 @@
+import { leagueLabel } from "@/lib/league-label";
 import { notFound, redirect } from "next/navigation";
 import Link from "next/link";
 import { requireUser } from "@/server/auth";
@@ -198,7 +199,7 @@ export default async function CapperDetailPage({
                     className={"h-2 w-2 rounded-sm " + (active ? "bg-white dark:bg-[#0B1736]" : "bg-[var(--league)] dark:bg-[var(--league-dark)]")}
                     style={leagueColorVars(s ?? "")}
                   />
-                  {s ?? ALL_SPORTS_LABEL}
+                  {s === null ? ALL_SPORTS_LABEL : leagueLabel(s)}
                 </Link>
               );
             })}
@@ -244,7 +245,7 @@ export default async function CapperDetailPage({
             theme={{ ...TINTS.neutral, title: "Market breakdown", subtitle: filterLabel, icon: <TargetIcon className={PANEL_ICON} /> }}
             control={
               <p className={"flex-none text-xs font-medium max-sm:hidden " + TINTS.neutral.subtitleClass}>
-                {selectedSport ? selectedSport + " markets" : "Core 6 · pick a league for its own market tiles"}
+                {selectedSport ? leagueLabel(selectedSport) + " markets" : "Core 6 · pick a league for its own market tiles"}
               </p>
             }
             footer={undefined}

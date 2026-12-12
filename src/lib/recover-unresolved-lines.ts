@@ -22,6 +22,7 @@
 // capper whose picks ALL needed recovery - none of their own lines ever
 // entered the resolved-picks list either, so every one of them was
 // attributed to whichever earlier capper's pick happened to appear first.
+import { leagueLabel } from "@/lib/league-label";
 import {
   parsePickText,
   extractGameNumber,
@@ -304,7 +305,7 @@ export function recoverUnresolvedLines(
       period: parsed.period,
       raw: line,
       ambiguous: candidates.map((c) => ({
-        label: c.playerName + " — " + shortTeamName(c.team) + " " + c.position + (sports.length > 1 ? " (" + c.sport + ")" : ""),
+        label: c.playerName + " — " + shortTeamName(c.team) + " " + c.position + (sports.length > 1 ? " (" + leagueLabel(c.sport) + ")" : ""),
         sport: c.sport,
         nickname: c.team.toLowerCase(),
         playerName: c.playerName,

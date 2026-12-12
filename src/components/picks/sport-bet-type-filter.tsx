@@ -1,5 +1,6 @@
 "use client";
 
+import { leagueLabel } from "@/lib/league-label";
 import { useState } from "react";
 
 type BetTypeOption = { value: string; label: string };
@@ -52,7 +53,7 @@ export function SportBetTypeFilter({
         <option value="">All sports</option>
         {sports.map((s) => (
           <option key={s.id} value={s.id}>
-            {s.name}
+            {leagueLabel(s.name)}
           </option>
         ))}
       </select>

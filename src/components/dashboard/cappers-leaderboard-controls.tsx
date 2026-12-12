@@ -1,5 +1,6 @@
 "use client";
 
+import { leagueLabel } from "@/lib/league-label";
 import { useTransition } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -30,7 +31,7 @@ export function CappersLeaderboardControls({ params, leagues }: { params: Capper
         <option value="">All leagues</option>
         {leagues.map((l) => (
           <option key={l} value={l}>
-            {l}
+            {leagueLabel(l)}
           </option>
         ))}
       </select>

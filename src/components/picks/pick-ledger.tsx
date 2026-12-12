@@ -1,5 +1,6 @@
 "use client";
 
+import { leagueLabel } from "@/lib/league-label";
 import { useEffect, useMemo, useRef, useState, useTransition, type CSSProperties, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -89,13 +90,14 @@ const LEAGUE_BADGE: Record<string, string> = {
   WNBA: "bg-[#FFEDD5] text-[#9A3412]",
   NCAAB: "bg-[#4338CA] text-white",
   CFL: "bg-[#B91C1C] text-white",
+  MMA: "bg-[#9F1239] text-white",
 };
 const LEAGUE_BADGE_NEUTRAL = "bg-[#E6E8EF] text-[#3A4152] dark:bg-white/10 dark:text-foreground";
 
 function LeagueBadge({ name }: { name: string }) {
   return (
     <span className={"pk-lg inline-flex max-w-full rounded-full px-2 py-[3px] text-[10px] font-bold uppercase leading-none tracking-[0.06em] " + (LEAGUE_BADGE[name] ?? LEAGUE_BADGE_NEUTRAL)}>
-      <span className="truncate">{name}</span>
+      <span className="truncate">{leagueLabel(name)}</span>
     </span>
   );
 }
@@ -347,7 +349,7 @@ function MlpLegList({ legs, onChanged }: { legs: MlpLedgerLeg[]; onChanged?: (ch
                 {k + 1}. {leg.label}
               </span>
               <span className={"ml-1.5 " + MUTED}>
-                {leg.tag} · {leg.sportName} · {leg.matchup} · {leg.oddsText}
+                {leg.tag} · {leagueLabel(leg.sportName)} · {leg.matchup} · {leg.oddsText}
               </span>
             </div>
             <LegStatusButtons

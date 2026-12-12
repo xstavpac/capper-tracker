@@ -1,4 +1,5 @@
 import { foldDiacritics, normalizeName } from "@/lib/fuzzy-match";
+import { leagueLabel } from "@/lib/league-label";
 import { looksPickLikeHeader } from "@/lib/market-hint";
 import { withRegulationPeriod, threeWayToken, threeWayWording } from "@/lib/nhl-three-way";
 import {
@@ -2569,7 +2570,7 @@ export function isQuarterScope(text: string): boolean {
 }
 
 function collegeOption(canonical: string, sport: "NCAAF" | "NCAAB"): AmbiguousOption {
-  return { label: (ncaabDisplayName(canonical) ?? canonical) + " (" + sport + ")", sport, nickname: canonical };
+  return { label: (ncaabDisplayName(canonical) ?? canonical) + " (" + leagueLabel(sport) + ")", sport, nickname: canonical };
 }
 
 // A shared school's two candidates. Football first, as every list here reads.
@@ -2875,7 +2876,7 @@ function cityMatchup(
     kind: "question",
     key: a + " vs " + b + (signalled.length > 0 && signalled.length < allSports.length ? " (" + signalled.join("/") + ")" : ""),
     options: left.map((g) => ({
-      label: teamLabel(g.first) + " vs " + teamLabel(g.second) + " (" + g.sport + ")",
+      label: teamLabel(g.first) + " vs " + teamLabel(g.second) + " (" + leagueLabel(g.sport) + ")",
       sport: g.sport,
       nickname: g.first.nickname,
       opponent: g.second.nickname,
@@ -4025,7 +4026,7 @@ export function parseCatalog(
       period: "FULL_GAME",
       raw,
       ambiguous: shared.teams.map((t) => ({
-        label: t.name + " (" + t.sport + ")",
+        label: t.name + " (" + leagueLabel(t.sport) + ")",
         sport: t.sport,
         nickname: t.name.toLowerCase(),
       })),

@@ -1,5 +1,6 @@
 "use client";
 
+import { leagueLabel } from "@/lib/league-label";
 import { useState, useRef } from "react";
 import { createPickAction } from "@/server/actions/picks";
 
@@ -214,7 +215,7 @@ export function PickForm({
           >
             {sports.map((s) => (
               <option key={s.id} value={s.id}>
-                {s.name}
+                {leagueLabel(s.name)}
               </option>
             ))}
           </select>
