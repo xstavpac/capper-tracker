@@ -3625,9 +3625,11 @@ function hasBetContent(text: string): boolean {
   return text.split(/\s+/).some((token) => BET_NUMBER_TOKEN.test(token.replace(/^[([{:,]+|[)\]}:,]+$/g, "")));
 }
 
-// A pro league already settled ("NHL Anaheim vs Montreal o6.5"): a bare city on
-// the line is that league's team there when the city has exactly one, added to the
-// teams the lists found. A city already part of a found team ("Tampa Bay
+// A pro league already settled ("NHL Anaheim vs Montreal o6.5", "NFL Bears ML"): a
+// bare city, or a nickname two leagues share (Bears, Cardinals, Giants, Kings ...),
+// is that league's team there when the league has exactly one, added to the teams
+// the lists found (a shared nickname only when they found none). Before Dec 12 2026 only cities were read here, so "NFL Bears ML"
+// kept no team at all and never matched a game. A city already part of a found team ("Tampa Bay
 // Lightning") adds nothing, and neither does a player prop ("Dallas Goedert over
 // 4.5 receptions" is no Cowboys line) or a line already naming two teams.
 function withCityTeams(text: string, sportName: string, found: string[]): string[] {
@@ -3635,7 +3637,9 @@ function withCityTeams(text: string, sportName: string, found: string[]): string
   if (parseNflNhlPlayerProp(text) ?? parseSupportedMlbProp(text) ?? parseSupportedNbaProp(text)) return found;
   const out = [...found];
   for (const key of findAllAmbiguousNicknames(text)) {
-    if (!AMBIGUOUS_CITY_KEYS.has(key)) continue;
+    // A shared nickname is read only when the lists found no team at all ("NFL Bears ML", "NFL Lions vs Bears"),
+    // so a line the lists already placed ("Kings vs Lakers over 230.5") reads exactly as before.
+    if (!AMBIGUOUS_CITY_KEYS.has(key) && found.length > 0) continue;
     const teams = (AMBIGUOUS_NICKNAMES[key] ?? []).filter((o) => o.sport === sportName);
     if (teams.length !== 1) continue;
     const team = teams[0].nickname;
