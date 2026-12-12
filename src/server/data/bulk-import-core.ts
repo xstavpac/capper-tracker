@@ -71,6 +71,7 @@ import { recordImportRun } from "@/server/data/import-runs";
 import { fanOutImportedPicks } from "@/server/data/pick-recipients";
 import type { Period } from "@prisma/client";
 import type { SingleBetType } from "@/lib/mlp";
+import { MMA_PICK_GATED_KEY as MMA_SPORT_KEY } from "@/lib/final-pick-gate";
 
 // A single game's pick. An MLP is never an item here: it is imported whole by importMlpsForUser (mlp-import.ts).
 export type BulkImportItem = {
@@ -563,6 +564,11 @@ async function resolveInLeague(
         (item.betType === "MONEYLINE" || item.betType === "SPREAD" || item.betType === "TEAM_TOTAL") &&
         nicknames.length === 1
       ) {
+        pickedSide = sideForNickname(game, nicknames[0], liveSportKey);
+      } else if (item.betType === "MONEYLINE" && liveSportKey === MMA_SPORT_KEY && nicknames.length === 2) {
+        // A fighter's moneyline carries [fighter, opponent] (recover-unresolved-lines), the pair the fight is found by:
+        // the first name is the side picked. Without it the pick had no side, so it sat under Other markets on Live,
+        // was priced at the -110 default and got no Fav/Dog category.
         pickedSide = sideForNickname(game, nicknames[0], liveSportKey);
       }
 

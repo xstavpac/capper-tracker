@@ -195,20 +195,29 @@ type NameHit = { fight: FightOnSlate; start: number; length: number; tier: "full
 
 // Where a fighter's name is in the line: the full name first, then the last two words (a two-word surname - "Machado
 // Garry"), then the last word alone. A surname shorter than three letters never counts on its own.
+// A surname written with the first name's initial before it ("J. Cavalcanti", "C Oliveira") is that fighter's full
+// name; any other initial is not. `words` has already dropped the dot.
 function fighterHit(tokens: string[], fight: FightOnSlate): NameHit | null {
   const name = words(fight.fighter);
   if (name.length === 0) return null;
   const full = findPhrase(tokens, name);
   if (full.length > 0) return { fight, start: full[0], length: name.length, tier: "full" };
+  const surnameHit = (start: number, length: number): NameHit | null => {
+    const before = start > 0 ? tokens[start - 1] : "";
+    if (before.length === 1 && /[a-z]/.test(before) && (before === name[0][0] || !FILLER.has(before))) {
+      return before === name[0][0] ? { fight, start: start - 1, length: length + 1, tier: "full" } : null;
+    }
+    return { fight, start, length, tier: "surname" };
+  };
   if (name.length >= 3) {
     const two = name.slice(-2);
     const hit = findPhrase(tokens, two);
-    if (hit.length > 0) return { fight, start: hit[0], length: 2, tier: "surname" };
+    if (hit.length > 0) return surnameHit(hit[0], 2);
   }
   const last = name[name.length - 1];
   if (name.length >= 2 && last.length >= 3) {
     const hit = findPhrase(tokens, [last]);
-    if (hit.length > 0) return { fight, start: hit[0], length: 1, tier: "surname" };
+    if (hit.length > 0) return surnameHit(hit[0], 1);
   }
   return null;
 }

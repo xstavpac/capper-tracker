@@ -2028,8 +2028,11 @@ function detectSport(text: string, allowNicknameFallback = true, allowAliases = 
     let rest = text.slice(index + match[0].length).replace(/^[:\s]+/, "");
     // "NCAAB - Indiana -4": a dash with a space after it, right after a code that opens the line, separates the
     // code from the pick. Only there: "-4" (no space) is a line, and text before a code keeps its own reading.
-    if (!text.slice(0, index).trim()) rest = rest.replace(/^[-–—]\s+/, "");
-    return { sportName, rest, leadingText: text.slice(0, index) };
+    // "(NFL) Chiefs -3", "[NBA] Lakers ML", "NFL | Chiefs -3": the code's own brackets and a bar after it go too.
+    const before = text.slice(0, index);
+    const opensLine = /^\s*[([]?\s*$/.test(before);
+    if (opensLine) rest = rest.replace(/^[)\]]\s*/, "").replace(/^[:|]\s*/, "").replace(/^[-–—]\s+/, "");
+    return { sportName, rest, leadingText: opensLine ? "" : before };
   };
   for (const code of KNOWN_SPORTS) {
     const re = new RegExp("\\b" + code.replace(/ /g, "\\s+") + "\\b", "i");

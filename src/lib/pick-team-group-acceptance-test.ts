@@ -422,6 +422,14 @@ function main() {
       { id: "period", betType: "TOTAL", period: "FIRST_HALF" },
       { id: "full", betType: "TOTAL", period: "FULL_GAME" },
     ];
+    // UFC moneylines: the fighters are the two sides (Dec 12 2026: "ufc Charles Oliveira ML" sat under Other markets).
+    const fight = { homeTeam: "Charles Oliveira", awayTeam: "Diego Lopes" };
+    check("MMA full name -> HOME", classifyPickTeamGroup({ betType: "MONEYLINE", betDetail: "Charles Oliveira ML" }, fight, "MMA"), "HOME");
+    check("MMA surname -> AWAY", classifyPickTeamGroup({ betType: "MONEYLINE", betDetail: "Lopes ML -135" }, fight, "MMA"), "AWAY");
+    check("MMA old row with the ufc code still finds the side", classifyPickTeamGroup({ betType: "MONEYLINE", betDetail: "ufc Charles Oliveira ML" }, fight, "MMA"), "HOME");
+    check("MMA pickedSide wins", classifyPickTeamGroup({ betType: "MONEYLINE", betDetail: "Oliveira ML", pickedSide: "AWAY" }, fight, "MMA"), "AWAY");
+    check("MMA line naming both fighters stays OTHER", classifyPickTeamGroup({ betType: "MONEYLINE", betDetail: "Oliveira over Lopes" }, fight, "MMA"), "OTHER");
+    check("MMA round total is TOTALS", classifyPickTeamGroup({ betType: "TOTAL", betDetail: "Charles Oliveira vs Diego Lopes Over 1.5 rounds" }, fight, "MMA"), "TOTALS");
     check("sortTotalsPicks: full-game, period, team", sortTotalsPicks(rows).map((r) => r.id), ["full", "period", "team"]);
   }
 

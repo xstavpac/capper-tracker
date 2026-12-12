@@ -7,23 +7,30 @@
 // Pure: no database, no network.
 import { isTeamPhrase, resolveAmbiguousPick, type ParsedPick } from "@/lib/parse-catalog";
 import { isPromoLine } from "@/lib/capper-name-guard";
+import { leagueLabel } from "@/lib/league-label";
 import type { SkippedLineEntry } from "@/server/data/import-skipped-lines";
 
 // NCAAB is in by default: it has had a game feed (ESPN men's college basketball scores, school list, grading keys)
 // since #388/#390. A school that plays both NCAAF and NCAAB stays a question here (both are allowed), settled by the
 // ambiguity hierarchy or parked in the review queue; it is only narrowed when the allowlist leaves one of them out.
-// MMA (UFC fights) is in since the UFC feed and fighter matching (lib/ufc-fights.ts).
-export const DEFAULT_INGEST_ALLOWED_LEAGUES = "NBA,NFL,NCAAF,NCAAB,NHL,WNBA,MLB,MMA";
+// UFC is in since the UFC feed and fighter matching (lib/ufc-fights.ts).
+export const DEFAULT_INGEST_ALLOWED_LEAGUES = "NBA,NFL,NCAAF,NCAAB,NHL,WNBA,MLB,UFC";
 
-// Sport NAMES (the Sport table's name column / ParsedPick.sportName), upper-cased.
+// The names a league may be listed under besides its sport row's name: UFC fights are the "MMA" sport row, and the
+// league is shown as UFC (lib/league-label.ts), so the allowlist takes either and each lets the other in.
+const ALLOWLIST_ALIASES: Record<string, string> = { UFC: "MMA", MMA: "UFC" };
+
+// Sport NAMES (the Sport table's name column / ParsedPick.sportName), upper-cased, plus their aliases.
 export function parseAllowedLeagues(raw: string | undefined): Set<string> {
   const source = raw && raw.trim() ? raw : DEFAULT_INGEST_ALLOWED_LEAGUES;
-  return new Set(
+  const allowed = new Set(
     source
       .split(",")
       .map((s) => s.trim().toUpperCase())
       .filter(Boolean)
   );
+  for (const name of Array.from(allowed)) if (ALLOWLIST_ALIASES[name]) allowed.add(ALLOWLIST_ALIASES[name]);
+  return allowed;
 }
 
 // ---- combined bets ----
@@ -113,7 +120,7 @@ function notAllowed(p: ParsedPick, sport: string): SkippedLineEntry {
     capperName: p.capperName,
     rawText: p.raw,
     guessedSport: sport || null,
-    reason: sport ? `League ${sport} is not in INGEST_ALLOWED_LEAGUES` : "No league could be read for this pick",
+    reason: sport ? `League ${leagueLabel(sport)} is not in INGEST_ALLOWED_LEAGUES` : "No league could be read for this pick",
   };
 }
 
