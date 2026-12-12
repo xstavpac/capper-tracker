@@ -3456,6 +3456,28 @@ function findPlayerPick(
   return { playerName: candidate, playerKey: surname };
 }
 
+// A fight's round total is at most 4.5 (5-round fights); 5.5 leaves room for a
+// typo'd "o5.5". Anything bigger is a points/games/goals total, never rounds.
+const MAX_ROUND_TOTAL = 5.5;
+const ROUNDS_WORD = /\b(?:rounds?|rds?)\b/i;
+const MMA_CONTEXT = /\b(?:ufc|mma)\b/i;
+
+// True when one side of an "A vs B" line is a team or school rather than a
+// person: the whole side is a Division I school spelling ("Sacred Heart",
+// "New Hampshire", "Ohio State") or a known team phrase, or it contains a
+// multi-word team phrase ("Boston Celtics"). Single-word mascots only count as
+// the WHOLE side, so a fighter whose surname happens to spell one stays a
+// fighter.
+function sideNamesATeam(side: string): boolean {
+  const lower = foldDiacritics(side).toLowerCase().replace(/\s+/g, " ").trim();
+  if (isNcaabSchoolKey(lower)) return true;
+  for (const [phrase] of TEAM_SPORT_ENTRIES) {
+    if (phrase === lower) return true;
+    if (phrase.includes(" ") && teamPhraseRegex(phrase).test(lower)) return true;
+  }
+  return false;
+}
+
 // Two-name matchup version of findPlayerPick, for individual-vs-individual
 // sports (MMA/boxing) where the pick states both sides directly ("Islam
 // Makhachev vs. Ian Machado Garry Over 2 Rounds") rather than one
@@ -3485,6 +3507,28 @@ function findMatchupPlayerPick(text: string): { players: [string, string]; playe
   const a = nameMatch[1].trim();
   const b = nameMatch[2].trim();
   if (!isPersonName(a) || !isPersonName(b)) return null;
+
+  // Positive evidence it's a fight, not a two-team game written "A vs B"
+  // (docs: UFC investigation, Dec 2026). Two real mistags this guards:
+  // "Sacred Heart vs New Hampshire Under 41.5" (an FCS football total, graded
+  // as an MMA loss) and "Juan Manuel Cerundolo vs Miomir Kecmanovic over 22.5"
+  // (a tennis games total). Both sides passed the two-capitalized-words name
+  // shape above. So:
+  //   - a side that is a known team or school name is never a fighter;
+  //   - a total is a fight's only when it's a round total (at most 5.5, the
+  //     longest fight is 5 rounds), or says "rounds";
+  //   - a spread is never a fight line unless the text says UFC/MMA.
+  // A line that fails this goes to `unresolved`, where the recover pass can
+  // still place it against the real schedule - the same safe failure every
+  // other unrecognized line gets.
+  if (sideNamesATeam(a) || sideNamesATeam(b)) return null;
+  const explicitFight = MMA_CONTEXT.test(text);
+  if (!mlMatch && totalMatch) {
+    const lineValue = Number(/(?:over|under)\s+(\d+(?:\.\d+)?)/i.exec(withoutParens)?.[1]);
+    if (!(lineValue <= MAX_ROUND_TOTAL) && !ROUNDS_WORD.test(text)) return null;
+  } else if (!mlMatch && !totalMatch && !explicitFight) {
+    return null;
+  }
 
   const lastWord = (s: string) => s.split(/\s+/).pop()!.toLowerCase();
   return { players: [a, b], playerKeys: [lastWord(a), lastWord(b)] };
