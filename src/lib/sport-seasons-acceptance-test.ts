@@ -18,7 +18,7 @@
 // NHL's own dates (no NFL-style "bug boundary" gap for NHL since its
 // regularSeasonStart was set from ESPN's actual confirmed puck-drop date,
 // not carried over from a stale guess).
-import { oddsApiRequestKeys, isSportInSeason, isSportLabelInSeason, isPreseasonGame } from "./sport-seasons";
+import { oddsApiRequestKeys, isSportInSeason, isSportLabelInSeason, isPreseasonGame, orderLeaguesInSeasonFirst } from "./sport-seasons";
 
 let failures = 0;
 function check(label: string, actual: unknown, expected: unknown) {
@@ -177,6 +177,26 @@ check("NCAAF label still in season in early November (the overlap is schedule-re
 check("NCAAF label out in mid-February while NCAAB is in (NCAAB-only window)", [isSportLabelInSeason("NCAAF", d("2027-02-20")), isSportLabelInSeason("NCAAB", d("2027-02-20"))], [false, true]);
 check("NCAAB sends a single Odds API key", oddsApiRequestKeys(NCAAB, d("2026-11-15")), [NCAAB]);
 check("NCAAB has no preseason window", isPreseasonGame(NCAAB, d("2026-11-01")), false);
+
+
+// --- orderLeaguesInSeasonFirst: the Live page's league pills ---
+// LIVE_SPORTS' order, written out here (odds.ts pulls in prisma and can't load in this test).
+const PILLS = [
+  { key: "americanfootball_nfl", label: "NFL" },
+  { key: "basketball_nba", label: "NBA" },
+  { key: "baseball_mlb", label: "MLB" },
+  { key: "icehockey_nhl", label: "NHL" },
+  { key: "basketball_wnba", label: "WNBA" },
+  { key: "americanfootball_ncaaf", label: "NCAAF" },
+  { key: "basketball_ncaab", label: "NCAAB" },
+];
+const pillOrder = (iso: string, list: { key: string; label: string }[] = PILLS) => orderLeaguesInSeasonFirst(list, d(iso)).map((l) => l.label);
+check("Dec 12: MLB and WNBA move to the end, the rest keep their order", pillOrder("2026-12-12"), ["NFL", "NBA", "NHL", "NCAAF", "NCAAB", "MLB", "WNBA"]);
+check("Mar 1: NFL, NCAAF, MLB and WNBA out, in-season first", pillOrder("2027-03-01"), ["NBA", "NHL", "NCAAB", "NFL", "MLB", "WNBA", "NCAAF"]);
+check("Sep 20, 2026: NBA and NCAAB out of season go last", pillOrder("2026-09-20"), ["NFL", "MLB", "NHL", "WNBA", "NCAAF", "NBA", "NCAAB"]);
+check("a league with no season window goes to the end", pillOrder("2026-12-12", [{ key: "example_unconfigured_league", label: "NEW" }, ...PILLS]), ["NFL", "NBA", "NHL", "NCAAF", "NCAAB", "NEW", "MLB", "WNBA"]);
+check("the input list is not changed", (() => { const copy = [...PILLS]; orderLeaguesInSeasonFirst(copy, d("2026-12-12")); return copy.map((l) => l.label); })(), PILLS.map((l) => l.label));
+check("extra fields on each league are kept", orderLeaguesInSeasonFirst([{ key: "baseball_mlb", href: "/x" }], d("2026-12-12")), [{ key: "baseball_mlb", href: "/x" }]);
 
 
 

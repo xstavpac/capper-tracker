@@ -1,4 +1,5 @@
 import { LIVE_SPORTS } from "@/server/data/odds";
+import { orderLeaguesInSeasonFirst } from "@/lib/sport-seasons";
 import { SHELL_CONTAINER } from "@/components/layout/shell";
 import { LiveBannerRow } from "@/components/live/live-banner-row";
 import { PageBanner } from "@/components/dashboard/page-banner";
@@ -9,7 +10,8 @@ import { ParlaySlipButton, ParlaySlipActionBar } from "@/components/parlay/parla
 // reads on the server); a league link keeps the view and drops any selected game.
 export function LiveBanner({ activeSport, isGrid }: { activeSport: string; isGrid: boolean }) {
   const view = isGrid ? "advanced" : "feed";
-  const leagues = LIVE_SPORTS.map((s) => ({ key: s.key, label: s.label, href: "/live?sport=" + s.key + "&view=" + view }));
+  // Out-of-season leagues (MLB, WNBA in winter) sit at the end of the row; in-season ones keep LIVE_SPORTS' order up front.
+  const leagues = orderLeaguesInSeasonFirst(LIVE_SPORTS).map((s) => ({ key: s.key, label: s.label, href: "/live?sport=" + s.key + "&view=" + view }));
   const views = [
     { key: "feed", label: "Feed", href: "/live?sport=" + activeSport + "&view=feed" },
     { key: "advanced", label: "Grid", href: "/live?sport=" + activeSport + "&view=advanced" },
