@@ -30,6 +30,7 @@ export const FREE_SCORE_FEEDS = new Set([
   "basketball_ncaab",
   "icehockey_nhl",
   "baseball_mlb",
+  "mma_mixed_martial_arts",
 ]);
 
 export type LiveFeedRead =

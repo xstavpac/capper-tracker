@@ -112,6 +112,9 @@ export const SPORT_SEASON_CONFIG: Record<string, SportSeasonWindow> = {
   // starts the same day). ESPN's league season runs to 2027-04-07 and the
   // national championship is ~04-05/06; seasonEnd 2027-04-10 leaves a buffer.
   basketball_ncaab: { seasonStart: "2026-11-01", seasonEnd: "2027-04-10" },
+  // UFC fights all year (no season). The Odds API is still only asked on a UFC card day: that check is
+  // ufcCardToday in server/data/odds.ts, made where the request is, because a card date is only known from ESPN.
+  mma_mixed_martial_arts: { seasonStart: "2026-12-01", seasonEnd: "9999-12-31" },
 };
 
 // Fails closed, not open: a sportKey with no entry here is treated as
@@ -211,6 +214,7 @@ export const SPORT_LABEL_TO_KEY: Record<string, string> = {
   WNBA: "basketball_wnba",
   NCAAF: "americanfootball_ncaaf",
   NCAAB: "basketball_ncaab",
+  MMA: "mma_mixed_martial_arts",
 };
 // KBO / CFL / ATP are deliberately absent: they have no SPORT_SEASON_CONFIG
 // entry, and mapping them here would flip isSportLabelInSeason from its

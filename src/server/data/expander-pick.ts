@@ -6,6 +6,7 @@
 // homeTeam/awayTeam/gameTime/gameId are the GAME's, not the pick row's: a
 // pick's own stored teams and time are whatever the import resolved (for an
 // import that matched no game, the time is the import time).
+import { matchupText } from "@/lib/matchup-label";
 import { pickCategory, betTypeLabel } from "@/server/data/stats";
 import type { BoardPickRow } from "@/server/data/picks";
 import { classifyPickTeamGroup, shortTeamName } from "@/lib/pick-team-group";
@@ -47,7 +48,7 @@ export function toExpanderPick(
     // header already shows - the Parlay Pool's only use for this is a
     // human-readable label next to a pooled pick, not a lookup key (pickId
     // already is one).
-    gameLabel: shortTeamName(game.awayTeam, sportLabel) + " @ " + shortTeamName(game.homeTeam, sportLabel),
+    gameLabel: matchupText(sportLabel, shortTeamName(game.awayTeam, sportLabel), shortTeamName(game.homeTeam, sportLabel)),
     betDetail: formatPickLabel(p.betDetail, p.betType, p.line) ?? betTypeLabel(p.betType),
     odds: p.odds,
     units: p.units,

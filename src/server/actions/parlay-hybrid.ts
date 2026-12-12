@@ -14,7 +14,7 @@
 // event / market / outcome / point; the server reads the rest. The Standard
 // generator (actions/parlay-generate.ts) is not touched by either.
 import { requireUser } from "@/server/auth";
-import { LIVE_SPORTS } from "@/server/data/odds";
+import { PARLAY_SPORTS } from "@/server/data/odds";
 import { prisma } from "@/lib/prisma";
 import { getAltLaddersAwaitingClaims } from "@/server/data/alt-ladders";
 import { loadGeneratorSnapshot } from "@/server/data/generator-snapshot";
@@ -28,7 +28,7 @@ import { oddsApiRequestKeys } from "@/lib/sport-seasons";
 import { recordGeneratorRun } from "@/server/data/generator-runs";
 import { TraceCollector, hybridScoringVersion } from "@/lib/parlay/run-trace";
 
-const LIVE_LABELS = new Set(LIVE_SPORTS.map((s) => s.label));
+const LIVE_LABELS = new Set(PARLAY_SPORTS.map((s) => s.label));
 
 export async function hybridGenerateAction(request: HybridGenerateRequest): Promise<HybridGenerateResponse | ParlayRejection> {
   const user = await requireUser();
@@ -55,7 +55,7 @@ export async function hybridGenerateAction(request: HybridGenerateRequest): Prom
       loadSnapshot: (scope) => loadGeneratorSnapshot(user.id, scope, now, trace),
       getLadders: (requests) => getAltLaddersAwaitingClaims(requests),
       getSwings: (args) => getRecentSwings(args),
-      leagueKey: (label) => LIVE_SPORTS.find((s) => s.label === label)?.key,
+      leagueKey: (label) => PARLAY_SPORTS.find((s) => s.label === label)?.key,
       trace,
     });
   } catch (err) {
@@ -71,7 +71,7 @@ export async function hybridFanDuelLinkAction(legs: HybridLinkLegInput[]): Promi
   await requireUser();
   const now = new Date();
   // A league's own key, plus its preseason key while one is open.
-  const allowed = new Set(LIVE_SPORTS.flatMap((s) => oddsApiRequestKeys(s.key, now)));
+  const allowed = new Set(PARLAY_SPORTS.flatMap((s) => oddsApiRequestKeys(s.key, now)));
   const parsed = parseHybridLinkLegs(legs, allowed);
   if ("error" in parsed) return parsed;
 
