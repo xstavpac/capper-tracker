@@ -9,13 +9,19 @@
 //   7. a would-be PUSH mid-game reads TIED (level moneyline, exact landing)
 //   8. no live meaning for the slice / bet -> PENDING
 //   9. an over/under whose slice is in play -> PENDING until the number passes
-//      the line, then Over WINNING / Under LOSING (liveOverUnderOutcome)
+//      the line, then Over WINNING / Under LOSING (liveOverUnderOutcome);
+//      below the line a full-game total / team total goes by pace
+//      (livePaceOutcome) once PACE_MIN_FRACTION of regulation is played
 //  10. a spread in play -> PENDING until the slice's first segment is done
 //      (liveSpreadReady), then valued as before
 // Pure: imports lib/settle.ts only. Run with:
 //   npx tsx src/lib/settle-provisional-acceptance-test.ts
 import {
   clockMinutesLeft,
+  fractionPlayed,
+  livePaceOutcome,
+  PACE_MIN_FRACTION,
+  paceProjection,
   liveSpreadReady,
   provisionalOutcome,
   spreadWaitFor,
@@ -158,7 +164,9 @@ expect("Over at tip-off 0-0 -> PENDING", provisionalOutcome(ou({ line: 220.5, to
 expect("Under at tip-off 0-0 -> PENDING", provisionalOutcome(ou({ line: 220.5, totalSide: "UNDER" }), null, game({ currentPeriod: 1, score: s(0, 0) })), "PENDING");
 expect("Over past the line mid-game -> WINNING", provisionalOutcome(ou({ line: 150.5, totalSide: "OVER" }), null, game({ currentPeriod: 4, score: s(80, 75) })), "WINNING");
 expect("Under past the line mid-game -> LOSING", provisionalOutcome(ou({ line: 150.5, totalSide: "UNDER" }), null, game({ currentPeriod: 4, score: s(80, 75) })), "LOSING");
-expect("Over one below the line in OT -> PENDING", provisionalOutcome(ou({ line: 156, totalSide: "OVER" }), null, game({ currentPeriod: 5, score: s(80, 75) })), "PENDING");
+// Overtime counts as the game nearly over: the projection is the current number (no divide past 100%).
+expect("Over one below the line in OT -> LOSING (pace: OT = nearly over)", provisionalOutcome(ou({ line: 156, totalSide: "OVER" }), null, game({ currentPeriod: 5, score: s(80, 75) })), "LOSING");
+expect("Under one below the line in OT -> WINNING", provisionalOutcome(ou({ line: 156, totalSide: "UNDER" }), null, game({ currentPeriod: 5, score: s(80, 75) })), "WINNING");
 expect("Over with no period from the feed, not past -> PENDING", provisionalOutcome(ou({ line: 220.5, totalSide: "OVER" }), null, game({ currentPeriod: null, score: s(70, 60) })), "PENDING");
 expect("team total Over, team not past -> PENDING", provisionalOutcome(ou({ betType: "TEAM_TOTAL", side: "HOME", line: 110.5, totalSide: "OVER" }), null, game({ score: s(80, 75) })), "PENDING");
 expect("team total Over, team past -> WINNING", provisionalOutcome(ou({ betType: "TEAM_TOTAL", side: "HOME", line: 79.5, totalSide: "OVER" }), null, game({ score: s(80, 75) })), "WINNING");
@@ -222,6 +230,75 @@ expect("final game, spread -> normal settle (from 0-0 rules: none)", provisional
 // Moneylines are unchanged: valued from the opening tip.
 expect("ML unchanged at tip-off 0-0 -> TIED", provisionalOutcome(spec({}), null, game({ currentPeriod: 1, clock: "12:00", score: s(0, 0) })), "TIED");
 expect("ML unchanged early in Q1, home up -> WINNING", provisionalOutcome(spec({}), null, game({ currentPeriod: 1, clock: "10:00", score: s(5, 2) })), "WINNING");
+
+
+// 11. Pace (livePaceOutcome): a full-game total / team total below its line goes by
+//     current number / fraction of regulation played, once PACE_MIN_FRACTION is played.
+{
+  const nba = (period: number, clock: string | null, home: number, away: number) =>
+    game({ sportKey: "basketball_nba", currentPeriod: period, clock, score: s(home, away) });
+  const near = (a: number | null, b: number) => a !== null && Math.abs(a - b) < 1e-9;
+  // Fraction played, clocked sports.
+  expect("fraction: NBA Q1 12:00 -> 0", fractionPlayed(nba(1, "12:00", 0, 0)), 0);
+  expect("fraction: NBA halftime (Q2 0:00) -> 0.5", fractionPlayed(nba(2, "0:00", 55, 50)), 0.5);
+  expect("fraction: NBA Q3 6:00 -> 0.625", fractionPlayed(nba(3, "6:00", 70, 70)), 0.625);
+  expect("fraction: NBA OT -> 1 (never past 100%)", fractionPlayed(nba(5, "3:00", 110, 110)), 1);
+  expect("fraction: NBA no readable clock -> null", fractionPlayed(nba(3, null, 70, 70)), null);
+  expect("fraction: NBA no period -> null", fractionPlayed(game({ currentPeriod: null, clock: "5:00" })), null);
+  expect("fraction: NCAAB 2nd half 10:00 -> 0.75", fractionPlayed(game({ sportKey: "basketball_ncaab", currentPeriod: 2, clock: "10:00" })), 0.75);
+  expect("fraction: NFL Q2 7:30 -> 0.375", fractionPlayed(game({ sportKey: "americanfootball_nfl", currentPeriod: 2, clock: "7:30" })), 0.375);
+  expect("fraction: NHL P2 10:00 -> 0.5", fractionPlayed(game({ sportKey: "icehockey_nhl", currentPeriod: 2, clock: "10:00" })), 0.5);
+  expect("fraction: NHL OT -> 1", fractionPlayed(game({ sportKey: "icehockey_nhl", currentPeriod: 4, clock: "2:00" })), 1);
+  // MLB: 18 half-innings, a half in progress counted as half played.
+  const mlb = (inning: number, half: string, home = 0, away = 0) =>
+    game({ sportKey: "baseball_mlb", currentPeriod: inning, inningHalf: half, clock: null, score: s(home, away) });
+  expect("fraction: MLB Top 1 -> 0.5/18", fractionPlayed(mlb(1, "Top")), 0.5 / 18);
+  expect("fraction: MLB Middle 5 -> 9/18", fractionPlayed(mlb(5, "Middle")), 0.5);
+  expect("fraction: MLB Bottom 5 -> 9.5/18", fractionPlayed(mlb(5, "Bottom")), 9.5 / 18);
+  expect("fraction: MLB End 9 -> 1", fractionPlayed(mlb(9, "End")), 1);
+  expect("fraction: MLB extra innings -> 1", fractionPlayed(mlb(11, "Top")), 1);
+  expect("fraction: MLB no half -> null", fractionPlayed(mlb(5, "")), null);
+
+  // Thresholds: nothing before them.
+  expect("thresholds per sport", PACE_MIN_FRACTION, {
+    basketball_nba: 0.1, basketball_wnba: 0.1, basketball_ncaab: 0.1,
+    americanfootball_nfl: 0.15, americanfootball_ncaaf: 0.15, icehockey_nhl: 0.15, baseball_mlb: 0.15,
+  });
+  expect("NBA Q1 8:00 (8% played): Over stays PENDING", provisionalOutcome(ou({ line: 220.5, totalSide: "OVER" }), null, nba(1, "8:00", 12, 10)), "PENDING");
+  expect("NBA Q1 6:00 (12.5% played) 16-14: projection 240", paceProjection(30, nba(1, "6:00", 16, 14)), 240);
+  expect("NBA Q1 6:00 16-14: Over 220.5 -> WINNING (on pace for 240)", provisionalOutcome(ou({ line: 220.5, totalSide: "OVER" }), null, nba(1, "6:00", 16, 14)), "WINNING");
+  expect("NBA Q1 6:00 16-14: Under 220.5 -> LOSING", provisionalOutcome(ou({ line: 220.5, totalSide: "UNDER" }), null, nba(1, "6:00", 16, 14)), "LOSING");
+  expect("NBA halftime 50-48: Over 220.5 -> LOSING (on pace for 196)", provisionalOutcome(ou({ line: 220.5, totalSide: "OVER" }), null, nba(2, "0:00", 50, 48)), "LOSING");
+  expect("NBA halftime 50-48: Under 220.5 -> WINNING", provisionalOutcome(ou({ line: 220.5, totalSide: "UNDER" }), null, nba(2, "0:00", 50, 48)), "WINNING");
+  expect("NBA halftime 55-55: Over 220 -> TIED (on pace exactly for the line)", provisionalOutcome(ou({ line: 220, totalSide: "OVER" }), null, nba(2, "0:00", 55, 55)), "TIED");
+  // The pace can flip a pick back and forth during a game.
+  expect("NBA Q3 6:00 72-70 (142 of 0.625): Over 225.5 -> WINNING", provisionalOutcome(ou({ line: 225.5, totalSide: "OVER" }), null, nba(3, "6:00", 72, 70)), "WINNING");
+  expect("NBA Q4 6:00 92-90 (182 of 0.875): Over 225.5 -> LOSING", provisionalOutcome(ou({ line: 225.5, totalSide: "OVER" }), null, nba(4, "6:00", 92, 90)), "LOSING");
+  // Past the line is still called at once, whatever the pace.
+  expect("NBA Q1 10:00 past the line: Over 3.5 at 4-2 -> WINNING (called, before the threshold)", provisionalOutcome(ou({ line: 3.5, totalSide: "OVER" }), null, nba(1, "10:00", 4, 2)), "WINNING");
+  // Team totals read the team's own score.
+  expect("team total: Lakers (home) Over 112.5 at halftime 60-40 -> WINNING (on pace for 120)", provisionalOutcome(ou({ betType: "TEAM_TOTAL", side: "HOME", line: 112.5, totalSide: "OVER" }), null, nba(2, "0:00", 60, 40)), "WINNING");
+  expect("team total: Celtics (away) Over 112.5 at halftime 60-40 -> LOSING (on pace for 80)", provisionalOutcome(ou({ betType: "TEAM_TOTAL", side: "AWAY", line: 112.5, totalSide: "OVER" }), null, nba(2, "0:00", 60, 40)), "LOSING");
+  expect("team total: Celtics Under 112.5 at halftime 60-40 -> WINNING", provisionalOutcome(ou({ betType: "TEAM_TOTAL", side: "AWAY", line: 112.5, totalSide: "UNDER" }), null, nba(2, "0:00", 60, 40)), "WINNING");
+  // Period totals do not use pace: they keep the passed-the-line rule.
+  expect("NBA 1H Over 112.5 in Q2 6:00 at 50-45: no pace -> PENDING", provisionalOutcome(ou({ period: "FIRST_HALF", line: 112.5, totalSide: "OVER" }), null, nba(2, "6:00", 50, 45)), "PENDING");
+  expect("NBA Q1 Over 55.5 in Q1 6:00 at 20-18: no pace -> PENDING", provisionalOutcome(ou({ period: "FIRST_QUARTER", line: 55.5, totalSide: "OVER" }), null, nba(1, "6:00", 20, 18)), "PENDING");
+  // Hockey and baseball.
+  const nhl = (period: number, clock: string, home: number, away: number) =>
+    game({ sportKey: "icehockey_nhl", currentPeriod: period, clock, score: s(home, away) });
+  expect("NHL P1 12:00 (13% played) 1-0: Over 6.5 stays PENDING", provisionalOutcome(ou({ line: 6.5, totalSide: "OVER" }), null, nhl(1, "12:00", 1, 0)), "PENDING");
+  expect("NHL P2 10:00 2-1: Over 6.5 -> LOSING (on pace for 6)", provisionalOutcome(ou({ line: 6.5, totalSide: "OVER" }), null, nhl(2, "10:00", 2, 1)), "LOSING");
+  expect("NHL P2 10:00 2-2: Over 6.5 -> WINNING (on pace for 8)", provisionalOutcome(ou({ line: 6.5, totalSide: "OVER" }), null, nhl(2, "10:00", 2, 2)), "WINNING");
+  expect("NHL OT 3-3: Under 6.5 -> WINNING (OT = nearly over, projection 6)", provisionalOutcome(ou({ line: 6.5, totalSide: "UNDER" }), null, nhl(4, "4:00", 3, 3)), "WINNING");
+  expect("MLB Top 2 (2.5 of 18 half-innings) 1-0: Under 8.5 stays PENDING", provisionalOutcome(ou({ line: 8.5, totalSide: "UNDER" }), null, mlb(2, "Top", 1, 0)), "PENDING");
+  expect("MLB Middle 2 1-0: Under 8.5 -> WINNING (on pace for 6)", provisionalOutcome(ou({ line: 8.5, totalSide: "UNDER" }), null, mlb(2, "Middle", 1, 0)), "WINNING");
+  expect("MLB Middle 5 3-2: Over 8.5 -> WINNING (on pace for 10)", provisionalOutcome(ou({ line: 8.5, totalSide: "OVER" }), null, mlb(5, "Middle", 3, 2)), "WINNING");
+  expect("MLB extra innings 4-4: Over 8.5 -> LOSING (projection 8)", provisionalOutcome(ou({ line: 8.5, totalSide: "OVER" }), null, mlb(10, "Top", 4, 4)), "LOSING");
+  // Without a readable clock the pick keeps the old rule (no guess from finished periods alone).
+  expect("NBA Q3, no clock, below the line -> PENDING", provisionalOutcome(ou({ line: 220.5, totalSide: "OVER" }), null, nba(3, null, 70, 68)), "PENDING");
+  expect("livePaceOutcome alone: too early -> PENDING", livePaceOutcome(4, 220.5, "OVER", nba(1, "11:00", 2, 2)), "PENDING");
+  expect("paceProjection: MLB Middle 5, 5 runs -> 10", near(paceProjection(5, mlb(5, "Middle")), 10), true);
+}
 
 if (failures > 0) {
   console.log(`\n${failures} assertion(s) failed`);

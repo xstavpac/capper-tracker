@@ -301,6 +301,8 @@ const PROVISIONAL: Record<"WIN" | "LOSS" | "PUSH", ProvisionalOutcome> = { WIN: 
 // up, so the current number is not a result: the pick stays PENDING until the
 // number has passed the line, and from then on it can't reverse - the Over is
 // WINNING, the Under LOSING. Landing exactly on the line is not past it.
+// Below the line, a full-game total / team total then goes by livePaceOutcome
+// (provisionalOutcome); period totals stay PENDING.
 // The one rule for every live over/under the score feed can value (TOTAL, and
 // TEAM_TOTAL with its team's own score), in the browser and in the grade-picks
 // cron's live snapshot alike (both through provisionalOutcome). Live display only:
@@ -361,6 +363,77 @@ function sliceElapsed(range: { first: number }, game: ProvisionalGameState): num
   return (p - range.first) * len + (left === null ? 0 : Math.max(0, len - left));
 }
 
+// ---------------------------------------------------------------------------
+// Pace: a full-game total or team total that has not passed its line yet
+//
+// Below the line, the running number alone says nothing (a total only goes up), so the pick is
+// valued on its pace: projected = current number / fraction of regulation played. Over is
+// WINNING when the projection is above the line, LOSING below; Under the other way round; exactly
+// on the line reads TIED. Overtime and extra innings count as the game nearly over (the fraction
+// is capped at 1, so the projection is the current number). Live display only: grading never
+// reads this. Game totals and team totals only - period totals (1H, Q1, F5, P1 ...) keep
+// liveOverUnderOutcome alone, and player props never get here (settleOutcome can't settle them).
+
+// How much of regulation must be played before pace counts; until then the pick stays PENDING,
+// so the first minutes' swings don't move the line.
+//   NBA / WNBA / NCAAB: 10% (NBA ~4.8 of 48 minutes, WNBA and NCAAB 4 of 40)
+//   NFL / NCAAF: 15% (9 of 60 minutes: 6:00 left in Q1)
+//   NHL: 15% (9 of 60 minutes into P1)
+//   MLB: 15% of 18 half-innings (from the middle of the 2nd)
+export const PACE_MIN_FRACTION: Record<string, number> = {
+  basketball_nba: 0.1,
+  basketball_wnba: 0.1,
+  [SETTLE_NCAAB_SPORT_KEY]: 0.1,
+  americanfootball_nfl: 0.15,
+  americanfootball_ncaaf: 0.15,
+  [NHL_SPORT_KEY]: 0.15,
+  [MLB_SPORT_KEY]: 0.15,
+};
+
+// The fraction of regulation played, 0..1, or null when the feed can't tell. Clocked sports need a
+// readable period clock (counting only finished periods would undercount the time and inflate the
+// projection). MLB counts half-innings, a half in progress as half played. Past regulation
+// (overtime, extra innings): 1.
+export function fractionPlayed(game: ProvisionalGameState): number | null {
+  const p = game.currentPeriod;
+  const regulation = REGULATION_PERIODS[game.sportKey];
+  if (p === null || regulation === undefined) return null;
+  if (p > regulation) return 1;
+  if (game.sportKey === MLB_SPORT_KEY) {
+    const half = (game.inningHalf ?? "").toLowerCase();
+    let done: number;
+    if (half.startsWith("end")) done = 2 * p;
+    else if (half.startsWith("mid")) done = 2 * p - 1;
+    else if (half.startsWith("bot")) done = 2 * p - 0.5;
+    else if (half.startsWith("top")) done = 2 * p - 1.5;
+    else return null;
+    return Math.min(1, Math.max(0, done / (2 * regulation)));
+  }
+  const len = PERIOD_MINUTES[game.sportKey];
+  const left = clockMinutesLeft(game.clock);
+  if (len === undefined || left === null) return null;
+  const elapsed = (p - 1) * len + Math.max(0, len - Math.min(len, left));
+  return Math.min(1, Math.max(0, elapsed / (regulation * len)));
+}
+
+// The number projected to the end of regulation at the current pace, or null while it's too early
+// (PACE_MIN_FRACTION) or the feed can't tell how far along the game is.
+export function paceProjection(value: number, game: ProvisionalGameState): number | null {
+  const f = fractionPlayed(game);
+  const min = PACE_MIN_FRACTION[game.sportKey];
+  if (f === null || min === undefined || f < min || f <= 0) return null;
+  return value / f;
+}
+
+// A full-game over/under below its line, valued on pace (see above).
+export function livePaceOutcome(value: number, line: number, direction: "OVER" | "UNDER", game: ProvisionalGameState): ProvisionalOutcome {
+  const projected = paceProjection(value, game);
+  if (projected === null) return "PENDING";
+  const diff = Math.round((projected - line) * 1e6);
+  if (diff === 0) return "TIED";
+  return (diff > 0) === (direction === "OVER") ? "WINNING" : "LOSING";
+}
+
 // How far into the slice a spread waits before it is valued live, in
 // sliceElapsed's unit, or null for a sport with no such measure.
 //   - full game: the game's first segment - Q1 (NBA, WNBA, NFL, NCAAF), P1 (NHL),
@@ -407,7 +480,9 @@ export function liveSpreadReady(range: { first: number; last: number }, game: Pr
 // LOSING for either team - that is how it settles if regulation ended now.
 // A final game reads the same way; the official result is settleOutcome's.
 // Over/unders whose slice is still in play are the exception: see
-// liveOverUnderOutcome (PENDING until the number passes the line). Spreads in
+// liveOverUnderOutcome (PENDING until the number passes the line) - except that a
+// full-game total or team total below its line goes by its pace (livePaceOutcome)
+// once enough of regulation is played. Spreads in
 // play wait for liveSpreadReady (the slice's first segment, or half of a
 // period slice) before they read Winning / Losing / Tied.
 export function provisionalOutcome(
@@ -436,9 +511,14 @@ export function provisionalOutcome(
   if (sliceInPlay && spec.betType === "SPREAD" && !liveSpreadReady(range, game)) return "PENDING";
   if (sliceInPlay && isOverUnder(spec.betType) && spec.period !== "REGULATION") {
     if (spec.line === null || spec.totalSide === null) return "PENDING";
-    if (spec.betType === "TOTAL") return liveOverUnderOutcome(scores.home + scores.away, spec.line, spec.totalSide);
-    if (spec.side !== "HOME" && spec.side !== "AWAY") return "PENDING";
-    return liveOverUnderOutcome(spec.side === "HOME" ? scores.home : scores.away, spec.line, spec.totalSide);
+    let value: number;
+    if (spec.betType === "TOTAL") value = scores.home + scores.away;
+    else if (spec.side === "HOME" || spec.side === "AWAY") value = spec.side === "HOME" ? scores.home : scores.away;
+    else return "PENDING";
+    const passed = liveOverUnderOutcome(value, spec.line, spec.totalSide);
+    // Past the line is a result; below it, a full-game total goes by its pace (livePaceOutcome).
+    if (passed !== "PENDING" || spec.period !== "FULL_GAME") return passed;
+    return livePaceOutcome(value, spec.line, spec.totalSide, game);
   }
 
   const outcome = settleOutcome(spec, scores.home, scores.away);

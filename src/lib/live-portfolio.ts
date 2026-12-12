@@ -4,8 +4,12 @@
 //   - A graded pick (WIN / LOSS / PUSH) counts at its official net units.
 //   - A live pick counts provisionally (provisionalOutcome, lib/settle.ts):
 //     WINNING = +winUnits(units, odds), LOSING = -units, TIED = 0.
-//     An over/under in play stays Pending (0, not at risk) until the number has
-//     passed the line (liveOverUnderOutcome): then Over WINNING, Under LOSING.
+//     An over/under in play is called once the number has passed the line
+//     (liveOverUnderOutcome): Over WINNING, Under LOSING. Below the line, a
+//     full-game total or team total goes by its pace (livePaceOutcome: current
+//     number / fraction of regulation played, against the line) once 10-15% of
+//     regulation is played, and stays Pending (0, not at risk) before that.
+//     Period totals stay Pending until the line is passed.
 //     A spread in play stays Pending until its slice's first segment is done
 //     (liveSpreadReady: Q1 / P1 / 10 NCAAB minutes / three innings, or halfway
 //     through a 1H / F5 / quarter / period slice).
