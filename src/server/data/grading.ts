@@ -46,6 +46,7 @@ import {
 } from "@/lib/bet-line";
 import { NCAAB_CANONICAL_SUFFIX, NCAAF_CANONICAL_SUFFIX, stripTeamNamesFromPlayerName } from "@/lib/parse-catalog";
 import { NCAAB_SPORT_KEY, PICK_GATED_SPORT_KEYS, finalsWithPicks, type PickTeamPair } from "@/lib/final-pick-gate";
+import { MMA_SPORT_KEY } from "@/lib/ufc-fights";
 import {
   recordGradeFailures,
   clearGradeFailures,
@@ -1125,6 +1126,11 @@ export function resolveOutcome(
     !ncaabGradesPeriod(pick.period)
   )
     return null;
+
+  // MMA (UFC fights): only a full-fight moneyline grades. A fight's stored score is 1-0 for the winner (lib/ufc-fights.ts),
+  // which a total or a spread would read as points; round totals, goes the distance and every other fight bet stay
+  // PENDING until they get their own grading.
+  if (game.sportKey === MMA_SPORT_KEY && !(pick.betType === "MONEYLINE" && pick.period === "FULL_GAME")) return null;
 
   // NRFI has its own dedicated first-inning score source and ignores period.
   if (pick.betType === "NRFI") {

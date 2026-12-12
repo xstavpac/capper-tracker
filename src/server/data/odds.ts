@@ -18,6 +18,7 @@ import { getBoardGamesProjection, readOddsEvents, readSnapshotData, type OddsEve
 import { OddsSnapshotMissingError, readSnapshotOrSeed, type OddsSeedDeps } from "@/server/data/odds-seed-claim";
 import { getStoredSchedule, getUpcomingScheduleGames } from "@/server/data/schedule-store";
 import { scheduleWindowKeys } from "@/lib/schedule-store";
+import { MMA_LABEL, MMA_SPORT_KEY, ufcEventsToGames } from "@/lib/ufc-fights";
 
 // Live scores are current-ish data polled every 25s per open /live tab -
 // keep the window tight (env-overridable, clamped 1-300s).
@@ -186,7 +187,14 @@ export const LIVE_SPORTS = [
   { key: "basketball_wnba", label: "WNBA" },
   { key: "americanfootball_ncaaf", label: "NCAAF" },
   { key: "basketball_ncaab", label: "NCAAB" },
+  // UFC fights (lib/ufc-fights.ts): moneylines only for now. The Odds API's one MMA key carries every promotion; the
+  // snapshot keeps only fights on ESPN's UFC card, and is fetched only on a UFC card day (ufcCardToday).
+  { key: MMA_SPORT_KEY, label: MMA_LABEL },
 ];
+
+// The leagues the parlay tools (Auto-Generate, the FanDuel-linked hybrid builder, My Parlays) build from. MMA is left
+// out until those tools are reviewed for fights: they read spreads and totals and buy live FanDuel prices.
+export const PARLAY_SPORTS = LIVE_SPORTS.filter((s) => s.key !== MMA_SPORT_KEY);
 
 // Exported for nfl-prop-odds.ts's event-level fetch, which is otherwise the
 // same "hit the Odds API, read the usage headers" pattern as everything
@@ -873,7 +881,15 @@ export async function seedOddsSnapshot(
 }
 
 const BULK_MARKET_KEYS = ["h2h", "spreads", "totals"];
-const ODDS_MARKET_PARAMS = "&regions=us&markets=" + BULK_MARKET_KEYS.join(",") + "&oddsFormat=american";
+// MMA has no spreads, and this step grades moneylines only, so its bulk request asks for h2h alone: 1 credit a call
+// instead of 3.
+const MMA_BULK_MARKET_KEYS = ["h2h"];
+export function bulkMarketKeys(sportKey: string): string[] {
+  return sportKey === MMA_SPORT_KEY ? MMA_BULK_MARKET_KEYS : BULK_MARKET_KEYS;
+}
+function oddsMarketParams(sportKey: string): string {
+  return "&regions=us&markets=" + bulkMarketKeys(sportKey).join(",") + "&oddsFormat=american";
+}
 
 // persistOddsApiUsage writes to a DB table this file doesn't otherwise touch
 // on this path - a write failure there (a transient DB blip, a migration not
@@ -891,7 +907,7 @@ async function recordBulkUsage(
   caller: "odds-seed" | "odds-backfill"
 ): Promise<void> {
   try {
-    await persistOddsApiUsage({ sportKey, marketsRequested: BULK_MARKET_KEYS, eventsRequested, credits, httpStatus, caller });
+    await persistOddsApiUsage({ sportKey, marketsRequested: bulkMarketKeys(sportKey), eventsRequested, credits, httpStatus, caller });
   } catch (err) {
     console.error(
       "[odds-api-usage] failed to persist usage log - odds fetch continues unaffected",
@@ -969,7 +985,7 @@ export async function fetchMergedOddsListing(
   for (let i = 0; i < requestKeys.length; i++) {
     const requestSportKey = requestKeys[i];
     const isPrimary = i === 0;
-    const url = BASE_URL + "/sports/" + requestSportKey + "/odds/?apiKey=" + apiKey + ODDS_MARKET_PARAMS;
+    const url = BASE_URL + "/sports/" + requestSportKey + "/odds/?apiKey=" + apiKey + oddsMarketParams(sportKey);
 
     // The primary key retries transient failures (a thrown network error or a
     // 5xx) up to ODDS_FETCH_MAX_RETRIES times. A 4xx (401 plan exhausted, 429
@@ -1144,6 +1160,19 @@ async function getOddsForSportUncached(
   }
   if (!fetchIfMissing) throw new OddsSnapshotMissingError(sportKey, fetchDate);
 
+  // MMA: the Odds API is asked only on a UFC card day. Any other day stores an empty row, so the day's readers find
+  // it and stop asking (one small write a day instead of a missed read on every page load), and spends nothing. If
+  // the ESPN check was wrong on a card day, the backfill cron (same check) fills the row later the same day.
+  if (sportKey === MMA_SPORT_KEY && !(await ufcCardToday())) {
+    await prisma.oddsSnapshot.upsert({
+      where: { sportKey_fetchDate: { sportKey, fetchDate } },
+      update: {},
+      create: { sportKey, fetchDate, data: [] as any },
+      select: { id: true },
+    });
+    return { games: [], status: "off_season", credits: null, fetchDate };
+  }
+
   const apiKey = process.env.ODDS_API_KEY;
   if (!apiKey) {
     console.error("[getOddsForSport] no ODDS_API_KEY configured", JSON.stringify({ sportKey, fetchDate }));
@@ -1171,7 +1200,8 @@ async function getOddsForSportUncached(
   if (primaryFailed) return { games: [], status: "fetch_failed", credits, fetchDate };
 
   const fetchedAt = new Date();
-  const games: OddsGame[] = mergedRaw
+  const listed = sportKey === MMA_SPORT_KEY ? keepUfcFights(mergedRaw, await getLiveScoresForSport(MMA_SPORT_KEY)) : mergedRaw;
+  const games: OddsGame[] = listed
     // The whole point of caching once/day is to lock in pregame lines - but
     // that only holds if this is the day's first fetch AND it happens before
     // any of that day's games start. Neither is guaranteed: the scheduled
@@ -1368,6 +1398,9 @@ export async function backfillOddsForSport(sportKey: string): Promise<{ added: n
   const apiKey = process.env.ODDS_API_KEY;
   if (!apiKey) return { added: 0, status: "no_api_key" };
 
+  // MMA: only on a UFC card day, the same check as the daily seed (getOddsForSportUncached).
+  if (sportKey === MMA_SPORT_KEY && !(await ufcCardToday())) return { added: 0, status: "off_season" };
+
   const existingIds = new Set(existingGames.map((g) => g.id));
 
   // Credit-cost guard: once every game already cached for today has started,
@@ -1402,7 +1435,8 @@ export async function backfillOddsForSport(sportKey: string): Promise<{ added: n
   if (primaryFailed) return { added: 0, status: "fetch_failed" };
 
   const fetchedAt = new Date();
-  const freshGames: OddsGame[] = mergedRaw
+  const listed = sportKey === MMA_SPORT_KEY ? keepUfcFights(mergedRaw, await getLiveScoresForSport(MMA_SPORT_KEY)) : mergedRaw;
+  const freshGames: OddsGame[] = listed
     // Identical pregame-only guarantee as getOddsForSport's own fetch - a
     // game already under way must never get captured at all here either, so
     // an in-play price can't sneak into the cache as if it were the pregame
@@ -1748,6 +1782,55 @@ async function getEspnScores(
   return games;
 }
 
+// UFC fights from ESPN's free UFC scoreboard: one game per fight (lib/ufc-fights.ts). Three requests: the default
+// scoreboard (ESPN's current or next card, so a card later this week is matchable when picks arrive days ahead), plus
+// yesterday and today by Eastern date (a card that ran past midnight, and today's card once it is under way).
+export async function getUfcLiveScores(): Promise<ScoreGame[]> {
+  const fmt = (d: Date) => easternDateKey(d).replace(/-/g, "");
+  const now = new Date();
+  const base = "https://site.api.espn.com/apis/site/v2/sports/mma/ufc/scoreboard";
+  const read = async (url: string): Promise<any[]> => {
+    try {
+      const res = await fetch(url);
+      if (!res.ok) {
+        console.error("[getUfcLiveScores] non-ok response", JSON.stringify({ url, status: res.status }));
+        return [];
+      }
+      const data = await res.json();
+      return Array.isArray(data?.events) ? data.events : [];
+    } catch (err) {
+      console.error("[getUfcLiveScores] fetch threw", JSON.stringify({ url, error: err instanceof Error ? err.message : String(err) }));
+      return [];
+    }
+  };
+  const perRequest = await Promise.all([
+    read(base),
+    read(base + "?dates=" + fmt(new Date(now.getTime() - 86400000))),
+    read(base + "?dates=" + fmt(now)),
+  ]);
+  return ufcEventsToGames(perRequest.flat(), now) as ScoreGame[];
+}
+
+// Whether a UFC fight on ESPN's card starts later today (Eastern) and has not started yet: the only days the Odds API
+// is asked for MMA odds. Reads the same cached score feed every page already reads, so the check itself is free.
+export async function ufcCardToday(now: Date = new Date()): Promise<boolean> {
+  const today = easternDateKey(now);
+  const fights = await getLiveScoresForSport(MMA_SPORT_KEY).catch(() => [] as ScoreGame[]);
+  return fights.some((g) => g.status === "preview" && easternDateKey(new Date(g.commenceTime)) === today);
+}
+
+// The Odds API's MMA listing carries every promotion. Only fights whose two fighters are on ESPN's UFC feed are kept,
+// so the stored snapshot holds UFC fights and nothing else.
+export function keepUfcFights<T extends { homeTeam: string; awayTeam: string }>(games: T[], ufcFights: { homeTeam: string; awayTeam: string }[]): T[] {
+  return games.filter((g) =>
+    ufcFights.some(
+      (f) =>
+        (teamNamesMatch(g.homeTeam, f.homeTeam, MMA_SPORT_KEY) && teamNamesMatch(g.awayTeam, f.awayTeam, MMA_SPORT_KEY)) ||
+        (teamNamesMatch(g.homeTeam, f.awayTeam, MMA_SPORT_KEY) && teamNamesMatch(g.awayTeam, f.homeTeam, MMA_SPORT_KEY))
+    )
+  );
+}
+
 export function getNbaLiveScores(): Promise<ScoreGame[]> {
   return getEspnScores("basketball/nba", { logos: true });
 }
@@ -2017,6 +2100,9 @@ export const RESOLVABLE_SPORT_KEYS = [
   // NCAAB: FULL_GAME and FIRST_HALF grade; every other period stays PENDING
   // (resolveOutcome's NCAAB period guard in grading.ts).
   "basketball_ncaab",
+  // MMA (UFC only): ESPN's free UFC scoreboard, one game per fight (getUfcLiveScores). Moneylines grade; every other
+  // bet type stays PENDING (resolveOutcome's MMA guard in grading.ts).
+  MMA_SPORT_KEY,
   // NHL: free score source (getNhlLiveScores) is confirmed live and has an
   // acceptance test; full-game grading needs no NHL-specific code (see
   // nhl-grading-acceptance-test.ts), and per-period grading (P1-P3) is wired
@@ -2047,6 +2133,7 @@ async function dispatchLiveScoresForSport(sportKey: string): Promise<ScoreGame[]
   if (sportKey === "baseball_mlb") return getMlbLiveScores();
   if (sportKey === "basketball_nba") return getNbaLiveScores();
   if (sportKey === "basketball_wnba") return getWnbaLiveScores();
+  if (sportKey === MMA_SPORT_KEY) return getUfcLiveScores();
   if (sportKey === "americanfootball_nfl") {
     // ESPN's scoreboard is free either way, but off-season it's just
     // preseason noise - gating it keeps preseason games out of live

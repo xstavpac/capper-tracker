@@ -8,7 +8,7 @@ import { cachedByTag } from "@/server/data/cached";
 import { cacheKeys } from "@/lib/cache-keys";
 import { loadGeneratorSnapshot } from "@/server/data/generator-snapshot";
 import { loadMyParlays } from "@/server/data/my-parlays";
-import { LIVE_SPORTS } from "@/server/data/odds";
+import { PARLAY_SPORTS } from "@/server/data/odds";
 import { qualifiedPicks } from "@/lib/parlay/generator";
 import { clampMinWinPct } from "@/lib/parlay/gate";
 import { openTicketsOf } from "@/lib/parlay/exposure";
@@ -16,7 +16,7 @@ import { eligibleUnused, type EligibleUnused } from "@/lib/parlay/eligible-unuse
 
 export const ELIGIBLE_TTL_SECONDS = 5 * 60;
 
-const LIVE_LABELS = LIVE_SPORTS.map((s) => s.label);
+const LIVE_LABELS = PARLAY_SPORTS.map((s) => s.label);
 
 // Leagues from the client: only Live's labels, deduped; none valid (or none sent) is every league.
 export function eligibleLeagues(raw: unknown): string[] {

@@ -294,7 +294,10 @@ export async function insertPicksInTransaction(
   const evNow = new Date();
   const evStamp = (row: PickInsertData) => {
     const sportName = sportNameById.get(row.sportId);
-    const sportHasOdds = Boolean(sportName && LIVE_SPORTS.some((s) => s.label.toUpperCase() === sportName.toUpperCase()));
+    // MMA's snapshot is moneylines on UFC card days only; +EV checks for fights are not built yet.
+    const sportHasOdds = Boolean(
+      sportName && sportName.toUpperCase() !== "MMA" && LIVE_SPORTS.some((s) => s.label.toUpperCase() === sportName.toUpperCase())
+    );
     return evInsertColumns(row, { sportHasOdds, now: evNow });
   };
   const stamp = (row: PickInsertData) => {

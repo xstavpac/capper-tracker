@@ -327,7 +327,7 @@ check("withSportKey stamps every row and leaves the rest", pool, [
 check("a pool row stamped NCAAB is guarded", resolveOutcome(Q1_OVER, { ...GAME, ...withSportKey([{}], NCAAB_SPORT_KEY)[0] }), null);
 
 // ---- the pick gate: NCAAB persists only finals a pending pick names ----
-check("NCAAB is the only pick-gated sport", [...PICK_GATED_SPORT_KEYS], [NCAAB_SPORT_KEY]);
+check("NCAAB and MMA are the pick-gated sports", [...PICK_GATED_SPORT_KEYS], [NCAAB_SPORT_KEY, "mma_mixed_martial_arts"]);
 
 const finals = [
   { id: "1", homeTeam: "Grambling Tigers", awayTeam: "Northern Illinois Huskies" },

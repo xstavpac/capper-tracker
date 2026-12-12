@@ -12,6 +12,7 @@ export const LEAGUE_COLORS: Record<string, LeagueColor> = {
   NBA: { light: "#EA580C", dark: "#FB923C" },
   WNBA: { light: "#BE185D", dark: "#F472B6" },
   NCAAB: { light: "#6D28D9", dark: "#A78BFA" },
+  MMA: { light: "#9F1239", dark: "#FDA4AF" },
 };
 
 const OTHER_LEAGUE_COLOR: LeagueColor = { light: "#475569", dark: "#94A3B8" };

@@ -342,7 +342,8 @@ export async function buyFreshWith(deps: BuyFreshDeps, sportKey: string, now: Da
 
 const prismaBuyDeps: BuyFreshDeps = {
   apiKey: undefined, // read per call below
-  inSeason: isSportInSeason,
+  // MMA is priced from the card-day snapshot only (ufcCardToday in odds.ts): no fresh purchase for a fight.
+  inSeason: (sportKey: string) => sportKey !== "mma_mixed_martial_arts" && isSportInSeason(sportKey),
   creditLevel: getLatestCreditUsageLevel,
   callsToday: (now) =>
     prisma.oddsApiUsageLog.count({

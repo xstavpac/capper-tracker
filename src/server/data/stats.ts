@@ -1026,6 +1026,8 @@ const CHIP_SET_BY_SPORT: Record<string, PickCategoryKey[]> = {
   NHL: NHL_CHIP_SET,
   WNBA: WNBA_CHIP_SET,
   KBO: KBO_CHIP_SET,
+  // UFC fights: moneylines are the only fight bet graded so far (grading.ts's MMA guard).
+  MMA: ["FAV_ML", "DOG_ML"],
 };
 
 // The full universe of every PickCategoryKey value, independent of any one
