@@ -33,7 +33,35 @@ export type UfcFightGame = {
   period: number | null;
   clock: string | null;
   scoreMissing?: true;
+  // Finished fights only: how long the fight lasted and how long it was scheduled for, in seconds (a 3-round fight is
+  // 900). Round totals and goes the distance grade from these. Absent when ESPN gave no round or clock.
+  fightClock?: FightClock;
 };
+
+export type FightClock = { elapsedSeconds: number; scheduledSeconds: number };
+
+const ROUND_SECONDS = 300;
+
+// "4:05" or a number of seconds -> seconds. ESPN's clock on a finished fight is the time elapsed in its last round.
+function clockSeconds(displayClock: unknown, clock: unknown): number | null {
+  if (typeof displayClock === "string") {
+    const m = /^(\d{1,2}):(\d{2})$/.exec(displayClock.trim());
+    if (m) return Number(m[1]) * 60 + Number(m[2]);
+  }
+  if (typeof clock === "number" && Number.isFinite(clock)) return Math.round(clock);
+  return null;
+}
+
+// The finished fight's length from ESPN's status (period = the round it ended in, displayClock = time into that
+// round) and its scheduled rounds (format.regulation.periods). Null unless all three read sensibly.
+export function finishedFightClock(comp: any): FightClock | null {
+  const round = Number(comp?.status?.period);
+  const scheduledRounds = Number(comp?.format?.regulation?.periods);
+  const seconds = clockSeconds(comp?.status?.displayClock, comp?.status?.clock);
+  if (!Number.isInteger(round) || round < 1 || !Number.isInteger(scheduledRounds) || scheduledRounds < 1) return null;
+  if (round > scheduledRounds || seconds === null || seconds <= 0 || seconds > ROUND_SECONDS) return null;
+  return { elapsedSeconds: (round - 1) * ROUND_SECONDS + seconds, scheduledSeconds: scheduledRounds * ROUND_SECONDS };
+}
 
 const NO_WINNER_RESULT = /\b(draw|no contest)\b/i;
 
@@ -83,6 +111,7 @@ export function ufcCompetitionToGame(comp: any, eventDate: string | undefined, n
   }
 
   const live = status === "live";
+  const fightClock = status === "final" && !scoreMissing ? finishedFightClock(comp) : null;
   return {
     id: String(comp.id),
     homeTeam: homeName,
@@ -97,6 +126,7 @@ export function ufcCompetitionToGame(comp: any, eventDate: string | undefined, n
     period: live ? comp?.status?.period ?? null : null,
     clock: live ? comp?.status?.displayClock ?? null : null,
     ...(scoreMissing ? { scoreMissing: true as const } : {}),
+    ...(fightClock ? { fightClock } : {}),
   };
 }
 
@@ -227,4 +257,108 @@ export function matchFighterLine(line: string, slate: FightOnSlate[]): FighterLi
   if (accepted.length === 1) return { status: "resolved", fighter: accepted[0].fight.fighter, opponent: accepted[0].fight.opponent };
   const typed = tokens.slice(firstStart, firstStart + accepted[0].length).join(" ");
   return { status: "ambiguous", typed, candidates: accepted.map((a) => a.fight) };
+}
+
+// --- Round totals and goes the distance ----------------------------------------------------------------------------
+//
+// Both are fight bets, not fighter bets: they are stored as a TOTAL on the fight. A round total keeps its line in
+// rounds ("Over 1.5" wins once the fight passes 2:30 of round 2). Goes the distance has no line: its text says yes
+// ("goes the distance", "GTD") or no ("doesn't go the distance", "inside the distance", "ITD"), and it grades from the
+// fight's scheduled length.
+
+// Yes / no for a goes-the-distance bet, or null when the text isn't one.
+export function fightDistanceSide(text: string): "YES" | "NO" | null {
+  const t = foldDiacritics(text).toLowerCase().replace(/[’']/g, "");
+  if (/\b(doesnt|does not|wont|will not|not|no)\s+(go|goes|going)\s+(the\s+)?distance\b/.test(t)) return "NO";
+  if (/\b(inside the distance|itd)\b/.test(t)) return "NO";
+  if (/\b(distance|gtd)\b\W*\bno\b/.test(t)) return "NO";
+  if (/\b(goes|go|going|to go)\s+(the\s+)?distance\b|\bgtd\b/.test(t)) return "YES";
+  return null;
+}
+
+export type FightPropBet = { kind: "total"; direction: "OVER" | "UNDER"; line: number } | { kind: "distance"; side: "YES" | "NO" };
+
+export type FightPropMatch =
+  | { status: "resolved"; fighter: string; opponent: string; bet: FightPropBet }
+  | { status: "ambiguous"; typed: string; candidates: FightOnSlate[]; bet: FightPropBet }
+  | { status: "none" };
+
+const ROUND_TOTAL = /\b(over|under|o|u)\s*(\d(?:\.5)?)\b/i;
+const MAX_FIGHT_ROUNDS_LINE = 5.5;
+const PROP_WORDS = new Set([
+  "over", "under", "o", "u", "rounds", "round", "rds", "rd", "fight", "goes", "go", "going", "the", "distance", "gtd",
+  "itd", "inside", "yes", "no", "doesnt", "does", "not", "wont", "will", "total", "fts",
+]);
+
+// A capper's round total or goes-the-distance line matched to one fight on the slate ("Oliveira/Lopes O2.5",
+// "Pereira fight under 1.5 rounds", "Moreno vs Johnson goes the distance"). Every fighter named must be in the same
+// fight; nothing else but bet words, numbers and the stake may be on the line. Method of victory ("by KO") is out
+// of scope and never matches.
+export function matchFightPropLine(line: string, slate: FightOnSlate[]): FightPropMatch {
+  const folded = foldDiacritics(line);
+  if (/\b(ko|tko|sub|submission|decision|dec|points?|method|by|parlay|props?)\b/i.test(folded)) return { status: "none" };
+  let bet: FightPropBet | null = null;
+  const side = fightDistanceSide(folded);
+  if (side) bet = { kind: "distance", side };
+  else {
+    const m = ROUND_TOTAL.exec(folded.replace(/\b([ou])(\d)/gi, "$1 $2"));
+    if (!m) return { status: "none" };
+    const value = Number(m[2]);
+    if (!(value > 0 && value <= MAX_FIGHT_ROUNDS_LINE)) return { status: "none" };
+    bet = { kind: "total", direction: /^o/i.test(m[1]) ? "OVER" : "UNDER", line: value };
+  }
+
+  const tokens = words(line.replace(/\b([ou])(\d)/gi, "$1 $2"));
+  const hits = slate.map((f) => fighterHit(tokens, f)).filter((h): h is NameHit => h !== null);
+  if (hits.length === 0) return { status: "none" };
+  const best = hits.some((h) => h.tier === "full") ? hits.filter((h) => h.tier === "full") : hits;
+  const fightKey = (f: FightOnSlate) => [words(f.fighter).join(" "), words(f.opponent).join(" ")].sort().join(" | ");
+
+  const firstStart = Math.min(...best.map((h) => h.start));
+  const accepted: NameHit[] = [];
+  for (const h of best.filter((b) => b.start === firstStart)) {
+    const taken = new Set<number>();
+    for (let i = h.start; i < h.start + h.length; i++) taken.add(i);
+    const inside = (o: NameHit) => o.start >= h.start && o.start + o.length <= h.start + h.length;
+    // Any other name on the line has to be someone in this same fight.
+    const others = hits.filter((o) => !inside(o) && fightKey(o.fight) !== fightKey(h.fight));
+    if (others.length > 0) continue;
+    const extra = new Set<string>([...words(h.fight.fighter), ...words(h.fight.opponent), ...PROP_WORDS]);
+    if (!onlyFillerBesides(tokens, taken, extra)) continue;
+    if (!accepted.some((a) => fightKey(a.fight) === fightKey(h.fight))) accepted.push(h);
+  }
+  if (accepted.length === 0) return { status: "none" };
+  if (accepted.length === 1) return { status: "resolved", fighter: accepted[0].fight.fighter, opponent: accepted[0].fight.opponent, bet };
+  const typed = tokens.slice(firstStart, firstStart + accepted[0].length).join(" ");
+  return { status: "ambiguous", typed, candidates: accepted.map((a) => a.fight), bet };
+}
+
+// The text a fight prop is stored and graded with.
+export function fightPropDescription(fighter: string, opponent: string, bet: FightPropBet): string {
+  if (bet.kind === "distance") return `${fighter} vs ${opponent} ${bet.side === "YES" ? "goes the distance" : "doesn't go the distance"}`;
+  return `${fighter} vs ${opponent} ${bet.direction === "OVER" ? "Over" : "Under"} ${bet.line} rounds`;
+}
+
+// Grades a fight's round total or goes-the-distance bet from the stored fight clock (elapsed and scheduled seconds).
+// Null (stays pending) without a clock, without a winner (a draw or no contest is settled by hand), or when the text
+// is neither bet.
+export function gradeFightTotal(
+  betDetail: string,
+  line: number | null,
+  fight: { homeScore: number; awayScore: number; elapsedSeconds: number | null; scheduledSeconds: number | null }
+): "WIN" | "LOSS" | "PUSH" | null {
+  const { elapsedSeconds: elapsed, scheduledSeconds: scheduled } = fight;
+  if (elapsed === null || scheduled === null || !(elapsed > 0) || !(scheduled > 0)) return null;
+  if (fight.homeScore === fight.awayScore) return null;
+  const side = fightDistanceSide(betDetail);
+  if (side) {
+    const wentDistance = elapsed >= scheduled;
+    return wentDistance === (side === "YES") ? "WIN" : "LOSS";
+  }
+  const text = foldDiacritics(betDetail).toLowerCase();
+  const direction = /\bover\b|\bo\s?\d/.test(text) ? "OVER" : /\bunder\b|\bu\s?\d/.test(text) ? "UNDER" : null;
+  if (!direction || line === null || !(line > 0)) return null;
+  const lineSeconds = line * ROUND_SECONDS;
+  if (elapsed === lineSeconds) return "PUSH";
+  return (elapsed > lineSeconds) === (direction === "OVER") ? "WIN" : "LOSS";
 }

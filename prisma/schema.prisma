@@ -1489,8 +1489,10 @@ model GameResult {
   awayTeam           String
   homeScore          Int
   awayScore          Int
-  firstFiveHomeScore Int? // sum of innings 1-5 - null until 5 full innings have been played
+  firstFiveHomeScore Int? // sum of innings 1-5 - null until 5 full innings have been played (MMA: see below)
   firstFiveAwayScore Int?
+  // MMA (UFC fights) only: firstFiveHomeScore is the fight's length in seconds and firstFiveAwayScore its scheduled
+  // length (900 for 3 rounds), for round totals and goes the distance (lib/ufc-fights.ts, resolveOutcome).
   firstInningHomeScore Int? // runs in inning 1 only - null until inning 1 is complete, for grading NRFI
   firstInningAwayScore Int?
   // MLB only - the game's full per-inning linescore, shape ScoreGameInning[]

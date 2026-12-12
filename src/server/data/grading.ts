@@ -46,7 +46,7 @@ import {
 } from "@/lib/bet-line";
 import { NCAAB_CANONICAL_SUFFIX, NCAAF_CANONICAL_SUFFIX, stripTeamNamesFromPlayerName } from "@/lib/parse-catalog";
 import { NCAAB_SPORT_KEY, PICK_GATED_SPORT_KEYS, finalsWithPicks, type PickTeamPair } from "@/lib/final-pick-gate";
-import { MMA_SPORT_KEY } from "@/lib/ufc-fights";
+import { MMA_SPORT_KEY, gradeFightTotal } from "@/lib/ufc-fights";
 import {
   recordGradeFailures,
   clearGradeFailures,
@@ -469,8 +469,13 @@ export async function persistFinalScores(sportKey: string, changes?: GameResultC
       const linescore =
         sportKey === "americanfootball_nfl" ? nflFacts?.quarters ?? null : otherSegments?.linescore ?? null;
 
-      const firstHalfHome = early?.firstFive?.home ?? espnFirstHalf?.home ?? null;
-      const firstHalfAway = early?.firstFive?.away ?? espnFirstHalf?.away ?? null;
+      // MMA (UFC) has no halves: these two columns hold the fight's length and its scheduled length, in seconds
+      // (firstFiveHomeScore / firstFiveAwayScore - see the schema), for round totals and goes the distance. Written
+      // once, like the halves: only while the stored row has none.
+      const fightClock =
+        sportKey === MMA_SPORT_KEY && g.fightClock && (!existing || existing.firstFiveHomeScore === null) ? g.fightClock : null;
+      const firstHalfHome = early?.firstFive?.home ?? espnFirstHalf?.home ?? fightClock?.elapsedSeconds ?? null;
+      const firstHalfAway = early?.firstFive?.away ?? espnFirstHalf?.away ?? fightClock?.scheduledSeconds ?? null;
       // Written only when this run actually fetched a usable array (same
       // undefined-means-leave-untouched convention as quartersJson below).
       const linescoreJson = needsSegments ? linescore ?? undefined : undefined;
@@ -1127,10 +1132,21 @@ export function resolveOutcome(
   )
     return null;
 
-  // MMA (UFC fights): only a full-fight moneyline grades. A fight's stored score is 1-0 for the winner (lib/ufc-fights.ts),
-  // which a total or a spread would read as points; round totals, goes the distance and every other fight bet stay
-  // PENDING until they get their own grading.
-  if (game.sportKey === MMA_SPORT_KEY && !(pick.betType === "MONEYLINE" && pick.period === "FULL_GAME")) return null;
+  // MMA (UFC fights): a fight's stored score is 1-0 for the winner (lib/ufc-fights.ts), which only a full-fight
+  // moneyline reads. A round total or goes the distance (a full-fight TOTAL) grades from the fight's length, stored in
+  // firstFiveHomeScore / firstFiveAwayScore (elapsed / scheduled seconds). Every other fight bet stays PENDING.
+  if (game.sportKey === MMA_SPORT_KEY) {
+    if (pick.period !== "FULL_GAME") return null;
+    if (pick.betType === "TOTAL") {
+      return gradeFightTotal(pick.betDetail ?? "", pick.line, {
+        homeScore: game.homeScore,
+        awayScore: game.awayScore,
+        elapsedSeconds: game.firstFiveHomeScore,
+        scheduledSeconds: game.firstFiveAwayScore,
+      });
+    }
+    if (pick.betType !== "MONEYLINE") return null;
+  }
 
   // NRFI has its own dedicated first-inning score source and ignores period.
   if (pick.betType === "NRFI") {
