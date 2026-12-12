@@ -221,7 +221,7 @@ async function main() {
     { odds: -145, units: 1.25, detail: "" }, // the same market with an empty detail: its own key, also winning
     { odds: 125, side: "AWAY" }, // Celtics ML: losing
     { betType: "TOTAL", detail: "Under 85.5", line: 85.5, side: null }, // 90 already past 85.5: losing (line rewritten as '85.50' below)
-    { betType: "TOTAL", detail: "Over 180.5", line: 180.5, side: null }, // open over: pending, can still move
+    { betType: "TOTAL", detail: "Over 180.5", line: 180.5, side: null }, // under the line, behind pace (90 at Q3 5:00 projects ~139): losing
     { betType: "SPREAD", detail: "Lakers -5.5", line: -5.5 }, // Q3 up 10: winning
     { odds: -160, units: 1.6, teams: FINAL, at: anchor - 2 * H }, // final, awaiting grade: AW
     { betType: "PLAYER_PROP", detail: "LeBron James Over 25.5 Points", line: 25.5, side: null }, // live, no settle: pending
@@ -256,7 +256,8 @@ async function main() {
     const bs = decodeBySport(a[0]?.bySport);
     check("A: bySport NBA == the page's value over the NBA picks alone", bs?.NBA, await pageValue(A, NBA));
     check("A: bySport EPL == the page's value over the EPL pick", bs?.EPL, await pageValue(A, EPL));
-    check("A: the normalization held - Under 85.5 ('85.50') losing, both Lakers MLs (NULL / '' detail) winning", [a[0]?.losing, a[0]?.winning], [2, 3]);
+    // Losing: the Celtics ML, Under 85.5 (past the line) and Over 180.5 (behind pace, lib/settle.ts livePaceOutcome).
+    check("A: the normalization held - Under 85.5 ('85.50') losing, both Lakers MLs (NULL / '' detail) winning", [a[0]?.losing, a[0]?.winning], [3, 3]);
     const b = await ownRows(B);
     check("B: the same markets, its own stakes: its row == its page value", b[0] && rowValue(b[0]), await pageValue(B));
     check("C: only a final awaiting its grade: one row for the step it made", (await ownRows(C)).map((r) => [r.source, r.awaitingGrade]), [[LIVE_SOURCE, 0], [LIVE_SOURCE, 1]]);

@@ -279,7 +279,7 @@ const slate: Fixture[] = [
   // NBA live
   pick({ ...at(LAL, T - H), odds: -145, units: 1.25 }), // winning
   pick({ ...at(LAL, T - H), odds: 125, pickedSide: "AWAY" }), // losing
-  pick({ ...at(LAL, T - H), betType: "TOTAL", betDetail: "Over 180.5", line: 180.5, pickedSide: null }), // open over: pending (movable)
+  pick({ ...at(LAL, T - H), betType: "TOTAL", betDetail: "Over 180.5", line: 180.5, pickedSide: null }), // under the line, ahead of pace (150 at Q3 5:00 projects ~232): winning
   pick({ ...at(LAL, T - H), betType: "TOTAL", betDetail: "Under 145.5", line: 145.5, pickedSide: null }), // past the line: losing
   pick({ ...at(LAL, T - H), betType: "SPREAD", betDetail: "Lakers -5.5", line: -5.5 }), // winning
   pick({ ...at(LAL, T - H), betType: "MONEYLINE", period: "FIRST_HALF", betDetail: "Lakers 1H ML" }), // 1H done, Lakers led 55-50
@@ -411,7 +411,7 @@ const stateOfCode: Record<KeyCode, string> = { W: "WINNING", L: "LOSING", T: "TI
   const now = computeLivePortfolio(rows, scores, NOW);
   const ref = legacyPortfolio(rows, scores, NOW);
   check("A. computeLivePortfolio == main's, every field and every pick's state + label (mixed 4-sport slate)", full(now), full(ref));
-  check("...sanity: the slate's counts", now.counts, { winning: 8, losing: 4, tied: 2, pending: 10, awaitingGrade: 4, settled: 5 });
+  check("...sanity: the slate's counts", now.counts, { winning: 9, losing: 5, tied: 2, pending: 8, awaitingGrade: 4, settled: 5 });
   const states = (id: string) => now.perPick.get(id)?.state;
   const byDetail = (d: string) => slate.find((f) => f.betDetail === d)!.id;
   check("...reversed feed (Pistons listed home): Bulls ML winning, Bulls -5.5 pending in Q1", [states(slate[13].id), states(byDetail("Bulls -5.5"))], ["WINNING", "PENDING"]);
@@ -438,7 +438,9 @@ const stateOfCode: Record<KeyCode, string> = { W: "WINNING", L: "LOSING", T: "TI
 
   const codesFor = (pred: (f: Fixture) => boolean) => slate.filter(pred).map((f) => codeByKey.get(keyString(keyColumns(f))));
   check("...codes: winning / losing / tied", [codesFor((f) => f.odds === -145)[0], codesFor((f) => f.betDetail === "Under 145.5")[0], codesFor((f) => f.odds === -105)[0]], ["W", "L", "T"]);
-  check("...an open over on a live game, a Q1 spread, a scheduled game, a pick before its game: P (movable)", [codesFor((f) => f.betDetail === "Over 180.5")[0], codesFor((f) => f.betDetail === "Bulls -5.5")[0], codesFor((f) => f.homeTeam === PHX[0] && inSlate(f))[0], codesFor((f) => f.homeTeam === "Orlando Magic" && f.gameTime.getTime() > T)[0]], ["P", "P", "P", "P"]);
+  check("...a Q1 spread, a scheduled game, a pick before its game: P (movable)", [codesFor((f) => f.betDetail === "Bulls -5.5")[0], codesFor((f) => f.homeTeam === PHX[0] && inSlate(f))[0], codesFor((f) => f.homeTeam === "Orlando Magic" && f.gameTime.getTime() > T)[0]], ["P", "P", "P"]);
+  // Full-game totals under their line go by pace (lib/settle.ts livePaceOutcome), in the cron as on the page.
+  check("...totals by pace: NBA Over 180.5 ahead of pace W, NFL Over 44.5 behind pace (17 at Q2 2:00 projects ~36) L", [codesFor((f) => f.betDetail === "Over 180.5")[0], codesFor((f) => f.betDetail === "Over 44.5")[0]], ["W", "L"]);
   check("...a live prop (no settle), postponed, started with no feed game: X (can't move)", [codesFor((f) => f.betType === "PLAYER_PROP")[0], codesFor((f) => f.homeTeam === SAC[0])[0], codesFor((f) => f.homeTeam === "Orlando Magic" && f.gameTime.getTime() < T)[0]], ["X", "X", "X"]);
   check("...finals: AW / AL / AP", [codesFor((f) => f.odds === -160)[0], codesFor((f) => f.odds === 110 && f.homeTeam === DEN[0])[0], codesFor((f) => f.betDetail === "Nuggets -2" && f.status === "PENDING")[0]], ["AW", "AL", "AP"]);
   check("...MLP and EPL are never keys", keys.some((k) => k.betType === "MLP" || k.sportId === SPORT_ID.EPL), false);
