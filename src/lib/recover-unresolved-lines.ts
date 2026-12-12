@@ -57,7 +57,7 @@ import { withRegulationPeriod } from "@/lib/nhl-three-way";
 import { UNSUPPORTED_PROP_REASONS } from "@/lib/unsupported-prop-vocab";
 import { teamNameEndsWith } from "@/lib/team-name-match";
 import { foldDiacritics } from "@/lib/fuzzy-match";
-import { matchFighterLine, MMA_LABEL, type FightOnSlate } from "@/lib/ufc-fights";
+import { matchFightPropLine, fightPropDescription, matchFighterLine, MMA_LABEL, type FightOnSlate } from "@/lib/ufc-fights";
 import type { RosterPlayer } from "@/server/data/nfl-roster";
 
 // The reason an NBA player prop gets when the NBA roster could not be read (not loaded, or the read failed).
@@ -356,6 +356,56 @@ export function recoverUnresolvedLines(
           period: "FULL_GAME",
           raw: line,
           teamNicknames: [fight.fighter.toLowerCase(), fight.opponent.toLowerCase()],
+          gameNumber,
+        });
+        continue;
+      }
+      // A round total or goes the distance on a fight ("Oliveira/Lopes O2.5", "Moreno vs Johnson goes the distance").
+      const prop = fight.status === "none" && !namesATeam ? matchFightPropLine(lineForParsing, fightSlate) : { status: "none" as const };
+      if (prop.status === "resolved") {
+        const parsed = parsePickText(lineForParsing, MMA_LABEL);
+        recovered.push({
+          capperName,
+          sportName: MMA_LABEL,
+          description: withGameNumberSuffix(fightPropDescription(prop.fighter, prop.opponent, prop.bet), gameNumber),
+          betType: "TOTAL",
+          odds: parsed.odds ?? -110,
+          hasExplicitOdds: parsed.odds !== null,
+          units: parsed.units,
+          period: "FULL_GAME",
+          raw: line,
+          ...(prop.bet.kind === "total" ? { totalSide: prop.bet.direction === "OVER" ? ("over" as const) : ("under" as const) } : {}),
+          teamNicknames: [prop.fighter.toLowerCase(), prop.opponent.toLowerCase()],
+          gameNumber,
+        });
+        continue;
+      }
+      if (prop.status === "ambiguous") {
+        const parsed = parsePickText(lineForParsing, MMA_LABEL);
+        recovered.push({
+          capperName,
+          sportName: MMA_LABEL,
+          description: withGameNumberSuffix(parsed.cleanDescription, gameNumber),
+          betType: "TOTAL",
+          odds: parsed.odds ?? -110,
+          hasExplicitOdds: parsed.odds !== null,
+          units: parsed.units,
+          period: "FULL_GAME",
+          raw: line,
+          ambiguous: prop.candidates.map((c) => ({
+            label: c.fighter + " vs " + c.opponent,
+            sport: MMA_LABEL,
+            nickname: c.fighter.toLowerCase(),
+            opponent: c.opponent.toLowerCase(),
+          })),
+          ambiguousKey: playerAmbiguityKey(
+            MMA_LABEL,
+            prop.typed,
+            prop.candidates.map((c) => c.fighter.toLowerCase() + " vs " + c.opponent.toLowerCase())
+          ),
+          ambiguousBetType: "TOTAL",
+          ambiguousLine: prop.bet.kind === "total" ? prop.bet.line : null,
+          teamNicknames: [],
           gameNumber,
         });
         continue;

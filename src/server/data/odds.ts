@@ -172,6 +172,9 @@ export type ScoreGame = {
   // place for display. persistFinalScores never writes a result from such a
   // game. Server-only: toClientScores drops it.
   scoreMissing?: true;
+  // MMA (UFC) finals only - the fight's length and scheduled length in seconds (lib/ufc-fights.ts). Round totals and
+  // goes the distance grade from it; persistFinalScores stores it in firstFiveHomeScore / firstFiveAwayScore.
+  fightClock?: { elapsedSeconds: number; scheduledSeconds: number };
   // ESPN's own season type for this game (event.season.type: 1 = preseason).
   // Absent when the feed gave none (and for every non-ESPN sport):
   // persistFinalScores then falls back to the configured date window.
