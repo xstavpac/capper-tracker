@@ -69,6 +69,9 @@ export function classifyPickTeamGroup(
   // NCAAB has no nickname table to read: the game's teams are looked up as schools
   // (ncaab-pick-side.ts). A side it can't settle stays OTHER - never a guess.
   if (sportName === "NCAAB") return ncaabSideFromText(text, game) ?? "OTHER";
+  // MMA has no nickname table either: the fight's two sides are the fighters themselves, found by full name or
+  // surname ("Charles Oliveira ML", "Oliveira ML"). A line naming both, or neither, stays OTHER.
+  if (sportName === "MMA") return mmaSideFromText(text, game) ?? "OTHER";
 
   const mentions = (aliases: string[]) => aliases.some((a) => teamPhraseRegex(a).test(text));
 
@@ -76,6 +79,17 @@ export function classifyPickTeamGroup(
   if (mentions(teamGroupAliases(game.homeTeam, sportName))) return "HOME";
 
   return "OTHER";
+}
+
+function mmaSideFromText(text: string, game: { homeTeam: string; awayTeam: string }): "HOME" | "AWAY" | null {
+  const named = (fighter: string) => {
+    const full = normalizeForGrouping(fighter).trim();
+    const surname = full.split(/\s+/).pop() ?? "";
+    return [full, surname].some((n) => n.length > 1 && teamPhraseRegex(n).test(text));
+  };
+  const away = named(game.awayTeam);
+  const home = named(game.homeTeam);
+  return away && !home ? "AWAY" : home && !away ? "HOME" : null;
 }
 
 // Order inside the Totals group: full-game game totals, then period totals

@@ -72,8 +72,8 @@ for (const header of ["Sharp & Co", "Fade and Win", "Big Dave / Dave's Picks", "
 
 // ---- allowlist parsing ----
 expect("default allowlist includes NCAAB", DEFAULT_INGEST_ALLOWED_LEAGUES.split(",").includes("NCAAB"), true);
-expect("unset -> default set", [...parseAllowedLeagues(undefined)].sort(), ["MLB", "MMA", "NBA", "NCAAB", "NCAAF", "NFL", "NHL", "WNBA"]);
-expect("blank -> default set", parseAllowedLeagues("  ").size, 8);
+expect("unset -> default set", [...parseAllowedLeagues(undefined)].sort(), ["MLB", "MMA", "NBA", "NCAAB", "NCAAF", "NFL", "NHL", "UFC", "WNBA"]);
+expect("blank -> default set", parseAllowedLeagues("  ").size, 9); // 8 leagues, plus MMA as the alias of UFC
 expect("custom list, trimmed and upper-cased", [...parseAllowedLeagues(" nba , nfl ")].sort(), ["NBA", "NFL"]);
 
 // ---- league filter on real parsed picks ----

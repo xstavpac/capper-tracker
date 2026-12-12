@@ -65,6 +65,12 @@ import type { RosterPlayer } from "@/server/data/nfl-roster";
 const SIDELESS_OVER_UNDER_REASON = "Over/under with no side chosen - add it manually with Over or Under";
 const NBA_ROSTER_UNAVAILABLE = "NBA player props need the NBA roster, which isn't available right now";
 
+// "UFC" or "MMA" written first on a line ("UFC Jon Jones ML", "(ufc) Jones vs Aspinall Over 1.5 rounds", "MMA: ...").
+const FIGHT_CODE = /^\s*\(?\s*(?:ufc|mma)\s*\)?\s*[:\-\u2013\u2014|]?\s*/i;
+export const UFC_LINE_NO_FIGHT_REASON =
+  "UFC pick that matches no fight on the card, or a UFC bet that isn't tracked yet (moneylines, round totals and goes the distance are)";
+export const UFC_NO_CARD_REASON = "UFC pick with no UFC card on the schedule";
+
 export type RecoverUnresolvedResult = {
   // Includes picks still awaiting a "which player?" answer (a bare surname 2+
   // rostered players share): those carry `ambiguous`/`ambiguousKey` and flow
@@ -337,15 +343,20 @@ export function recoverUnresolvedLines(
     // the fighter's name, the opponent's, the price and the stake (matchFighterLine), so a team line never lands here.
     // A line that also names a team on tonight's slate ("Green ML" with King Green fighting and Green Bay playing) is
     // left to the team matching, unless it writes the fighter's full name.
+    // A line that starts with UFC or MMA ("UFC Green ML", "ufc Gordon vs Green under 2.5 rounds") is a fight, whatever
+    // team a word in it also names: it is read against the fight card only, never placed on a team's game, and left
+    // unresolved (with a reason) when no fight on the card fits.
+    const fightCoded = FIGHT_CODE.test(lineForParsing);
+    const fightText = fightCoded ? lineForParsing.replace(FIGHT_CODE, "") : lineForParsing;
     const teamRead = nonPlayerPropResolutions.get(line);
-    const namesATeam = teamRead !== undefined && teamRead.status !== "unresolved";
+    const namesATeam = !fightCoded && teamRead !== undefined && teamRead.status !== "unresolved";
     if (fightSlate.length > 0) {
-      const fightRead = matchFighterLine(lineForParsing, fightSlate);
-      const fullNameWritten = (f: string) => foldDiacritics(lineForParsing).toLowerCase().includes(foldDiacritics(f).toLowerCase());
+      const fightRead = matchFighterLine(fightText, fightSlate);
+      const fullNameWritten = (f: string) => foldDiacritics(fightText).toLowerCase().includes(foldDiacritics(f).toLowerCase());
       const fight: typeof fightRead =
         namesATeam && !(fightRead.status === "resolved" && fullNameWritten(fightRead.fighter)) ? { status: "none" } : fightRead;
       if (fight.status === "resolved") {
-        const parsed = parsePickText(lineForParsing, MMA_LABEL);
+        const parsed = parsePickText(fightText, MMA_LABEL);
         recovered.push({
           capperName,
           sportName: MMA_LABEL,
@@ -362,9 +373,9 @@ export function recoverUnresolvedLines(
         continue;
       }
       // A round total or goes the distance on a fight ("Oliveira/Lopes O2.5", "Moreno vs Johnson goes the distance").
-      const prop = fight.status === "none" && !namesATeam ? matchFightPropLine(lineForParsing, fightSlate) : { status: "none" as const };
+      const prop = fight.status === "none" && !namesATeam ? matchFightPropLine(fightText, fightSlate) : { status: "none" as const };
       if (prop.status === "resolved") {
-        const parsed = parsePickText(lineForParsing, MMA_LABEL);
+        const parsed = parsePickText(fightText, MMA_LABEL);
         recovered.push({
           capperName,
           sportName: MMA_LABEL,
@@ -382,7 +393,7 @@ export function recoverUnresolvedLines(
         continue;
       }
       if (prop.status === "ambiguous") {
-        const parsed = parsePickText(lineForParsing, MMA_LABEL);
+        const parsed = parsePickText(fightText, MMA_LABEL);
         recovered.push({
           capperName,
           sportName: MMA_LABEL,
@@ -412,7 +423,7 @@ export function recoverUnresolvedLines(
         continue;
       }
       if (fight.status === "ambiguous") {
-        const parsed = parsePickText(lineForParsing, MMA_LABEL);
+        const parsed = parsePickText(fightText, MMA_LABEL);
         recovered.push({
           capperName,
           sportName: MMA_LABEL,
@@ -441,6 +452,12 @@ export function recoverUnresolvedLines(
         });
         continue;
       }
+    }
+
+    if (fightCoded) {
+      stillUnresolved.push(line);
+      reasons[line] = fightSlate.length > 0 ? UFC_LINE_NO_FIGHT_REASON : UFC_NO_CARD_REASON;
+      continue;
     }
 
     const nba = code ? undefined : nbaProps.get(line);
