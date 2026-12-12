@@ -90,6 +90,20 @@ const teamCases: [string, string][] = [
 ];
 for (const [line, want] of teamCases) eq("'" + line + "'", one(line, []), want);
 
+// A league code with a nickname two leagues share (Dec 12 2026: "NFL bears ML" on the import page kept no team).
+const sharedCases: [string, string][] = [
+  ["NFL bears ML", "NFL|MONEYLINE|bears ML|chicago bears"],
+  ["NFL Cardinals ML", "NFL|MONEYLINE|Cardinals ML|arizona cardinals"],
+  ["MLB Cardinals ML", "MLB|MONEYLINE|Cardinals ML|st. louis cardinals"],
+  ["NFL Giants +3", "NFL|SPREAD|Giants +3|new york giants"],
+  ["(NFL) Panthers +7", "NFL|SPREAD|Panthers +7|carolina panthers"],
+  ["NHL Rangers ML", "NHL|MONEYLINE|Rangers ML|new york rangers"],
+  ["NBA Kings -4", "NBA|SPREAD|Kings -4|sacramento kings"],
+  ["NFL Lions vs Bears over 44.5", "NFL|TOTAL|Lions vs Bears over 44.5|detroit lions v chicago bears"],
+];
+for (const [line, want] of sharedCases) eq("'" + line + "'", one(line, []), want);
+eq("without a code, 'bears ML' still asks NFL or KBO", one("bears ML", []), "ask:Chicago Bears (NFL) / Doosan Bears (KBO)");
+
 // ---- The allowlist takes UFC or MMA ----
 const allowed = parseAllowedLeagues("NFL,NBA,UFC");
 eq("an allowlist that lists UFC lets the MMA sport row in", allowed.has("MMA"), true);
