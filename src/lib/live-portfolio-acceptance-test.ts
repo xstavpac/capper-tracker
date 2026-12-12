@@ -91,8 +91,10 @@ check("spread: Celtics +8 at -8 -> TIED (not PUSH)", stateOf([row({ id: "s", bet
 check("total: over 150.5 at 156 -> WINNING", stateOf([row({ id: "t", betType: "TOTAL", spec: spec({ betType: "TOTAL", side: null, totalSide: "OVER", line: 150.5 }) })], nbaLive, "t"), "WINNING");
 check("total: under 150.5 at 156 -> LOSING", stateOf([row({ id: "t", betType: "TOTAL", spec: spec({ betType: "TOTAL", side: null, totalSide: "UNDER", line: 150.5 }) })], nbaLive, "t"), "LOSING");
 check("team total: Lakers over 80.5 at 82 -> WINNING", stateOf([row({ id: "tt", betType: "TEAM_TOTAL", spec: spec({ betType: "TEAM_TOTAL", side: "HOME", totalSide: "OVER", line: 80.5 }) })], nbaLive, "tt"), "WINNING");
-// The sum (156) is past 80.5; Celtics' own 74 is not, so the Over is still open.
-check("team total reads one team, not the sum: Celtics over 80.5 at 74 -> PENDING", stateOf([row({ id: "tt", betType: "TEAM_TOTAL", spec: spec({ betType: "TEAM_TOTAL", side: "AWAY", totalSide: "OVER", line: 80.5 }) })], nbaLive, "tt"), "PENDING");
+// The sum (156) is past 80.5; Celtics' own 74 is not, so the Over is valued on the Celtics' own pace:
+// Q3 4:32 is 31.47 of 48 minutes, 74 projects to ~112.9. Against 115.5 that is LOSING; the sum
+// (156, projecting ~238) would have read WINNING.
+check("team total reads one team, not the sum: Celtics over 115.5 at 74 in Q3 4:32 -> LOSING (pace ~112.9)", stateOf([row({ id: "tt", betType: "TEAM_TOTAL", spec: spec({ betType: "TEAM_TOTAL", side: "AWAY", totalSide: "OVER", line: 115.5 }) })], nbaLive, "tt"), "LOSING");
 
 // --- over/unders in play (liveOverUnderOutcome): PENDING until the number passes the line,
 // and a PENDING over/under adds nothing to the net or to units at risk. Browser and cron share this.
@@ -109,7 +111,18 @@ check("team total reads one team, not the sum: Celtics over 80.5 at 74 -> PENDIN
   check("tip-off 0-0: nothing at risk yet", p.unitsAtRisk, 0);
   check("tip-off 0-0: counts read 2 pending, 0 winning, 0 losing", [p.counts.pending, p.counts.winning, p.counts.losing], [2, 0, 0]);
   const q1: ScoresBySport = { [NBA]: [game({ home: 18, away: 26, period: 1, clock: "3:10" })] };
-  check("Q1 18-26: Over 235.5 -> PENDING", stateOf(ouRows, q1, "o"), "PENDING");
+  // Q1 3:10 left: 8.83 of 48 minutes played (18%), 44 points -> on pace for ~239.
+  check("Q1 18-26 at 3:10: Over 235.5 -> WINNING (on pace for ~239)", stateOf(ouRows, q1, "o"), "WINNING");
+  check("Q1 18-26 at 3:10: Under 235.5 -> LOSING", stateOf(ouRows, q1, "u"), "LOSING");
+  const early: ScoresBySport = { [NBA]: [game({ home: 6, away: 8, period: 1, clock: "9:00" })] };
+  check("Q1 9:00 (6% played): Over 235.5 stays PENDING", stateOf(ouRows, early, "o"), "PENDING");
+  const halftimeSlow: ScoresBySport = { [NBA]: [game({ home: 52, away: 50, period: 2, clock: "0:00" })] };
+  const ht = live(ouRows, halftimeSlow);
+  check("halftime 52-50: Over 235.5 LOSING, Under WINNING (on pace for 204)", [ht.perPick.get("o")?.state, ht.perPick.get("u")?.state], ["LOSING", "WINNING"]);
+  check("halftime 52-50: counts 1 winning, 1 losing, 0 pending", [ht.counts.winning, ht.counts.losing, ht.counts.pending], [1, 1, 0]);
+  check("halftime 52-50: net = Under's win - Over's unit", ht.netUnits, Math.round((100 / 110 - 1) * 100) / 100);
+  // A player prop on the same game stays pending (no settle math), whatever the pace.
+  check("player prop at halftime -> PENDING", stateOf([row({ id: "pp", betType: "PLAYER_PROP", spec: spec({ betType: "PLAYER_PROP" }) })], halftimeSlow, "pp"), "PENDING");
   // Past the line: 82 + 74 = 156 > 150.5.
   const past = [
     row({ id: "o", units: 2, betType: "TOTAL", spec: spec({ betType: "TOTAL", side: null, totalSide: "OVER", line: 150.5 }) }),
