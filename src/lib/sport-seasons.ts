@@ -127,6 +127,19 @@ export function isSportInSeason(sportKey: string, referenceDate: Date = new Date
   return today >= window.seasonStart && today <= window.seasonEnd;
 }
 
+// The Live page's league pills, in-season leagues first (in their given order), then the
+// out-of-season ones (also in their given order). "In season" is isSportInSeason - the same
+// SPORT_SEASON_CONFIG window that gates odds/score fetches - so the order changes only when a
+// season starts or ends, not day to day with the slate. A league with no config entry counts as
+// out of season (isSportInSeason fails closed) and goes to the end until its window is added.
+// Pure: no database read, no API call.
+export function orderLeaguesInSeasonFirst<T extends { key: string }>(leagues: readonly T[], referenceDate: Date = new Date()): T[] {
+  const inSeason: T[] = [];
+  const outOfSeason: T[] = [];
+  for (const l of leagues) (isSportInSeason(l.key, referenceDate) ? inSeason : outOfSeason).push(l);
+  return [...inSeason, ...outOfSeason];
+}
+
 // Whether `gameDate` falls in `sportKey`'s configured PRESEASON window - the
 // gap between the widened `seasonStart` (which deliberately reaches back to
 // cover preseason, so preseason games run the same odds/scores/grading
