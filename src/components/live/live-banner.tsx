@@ -1,3 +1,4 @@
+import { leagueLabel } from "@/lib/league-label";
 import { LIVE_SPORTS } from "@/server/data/odds";
 import { orderLeaguesInSeasonFirst } from "@/lib/sport-seasons";
 import { SHELL_CONTAINER } from "@/components/layout/shell";
@@ -11,7 +12,7 @@ import { ParlaySlipButton, ParlaySlipActionBar } from "@/components/parlay/parla
 export function LiveBanner({ activeSport, isGrid }: { activeSport: string; isGrid: boolean }) {
   const view = isGrid ? "advanced" : "feed";
   // Out-of-season leagues (MLB, WNBA in winter) sit at the end of the row; in-season ones keep LIVE_SPORTS' order up front.
-  const leagues = orderLeaguesInSeasonFirst(LIVE_SPORTS).map((s) => ({ key: s.key, label: s.label, href: "/live?sport=" + s.key + "&view=" + view }));
+  const leagues = orderLeaguesInSeasonFirst(LIVE_SPORTS).map((s) => ({ key: s.key, label: leagueLabel(s.label), href: "/live?sport=" + s.key + "&view=" + view }));
   const views = [
     { key: "feed", label: "Feed", href: "/live?sport=" + activeSport + "&view=feed" },
     { key: "advanced", label: "Grid", href: "/live?sport=" + activeSport + "&view=advanced" },

@@ -1,5 +1,6 @@
 "use client";
 
+import { leagueLabel } from "@/lib/league-label";
 import { useEffect, useState, type ReactNode } from "react";
 import { getCapperComparisonAction } from "@/server/actions/capper-comparison";
 import type { ComparisonFilters, CapperComparisonProfile } from "@/server/data/capper-comparison";
@@ -350,7 +351,7 @@ export function CapperComparisonWorkspace({
                   className={"h-2 w-2 rounded-sm " + (active ? "bg-[var(--league)]" : "bg-[var(--league-dark)]")}
                   style={leagueColorVars(s.id === null ? "" : s.name)}
                 />
-                {s.name}
+                {leagueLabel(s.name)}
               </button>
             );
           })}

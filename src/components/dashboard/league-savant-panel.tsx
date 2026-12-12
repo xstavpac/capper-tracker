@@ -1,5 +1,6 @@
 "use client";
 
+import { leagueLabel } from "@/lib/league-label";
 import Link from "next/link";
 import { useEffect, useId, useState } from "react";
 import { SAVANT_COLLAPSED_COUNT, SAVANT_TREND_DAYS, defaultSavantLeague, savantChoiceKey, type LeagueSavant, type SavantRow } from "@/lib/league-savant";
@@ -92,12 +93,12 @@ export function LeagueSavantPanel({ savant, dateKey, filterable, leaderboardHref
   const league = chosen !== null && names.includes(chosen) ? chosen : rotation;
   const rows = savant.leagues.find((l) => l.league === league)?.rows ?? [];
   const more = rows.slice(SAVANT_COLLAPSED_COUNT);
-  const tip = "Percentile among tracked " + (league ?? "league") + " cappers this season, adjusted for sample size.";
+  const tip = "Percentile among tracked " + (league === null ? "league" : leagueLabel(league)) + " cappers this season, adjusted for sample size.";
   const href = league !== null && filterable.includes(league) ? "/cappers?league=" + encodeURIComponent(league) + "#leaderboard" : leaderboardHref;
 
   return (
     <PanelShell
-      theme={{ ...TINT, title: "League Savant", subtitle: league === null ? "Best cappers this season" : "Best " + league + " cappers this season", icon: <AwardIcon className="h-[17px] w-[17px] stroke-[2.2]" /> }}
+      theme={{ ...TINT, title: "League Savant", subtitle: league === null ? "Best cappers this season" : "Best " + leagueLabel(league) + " cappers this season", icon: <AwardIcon className="h-[17px] w-[17px] stroke-[2.2]" /> }}
       control={
         league !== null && (
           <div className="relative shrink-0">
@@ -107,7 +108,7 @@ export function LeagueSavantPanel({ savant, dateKey, filterable, leaderboardHref
             <select id={selectId} value={league} onChange={(e) => choose(e.target.value)} className={CONTROL + " cursor-pointer appearance-none py-[5px] pl-2.5 pr-7 " + TINT.control}>
               {names.map((l) => (
                 <option key={l} value={l}>
-                  {l}
+                  {leagueLabel(l)}
                 </option>
               ))}
             </select>
@@ -134,7 +135,7 @@ export function LeagueSavantPanel({ savant, dateKey, filterable, leaderboardHref
       {league === null ? (
         <Message>No league is in season right now.</Message>
       ) : rows.length === 0 ? (
-        <Message>{"No " + league + " picks this season yet."}</Message>
+        <Message>{"No " + leagueLabel(league) + " picks this season yet."}</Message>
       ) : (
         <>
           <div className={GRID + " border-b border-[#0F1420]/[0.08] pb-[5px] text-[10px] font-bold uppercase leading-none tracking-[0.08em] dark:border-white/10 " + MUTED}>

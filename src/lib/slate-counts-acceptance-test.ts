@@ -52,7 +52,8 @@ check("today final counts finished games only", slateTotals(fin, "today").final 
 check("NBA yesterday final counted", slateTotals(counts, "yesterday").final === 1, slateTotals(counts, "yesterday"));
 
 check("every league has a logo URL on ESPN's CDN", SLATE_LEAGUES.every((l) => l.logo.startsWith("https://a.espncdn.com/")));
-check("chip order is NBA NFL NHL NCAAB NCAAF MLB WNBA", SLATE_LEAGUES.map((l) => l.label).join() === "NBA,NFL,NHL,NCAAB,NCAAF,MLB,WNBA");
+check("chip order is NBA NFL NHL NCAAB NCAAF MLB WNBA UFC", SLATE_LEAGUES.map((l) => l.label).join() === "NBA,NFL,NHL,NCAAB,NCAAF,MLB,WNBA,UFC");
+check("UFC (the MMA sport key) uses ESPN's UFC league logo", SLATE_LEAGUES.find((l) => l.key === "mma_mixed_martial_arts")?.logo === "https://a.espncdn.com/i/teamlogos/leagues/500/ufc.png");
 
 // A weekly scoreboard (ESPN returns the whole week for NFL and NCAAF): only the selected day's games count.
 // "Now" is Tuesday 2026-11-17 noon ET. Games on Sun 15th .. Sun 22nd, none on the 17th itself for NFL.

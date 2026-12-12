@@ -17,6 +17,8 @@ export const SLATE_LEAGUES = [
   { key: "americanfootball_ncaaf", label: "NCAAF", logo: "https://a.espncdn.com/redesign/assets/img/icons/NCAASports_Football.png" },
   { key: "baseball_mlb", label: "MLB", logo: "https://a.espncdn.com/i/teamlogos/leagues/500-dark/mlb.png" },
   { key: "basketball_wnba", label: "WNBA", logo: "https://a.espncdn.com/i/teamlogos/leagues/500-dark/wnba.png" },
+  // UFC (the MMA sport key): ESPN serves one UFC logo for both backgrounds (leagues[0].logos of mma/ufc/scoreboard).
+  { key: "mma_mixed_martial_arts", label: "UFC", logo: "https://a.espncdn.com/i/teamlogos/leagues/500/ufc.png" },
 ] as const;
 
 // The same logo for a light surface: ESPN's league images come in a "500-dark" variant (for navy,

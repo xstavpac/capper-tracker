@@ -1,5 +1,6 @@
 ﻿"use client";
 
+import { leagueLabel } from "@/lib/league-label";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   parseCatalog,
@@ -731,7 +732,7 @@ export function BulkImportForm({
     totalLineChoice: totalLineChoices[e.idx],
   }));
   const dedupeLabel = (p: ParsedPick) =>
-    resolvedCapperName(p.capperName) + " - " + p.sportName + " - " + p.description;
+    resolvedCapperName(p.capperName) + " - " + leagueLabel(p.sportName) + " - " + p.description;
 
   // One prompt per unique ambiguous team name in this paste, not per pick -
   // groups every entry sharing an ambiguousKey (e.g. every "Cardinals" pick)
@@ -1253,7 +1254,7 @@ export function BulkImportForm({
     const displayOdds = realOdds ?? p.odds;
     const game = matchedGames[idx];
     const subLine = game
-      ? p.sportName + " · " + game.awayTeam + " @ " + game.homeTeam + " · " + formatGameTime(game.gameTime)
+      ? leagueLabel(p.sportName) + " · " + game.awayTeam + " @ " + game.homeTeam + " · " + formatGameTime(game.gameTime)
       : (p.sportName || "League not set") + " · " + betTypeLabel(p.betType) + " · " + p.units + "u";
 
     return (
@@ -1809,7 +1810,7 @@ export function BulkImportForm({
                                 key={idx}
                                 id={duplicateQuestionId(idx)}
                                 text={p.description}
-                                meta={resolvedCapperName(p.capperName) + " · " + p.sportName + " · " + duplicateFlags[idx].message}
+                                meta={resolvedCapperName(p.capperName) + " · " + leagueLabel(p.sportName) + " · " + duplicateFlags[idx].message}
                               >
                                 <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                                   <button
@@ -1845,7 +1846,7 @@ export function BulkImportForm({
                                   key={idx}
                                   id={totalLineQuestionId(idx)}
                                   text={p.description}
-                                  meta={resolvedCapperName(p.capperName) + " · " + p.sportName}
+                                  meta={resolvedCapperName(p.capperName) + " · " + leagueLabel(p.sportName)}
                                 >
                                   <TotalLineExplainer reason={flag.reason} inferredLine={flag.inferredLine} />
                                   <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
@@ -1892,7 +1893,7 @@ export function BulkImportForm({
                                     key={"dup-" + idx}
                                     id={duplicateQuestionId(idx)}
                                     text={p.description}
-                                    meta={resolvedCapperName(p.capperName) + " · " + p.sportName}
+                                    meta={resolvedCapperName(p.capperName) + " · " + leagueLabel(p.sportName)}
                                   >
                                     <div className="flex flex-wrap items-center gap-x-2">
                                       <span className="font-medium">
@@ -1919,7 +1920,7 @@ export function BulkImportForm({
                                     key={"total-" + idx}
                                     id={totalLineQuestionId(idx)}
                                     text={p.description}
-                                    meta={resolvedCapperName(p.capperName) + " · " + p.sportName}
+                                    meta={resolvedCapperName(p.capperName) + " · " + leagueLabel(p.sportName)}
                                   >
                                     <div className="flex flex-wrap items-center gap-x-2">
                                       <span className="font-medium">

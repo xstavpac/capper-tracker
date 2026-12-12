@@ -1,3 +1,4 @@
+import { leagueLabel } from "@/lib/league-label";
 import { PickStatusButtons } from "@/components/dashboard/pick-status-buttons";
 import { RowMenu } from "@/components/picks/pick-ledger";
 import { EvBadge } from "@/components/picks/ev-badge";
@@ -40,7 +41,7 @@ export function RecentPickRow({ pick }: { pick: CapperPageView["recentPicks"][nu
         className="flex h-9 w-9 flex-none items-center justify-center rounded-[10px] bg-[var(--league)] text-[10px] font-semibold tracking-[0.02em] text-white dark:bg-[var(--league-dark)] dark:text-[#0B1220]"
         style={leagueColorVars(pick.sport)}
       >
-        {pick.sport}
+        {leagueLabel(pick.sport)}
       </span>
       <div className="min-w-0 flex-1">
         <div className="truncate text-sm font-medium text-foreground">

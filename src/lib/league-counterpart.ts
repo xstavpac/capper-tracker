@@ -1,6 +1,7 @@
 // The same team name in the paired league (league-line-fit.ts PAIRED_LEAGUE), for the import's league check: a
 // college school that plays both football and basketball, or - when the line names only the city - a city the NFL and
 // the NBA both play in. Pure (parse-catalog / college-teams tables only), so the tests load it under tsx.
+import { leagueLabel } from "@/lib/league-label";
 import { cityKeysIn, TEAM_NICKNAME_CANONICAL, type AmbiguousOption, type ParsedPick } from "@/lib/parse-catalog";
 import { NCAAB_LISTED_TEAMS, ncaabDisplayName, ncaabFootballLevel } from "@/lib/college-teams";
 import { teamNameEndsWith } from "@/lib/team-name-match";
@@ -51,7 +52,7 @@ export function leagueSignalsOf(p: ParsedPick): { raw: string; sportExplicit?: t
 }
 
 const collegeOption = (canonical: string, sport: string): AmbiguousOption => ({
-  label: (ncaabDisplayName(canonical) ?? canonical) + " (" + sport + ")",
+  label: (ncaabDisplayName(canonical) ?? canonical) + " (" + leagueLabel(sport) + ")",
   sport,
   nickname: canonical,
 });

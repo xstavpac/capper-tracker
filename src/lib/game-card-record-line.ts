@@ -1,3 +1,4 @@
+import { leagueLabel as displayLeague } from "@/lib/league-label";
 // The capper record block shown under each pick on a /live game card. It
 // started as a compact one-liner (PR #25) and went through a natural-phrasing
 // inline sentence (PR #33-35); live use surfaced problems with the single-line
@@ -154,7 +155,7 @@ export function gameCardRecordRows(
 
   if (card) {
     const marketLabel = titleCaseMarket(opts.marketNoun + " picks");
-    const leagueLabel = opts.leagueName.toUpperCase();
+    const leagueLabel = displayLeague(opts.leagueName).toUpperCase();
 
     const overallRow: GameCardRecordRow = {
       kind: "overall",

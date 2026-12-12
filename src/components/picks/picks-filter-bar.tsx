@@ -1,5 +1,6 @@
 "use client";
 
+import { leagueLabel } from "@/lib/league-label";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { DateRangeFilter } from "@/components/picks/date-range-filter";
@@ -206,7 +207,7 @@ export function PicksFilterBar({
           className={chipBase + " " + (sportId === s.id ? chipActive : chipIdle)}
         >
           <SportIcon name={s.name} />
-          {s.name}
+          {leagueLabel(s.name)}
           <span className="text-xs tabular-nums opacity-80">{s.count}</span>
         </button>
       ))}
@@ -228,7 +229,7 @@ export function PicksFilterBar({
                   className="flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-left text-sm text-foreground hover:bg-muted"
                 >
                   <SportIcon name={s.name} />
-                  <span className="flex-1">{s.name}</span>
+                  <span className="flex-1">{leagueLabel(s.name)}</span>
                   <span className="text-xs text-muted-foreground">{s.count}</span>
                 </button>
               ))}
