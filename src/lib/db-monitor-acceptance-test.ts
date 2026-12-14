@@ -202,6 +202,10 @@ expect(
     "Ticker odds (game list projection)",
     "Odds game stubs (id + start)",
     "Board odds projection (/live, game page, import list)",
+    // The 2026-12-14 DB CPU investigation: the two live-snapshots statements and the Free-plan pick count.
+    "Pick count (plan limit)",
+    "Live snapshots gate (readGate)",
+    "Live snapshots write (writeSnapshots)",
   ].sort()
 );
 expect("label names are unique", new Set(STATEMENT_LABELS.map((l) => l.label)).size, STATEMENT_LABELS.length);
@@ -620,6 +624,8 @@ const fixture = (name: string) => {
       "Market Pulse rows", "Pulse chart snapshots", "Capper name decisions", "+EV claim (T-20)", "+EV claim (T-2)", "+EV write-back", "My Parlays tickets",
       "My Parlays legs", "Sent-leg grading (due legs)", "Import duplicate check", "Active recipients (import fan-out)",
       "Dashboard summary bundle", "Dashboard capper panels", "/cappers page bundle",
+      // The gate is FIXED (an existence probe per feed league); the write is a pass over every user's picks on the slate.
+      "Pick count (plan limit)", "Live snapshots write (writeSnapshots)",
     ].sort()
   );
   expect(

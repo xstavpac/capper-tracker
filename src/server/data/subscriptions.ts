@@ -59,6 +59,20 @@ export type CanTrackPickResult =
   | { allowed: true; tier: Tier }
   | { allowed: false; tier: Tier; pickCount: number; limit: number; remaining: number; message: string };
 
+// A Free-plan user's pick count for the limit check, without counting a long history. Every limit decision
+// (pickCount + n > FREE_PICK_LIMIT, pickCount >= FREE_PICK_LIMIT) is settled by the first FREE_PICK_LIMIT + 1 rows:
+// up to the limit the count is exact; one row past it already means "over". Only an account OVER the limit (an admin
+// granted recipient copies, see insertPicksInTransaction's bypassPickLimit) gets the exact count too, because the
+// refusal messages print it ("You have N", "N/1000 used") and those must read as they always have. Such an account
+// is rare and is refused right after, so that count is not a hot path.
+export async function countPicksForLimit(db: Pick<Prisma.TransactionClient, "$queryRaw" | "pick">, userId: string): Promise<number> {
+  const cap = FREE_PICK_LIMIT + 1;
+  const [row] = await db.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n FROM (SELECT 1 FROM picks WHERE "userId" = ${userId} LIMIT ${cap}::int) c`;
+  const capped = row?.n ?? 0;
+  if (capped <= FREE_PICK_LIMIT) return capped;
+  return db.pick.count({ where: { userId } });
+}
+
 // Read-only / advisory check - for rendering an upgrade prompt or a "997 of
 // 1000 used" indicator. NOT the authorization gate for an actual write; that
 // needs the row-locked version below, since this one does two unlocked reads
@@ -70,7 +84,7 @@ export async function canTrackPick(userId: string, additionalPicks = 1): Promise
   const tier = resolveEffectiveTier(toSubscriptionState(sub));
   if (tier !== "FREE") return { allowed: true, tier };
 
-  const pickCount = await prisma.pick.count({ where: { userId } });
+  const pickCount = await countPicksForLimit(prisma, userId);
   if (pickCount + additionalPicks > FREE_PICK_LIMIT) {
     return {
       allowed: false,
@@ -239,7 +253,7 @@ export async function insertPicksInTransaction(
   const tier: Tier = bypassPickLimit ? "PRO" : resolveEffectiveTier(toSubscriptionState(locked[0] ?? null));
 
   if (tier === "FREE") {
-    const pickCount = await tx.pick.count({ where: { userId } });
+    const pickCount = await countPicksForLimit(tx, userId);
     if (pickCount + rowCount > FREE_PICK_LIMIT) {
       const remaining = Math.max(0, FREE_PICK_LIMIT - pickCount);
       return {

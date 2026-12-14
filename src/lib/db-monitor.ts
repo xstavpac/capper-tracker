@@ -776,6 +776,40 @@ export const STATEMENT_LABELS: StatementLabel[] = [
     matches: (s) =>
       /^SELECT COUNT\(\*\) FROM \(SELECT "odds_api_usage_log"\."id" FROM "odds_api_usage_log" WHERE "odds_api_usage_log"\."pollTimestamp" >= \$\d+ OFFSET \$\d+\) AS "sub"$/.test(s.text),
   },
+  // ---- Labelled 2026-12-14 (DB CPU investigation, prod pg_stat_statements texts) ----
+  {
+    // The Free-plan limit check's pick count. Two shapes: Prisma's count() (before 2026-12-14, and the exact recount
+    // of an account already over the limit) and countPicksForLimit's capped read (`LIMIT FREE_PICK_LIMIT + 1`; the
+    // literal 1 is stored as $n).
+    label: "Pick count (plan limit)",
+    source: "countPicksForLimit (subscriptions.ts): getPickPlanStatus (/picks/import), canTrackPick, the Free-plan pick-write transaction",
+    matches: (s) =>
+      /^SELECT COUNT\(\*\) FROM \(SELECT "picks"\."id" FROM "picks" WHERE "picks"\."userId" = \$\d+ OFFSET \$\d+\) AS "sub"$/.test(s.text) ||
+      /^SELECT count\(\*\)::int AS n FROM \(SELECT (?:1|\$\d+) FROM picks WHERE "userId" = \$\d+ LIMIT \$\d+::int\) c$/.test(s.text),
+    rowBytes: 8,
+  },
+  {
+    // Every 5 minutes (/api/cron/live-snapshots): per feed league, is a started pending pick in play or one graded in
+    // the last half hour? None -> the run ends before anything else is read.
+    label: "Live snapshots gate (readGate)",
+    source: "readGate (live-snapshot-cron.ts), first read of every live-snapshots run",
+    matches: (s) =>
+      /^SELECT g\."sportId", g\.name, g\.live, g\.graded FROM \( SELECT s\.id AS "sportId", s\.name, EXISTS \(SELECT (?:1|\$\d+) FROM picks p WHERE p\."sportId" = s\.id AND p\.status = /.test(s.text) &&
+      /\) g WHERE g\.live OR g\.graded$/.test(s.text),
+    // sportId 28 + name ~8 + two booleans, at most one row per feed league.
+    rowBytes: 40,
+  },
+  {
+    // One statement: values every user's pending live picks against the run's keyed odds codes (the unnest `o`), groups
+    // them per user and league, and inserts a live_snapshots row per user whose numbers moved. Returns one row of counts.
+    label: "Live snapshots write (writeSnapshots)",
+    source: "writeSnapshots (live-snapshot-cron.ts): the INSERT ... SELECT of a live-snapshots run that found a game in play",
+    matches: (s) =>
+      /^WITH o AS \( SELECT md5\(concat_ws\(chr\(\$\d+\), x\.sid, x\.h, x\.a, /.test(s.text) &&
+      /\bcand AS \( SELECT p\."userId" FROM picks p WHERE p\."sportId" = ANY\(/.test(s.text) &&
+      /\bINSERT INTO live_snapshots \(/.test(s.text) &&
+      /RETURNING source \) SELECT \(SELECT count\(\*\) FROM pu\)::int AS users,/.test(s.text),
+  },
   {
     // updateMany with a status = PENDING guard, so a pick another pass already graded matches 0 rows.
     label: "Grading status write",
@@ -1031,6 +1065,7 @@ const FIXED_LABELS = [
   "Odds seed check (refresh-odds, batched)",
   "Odds snapshot createdAt check (fresh-odds, batched)",
   "Odds API usage count",
+  "Live snapshots gate (readGate)",
   "Final-score team pairs",
   "Feed health upsert",
   "Team profiles season finals",

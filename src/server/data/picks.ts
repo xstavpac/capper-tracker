@@ -47,7 +47,7 @@ import {
   MAX_GAME_TIME_DRIFT_MS,
 } from "@/server/data/grading";
 import { FREE_PICK_LIMIT } from "@/lib/entitlements";
-import { getEntitlementsForUser } from "@/server/data/subscriptions";
+import { countPicksForLimit, getEntitlementsForUser } from "@/server/data/subscriptions";
 import { insertPicksDeduped } from "@/server/data/pick-dedup";
 
 // Kept for compatibility with the one existing call site's naming
@@ -56,14 +56,16 @@ import { insertPicksDeduped } from "@/server/data/pick-dedup";
 export async function getPickPlanStatus(userId: string) {
   const entitlements = await getEntitlementsForUser(userId);
   const unlimited = entitlements.tier !== "FREE";
-  const pickCount = await prisma.pick.count({ where: { userId } });
+  // Only the Free plan has a limit to compare against, so only a Free account counts its picks (up to the limit +
+  // 1, see countPicksForLimit); an unlimited account has no count to show and none is read.
+  const pickCount = unlimited ? null : await countPicksForLimit(prisma, userId);
 
   return {
     tier: entitlements.tier,
     unlimited,
     pickCount,
     pickLimit: unlimited ? null : FREE_PICK_LIMIT,
-    atLimit: !unlimited && pickCount >= FREE_PICK_LIMIT,
+    atLimit: pickCount !== null && pickCount >= FREE_PICK_LIMIT,
   };
 }
 
