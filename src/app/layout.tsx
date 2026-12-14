@@ -18,6 +18,7 @@ import "@/components/dashboard/category-tile.css";
 import "@/components/parlay/combined-mix-box.css";
 
 import { ClientErrorListener } from "@/components/client-error-listener";
+import { HYDRATION_WATCH_SCRIPT } from "@/lib/hydration-watch";
 
 export const metadata: Metadata = {
   title: "Bettingview",
@@ -35,6 +36,11 @@ export const viewport: Viewport = { viewportFit: "cover" };
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en">
+      <head>
+        {/* Before any page script: watches what React replaces on a hydration error, for the client error report
+            (lib/hydration-watch.ts). No network, no storage. */}
+        <script dangerouslySetInnerHTML={{ __html: HYDRATION_WATCH_SCRIPT }} />
+      </head>
       <body className="bg-background text-foreground antialiased">
         <ClientErrorListener />
         {children}
