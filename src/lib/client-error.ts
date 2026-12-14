@@ -12,6 +12,8 @@ export const STACK_MAX = 2048;
 const PATH_MAX = 300;
 const UA_MAX = 300;
 const DIGEST_MAX = 64;
+// Same as HYDRATION_MAX in lib/hydration-watch.ts (kept here so this file imports nothing).
+const HYDRATION_MAX = 600;
 // The request body the route reads at most (bytes).
 export const BODY_MAX = 8 * 1024;
 
@@ -30,6 +32,9 @@ export type ClientErrorReport = {
   ua: string;
   // How long the page had been open (since its document loaded), in minutes, one decimal.
   openMin: number | null;
+  // For a React hydration error only: where the server's and the client's text first differed
+  // (lib/hydration-watch.ts), at most HYDRATION_MAX characters. Else null.
+  hydration: string | null;
 };
 
 const clip = (s: string, max: number) => (s.length > max ? s.slice(0, max) : s);
@@ -58,7 +63,7 @@ export function describeThrown(value: unknown): { message: string; stack: string
   return { message: String(value), stack: null, digest: null };
 }
 
-export function buildClientErrorReport(input: { error: unknown; source: ClientErrorSource; path: string; ua: string; openMs: number | null }): ClientErrorReport {
+export function buildClientErrorReport(input: { error: unknown; source: ClientErrorSource; path: string; ua: string; openMs: number | null; hydration?: string | null }): ClientErrorReport {
   const d = describeThrown(input.error);
   const message = clip(d.message || "(no message)", MESSAGE_MAX);
   const stack = d.stack ? clip(d.stack, STACK_MAX) : null;
@@ -71,6 +76,7 @@ export function buildClientErrorReport(input: { error: unknown; source: ClientEr
     path: clip(input.path, PATH_MAX),
     ua: clip(input.ua, UA_MAX),
     openMin: input.openMs !== null && Number.isFinite(input.openMs) && input.openMs >= 0 ? Math.round(input.openMs / 6000) / 10 : null,
+    hydration: input.hydration ? clip(input.hydration, HYDRATION_MAX) : null,
   };
 }
 
@@ -93,6 +99,7 @@ export function sanitizeClientErrorReport(body: unknown): ClientErrorReport | nu
     path: str(b.path, PATH_MAX) ?? "",
     ua: str(b.ua, UA_MAX) ?? "",
     openMin,
+    hydration: str(b.hydration, HYDRATION_MAX),
   };
 }
 
