@@ -4,8 +4,9 @@
 //   - parlay legs' team names (the generator's cards, Hybrid, My Parlays) open the team profile for a pro league,
 //     are plain text for NCAAF / NCAAB, reach no parent handler and don't open Swap; the profile is asked for
 //     only on the tap;
-//   - the header: below md, two compact buttons (Drop Catalog, Parlay Generator); from md, Drop Catalog as before
-//     and no Parlay button. jsdom has no layout, so the widths are pinned as classes.
+//   - the header: one Drop Catalog button at its full size (no Parlay button); the phone tab bar is Dashboard,
+//     Cappers, Live, Picks, Parlay; with the Charts switch off (NEXT_PUBLIC_CHARTS_ENABLED unset), no nav links to
+//     /charts. jsdom has no layout, so the sizes are pinned as classes.
 // Pure - no DB. Run with:
 //   node --require ./scripts/server-only-stub.cjs --import tsx src/components/layout/tile-team-links-mobile-header-acceptance-test.ts
 import { JSDOM } from "jsdom";
@@ -100,6 +101,7 @@ async function main() {
   const { TicketCard } = await import("../parlay/my-parlays-panel");
   const { GridLiveGameList } = await import("../live/grid-live-game-list");
   const { SiteHeader } = await import("./site-header");
+  const { MobileTabBar } = await import("./mobile-tab-bar");
   const h = React.createElement;
   const tick = () => new Promise((r) => setTimeout(r, 0));
   const settle = async () => {
@@ -215,27 +217,30 @@ async function main() {
   expect("Hybrid: the college game is still printed", (hy.el.textContent ?? "").includes("Georgia Bulldogs @ Alabama Crimson Tide"), true);
   await hy.done();
 
-  // ---- 3. The header ----
+  // ---- 3. The header and the phone tab bar ----
+  const head = await mount(h(SiteHeader, { user: { name: "Sam", email: "sam@example.com" } as never, reviewCount: 3 }), "/dashboard");
+  const catalog = head.el.querySelector('a[href="/picks/import"]') as HTMLElement;
+  const cls = (el: Element) => el.className.split(" ");
+  expect("Drop Catalog's accessible name", catalog.getAttribute("aria-label"), "Drop Catalog, 3 to review");
+  expect("no Parlay button in the header", head.el.querySelector('a[aria-label="Parlay Generator"]'), null);
+  expect("Drop Catalog below md: full size again (44px pill, 12px sides, full label)", [cls(catalog).includes("h-11"), cls(catalog).includes("px-3"), cls(catalog).some((c) => c.startsWith("max-md:w-")), (catalog.textContent ?? "").includes("Drop Catalog")], [true, true, false, true]);
+  expect("Drop Catalog from md: unchanged", [cls(catalog).includes("md:h-10"), cls(catalog).includes("md:px-4")], [true, true]);
+  expect("header: no Charts link", head.el.querySelectorAll('a[href="/charts"]').length, 0);
+  await head.done();
+
   for (const path of ["/dashboard", "/parlay"]) {
-    const head = await mount(h(SiteHeader, { user: { name: "Sam", email: "sam@example.com" } as never, reviewCount: 3 }), path);
-    const catalog = head.el.querySelector('a[href="/picks/import"]') as HTMLElement;
-    const parlay = head.el.querySelector('a[aria-label="Parlay Generator"]') as HTMLElement;
-    const cls = (el: Element) => el.className.split(" ");
+    const bar = await mount(h(MobileTabBar), path);
+    const links = Array.from(bar.el.querySelectorAll("nav a")) as HTMLElement[];
+    const parlayTab = links.find((a) => a.getAttribute("href") === "/parlay");
     if (path === "/dashboard") {
-      expect("both buttons' accessible names", [catalog.getAttribute("aria-label"), parlay.getAttribute("aria-label")], ["Drop Catalog, 3 to review", "Parlay Generator"]);
-      expect("Parlay links to the page, right after Drop Catalog", [parlay.getAttribute("href"), catalog.nextElementSibling === parlay], ["/parlay", true]);
-      for (const [name, el] of [["Catalog", catalog], ["Parlay", parlay]] as const) {
-        expect(`${name}: compact stacked square below md`, ["max-md:w-14", "max-md:h-[46px]", "max-md:flex-col", "max-md:gap-[3px]"].every((c) => cls(el).includes(c)), true);
-        expect(`${name}: purple, 16px icon`, [cls(el).includes("bg-[#7C3AED]"), el.querySelector("svg")?.getAttribute("class")?.includes("h-4 w-4")], [true, true]);
-      }
-      expect("Parlay button is mobile only", cls(parlay).includes("md:hidden"), true);
-      expect("Drop Catalog from md: same size, full label", [cls(catalog).includes("md:h-10"), cls(catalog).includes("md:px-4"), (catalog.textContent ?? "").includes("Drop Catalog")], [true, true, true]);
-      expect("'Drop ' is hidden below md", cls(catalog.querySelector("span span")!).includes("max-md:hidden"), true);
-      expect("not active off its page", [parlay.getAttribute("aria-current"), cls(parlay).includes("outline-white")], [null, false]);
+      expect("tab bar: the five tabs, in order", links.map((a) => [a.getAttribute("href"), (a.textContent ?? "").trim()]), [["/dashboard", "Dashboard"], ["/cappers", "Cappers"], ["/live", "Live"], ["/picks", "Picks"], ["/parlay", "Parlay"]]);
+      expect("tab bar: no More button, no Charts", [bar.el.querySelectorAll("nav button").length, bar.el.querySelectorAll('a[href="/charts"]').length], [0, 0]);
+      expect("Parlay tab's accessible name", parlayTab?.getAttribute("aria-label"), "Parlay Generator");
+      expect("Parlay tab not active off its page", parlayTab?.getAttribute("aria-current") ?? null, null);
     } else {
-      expect("active on the Parlay Generator page", [parlay.getAttribute("aria-current"), cls(parlay).includes("outline-white")], ["page", true]);
+      expect("Parlay tab active on the Parlay Generator page", parlayTab?.getAttribute("aria-current"), "page");
     }
-    await head.done();
+    await bar.done();
   }
 
   console.log(failures === 0 ? "\nAll checks passed." : `\n${failures} check(s) FAILED.`);

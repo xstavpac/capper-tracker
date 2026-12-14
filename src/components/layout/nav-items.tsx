@@ -1,5 +1,8 @@
-// The app's navigation, shared by the header's tabs (site-header.tsx) and the
-// nav list at the top of the hamburger menu below 1024px (header-menu.tsx).
+// The app's navigation, shared by the header's tabs (site-header.tsx), the
+// nav list at the top of the hamburger menu below 1024px (header-menu.tsx) and
+// the phone bottom tab bar (mobile-tab-bar.tsx).
+import { CHARTS_ENABLED } from "@/lib/charts-flag";
+
 // Inline stroke icons: the repo has no icon library. All are decorative
 // (aria-hidden) and take their color from currentColor.
 
@@ -160,6 +163,8 @@ export function ChevronDownIcon({ className }: IconProps) {
 export type NavItem = {
   href: string;
   label: string;
+  // The phone tab bar's label, where the full one is too long for a fifth of the screen.
+  shortLabel?: string;
   icon: (props: IconProps) => JSX.Element;
   // Live's red dot.
   liveDot?: boolean;
@@ -168,13 +173,14 @@ export type NavItem = {
   slipBadge?: boolean;
 };
 
-// The one ordered list for the header tabs and the menu's nav list.
+// The one ordered list for the header tabs, the menu's nav list and the phone tab bar.
+// Charts is listed only while its switch is on (src/lib/charts-flag.ts).
 export const NAV_ITEMS: NavItem[] = [
   { href: "/dashboard", label: "Dashboard", icon: DashboardIcon },
   { href: "/cappers", label: "Cappers", icon: CappersIcon },
   { href: "/picks", label: "Picks", icon: PicksIcon },
-  { href: "/charts", label: "Charts", icon: ChartsIcon },
-  { href: "/parlay", label: "Parlay Generator", icon: ParlayIcon, slipBadge: true },
+  ...(CHARTS_ENABLED ? [{ href: "/charts", label: "Charts", icon: ChartsIcon }] : []),
+  { href: "/parlay", label: "Parlay Generator", shortLabel: "Parlay", icon: ParlayIcon, slipBadge: true },
   { href: "/live", label: "Live", icon: LiveIcon, liveDot: true },
 ];
 

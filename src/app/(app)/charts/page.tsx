@@ -1,3 +1,5 @@
+import { redirect } from "next/navigation";
+import { CHARTS_ENABLED } from "@/lib/charts-flag";
 import { requireUser } from "@/server/auth";
 import { CapperComparisonWorkspace } from "@/components/charts/capper-comparison-workspace";
 import { getEntitlementsForUser } from "@/server/data/subscriptions";
@@ -8,6 +10,10 @@ import { ThemedPage } from "@/components/dashboard/themed-page";
 import { PageBanner } from "@/components/dashboard/page-banner";
 
 export default async function ChartsPage() {
+  // Switched off (src/lib/charts-flag.ts): straight to the dashboard, before any read, so nothing of
+  // this page reaches the browser.
+  if (!CHARTS_ENABLED) redirect("/dashboard");
+
   const user = await requireUser();
 
   // Pro-only feature - checked server-side, never trusting client-side tier
