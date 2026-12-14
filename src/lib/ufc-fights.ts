@@ -12,6 +12,9 @@
 // scoreMissing, so nothing is written or graded from it until ESPN names a winner or the result. Before and during a
 // fight there is no score at all (null), so nothing reads a live 0-0 as a tie.
 //
+// The scoreboard only says "Final" for a draw or a no contest. For those, getUfcLiveScores reads ESPN's fight page
+// for that card once and copies each bout's result in (withFightResults) before this file turns fights into games.
+//
 // Pure and client-safe: no fetch, no database.
 import { espnFeedStatus, isUnplayed, type FeedGameStatus } from "@/lib/feed-game-status";
 import { foldDiacritics } from "@/lib/fuzzy-match";
@@ -69,13 +72,80 @@ function fighterName(c: any): string {
   return String(c?.athlete?.displayName ?? c?.athlete?.fullName ?? "").trim();
 }
 
-// Every text ESPN puts on a finished fight that could name its result.
+// Every text ESPN puts on a finished fight that could name its result. status.result is the method ("No Contest",
+// "Draw", "Submission"): the scoreboard never carries it, ESPN's fight page does (withFightResults merges it in).
 function resultTexts(comp: any): string[] {
   const t = comp?.status?.type ?? {};
+  const r = comp?.status?.result ?? {};
   const details = Array.isArray(comp?.details) ? comp.details : [];
-  return [t.description, t.detail, t.shortDetail, ...details.map((d: any) => d?.type?.text)].filter(
-    (s): s is string => typeof s === "string"
-  );
+  return [t.description, t.detail, t.shortDetail, r.displayName, r.shortDisplayName, r.name, ...details.map((d: any) => d?.type?.text)]
+    .filter((s): s is string => typeof s === "string")
+    .map((s) => s.replace(/-+/g, " "));
+}
+
+// A finished fight that ESPN's scoreboard leaves unsettled: Final, neither fighter marked the winner, and no draw or
+// no contest in any text. Only these need ESPN's fight page, which names the result.
+export function needsFightResult(comp: any): boolean {
+  if (comp?.status?.type?.state !== "post" || comp?.status?.type?.completed !== true) return false;
+  const competitors: any[] = Array.isArray(comp?.competitors) ? comp.competitors : [];
+  if (competitors.length !== 2 || competitors.some((c) => c?.winner === true)) return false;
+  return !resultTexts(comp).some((s) => NO_WINNER_RESULT.test(s));
+}
+
+// The scoreboard event ids that hold at least one fight needsFightResult flags: one fight-page read per such card.
+export function eventsNeedingFightResults(events: any[]): string[] {
+  const ids = new Set<string>();
+  for (const e of events ?? []) {
+    const comps = Array.isArray(e?.competitions) ? e.competitions : [];
+    if (e?.id != null && comps.some(needsFightResult)) ids.add(String(e.id));
+  }
+  return Array.from(ids);
+}
+
+// Every bout's status.result on ESPN's fight page (site.web.api.espn.com .../mma/ufc/fightcenter/{eventId}), by
+// competition id. The page groups bouts by card segment (cards, prelims1, prelims2...), so this walks the whole
+// document for objects with an id and a non-empty status.result rather than trusting one path.
+export function fightResultsFromFightPage(data: unknown): Map<string, { name?: string; displayName?: string; shortDisplayName?: string }> {
+  const out = new Map<string, { name?: string; displayName?: string; shortDisplayName?: string }>();
+  const seen = new Set<unknown>();
+  const walk = (node: unknown, depth: number) => {
+    if (!node || typeof node !== "object" || depth > 12 || seen.has(node)) return;
+    seen.add(node);
+    if (Array.isArray(node)) {
+      for (const item of node) walk(item, depth + 1);
+      return;
+    }
+    const o = node as any;
+    const r = o?.status?.result;
+    if (o.id != null && r && typeof r === "object" && (typeof r.name === "string" || typeof r.displayName === "string")) {
+      out.set(String(o.id), {
+        ...(typeof r.name === "string" ? { name: r.name } : {}),
+        ...(typeof r.displayName === "string" ? { displayName: r.displayName } : {}),
+        ...(typeof r.shortDisplayName === "string" ? { shortDisplayName: r.shortDisplayName } : {}),
+      });
+    }
+    for (const v of Object.values(o)) walk(v, depth + 1);
+  };
+  walk(data, 0);
+  return out;
+}
+
+// The scoreboard events with each unsettled fight's result copied in from the fight page. Only the result is taken;
+// winner flags, status and clock stay the scoreboard's own. A fight the page has no result for is left as it was.
+export function withFightResults(events: any[], results: Map<string, { name?: string; displayName?: string; shortDisplayName?: string }>): any[] {
+  if (results.size === 0) return events;
+  return (events ?? []).map((e) => {
+    const comps = Array.isArray(e?.competitions) ? e.competitions : null;
+    if (!comps) return e;
+    return {
+      ...e,
+      competitions: comps.map((comp: any) => {
+        const r = comp?.id != null ? results.get(String(comp.id)) : undefined;
+        if (!r || !needsFightResult(comp)) return comp;
+        return { ...comp, status: { ...comp.status, result: r } };
+      }),
+    };
+  });
 }
 
 export function ufcCompetitionToGame(comp: any, eventDate: string | undefined, now: Date): UfcFightGame | null {

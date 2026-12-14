@@ -18,7 +18,7 @@ import { getBoardGamesProjection, readOddsEvents, readSnapshotData, type OddsEve
 import { OddsSnapshotMissingError, readSnapshotOrSeed, type OddsSeedDeps } from "@/server/data/odds-seed-claim";
 import { getStoredSchedule, getUpcomingScheduleGames } from "@/server/data/schedule-store";
 import { scheduleWindowKeys } from "@/lib/schedule-store";
-import { MMA_LABEL, MMA_SPORT_KEY, ufcEventsToGames } from "@/lib/ufc-fights";
+import { MMA_LABEL, MMA_SPORT_KEY, ufcEventsToGames, eventsNeedingFightResults, fightResultsFromFightPage, withFightResults } from "@/lib/ufc-fights";
 
 // Live scores are current-ish data polled every 25s per open /live tab -
 // keep the window tight (env-overridable, clamped 1-300s).
@@ -1785,33 +1785,65 @@ async function getEspnScores(
   return games;
 }
 
-// UFC fights from ESPN's free UFC scoreboard: one game per fight (lib/ufc-fights.ts). Three requests: the default
+// UFC fights from ESPN's free UFC scoreboard: one game per fight (lib/ufc-fights.ts). Two requests: the default
 // scoreboard (ESPN's current or next card, so a card later this week is matchable when picks arrive days ahead), plus
-// yesterday and today by Eastern date (a card that ran past midnight, and today's card once it is under way).
+// the last UFC_LOOKBACK_DAYS Eastern days through today in one date-range read (a card that ran past midnight, today's
+// card once it is under way, and a card from a few days back whose draw or no contest only settles once its fight page
+// is read). If the range read fails, yesterday and today are read one day each, as before.
+//
+// The scoreboard says only "Final" for a draw or a no contest. For a card with a finished fight that has no winner and
+// no result text, ESPN's fight page for that card is read once (cached an hour) and each bout's result copied in, so
+// a no contest or draw reads 0-0 (a moneyline push). Nothing is fetched when every finished fight has a winner.
+const UFC_LOOKBACK_DAYS = 3;
 export async function getUfcLiveScores(): Promise<ScoreGame[]> {
   const fmt = (d: Date) => easternDateKey(d).replace(/-/g, "");
   const now = new Date();
   const base = "https://site.api.espn.com/apis/site/v2/sports/mma/ufc/scoreboard";
-  const read = async (url: string): Promise<any[]> => {
+  const read = async (url: string): Promise<any[] | null> => {
     try {
       const res = await fetch(url);
       if (!res.ok) {
         console.error("[getUfcLiveScores] non-ok response", JSON.stringify({ url, status: res.status }));
-        return [];
+        return null;
       }
       const data = await res.json();
       return Array.isArray(data?.events) ? data.events : [];
     } catch (err) {
       console.error("[getUfcLiveScores] fetch threw", JSON.stringify({ url, error: err instanceof Error ? err.message : String(err) }));
-      return [];
+      return null;
     }
   };
-  const perRequest = await Promise.all([
-    read(base),
-    read(base + "?dates=" + fmt(new Date(now.getTime() - 86400000))),
-    read(base + "?dates=" + fmt(now)),
-  ]);
-  return ufcEventsToGames(perRequest.flat(), now) as ScoreGame[];
+  const from = fmt(new Date(now.getTime() - UFC_LOOKBACK_DAYS * 86400000));
+  const [current, recent] = await Promise.all([read(base), read(base + "?dates=" + from + "-" + fmt(now))]);
+  let events = [...(current ?? []), ...(recent ?? [])];
+  if (recent === null) {
+    const [yesterday, today] = await Promise.all([
+      read(base + "?dates=" + fmt(new Date(now.getTime() - 86400000))),
+      read(base + "?dates=" + fmt(now)),
+    ]);
+    events = [...events, ...(yesterday ?? []), ...(today ?? [])];
+  }
+  const pages = await Promise.all(eventsNeedingFightResults(events).map(readUfcFightPage));
+  const results = new Map<string, { name?: string; displayName?: string; shortDisplayName?: string }>();
+  for (const page of pages) for (const [id, r] of page) results.set(id, r);
+  return ufcEventsToGames(withFightResults(events, results), now) as ScoreGame[];
+}
+
+// One card's fight page: every bout's result (method) by competition id. Empty on any failure, so the fight simply
+// stays unsettled, as it would without this read.
+async function readUfcFightPage(eventId: string): Promise<Map<string, { name?: string; displayName?: string; shortDisplayName?: string }>> {
+  const url = "https://site.web.api.espn.com/apis/common/v3/sports/mma/ufc/fightcenter/" + encodeURIComponent(eventId);
+  try {
+    const res = await fetch(url, { next: { revalidate: 3600 } });
+    if (!res.ok) {
+      console.error("[getUfcLiveScores] fight page non-ok", JSON.stringify({ eventId, status: res.status }));
+      return new Map();
+    }
+    return fightResultsFromFightPage(await res.json());
+  } catch (err) {
+    console.error("[getUfcLiveScores] fight page threw", JSON.stringify({ eventId, error: err instanceof Error ? err.message : String(err) }));
+    return new Map();
+  }
 }
 
 // Whether a UFC fight on ESPN's card starts later today (Eastern) and has not started yet: the only days the Odds API
