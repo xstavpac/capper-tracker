@@ -958,7 +958,10 @@ export const STATEMENT_LABELS: StatementLabel[] = [
     source: "buildDashboardBundleQuery (dashboard-summary.ts), via getDashboardSummary (/dashboard; cachedByTag 60 s, dashboard tag)",
     matches: (s) =>
       /^WITH w\(win, wstart, wend\) AS \(VALUES /.test(s.text) &&
-      /\), totals AS \( SELECT (?:NULL|\$\d+)::text AS "capperId",/.test(s.text) &&
+      // The all-time totals: their own CTE (before 2026-12-14) or read from the one `scan` that also counts the
+      // weekly posted picks (dashboardScanSelect, then `totals` reads it).
+      (/\), totals AS \( SELECT (?:NULL|\$\d+)::text AS "capperId",/.test(s.text) ||
+        (/\), scan AS \( SELECT count\(\*\)::int AS "nPicks",/.test(s.text) && /\), totals AS \( SELECT (?:NULL|\$\d+)::text AS "capperId", (?:'ALL'|\$\d+)::text AS "window", sc\."nPicks",/.test(s.text))) &&
       /\bpending AS \(/.test(s.text) &&
       /\bweekly AS \(/.test(s.text),
   },

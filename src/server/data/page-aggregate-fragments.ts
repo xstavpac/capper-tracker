@@ -53,6 +53,8 @@ export type BundlePart = {
   // to order the returned array by. jsonb_agg's order is otherwise the CTE's arrival
   // order, which the planner does not promise to preserve.
   orderBy?: Prisma.Sql;
+  // A CTE other parts read, left out of the returned object (so it is never serialized to the app).
+  hidden?: boolean;
 };
 
 // ONE statement: WITH [windows], part1 AS (...), part2 AS (...) SELECT jsonb_build_object(
@@ -68,7 +70,7 @@ export function buildPageBundleQuery(opts: {
   const ctes: Prisma.Sql[] = [];
   if (opts.windows) ctes.push(windowsCte(opts.windows.windows, opts.windows.now));
   for (const p of opts.parts) ctes.push(Prisma.sql`${Prisma.raw(p.name)} AS (${p.select})`);
-  const outs = opts.parts.map((p) => {
+  const outs = opts.parts.filter((p) => !p.hidden).map((p) => {
     const n = Prisma.raw(p.name);
     const order = p.orderBy ? Prisma.sql` ORDER BY ${p.orderBy}` : Prisma.empty;
     return Prisma.sql`${p.name}::text, COALESCE((SELECT jsonb_agg(to_jsonb(bundle_row)${order}) FROM ${n} bundle_row), '[]'::jsonb)`;
@@ -252,7 +254,8 @@ export type UnitsSeriesRow = {
 export function unitsSeriesSelect(scope: { userId: string; capperId?: string }): Prisma.Sql {
   const capper = scope.capperId ? Prisma.sql`AND p."capperId" = ${scope.capperId}` : Prisma.empty;
   return Prisma.sql`
-    WITH s AS MATERIALIZED (
+    -- s is read once (by c), so it is inlined; only c, which three CTEs read, is materialized.
+    WITH s AS (
       SELECT
         (row_number() OVER o - 1)::int AS idx,
         round(extract(epoch FROM p."gameTime") * 1000)::bigint AS t,
@@ -529,10 +532,10 @@ export type PendingCounts = { pending: number; stale: number };
 // PENDING with gameTime strictly before it, as computeDashboardSummary filters.
 export function pendingCountsSelect(scope: { userId: string; staleCutoff: Date }): Prisma.Sql {
   return Prisma.sql`
-    SELECT (count(*) FILTER (WHERE p.status = 'PENDING'))::int AS "pending",
-           (count(*) FILTER (WHERE p.status = 'PENDING' AND p."gameTime" < ${scope.staleCutoff.toISOString()}::timestamp))::int AS "stale"
+    SELECT count(*)::int AS "pending",
+           (count(*) FILTER (WHERE p."gameTime" < ${scope.staleCutoff.toISOString()}::timestamp))::int AS "stale"
     FROM picks p
-    WHERE p."userId" = ${scope.userId}
+    WHERE p."userId" = ${scope.userId} AND p.status = 'PENDING'
   `;
 }
 
@@ -547,16 +550,67 @@ export function pendingCountsFromBundle(rows: unknown[]): PendingCounts {
 
 const WEEK_SECONDS = 7 * 86400;
 
+// The dashboard's all-time totals and its per-week "posted" counts in ONE pass over the user's picks (one row, none
+// for a user with no picks). The totals are windowTotalsSelect's ALL / pooled aggregates, spelled the same, with the
+// same ordered sums (so the floats add in the same order), but with no join to the `w` window CTE: that join is what
+// kept the planner from reading picks_userId_gameTime_idx in order and made it sort (and spill) instead.
+// `weekEdges` are the weeks' boundaries (length weeks + 1, oldest first): "posted<i>" counts the picks of any status
+// whose datePosted is in [edges[i], edges[i + 1]) - the rows weeklyTrendSelect's own 'posted' read produces. datePosted
+// has no index, and this scan reads every pick's heap tuple anyway.
+export function dashboardScanSelect(scope: { userId: string; weekEdges: Date[] }): Prisma.Sql {
+  const posted = Prisma.join(
+    scope.weekEdges.slice(0, -1).map(
+      (e, i) =>
+        Prisma.sql`(count(*) FILTER (WHERE p."datePosted" >= ${e.toISOString()}::timestamp AND p."datePosted" < ${scope.weekEdges[i + 1].toISOString()}::timestamp))::int AS ${Prisma.raw(`"posted${i}"`)}`
+    )
+  );
+  return Prisma.sql`
+    SELECT
+      count(*)::int AS "nPicks",
+      (count(*) FILTER (WHERE p.status = 'WIN'))::int AS "wins",
+      (count(*) FILTER (WHERE p.status = 'LOSS'))::int AS "losses",
+      (count(*) FILTER (WHERE p.status = 'PUSH'))::int AS "pushes",
+      COALESCE(sum(${WIN_UNITS} ORDER BY ${ORDER}) FILTER (WHERE p.status = 'WIN' AND p.odds <> 0), 0)::float8 AS "unitsWon",
+      COALESCE(sum(p.units ORDER BY ${ORDER}) FILTER (WHERE p.status = 'LOSS'), 0)::float8 AS "unitsLost",
+      COALESCE(sum(p.units ORDER BY ${ORDER}) FILTER (WHERE p.status IN ('WIN', 'LOSS', 'PUSH')), 0)::float8 AS "unitsRisked",
+      COALESCE(bit_or(CASE WHEN p.units > 0 THEN 1 WHEN p.units < 0 THEN 2 ELSE 4 END) FILTER (WHERE p.status = 'WIN' AND p.odds = 0), 0)::int AS "zeroOddsWinFlags",
+      ${posted}
+    FROM picks p
+    WHERE p."userId" = ${scope.userId}
+    HAVING count(*) > 0
+  `;
+}
+
+// The `totals` part: exactly the row windowTotalsSelect({ userId, pooled: true }) returns for the ALL window.
+export function dashboardTotalsFromScanSelect(scan: string): Prisma.Sql {
+  return Prisma.sql`
+    SELECT NULL::text AS "capperId", 'ALL'::text AS "window", sc."nPicks", sc."wins", sc."losses", sc."pushes",
+           sc."unitsWon", sc."unitsLost", sc."unitsRisked", sc."zeroOddsWinFlags"
+    FROM ${Prisma.raw(scan)} sc
+  `;
+}
+
 // One row per rolling week that has anything in it, per kind: 'posted' counts picks of any
 // status by datePosted; 'graded' holds the record and the money totals of decided picks by
 // gameTime (the same per-pick expressions as windowTotalsSelect; a WIN at odds = 0 is left
 // out of unitsWon). Week 0 starts at `start`; picks at or after `now` are in no week. Reads
 // only the picks inside [start, now): at most 2 x weeks rows come back.
-export function weeklyTrendSelect(scope: { userId: string; start: Date; now: Date }): Prisma.Sql {
+// `postedFrom` names a CTE built by dashboardScanSelect (same `start`, `now`): the 'posted' rows then come from the
+// per-week counts that scan already took while reading every pick, instead of a second read of the user's picks
+// (datePosted has no index). Same rows either way: a week appears only if it holds a pick.
+export function weeklyTrendSelect(scope: { userId: string; start: Date; now: Date; postedFrom?: { cte: string; weeks: number } }): Prisma.Sql {
   const t0 = Prisma.sql`${scope.start.toISOString()}::timestamp`;
   const t1 = Prisma.sql`${scope.now.toISOString()}::timestamp`;
   const week = (col: string) => Prisma.sql`floor(extract(epoch FROM p.${Prisma.raw(col)} - ${t0}) / ${WEEK_SECONDS}::int)::int`;
-  return Prisma.sql`
+  const posted = scope.postedFrom
+    ? Prisma.sql`
+    SELECT 'posted'::text AS "kind", v.wk AS "week", v.n AS "n",
+           0::int AS "wins", 0::int AS "losses", 0::int AS "pushes",
+           0::float8 AS "unitsWon", 0::float8 AS "unitsLost", 0::float8 AS "unitsRisked"
+    FROM ${Prisma.raw(scope.postedFrom.cte)} sc
+    CROSS JOIN LATERAL (VALUES ${Prisma.join(Array.from({ length: scope.postedFrom.weeks }, (_, i) => Prisma.sql`(${i}::int, sc.${Prisma.raw(`"posted${i}"`)})`))}) v(wk, n)
+    WHERE v.n > 0`
+    : Prisma.sql`
     SELECT 'posted'::text AS "kind", x.wk AS "week", count(*)::int AS "n",
            0::int AS "wins", 0::int AS "losses", 0::int AS "pushes",
            0::float8 AS "unitsWon", 0::float8 AS "unitsLost", 0::float8 AS "unitsRisked"
@@ -565,7 +619,9 @@ export function weeklyTrendSelect(scope: { userId: string; start: Date; now: Dat
       FROM picks p
       WHERE p."userId" = ${scope.userId} AND p."datePosted" >= ${t0} AND p."datePosted" < ${t1}
     ) x
-    GROUP BY x.wk
+    GROUP BY x.wk`;
+  return Prisma.sql`
+    ${posted}
     UNION ALL
     SELECT 'graded'::text, x.wk, count(*)::int,
            (count(*) FILTER (WHERE x.st = 'WIN'))::int, (count(*) FILTER (WHERE x.st = 'LOSS'))::int, (count(*) FILTER (WHERE x.st = 'PUSH'))::int,

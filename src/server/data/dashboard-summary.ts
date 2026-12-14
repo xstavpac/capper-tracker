@@ -20,6 +20,8 @@ import {
   chartPointsFromSeriesRows,
   dashboardRecentPicksFromRows,
   dashboardRecentPicksSelect,
+  dashboardScanSelect,
+  dashboardTotalsFromScanSelect,
   dashboardTrendsFromBundle,
   pendingCountsFromBundle,
   pendingCountsSelect,
@@ -52,12 +54,14 @@ export function buildDashboardBundleQuery(userId: string, now: Date) {
   return buildPageBundleQuery({
     windows: { windows: ["ALL"], now },
     parts: [
-      { name: "totals", select: windowTotalsSelect({ userId, pooled: true }) },
+      // One pass over the user's picks: the all-time totals and the weekly "posted" counts (dashboardScanSelect).
+      { name: "scan", select: dashboardScanSelect({ userId, weekEdges }), hidden: true },
+      { name: "totals", select: dashboardTotalsFromScanSelect("scan") },
       { name: "tiles", select: categoryTilesSelect({ userId, chipSet: DEFAULT_CHIP_SET }) },
       { name: "series", select: unitsSeriesSelect({ userId }), orderBy: UNITS_SERIES_ORDER_BY },
       { name: "recent", select: dashboardRecentPicksSelect({ userId }), orderBy: DASHBOARD_RECENT_ORDER_BY },
       { name: "pending", select: pendingCountsSelect({ userId, staleCutoff }) },
-      { name: "weekly", select: weeklyTrendSelect({ userId, start: weekEdges[0], now }) },
+      { name: "weekly", select: weeklyTrendSelect({ userId, start: weekEdges[0], now, postedFrom: { cte: "scan", weeks: STAT_WEEKS } }) },
       { name: "roster", select: rosterTrendSelect({ userId, weekEnds: weekEdges.slice(1), monthAgo: new Date(now.getTime() - 30 * DAY_MS) }) },
     ],
   });

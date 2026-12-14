@@ -44,6 +44,7 @@ import {
   type RawSnapshot,
 } from "@/lib/db-monitor";
 import { STATEMENT_FIXTURES } from "@/lib/db-monitor-fixtures";
+import { buildDashboardBundleQuery } from "@/server/data/dashboard-summary";
 import { DB_ROW_THRESHOLD_DEFAULT, EXPECTED_HEAVY_MAX_AVG_ROWS, EXPECTED_HEAVY_NOTE } from "@/lib/admin-thresholds";
 
 let failures = 0;
@@ -208,7 +209,17 @@ expect(
     "Live snapshots write (writeSnapshots)",
   ].sort()
 );
-expect("label names are unique", new Set(STATEMENT_LABELS.map((l) => l.label)).size, STATEMENT_LABELS.length);
+// The statement the dashboard sends TODAY (one `scan` CTE feeding totals and the weekly posted counts), built by the real
+// code: the fixture above is the shape prod ran before 2026-12-14, so this keeps the new shape labelled too.
+{
+  const sent = buildDashboardBundleQuery("someone", new Date("2026-12-14T21:00:00Z")).text;
+  const matching = STATEMENT_LABELS.filter((l) => l.matches(describeStatement(sent))).map((l) => l.label);
+  expect("the dashboard bundle as built now: labelled, one fingerprint", [labelFor(describeStatement(sent)), matching], ["Dashboard summary bundle", ["Dashboard summary bundle"]]);
+  const stored = asPgStatStatements(sent);
+  expect("... and as pg_stat_statements stores it", labelFor(describeStatement(stored)), "Dashboard summary bundle");
+  expect("... the new shape reads the picks table for its totals once (one `scan`, no join to the window CTE in it)", [/\bscan AS \(/.test(sent), /FROM picks p JOIN w ON[^)]*\) WHERE p\."userId" = \$\d+ HAVING/.test(sent.replace(/\s+/g, " "))], [true, false]);
+}
+expect("label names are unique",new Set(STATEMENT_LABELS.map((l) => l.label)).size, STATEMENT_LABELS.length);
 expect("every label names its code path", STATEMENT_LABELS.filter((l) => !l.source.trim()).map((l) => l.label), []);
 
 const fixture = (name: string) => {
