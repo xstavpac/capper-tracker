@@ -50,6 +50,8 @@ import {
   chronoKeyOf,
   dashboardRecentPicksFromRows,
   dashboardRecentPicksSelect,
+  dashboardScanSelect,
+  dashboardTotalsFromScanSelect,
   decidedSeriesSelect,
   narrowSeriesFromRows,
   pendingCountsFromBundle,
@@ -58,6 +60,7 @@ import {
   queryPageBundle,
   sportFirstKeysFromBundle,
   sportFirstKeysSelect,
+  weeklyTrendSelect,
   type CategoryTileRow,
 } from "@/server/data/page-aggregate-fragments";
 
@@ -536,6 +539,47 @@ async function main() {
       threw = true;
     }
     check("bundle part names must be plain identifiers", threw);
+
+    // ---- the dashboard's single scan: totals + weekly "posted" counts ---------------------------------
+    {
+      const WEEKS = 52;
+      const edges = Array.from({ length: WEEKS + 1 }, (_, i) => new Date(NOW.getTime() - (WEEKS - i) * 7 * 86400000));
+      const asRows = (rows: unknown[]) => [...(rows as Record<string, unknown>[])].sort((x, y) => (`${x.kind}/${x.week}` < `${y.kind}/${y.week}` ? -1 : 1));
+      const viaScan = await queryPageBundle(
+        buildPageBundleQuery({
+          windows: { windows: ["ALL"], now: NOW },
+          parts: [
+            { name: "scan", select: dashboardScanSelect({ userId, weekEdges: edges }), hidden: true },
+            { name: "totals", select: dashboardTotalsFromScanSelect("scan") },
+            { name: "weekly", select: weeklyTrendSelect({ userId, start: edges[0], now: NOW, postedFrom: { cte: "scan", weeks: WEEKS } }) },
+          ],
+        })
+      );
+      const legacy = await queryPageBundle(
+        buildPageBundleQuery({
+          windows: { windows: ["ALL"], now: NOW },
+          parts: [
+            { name: "totals", select: windowTotalsSelect({ userId, pooled: true }) },
+            { name: "weekly", select: weeklyTrendSelect({ userId, start: edges[0], now: NOW }) },
+          ],
+        })
+      );
+      check("scan part is not returned (hidden)", !("scan" in viaScan));
+      same("scan: totals row == windowTotalsSelect({ pooled }) for the ALL window, field by field", viaScan.totals, legacy.totals);
+      same("scan: weekly rows (posted + graded) == the standalone weekly read", asRows(viaScan.weekly), asRows(legacy.weekly));
+      check("fixture has weeks with posted picks", (viaScan.weekly as { kind: string }[]).some((r) => r.kind === "posted"));
+      const nobody = await queryPageBundle(
+        buildPageBundleQuery({
+          windows: { windows: ["ALL"], now: NOW },
+          parts: [
+            { name: "scan", select: dashboardScanSelect({ userId: `${PREFIX}nobody`, weekEdges: edges }), hidden: true },
+            { name: "totals", select: dashboardTotalsFromScanSelect("scan") },
+            { name: "weekly", select: weeklyTrendSelect({ userId: `${PREFIX}nobody`, start: edges[0], now: NOW, postedFrom: { cte: "scan", weeks: WEEKS } }) },
+          ],
+        })
+      );
+      same("scan: a user with no picks returns no totals row and no posted weeks (as before)", [nobody.totals, nobody.weekly], [[], []]);
+    }
   }
 
   console.log(`\n${assertions} assertions, ${failures} failed.`);
