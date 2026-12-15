@@ -54,7 +54,9 @@ function MenuIcon() {
 const TAB =
   "relative flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-[10px] px-3.5 text-[15px] font-semibold transition lg:max-xl:gap-1.5 lg:max-xl:px-2.5 lg:max-xl:text-[14px] ";
 const TAB_ICON = "h-4 w-4";
-const NAV_GAP = "gap-1 xl:gap-[22px]";
+// The tabs spread evenly across the nav (justify-evenly), so the space between tabs matches the space at
+// either end at every width; the 4px gap is only a floor for the tightest widths.
+const NAV_GAP = "gap-1";
 const TAB_IDLE = "text-[#C9D3E6] hover:bg-white/5 hover:text-white";
 const TAB_ACTIVE = "bg-[#2563EB] text-white";
 
@@ -126,9 +128,9 @@ export function SiteHeader({
         <span className="hidden whitespace-nowrap text-[18px] font-bold text-white xl:inline">BettingView</span>
       </Link>
 
-      {/* From 1024px, in the header's single row (see TAB for the sizes per width). The nav fills the space between the logo and the right-hand buttons and centers the tab group in it.
+      {/* From 1024px, in the header's single row (see TAB for the sizes per width). The nav fills the space between the logo and the right-hand buttons and spreads the tabs evenly across it.
           The header's 24px gap plus ml-4 / mr-2 keeps at least 40px after the logo and 32px before Drop Catalog. */}
-      <nav aria-label="Main" className={"hidden items-center lg:ml-4 lg:mr-2 lg:flex lg:flex-1 lg:justify-center " + NAV_GAP}>
+      <nav aria-label="Main" className={"hidden items-center lg:ml-4 lg:mr-2 lg:flex lg:flex-1 lg:justify-evenly " + NAV_GAP}>
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
           const active = isActiveHref(shownPath, item.href);
