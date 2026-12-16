@@ -48,8 +48,8 @@ export type FormatCheck =
   | { via: "nba-prop"; market: NbaPropMarket }
   // Recognized as an NBA prop with no graded market (triple-double, first basket).
   | { via: "nba-ungraded" }
-  // Recognized as a touchdown prop that grading declines (first / multi TD).
-  | { via: "nfl-td-ungraded" }
+  // Recognized as a first-touchdown prop, graded from the game's scoring plays.
+  | { via: "nfl-first-td" }
   // Flagged by detectUnsupportedNflStat - never imported as a pick.
   | { via: "nfl-unsupported-stat" };
 
@@ -210,6 +210,13 @@ export const SUPPORTED_PICK_FORMATS: FormatGroup[] = [
         examples: ["Jahmyr Gibbs 2+ TDs", "Jahmyr Gibbs over 1.5 touchdowns"],
         status: "supported",
         check: { via: "nfl-prop", market: "TD_COUNT" },
+      },
+      {
+        // Graded from ESPN's scoring plays (resolveTouchdownProp -> nfl-first-td.ts).
+        market: "First TD",
+        examples: ["Jahmyr Gibbs first TD", "Jahmyr Gibbs 1st touchdown scorer"],
+        status: "supported",
+        check: { via: "nfl-first-td" },
       },
     ],
   },
@@ -405,13 +412,6 @@ export const SUPPORTED_PICK_FORMATS: FormatGroup[] = [
         examples: ["Nikola Jokic triple-double", "Nikola Jokic first basket", "Nikola Jokic 1st quarter over 7.5 points"],
         status: "not-yet",
         check: { via: "nba-ungraded" },
-      },
-      {
-        // parseTouchdownProp recognizes this, resolveTouchdownProp declines to grade it.
-        market: "First TD",
-        examples: ["Jahmyr Gibbs first TD"],
-        status: "not-yet",
-        check: { via: "nfl-td-ungraded" },
       },
       {
         market: "Other NFL stats",

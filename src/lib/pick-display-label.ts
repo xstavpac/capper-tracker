@@ -130,14 +130,14 @@ export function buildPickDisplayLabel(input: PickDisplayLabelInput): string | nu
       if (input.propMarket === "TD") {
         // Reuses the same two parsers grading already reads TD betDetail
         // with (resolveTouchdownProp, grading.ts): parseTouchdownProp's
-        // `unsupported` flag catches explicit multi-TD text ("2+ TDs"), and
+        // `firstTd` / `unsupported` flags catch first-TD and unreadable count text, and
         // parsePlayerPropLine catches an Over/Under-shaped count ("Over 1.5
         // TDs") - either signals a bet that isn't the plain anytime-scorer
         // market, so the label falls back to raw betDetail rather than
         // mislabeling it "Anytime TD".
         const detail = input.betDetail ?? "";
         const td = parseTouchdownProp(detail);
-        if (td?.unsupported || td?.count) return null;
+        if (td?.firstTd || td?.unsupported || td?.count) return null;
         if (parsePlayerPropLine(detail)) return null;
         return `${cleanedName} Anytime TD`;
       }

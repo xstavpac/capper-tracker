@@ -1,0 +1,1584 @@
+{
+ "401873052": {
+  "header": {
+   "competitions": [
+    {
+     "status": {
+      "type": {
+       "completed": true
+      }
+     }
+    }
+   ]
+  },
+  "boxscore": {
+   "players": [
+    {
+     "team": {
+      "displayName": "Washington Commanders"
+     },
+     "statistics": [
+      {
+       "name": "passing",
+       "athletes": [
+        {
+         "athlete": {
+          "id": "4426348",
+          "displayName": "Jayden Daniels"
+         }
+        }
+       ]
+      },
+      {
+       "name": "rushing",
+       "athletes": [
+        {
+         "athlete": {
+          "id": "4697815",
+          "displayName": "Rachaad White"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4426348",
+          "displayName": "Jayden Daniels"
+         }
+        },
+        {
+         "athlete": {
+          "id": "3068267",
+          "displayName": "Austin Ekeler"
+         }
+        },
+        {
+         "athlete": {
+          "id": "5151317",
+          "displayName": "Robert Henry Jr."
+         }
+        }
+       ]
+      },
+      {
+       "name": "receiving",
+       "athletes": [
+        {
+         "athlete": {
+          "id": "2976212",
+          "displayName": "Stefon Diggs"
+         }
+        },
+        {
+         "athlete": {
+          "id": "5081432",
+          "displayName": "Antonio Williams"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4690923",
+          "displayName": "Ben Sinnott"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4567156",
+          "displayName": "Treylon Burks"
+         }
+        },
+        {
+         "athlete": {
+          "id": "3068267",
+          "displayName": "Austin Ekeler"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4360635",
+          "displayName": "Chig Okonkwo"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4697815",
+          "displayName": "Rachaad White"
+         }
+        }
+       ]
+      },
+      {
+       "name": "fumbles",
+       "athletes": [
+        {
+         "athlete": {
+          "id": "3125248",
+          "displayName": "Jeremy Reaves"
+         }
+        }
+       ]
+      },
+      {
+       "name": "defensive",
+       "athletes": [
+        {
+         "athlete": {
+          "id": "5081807",
+          "displayName": "Sonny Styles"
+         }
+        },
+        {
+         "athlete": {
+          "id": "3125248",
+          "displayName": "Jeremy Reaves"
+         }
+        },
+        {
+         "athlete": {
+          "id": "3127273",
+          "displayName": "Frankie Luvu"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4426403",
+          "displayName": "Nick Cross"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4239694",
+          "displayName": "Amik Robertson"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4363097",
+          "displayName": "Percy Butler"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4360378",
+          "displayName": "Quan Martin"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4361422",
+          "displayName": "Odafe Oweh"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4574689",
+          "displayName": "Trey Amos"
+         }
+        },
+        {
+         "athlete": {
+          "id": "3886601",
+          "displayName": "Shy Tuttle"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4242205",
+          "displayName": "K'Lavon Chaisson"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4427984",
+          "displayName": "Kain Medrano"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4572460",
+          "displayName": "Tyler Owens"
+         }
+        },
+        {
+         "athlete": {
+          "id": "2980080",
+          "displayName": "Deatrich Wise Jr."
+         }
+        },
+        {
+         "athlete": {
+          "id": "3929956",
+          "displayName": "Tim Settle"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4360635",
+          "displayName": "Chig Okonkwo"
+         }
+        },
+        {
+         "athlete": {
+          "id": "3929865",
+          "displayName": "Charles Omenihu"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4361090",
+          "displayName": "Ale Kaho"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4430560",
+          "displayName": "Jer'Zhan Newton"
+         }
+        },
+        {
+         "athlete": {
+          "id": "5081392",
+          "displayName": "Joshua Josephs"
+         }
+        },
+        {
+         "athlete": {
+          "id": "3928979",
+          "displayName": "Dorance Armstrong"
+         }
+        },
+        {
+         "athlete": {
+          "id": "3943270",
+          "displayName": "Rasul Douglas"
+         }
+        }
+       ]
+      },
+      {
+       "name": "interceptions",
+       "athletes": [
+        {
+         "athlete": {
+          "id": "3943270",
+          "displayName": "Rasul Douglas"
+         }
+        }
+       ]
+      },
+      {
+       "name": "kickReturns",
+       "athletes": [
+        {
+         "athlete": {
+          "id": "4426948",
+          "displayName": "Luke McCaffrey"
+         }
+        }
+       ]
+      },
+      {
+       "name": "puntReturns",
+       "athletes": [
+        {
+         "athlete": {
+          "id": "4426948",
+          "displayName": "Luke McCaffrey"
+         }
+        }
+       ]
+      },
+      {
+       "name": "kicking",
+       "athletes": [
+        {
+         "athlete": {
+          "id": "5081335",
+          "displayName": "Drew Stevens"
+         }
+        }
+       ]
+      },
+      {
+       "name": "punting",
+       "athletes": [
+        {
+         "athlete": {
+          "id": "16166",
+          "displayName": "Tress Way"
+         }
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "team": {
+      "displayName": "New York Giants"
+     },
+     "statistics": [
+      {
+       "name": "passing",
+       "athletes": [
+        {
+         "athlete": {
+          "id": "4433970",
+          "displayName": "J.J. McCarthy"
+         }
+        }
+       ]
+      },
+      {
+       "name": "rushing",
+       "athletes": [
+        {
+         "athlete": {
+          "id": "4696981",
+          "displayName": "Cam Skattebo"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4433970",
+          "displayName": "J.J. McCarthy"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4040761",
+          "displayName": "Devin Singletary"
+         }
+        },
+        {
+         "athlete": {
+          "id": "2969939",
+          "displayName": "Jameis Winston"
+         }
+        }
+       ]
+      },
+      {
+       "name": "receiving",
+       "athletes": [
+        {
+         "athlete": {
+          "id": "4361050",
+          "displayName": "Isaiah Likely"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4682648",
+          "displayName": "Malachi Fields"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4696981",
+          "displayName": "Cam Skattebo"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4595348",
+          "displayName": "Malik Nabers"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4429148",
+          "displayName": "Theo Johnson"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4040655",
+          "displayName": "Darnell Mooney"
+         }
+        }
+       ]
+      },
+      {
+       "name": "fumbles",
+       "athletes": [
+        {
+         "athlete": {
+          "id": "4595348",
+          "displayName": "Malik Nabers"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4361050",
+          "displayName": "Isaiah Likely"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4691889",
+          "displayName": "Greg Desrosiers Jr."
+         }
+        },
+        {
+         "athlete": {
+          "id": "4695086",
+          "displayName": "Chandler Martin"
+         }
+        }
+       ]
+      },
+      {
+       "name": "defensive",
+       "athletes": [
+        {
+         "athlete": {
+          "id": "4950400",
+          "displayName": "Arvell Reese"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4371961",
+          "displayName": "Micah McFadden"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4426326",
+          "displayName": "Kayvon Thibodeaux"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4362492",
+          "displayName": "Ar'Darius Washington"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4431321",
+          "displayName": "Dru Phillips"
+         }
+        },
+        {
+         "athlete": {
+          "id": "16837",
+          "displayName": "Shelby Harris"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4361266",
+          "displayName": "Greg Newsome II"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4428328",
+          "displayName": "Deonte Banks"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4373809",
+          "displayName": "Jevon Holland"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4725996",
+          "displayName": "Abdul Carter"
+         }
+        },
+        {
+         "athlete": {
+          "id": "5159928",
+          "displayName": "Bobby Jamison-Travis"
+         }
+        },
+        {
+         "athlete": {
+          "id": "2977670",
+          "displayName": "DJ Reader"
+         }
+        },
+        {
+         "athlete": {
+          "id": "3932901",
+          "displayName": "Elijah Campbell"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4240706",
+          "displayName": "Jason Pinnock"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4362234",
+          "displayName": "Zaire Barnes"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4427207",
+          "displayName": "Trace Ford"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4595348",
+          "displayName": "Malik Nabers"
+         }
+        },
+        {
+         "athlete": {
+          "id": "3042476",
+          "displayName": "Dawuane Smoot"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4426542",
+          "displayName": "Darius Alexander"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4429148",
+          "displayName": "Theo Johnson"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4430261",
+          "displayName": "Tyler Nubin"
+         }
+        }
+       ]
+      },
+      {
+       "name": "interceptions",
+       "athletes": [
+        {
+         "athlete": {
+          "id": "4362492",
+          "displayName": "Ar'Darius Washington"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4373809",
+          "displayName": "Jevon Holland"
+         }
+        }
+       ]
+      },
+      {
+       "name": "kickReturns",
+       "athletes": [
+        {
+         "athlete": {
+          "id": "4691889",
+          "displayName": "Greg Desrosiers Jr."
+         }
+        },
+        {
+         "athlete": {
+          "id": "4040761",
+          "displayName": "Devin Singletary"
+         }
+        }
+       ]
+      },
+      {
+       "name": "puntReturns",
+       "athletes": [
+        {
+         "athlete": {
+          "id": "4257188",
+          "displayName": "Charlie Jones"
+         }
+        }
+       ]
+      },
+      {
+       "name": "kicking",
+       "athletes": [
+        {
+         "athlete": {
+          "id": "5082424",
+          "displayName": "Dominic Zvada"
+         }
+        }
+       ]
+      },
+      {
+       "name": "punting",
+       "athletes": [
+        {
+         "athlete": {
+          "id": "4260224",
+          "displayName": "Jordan Stout"
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "scoringPlays": [
+   {
+    "type": {
+     "abbreviation": "FG",
+     "text": "Field Goal Good"
+    },
+    "scoringType": {
+     "name": "field-goal"
+    },
+    "text": "Drew Stevens 46 Yd Field Goal",
+    "team": {
+     "displayName": "Washington Commanders"
+    },
+    "period": {
+     "number": 2
+    },
+    "clock": {
+     "displayValue": "14:07"
+    },
+    "homeScore": 0,
+    "awayScore": 3
+   },
+   {
+    "type": {
+     "abbreviation": "TD",
+     "text": "Rushing Touchdown"
+    },
+    "scoringType": {
+     "name": "touchdown"
+    },
+    "text": "Cam Skattebo 1 Yd Rush (Dominic Zvada Kick)",
+    "team": {
+     "displayName": "New York Giants"
+    },
+    "period": {
+     "number": 2
+    },
+    "clock": {
+     "displayValue": "2:35"
+    },
+    "homeScore": 7,
+    "awayScore": 3
+   },
+   {
+    "type": {
+     "abbreviation": "TD",
+     "text": "Passing Touchdown"
+    },
+    "scoringType": {
+     "name": "touchdown"
+    },
+    "text": "Ben Sinnott 1 Yd pass from Jayden Daniels (Drew Stevens Kick)",
+    "team": {
+     "displayName": "Washington Commanders"
+    },
+    "period": {
+     "number": 2
+    },
+    "clock": {
+     "displayValue": "0:05"
+    },
+    "homeScore": 7,
+    "awayScore": 10
+   },
+   {
+    "type": {
+     "abbreviation": "TD",
+     "text": "Rushing Touchdown"
+    },
+    "scoringType": {
+     "name": "touchdown"
+    },
+    "text": "Cam Skattebo 13 Yd Rush (Dominic Zvada Kick)",
+    "team": {
+     "displayName": "New York Giants"
+    },
+    "period": {
+     "number": 3
+    },
+    "clock": {
+     "displayValue": "10:22"
+    },
+    "homeScore": 14,
+    "awayScore": 10
+   },
+   {
+    "type": {
+     "abbreviation": "TD",
+     "text": "Passing Touchdown"
+    },
+    "scoringType": {
+     "name": "touchdown"
+    },
+    "text": "Antonio Williams 31 Yd pass from Jayden Daniels (Drew Stevens Kick)",
+    "team": {
+     "displayName": "Washington Commanders"
+    },
+    "period": {
+     "number": 3
+    },
+    "clock": {
+     "displayValue": "6:56"
+    },
+    "homeScore": 14,
+    "awayScore": 17
+   },
+   {
+    "type": {
+     "abbreviation": "TD",
+     "text": "Passing Touchdown"
+    },
+    "scoringType": {
+     "name": "touchdown"
+    },
+    "text": "Isaiah Likely 66 Yd pass from J.J. McCarthy (Dominic Zvada Kick)",
+    "team": {
+     "displayName": "New York Giants"
+    },
+    "period": {
+     "number": 4
+    },
+    "clock": {
+     "displayValue": "8:13"
+    },
+    "homeScore": 21,
+    "awayScore": 17
+   },
+   {
+    "type": {
+     "abbreviation": "TD",
+     "text": "Passing Touchdown"
+    },
+    "scoringType": {
+     "name": "touchdown"
+    },
+    "text": "Stefon Diggs 32 Yd pass from Jayden Daniels (Drew Stevens Kick)",
+    "team": {
+     "displayName": "Washington Commanders"
+    },
+    "period": {
+     "number": 4
+    },
+    "clock": {
+     "displayValue": "0:57"
+    },
+    "homeScore": 21,
+    "awayScore": 24
+   }
+  ]
+ },
+ "401873123": {
+  "header": {
+   "competitions": [
+    {
+     "status": {
+      "type": {
+       "completed": true
+      }
+     }
+    }
+   ]
+  },
+  "boxscore": {
+   "players": [
+    {
+     "team": {
+      "displayName": "Pittsburgh Steelers"
+     },
+     "statistics": [
+      {
+       "name": "passing",
+       "athletes": [
+        {
+         "athlete": {
+          "id": "3116407",
+          "displayName": "Mason Rudolph"
+         }
+        }
+       ]
+      },
+      {
+       "name": "rushing",
+       "athletes": [
+        {
+         "athlete": {
+          "id": "4569987",
+          "displayName": "Jaylen Warren"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4038815",
+          "displayName": "Rico Dowdle"
+         }
+        },
+        {
+         "athlete": {
+          "id": "3116407",
+          "displayName": "Mason Rudolph"
+         }
+        }
+       ]
+      },
+      {
+       "name": "receiving",
+       "athletes": [
+        {
+         "athlete": {
+          "id": "4047650",
+          "displayName": "DK Metcalf"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4361411",
+          "displayName": "Pat Freiermuth"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4685261",
+          "displayName": "Germie Bernard"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4569987",
+          "displayName": "Jaylen Warren"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4431492",
+          "displayName": "Roman Wilson"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4035687",
+          "displayName": "Michael Pittman Jr."
+         }
+        },
+        {
+         "athlete": {
+          "id": "4038815",
+          "displayName": "Rico Dowdle"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4430802",
+          "displayName": "Darnell Washington"
+         }
+        }
+       ]
+      },
+      {
+       "name": "fumbles",
+       "athletes": [
+        {
+         "athlete": {
+          "id": "13977",
+          "displayName": "Cameron Heyward"
+         }
+        },
+        {
+         "athlete": {
+          "id": "3116407",
+          "displayName": "Mason Rudolph"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4361652",
+          "displayName": "Payton Wilson"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4037333",
+          "displayName": "Alex Highsmith"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4429775",
+          "displayName": "Zach Frazier"
+         }
+        }
+       ]
+      },
+      {
+       "name": "defensive",
+       "athletes": [
+        {
+         "athlete": {
+          "id": "4242207",
+          "displayName": "Patrick Queen"
+         }
+        },
+        {
+         "athlete": {
+          "id": "3873935",
+          "displayName": "Jamel Dean"
+         }
+        },
+        {
+         "athlete": {
+          "id": "3045373",
+          "displayName": "Jalen Ramsey"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4685327",
+          "displayName": "Daylen Everette"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4361652",
+          "displayName": "Payton Wilson"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4570044",
+          "displayName": "Jaquan Brisker"
+         }
+        },
+        {
+         "athlete": {
+          "id": "3045282",
+          "displayName": "T.J. Watt"
+         }
+        },
+        {
+         "athlete": {
+          "id": "13977",
+          "displayName": "Cameron Heyward"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4240759",
+          "displayName": "Esezi Otomewo"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4430947",
+          "displayName": "Yahya Black"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4426694",
+          "displayName": "Keeanu Benton"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4037333",
+          "displayName": "Alex Highsmith"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4820584",
+          "displayName": "Robert Spears-Jennings"
+         }
+        },
+        {
+         "athlete": {
+          "id": "5084849",
+          "displayName": "Kevin Jobity Jr."
+         }
+        },
+        {
+         "athlete": {
+          "id": "4429164",
+          "displayName": "Nick Herbig"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4692628",
+          "displayName": "Doneiko Slaughter"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4693370",
+          "displayName": "Riley Nowakowski"
+         }
+        },
+        {
+         "athlete": {
+          "id": "3116407",
+          "displayName": "Mason Rudolph"
+         }
+        },
+        {
+         "athlete": {
+          "id": "3116689",
+          "displayName": "Cole Holcomb"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4038815",
+          "displayName": "Rico Dowdle"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4429490",
+          "displayName": "Carson Bruener"
+         }
+        }
+       ]
+      },
+      {
+       "name": "interceptions",
+       "athletes": [
+        {
+         "athlete": {
+          "id": "13977",
+          "displayName": "Cameron Heyward"
+         }
+        }
+       ]
+      },
+      {
+       "name": "kickReturns",
+       "athletes": [
+        {
+         "athlete": {
+          "id": "4694237",
+          "displayName": "Max Hurleman"
+         }
+        }
+       ]
+      },
+      {
+       "name": "puntReturns",
+       "athletes": []
+      },
+      {
+       "name": "kicking",
+       "athletes": [
+        {
+         "athlete": {
+          "id": "17372",
+          "displayName": "Chris Boswell"
+         }
+        }
+       ]
+      },
+      {
+       "name": "punting",
+       "athletes": [
+        {
+         "athlete": {
+          "id": "3051397",
+          "displayName": "Cameron Johnston"
+         }
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "team": {
+      "displayName": "Jacksonville Jaguars"
+     },
+     "statistics": [
+      {
+       "name": "passing",
+       "athletes": [
+        {
+         "athlete": {
+          "id": "4360310",
+          "displayName": "Trevor Lawrence"
+         }
+        }
+       ]
+      },
+      {
+       "name": "rushing",
+       "athletes": [
+        {
+         "athlete": {
+          "id": "4882093",
+          "displayName": "Bhayshul Tuten"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4241985",
+          "displayName": "J.K. Dobbins"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4360310",
+          "displayName": "Trevor Lawrence"
+         }
+        }
+       ]
+      },
+      {
+       "name": "receiving",
+       "athletes": [
+        {
+         "athlete": {
+          "id": "3916433",
+          "displayName": "Jakobi Meyers"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4879194",
+          "displayName": "Josh Cameron"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4686248",
+          "displayName": "Nate Boerkircher"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4911851",
+          "displayName": "LeQuint Allen Jr."
+         }
+        },
+        {
+         "athlete": {
+          "id": "4432773",
+          "displayName": "Brian Thomas Jr."
+         }
+        },
+        {
+         "athlete": {
+          "id": "4430539",
+          "displayName": "Brenton Strange"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4882093",
+          "displayName": "Bhayshul Tuten"
+         }
+        }
+       ]
+      },
+      {
+       "name": "fumbles",
+       "athletes": [
+        {
+         "athlete": {
+          "id": "4360310",
+          "displayName": "Trevor Lawrence"
+         }
+        }
+       ]
+      },
+      {
+       "name": "defensive",
+       "athletes": [
+        {
+         "athlete": {
+          "id": "3050073",
+          "displayName": "Foyesade Oluokun"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4685415",
+          "displayName": "Travis Hunter"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4426349",
+          "displayName": "Travon Walker"
+         }
+        },
+        {
+         "athlete": {
+          "id": "3045207",
+          "displayName": "Jourdan Lewis"
+         }
+        },
+        {
+         "athlete": {
+          "id": "3919512",
+          "displayName": "Jessie Bates III"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4429168",
+          "displayName": "Antonio Johnson"
+         }
+        },
+        {
+         "athlete": {
+          "id": "3915239",
+          "displayName": "Josh Hines-Allen"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4242149",
+          "displayName": "Montaric Brown"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4334300",
+          "displayName": "Dennis Gardeck"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4572704",
+          "displayName": "Branson Combs"
+         }
+        },
+        {
+         "athlete": {
+          "id": "3115383",
+          "displayName": "Davon Godchaux"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4832922",
+          "displayName": "Wesley Williams"
+         }
+        },
+        {
+         "athlete": {
+          "id": "2971275",
+          "displayName": "Arik Armstead"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4381558",
+          "displayName": "Jordan Davis"
+         }
+        },
+        {
+         "athlete": {
+          "id": "3124587",
+          "displayName": "Jahlani Tavai"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4240610",
+          "displayName": "Ventrell Miller"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4573319",
+          "displayName": "Danny Striggow"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4683347",
+          "displayName": "Caleb Ransaw"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4880675",
+          "displayName": "Rayuan Lane III"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4360310",
+          "displayName": "Trevor Lawrence"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4430271",
+          "displayName": "Ruke Orhorhoro"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4047655",
+          "displayName": "Jaylon Jones"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4430539",
+          "displayName": "Brenton Strange"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4608929",
+          "displayName": "Emmanuel Pregnon"
+         }
+        }
+       ]
+      },
+      {
+       "name": "interceptions",
+       "athletes": [
+        {
+         "athlete": {
+          "id": "4685415",
+          "displayName": "Travis Hunter"
+         }
+        }
+       ]
+      },
+      {
+       "name": "kickReturns",
+       "athletes": [
+        {
+         "athlete": {
+          "id": "2576336",
+          "displayName": "Ameer Abdullah"
+         }
+        },
+        {
+         "athlete": {
+          "id": "4244856",
+          "displayName": "Austin Trammell"
+         }
+        }
+       ]
+      },
+      {
+       "name": "puntReturns",
+       "athletes": [
+        {
+         "athlete": {
+          "id": "4244856",
+          "displayName": "Austin Trammell"
+         }
+        }
+       ]
+      },
+      {
+       "name": "kicking",
+       "athletes": [
+        {
+         "athlete": {
+          "id": "4686361",
+          "displayName": "Cam Little"
+         }
+        }
+       ]
+      },
+      {
+       "name": "punting",
+       "athletes": [
+        {
+         "athlete": {
+          "id": "3115480",
+          "displayName": "Logan Cooke"
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "scoringPlays": [
+   {
+    "type": {
+     "abbreviation": "FG",
+     "text": "Field Goal Good"
+    },
+    "scoringType": {
+     "name": "field-goal"
+    },
+    "text": "Chris Boswell 32 Yd Field Goal ",
+    "team": {
+     "displayName": "Pittsburgh Steelers"
+    },
+    "period": {
+     "number": 1
+    },
+    "clock": {
+     "displayValue": "7:05"
+    },
+    "homeScore": 0,
+    "awayScore": 3
+   },
+   {
+    "type": {
+     "abbreviation": "FG",
+     "text": "Field Goal Good"
+    },
+    "scoringType": {
+     "name": "field-goal"
+    },
+    "text": "Cam Little 28 Yd Field Goal",
+    "team": {
+     "displayName": "Jacksonville Jaguars"
+    },
+    "period": {
+     "number": 1
+    },
+    "clock": {
+     "displayValue": "2:13"
+    },
+    "homeScore": 3,
+    "awayScore": 3
+   },
+   {
+    "type": {
+     "abbreviation": "FG",
+     "text": "Field Goal Good"
+    },
+    "scoringType": {
+     "name": "field-goal"
+    },
+    "text": "Chris Boswell 36 Yd Field Goal",
+    "team": {
+     "displayName": "Pittsburgh Steelers"
+    },
+    "period": {
+     "number": 2
+    },
+    "clock": {
+     "displayValue": "12:01"
+    },
+    "homeScore": 3,
+    "awayScore": 6
+   },
+   {
+    "type": {
+     "abbreviation": "TD",
+     "text": "Rushing Touchdown"
+    },
+    "scoringType": {
+     "name": "touchdown"
+    },
+    "text": "J.K. Dobbins 8 Yd Rush (Cam Little Kick)",
+    "team": {
+     "displayName": "Jacksonville Jaguars"
+    },
+    "period": {
+     "number": 2
+    },
+    "clock": {
+     "displayValue": "6:53"
+    },
+    "homeScore": 10,
+    "awayScore": 6
+   },
+   {
+    "type": {
+     "abbreviation": "TD",
+     "text": "Rushing Touchdown"
+    },
+    "scoringType": {
+     "name": "touchdown"
+    },
+    "text": "Bhayshul Tuten 5 Yd Rush (Cam Little Kick)",
+    "team": {
+     "displayName": "Jacksonville Jaguars"
+    },
+    "period": {
+     "number": 2
+    },
+    "clock": {
+     "displayValue": "1:07"
+    },
+    "homeScore": 17,
+    "awayScore": 6
+   },
+   {
+    "type": {
+     "abbreviation": "FG",
+     "text": "Field Goal Good"
+    },
+    "scoringType": {
+     "name": "field-goal"
+    },
+    "text": "Chris Boswell 54 Yd Field Goal",
+    "team": {
+     "displayName": "Pittsburgh Steelers"
+    },
+    "period": {
+     "number": 3
+    },
+    "clock": {
+     "displayValue": "10:49"
+    },
+    "homeScore": 17,
+    "awayScore": 9
+   },
+   {
+    "type": {
+     "abbreviation": "FG",
+     "text": "Field Goal Good"
+    },
+    "scoringType": {
+     "name": "field-goal"
+    },
+    "text": "Cam Little 22 Yd Field Goal",
+    "team": {
+     "displayName": "Jacksonville Jaguars"
+    },
+    "period": {
+     "number": 3
+    },
+    "clock": {
+     "displayValue": "0:52"
+    },
+    "homeScore": 20,
+    "awayScore": 9
+   },
+   {
+    "type": {
+     "abbreviation": "TD",
+     "text": "Passing Touchdown"
+    },
+    "scoringType": {
+     "name": "touchdown"
+    },
+    "text": "Jakobi Meyers 5 Yd pass from Trevor Lawrence (Cam Little Kick)",
+    "team": {
+     "displayName": "Jacksonville Jaguars"
+    },
+    "period": {
+     "number": 4
+    },
+    "clock": {
+     "displayValue": "7:27"
+    },
+    "homeScore": 27,
+    "awayScore": 9
+   }
+  ]
+ }
+}

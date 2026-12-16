@@ -24,6 +24,9 @@ import {
   type ReceivingRow,
 } from "@/server/data/nfl-rushing-receiving-rows";
 import { indexNflBoxScore, isOffensePlayer, matchNflPlayerName, type BoxPlayer } from "@/server/data/nfl-boxscore-match";
+import { readFirstTouchdown } from "@/server/data/nfl-first-td";
+import { normalizeName } from "@/lib/fuzzy-match";
+import { stripNameSuffix } from "@/lib/player-roster-fallback";
 import type { RosterPlayer } from "@/server/data/nfl-roster";
 import { closestByTime, easternDateKey, sameEasternDay } from "@/lib/dates";
 import { isPreseasonGame } from "@/lib/sport-seasons";
@@ -1255,7 +1258,7 @@ async function fetchNflSummary(eventId: string): Promise<unknown | null> {
 
 type NflStatLine = { passing: PasserRow | null; rushing: RushingRow | null; receiving: ReceivingRow | null };
 type NflLocateResult =
-  | { ok: true; stats: NflStatLine }
+  | { ok: true; stats: NflStatLine; player: BoxPlayer }
   | { ok: false; resolution: { outcome: null; reason: string } | { outcome: "PUSH" } };
 
 function rowFor<T extends { espnPlayerId: string | null; playerName: string; team: string }>(rows: T[], p: BoxPlayer): T | null {
@@ -1363,6 +1366,7 @@ async function locateNflPlayer(
 
   return {
     ok: true,
+    player,
     stats: {
       passing: rowFor(extractPasserRows(eventId, data), player),
       rushing: rowFor(extractRushingRows(eventId, data), player),
@@ -1408,11 +1412,9 @@ export async function resolveTouchdownProp(
     return { outcome: null, reason: "this bet text isn't a recognized touchdown prop" };
   }
 
-  // First-TD/multi-TD text is recognized (see parseTouchdownProp) but not
-  // gradeable by the box-score-only "did they score at least once" logic
-  // below - decline before any box-score fetch or match attempt, so a
-  // first/multi-TD pick can never be silently graded as if it were the
-  // anytime-TD market it isn't.
+  // Text parseTouchdownProp recognizes as a TD prop but can't read (a count
+  // with no usable threshold) - decline before any box-score fetch, so it can
+  // never be silently graded as the anytime-TD market it isn't.
   if (parsed.unsupported) {
     return { outcome: null, reason: parsed.unsupported };
   }
@@ -1436,6 +1438,10 @@ export async function resolveTouchdownProp(
     return { outcome: null, reason: "couldn't identify a player name in the bet text" };
   }
 
+  // First-TD scorer: graded from the game's scoring plays, never from the
+  // box-score TD count below (see resolveFirstTouchdown).
+  if (parsed.firstTd) return resolveFirstTouchdown(pick.betDetail ?? "", playerName, eventId, deps);
+
   const located = await locateNflPlayer(playerName, eventId, "all", deps);
   if (!located.ok) return located.resolution;
 
@@ -1451,6 +1457,76 @@ export async function resolveTouchdownProp(
   if (parsed.count) return { outcome: gradeAgainstLine(tds, parsed.count.line, parsed.count.direction) };
 
   return { outcome: tds > 0 ? "WIN" : "LOSS" };
+}
+
+// "<player> first TD scorer": WIN when the pick's player scored the game's
+// first touchdown, LOSS when someone else did - defensive and special-teams
+// touchdowns included, overtime included (ESPN lists OT scores last) - and
+// LOSS when the game ended with no touchdown at all (the market's "no
+// touchdown scorer" side won). PUSH only when the player didn't play, the same
+// verified did-not-play rule as anytime-TD (locateNflPlayer), which is how
+// books void a first-TD bet on an inactive player.
+//
+// Reads the one ESPN summary the box-score props already fetch (same URL,
+// same 1-hour cache): the pick's player is found in its box score exactly as
+// anytime-TD finds them, the scorer comes from its scoringPlays
+// (nfl-first-td.ts). Stays PENDING, with the reason, when the scoring plays
+// aren't there, the scorer can't be read or matched to one player, or the
+// pick's own player can't be (an ambiguous name is never guessed).
+async function resolveFirstTouchdown(
+  betDetail: string,
+  playerName: string,
+  eventId: string,
+  deps: NflPropDeps
+): Promise<TouchdownPropResolution> {
+  // "first TD of the 2nd half" / "1H first TD" is a different market.
+  if (betScope(betDetail, "NFL") !== "FULL_GAME") {
+    return { outcome: null, reason: "a first-touchdown bet scoped to a half or quarter isn't graded automatically - needs manual grading" };
+  }
+
+  const data = await (deps.fetchSummary ?? fetchNflSummary)(eventId);
+  const index = data ? indexNflBoxScore(data) : null;
+  if (!data || !index) return { outcome: null, reason: "the box score isn't available yet for this game" };
+  if (!index.isFinal) return { outcome: null, reason: "the box score isn't final yet for this game" };
+
+  // Same player lookup (and did-not-play PUSH) as anytime-TD, on the summary
+  // already in hand - no second fetch.
+  const located = await locateNflPlayer(playerName, eventId, "all", { ...deps, fetchSummary: async () => data });
+  if (!located.ok) return located.resolution;
+  const picked = located.player;
+
+  const first = readFirstTouchdown(data);
+  if (first.kind === "unavailable") {
+    return { outcome: null, reason: "this game's scoring plays aren't available yet, so the first touchdown can't be read" };
+  }
+  if (first.kind === "none") {
+    // Only on an explicit final: a touchdown can't still be coming.
+    if (!index.explicitlyFinal) return { outcome: null, reason: "the box score isn't final yet for this game" };
+    return { outcome: "LOSS" };
+  }
+  if (first.kind === "unreadable") {
+    return { outcome: null, reason: 'couldn\'t read who scored the first touchdown from ESPN\'s play "' + first.text.slice(0, 120) + '"' };
+  }
+
+  // The scorer, among the scoring team's players in the same box score.
+  const play = first.play;
+  const teamPool = play.teamName && index.teams.includes(play.teamName) ? index.players.filter((p) => p.team === play.teamName) : index.players;
+  const scorer = matchNflPlayerName(play.scorerName, teamPool, (p) => p.playerName, (p) => p.espnPlayerId);
+  if (scorer.status === "many") {
+    return { outcome: null, reason: 'the first touchdown\'s scorer "' + play.scorerName + '" matches more than one player in this game\'s box score' };
+  }
+  if (scorer.status === "one") {
+    const s = scorer.item;
+    const same = s.espnPlayerId && picked.espnPlayerId ? s.espnPlayerId === picked.espnPlayerId : s.playerName === picked.playerName && s.team === picked.team;
+    return { outcome: same ? "WIN" : "LOSS" };
+  }
+  // The scorer has no box-score row (rare). Decide on the names alone, and only
+  // when they settle it: the same name is a WIN, a different surname a LOSS.
+  const key = (n: string) => normalizeName(stripNameSuffix(n));
+  const surname = (n: string) => normalizeName(stripNameSuffix(n).split(/\s+/).pop() ?? "");
+  if (key(play.scorerName) === key(picked.playerName)) return { outcome: "WIN" };
+  if (surname(play.scorerName) !== surname(picked.playerName)) return { outcome: "LOSS" };
+  return { outcome: null, reason: 'couldn\'t tell whether the first touchdown\'s scorer "' + play.scorerName + '" is ' + picked.playerName };
 }
 
 export async function gradeTouchdownProp(

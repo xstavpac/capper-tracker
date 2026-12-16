@@ -232,12 +232,12 @@ async function main() {
     { outcome: null, reason: "this bet text isn't a recognized touchdown prop" }
   );
 
-  // ---- First-TD/multi-TD safety fix: these must decline before ever
-  // reaching the box-score fetch/match/scored-computation that anytime-TD
-  // grading uses below. Proven the same way the sport guard above is proven
-  // - no box-score request is made. ----
+  // ---- First-TD is graded from the game's scoring plays (resolveFirstTouchdown,
+  // nfl-first-td.ts), never by the anytime-TD "scored at least once" read. It
+  // reaches the one box-score fetch like every other TD pick (fake event id ->
+  // not available); its WIN/LOSS cases are in nfl-first-td-grading-acceptance-test.ts. ----
   await expectAsync(
-    "First-TD text declines before any box-score fetch, not silently graded as anytime-TD",
+    "First-TD text reaches the box-score fetch (fake event id -> not available)",
     resolveTouchdownProp(
       { betDetail: "Gibbs first TD", homeTeam: "Detroit Lions", awayTeam: "Green Bay Packers" },
       "fake-event-id",
@@ -245,11 +245,11 @@ async function main() {
     ),
     {
       outcome: null,
-      reason: "this bet is a first-touchdown prop, which this app doesn't grade automatically yet - needs manual grading",
+      reason: "the box score isn't available yet for this game",
     }
   );
   await expectAsync(
-    "'1st touchdown' phrasing: same first-TD decline",
+    "'1st touchdown' phrasing: same - reaches the box-score fetch",
     resolveTouchdownProp(
       { betDetail: "Gibbs 1st touchdown", homeTeam: "Detroit Lions", awayTeam: "Green Bay Packers" },
       "fake-event-id",
@@ -257,10 +257,10 @@ async function main() {
     ),
     {
       outcome: null,
-      reason: "this bet is a first-touchdown prop, which this app doesn't grade automatically yet - needs manual grading",
+      reason: "the box score isn't available yet for this game",
     }
   );
-  expect("the first-TD declines made no box-score request", feed.served.length, 0);
+  expect("each first-TD pick asked for the box score once", feed.served.length, 2);
   await expectAsync(
     "Multi-TD text ('2+ TDs') is no longer declined: it reaches the box-score fetch (fake event id -> not available)",
     resolveTouchdownProp(
@@ -316,7 +316,7 @@ async function main() {
     }
   );
 
-  expect("each TD-count pick asked for the box score once", feed.served.length, 4);
+  expect("each first-TD and TD-count pick asked for the box score once", feed.served.length, 6);
   expect("no other network request", feed.unexpected.join(", "), "");
 
   console.log(`\n${failures === 0 ? "ALL CHECKS PASSED" : `${failures} CHECK(S) FAILED`}`);

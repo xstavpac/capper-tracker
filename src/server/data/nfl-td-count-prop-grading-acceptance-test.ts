@@ -55,7 +55,7 @@ async function main() {
   check("rushing-only count stays RUSHING", parseTouchdownProp("Kelce over 0.5 rushing TDs")?.propType, "RUSHING");
   check("anytime TD is still TD (no count)", parsePlayerProp("Puka Nacua Anytime TD"), { playerName: "Puka Nacua", propMarket: "TD" });
   check("anytime TD parse unchanged: no count key", parseTouchdownProp("Puka Nacua Anytime TD"), { playerName: "Puka Nacua", propType: "ANY", unsupported: undefined });
-  check("first TD is still declined", !!parseTouchdownProp("Gibbs first TD")?.unsupported, true);
+  check("first TD is its own market, not a count", [parseTouchdownProp("Gibbs first TD")?.firstTd, parseTouchdownProp("Gibbs first TD")?.count ?? null], [true, null]);
   check("0+ TDs is declined, not read as anytime", !!parseTouchdownProp("Gibbs 0+ TDs")?.unsupported, true);
   check("passing TDs are not a TD count", parsePlayerProp("Watson 2+ passing TDs")?.propMarket, "PASS_TDS");
   check("a count pick is never priced as anytime TD", ["Gibbs 2+ TDs", "Kelce Over 1.5 TDs"].map(isAnytimeTdPick), [false, false]);

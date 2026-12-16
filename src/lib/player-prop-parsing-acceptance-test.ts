@@ -191,12 +191,12 @@ function main() {
   );
 
   check(
-    "parseTouchdownProp: 'Gibbs first TD' -> parses as a TD-shaped prop, but flagged unsupported (not plain anytime-TD)",
+    "parseTouchdownProp: 'Gibbs first TD' -> parses as a TD-shaped prop flagged firstTd (graded from the scoring plays, never as plain anytime-TD)",
     parseTouchdownProp("Gibbs first TD"),
     {
       playerName: "Gibbs",
       propType: "ANY",
-      unsupported: "this bet is a first-touchdown prop, which this app doesn't grade automatically yet - needs manual grading",
+      firstTd: true,
     }
   );
   check(
@@ -205,7 +205,7 @@ function main() {
     {
       playerName: "Gibbs",
       propType: "ANY",
-      unsupported: "this bet is a first-touchdown prop, which this app doesn't grade automatically yet - needs manual grading",
+      firstTd: true,
     }
   );
   check(
@@ -214,7 +214,7 @@ function main() {
     {
       playerName: "Gibbs",
       propType: "ANY",
-      unsupported: "this bet is a first-touchdown prop, which this app doesn't grade automatically yet - needs manual grading",
+      firstTd: true,
     }
   );
   check(
@@ -223,7 +223,7 @@ function main() {
     {
       playerName: "Gibbs",
       propType: "ANY",
-      unsupported: "this bet is a first-touchdown prop, which this app doesn't grade automatically yet - needs manual grading",
+      firstTd: true,
     }
   );
   check(
