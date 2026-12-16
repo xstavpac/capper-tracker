@@ -271,7 +271,7 @@ async function main() {
   const c3 = card(a.container);
   expect("...Continuous by default", c3?.getAttribute("data-mode"), "continuous");
   check("...a short day mark between the two days, a date label per day", c3?.querySelectorAll("[data-divider]").length === 1 && text(c3).includes(slateWeekday(PREV1)));
-  check("...one unbroken line across both days, the night marked by a tick only (no idle text)", c3?.querySelectorAll("[data-line]").length === 1 && c3?.querySelectorAll("[data-break]").length === 1 && !/idle/.test(text(c3)));
+  check("...one unbroken line across both days, the night cut with no mark (no tick, no idle text)", c3?.querySelectorAll("[data-line]").length === 1 && c3?.querySelectorAll("[data-break]").length === 0 && !/idle/.test(text(c3)));
   check("...straight segments, no curves", !/[CQS]/.test(c3?.querySelector("[data-run]")?.getAttribute("d") ?? "C"));
   expect("...partial history: the note", text(c3?.querySelector("[data-days-note]")), "2 of 3 days logged");
   check("...running-total subtitle", text(c3).includes("Running total, last 2 days · All sports"), text(c3));
@@ -372,7 +372,7 @@ async function main() {
   expect("one range read for the fallback (today's read came back empty)", rangeUrls(), ["/api/live/snapshots?from=" + PREV2 + "&to=" + DAY]);
   expect("inactive", ec?.getAttribute("data-state"), "inactive");
   check("...the last slate's curve, greyed (never an empty card)", (ec?.querySelectorAll('[data-line="grey"]').length ?? 0) > 0 && !ec?.querySelector('[data-line="main"]'));
-  check("...its 6 idle hours before the final row cut out: one unbroken line, one axis tick, no idle text", ec?.querySelectorAll('[data-line="grey"]').length === 1 && ec?.querySelectorAll("[data-break]").length === 1 && !/idle/.test(text(ec)));
+  check("...its 6 idle hours before the final row cut out: one unbroken line, no tick, no idle text", ec?.querySelectorAll('[data-line="grey"]').length === 1 && ec?.querySelectorAll("[data-break]").length === 0 && !/idle/.test(text(ec)));
   expect("...the number is that slate's settled result (its final row)", text(ec?.querySelector("[data-net]")), "+6.10u");
   expect("...captioned with that slate's date", text(ec?.querySelector("[data-net-caption]")), slateFinalLabel(PREV1));
   expect("...in the neutral grey pill", ec?.querySelector("[data-net-pill]")?.getAttribute("data-net-pill"), "neutral");

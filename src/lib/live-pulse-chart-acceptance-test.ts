@@ -140,7 +140,7 @@ console.log("\n########## idle time: noon game, 4 hours of nothing, evening slat
     ...run(evening, [2.21, 3, 1.5]),
   ];
   const m = buildTodayModel({ points, now: evening + 15 * M, current: 1.5, live: true, tz: CT })!;
-  expect("one unbroken line, one cut marked on the axis", [m.lines.length, m.breaks.length], [1, 1]);
+  expect("one unbroken line, one cut recorded", [m.lines.length, m.breaks.length], [1, 1]);
   const line = m.lines[0].pts;
   expect("the line starts at the first live moment, not before it", line[0].t, noon);
   expect("the cut knows how long the idle stretch was (no label is drawn)", [m.breaks[0].ms / M, Object.keys(m.breaks[0])], [365, ["x", "ms"]]);
@@ -239,7 +239,7 @@ console.log("\n########## Overlay ##########");
     live: true,
     tz: CT,
   })!;
-  expect("an hour-plus with no day live is cut out of the clock axis (one tick)", [split.breaks.length, split.breaks[0].ms / M], [1, 200]);
+  expect("an hour-plus with no day live is cut out of the clock axis (one cut)", [split.breaks.length, split.breaks[0].ms / M], [1, 200]);
   expect("...the evening line starts one step after the earlier one ends", split.lines[1].pts[0].x - split.xMin, 65);
   check("...each day is still one line", split.lines.length === 2 && split.lines.every((l) => l.pts.length >= 3));
   const late = buildOverlayModel({ slates: [{ day: "2026-12-06", points: [{ t: T0 + 5 * 60 * M, v: 1 }], settled: 1 }], todayKey: "2026-12-07", now: T0, current: 0, live: false, tz: CT })!;
