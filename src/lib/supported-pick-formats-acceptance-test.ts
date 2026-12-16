@@ -91,10 +91,12 @@ function checkExample(row: FormatRow, example: string) {
       check(`${label} is never one of the supported markets`, parseNbaPlayerProp(example), null);
       check(`${label} is a PLAYER_PROP, not a moneyline or total`, parsePickText(example).betType, "PLAYER_PROP");
       return;
-    case "nfl-td-ungraded":
-      // Recognized as a TD prop, but flagged so resolveTouchdownProp declines it.
-      check(`${label} is flagged ungradeable`, Boolean(parseTouchdownProp(example)?.unsupported), true);
+    case "nfl-first-td":
+      // Recognized as a first-TD prop, graded from the scoring plays - never as anytime-TD.
+      check(`${label} is the first-TD market`, parseTouchdownProp(example)?.firstTd ?? false, true);
+      check(`${label} not declined by grading`, parseTouchdownProp(example)?.unsupported ?? null, null);
       check(`${label} is not the anytime-TD market`, isAnytimeTdPick(example), false);
+      check(`${label} is a PLAYER_PROP at import`, parsePickText(example).betType, "PLAYER_PROP");
       return;
     case "nfl-unsupported-stat":
       check(`${label} is flagged as an unsupported NFL stat`, detectUnsupportedNflStat(example) !== null, true);
@@ -191,7 +193,7 @@ function main() {
       const expectedStatus =
         row.check.via === "catalog-asks"
           ? "asks"
-          : row.check.via === "nfl-td-ungraded" || row.check.via === "nfl-unsupported-stat" || row.check.via === "nba-ungraded"
+          : row.check.via === "nfl-unsupported-stat" || row.check.via === "nba-ungraded"
             ? "not-yet"
             : row.check.via === "nba-prop"
               ? // Parsed and imported, but NBA props have no grader yet - "supported" means parses AND grades.

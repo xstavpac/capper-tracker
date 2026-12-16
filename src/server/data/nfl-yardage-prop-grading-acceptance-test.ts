@@ -406,13 +406,14 @@ async function main() {
   // Strongest possible proof first-TD/multi-TD text never reaches the
   // anytime-TD grading path: Josh Allen DID score (2 rushing TDs), so if
   // this text were silently treated as plain anytime-TD, it would
-  // incorrectly resolve WIN. It must instead decline.
+  // incorrectly resolve WIN. First-TD is graded from the scoring plays, which
+  // this saved box score doesn't have, so it stays pending instead.
   await expectAsync(
-    "First-TD text never reaches anytime-TD grading, even for a player who scored: Josh Allen First TD -> declined, not WIN",
+    "First-TD text never reaches anytime-TD grading, even for a player who scored: Josh Allen First TD -> pending on the scoring plays, not WIN",
     resolvePlayerProp(legacyPick("Bills Josh Allen First TD", "Buffalo Bills", "Houston Texans"), HOU_BUF, "NFL"),
     {
       outcome: null,
-      reason: "this bet is a first-touchdown prop, which this app doesn't grade automatically yet - needs manual grading",
+      reason: "this game's scoring plays aren't available yet, so the first touchdown can't be read",
     }
   );
   await expectAsync(

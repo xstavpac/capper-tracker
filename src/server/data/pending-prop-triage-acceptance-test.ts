@@ -113,16 +113,17 @@ async function main() {
     "matched game, but this bet text isn't a recognized touchdown prop"
   );
 
-  // ---- 3. First-TD prop: routes to manual review with the specific
-  //         first-TD reason, not silently graded as anytime-TD. No stats
-  //         mock needed - resolveTouchdownProp declines before any
-  //         box-score fetch, same as case 1 above declines before its own
-  //         fetch on a missing Over/Under line. ----
+  // ---- 3. First-TD prop scoped to a half: full-game first-TD picks are graded
+  //         from the scoring plays now, but a half/quarter first TD is a
+  //         different market and routes to manual review with its own reason,
+  //         never graded as anytime-TD. No stats mock needed - it declines
+  //         before any box-score fetch, same as case 1 above declines before
+  //         its own fetch on a missing Over/Under line. ----
   patch("pick.findMany", async () => [
     {
       id: "pick-3",
       betType: "PLAYER_PROP",
-      betDetail: "Lions Jahmyr Gibbs first TD",
+      betDetail: "Lions Jahmyr Gibbs 1H first TD",
       propMarket: "TD",
       playerName: "Lions Jahmyr Gibbs",
       line: null,
@@ -137,9 +138,9 @@ async function main() {
   ]);
   const [firstTdPick] = await getPendingPicksForUser("user-1");
   expect(
-    "pending first-TD pick routes to manual review with the specific reason, not graded as anytime-TD",
+    "pending first-half first-TD pick routes to manual review with the specific reason, not graded as anytime-TD",
     firstTdPick.unmatchedReason,
-    "matched game, but this bet is a first-touchdown prop, which this app doesn't grade automatically yet - needs manual grading"
+    "matched game, but a first-touchdown bet scoped to a half or quarter isn't graded automatically - needs manual grading"
   );
 
   restoreAll();
