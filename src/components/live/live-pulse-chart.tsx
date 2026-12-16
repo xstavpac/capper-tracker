@@ -17,9 +17,9 @@
 //              Until one of today's games starts, the number is the last slate's final ("Sun Dec 6 final" under it)
 //              and the status panel reads "Today · N upcoming" with no split bar or "Of decided" line.
 // A delayed or missing score changes nothing here: the card stays in color and holds the last known value.
-// Idle time is cut out of the axis like a stock chart's night (lib/live-pulse-chart.ts): one unbroken line, a
-// small tick on the time axis where each cut is. The big number matches the view: the 3-day running total on
-// 3D Continuous (the line's end), today's net otherwise.
+// Idle time is cut out of the axis like a stock chart's night (lib/live-pulse-chart.ts): one unbroken line, with
+// no mark where a cut is (the chart can't be tapped, so a mark would say nothing). The big number matches the
+// view: the 3-day running total on 3D Continuous (the line's end), today's net otherwise.
 // Skin: frosted glass (live-skin.css .lv-pp-frost; inner panels .glass-card), every line solid.
 import { useEffect, useId, useMemo, useRef, useState, type ComponentType, type ReactNode, type RefObject } from "react";
 import { useLivePortfolio } from "@/components/picks/live-portfolio";
@@ -377,10 +377,6 @@ function Plot({ model: m, live }: { model: ChartModel; live: boolean }) {
         ))}
         {/* The zero line, emphasized. */}
         <line x1={L} x2={L + pw} y1={y0} y2={y0} stroke="#94A3B8" strokeWidth={1.5} />
-        {/* Idle time cut out of the axis: a small tick on the time axis, nothing across the plot. */}
-        {m.breaks.map((b) => (
-          <line key={b.x} data-break="" x1={sx(b.x)} x2={sx(b.x)} y1={T + ph - 3} y2={T + ph + 3} stroke="#94A3B8" strokeWidth={1.5} strokeLinecap="round" className="dark:stroke-white/30" />
-        ))}
         {m.lines.map((line) => {
           const ghost = line.tone === "ghost";
           const grey = line.tone === "grey";

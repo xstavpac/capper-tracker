@@ -9,7 +9,7 @@
 //
 // Idle time is cut out of the axis (display only), the way a stock chart skips the night: a stretch longer than
 // IDLE_GAP_MS with no pick live is removed and the line joins straight across it, so every view reads as one
-// unbroken line. Each cut is marked by a small tick on the time axis (`breaks`). A shorter quiet stretch is not
+// unbroken line. The card draws no mark at a cut; `breaks` records where each is. A shorter quiet stretch is not
 // idle: it stays on the axis and the line runs through its real (flat) values. A point is live when something
 // was winning, losing or tied, when its value moved, or while one of today's picks' games was due to be on.
 // Lines are straight segments between snapshots (no curve smoothing, which could overshoot a peak), so a game
@@ -118,7 +118,8 @@ export type ChartModel = {
   // Continuous: a short dashed mark between two slates' date labels, and each slate's date label over its window.
   dividers: number[];
   dayLabels: { x: number; label: string }[];
-  // Idle time cut out of the axis: where the axis skips (a small tick there), and how long it skipped.
+  // Idle time cut out of the axis: where the axis skips and how long it skipped (not drawn; kept for the tests
+  // and for a future tap-to-see-the-time).
   breaks: { x: number; ms: number }[];
   lines: ChartLine[];
 };
