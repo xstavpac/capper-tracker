@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
 import { LightningIcon } from "@/components/dashboard/drop-catalog-button";
 import { useParlayPool } from "@/components/parlay/parlay-pool-context";
@@ -54,9 +54,13 @@ function MenuIcon() {
 const TAB =
   "relative flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-[10px] px-3.5 text-[15px] font-semibold transition lg:max-xl:gap-1.5 lg:max-xl:px-2.5 lg:max-xl:text-[14px] ";
 const TAB_ICON = "h-4 w-4";
-// The tabs spread evenly across the nav (justify-evenly), so the space between tabs matches the space at
-// either end at every width; the 4px gap is only a floor for the tightest widths.
+// The tabs spread across the whole nav (justify-between): the first tab starts just after the logo, the last
+// ends just before Drop Catalog, and the free space goes between them, with a thin divider centred in each
+// gap. The 4px gap is only a floor for the tightest widths.
 const NAV_GAP = "gap-1";
+// The thin line between two tabs. Kept in the layout but made invisible beside the active (blue) tab, so the
+// tabs don't shift when the active one changes.
+const TAB_DIVIDER = "h-5 w-px shrink-0 bg-white/15";
 const TAB_IDLE = "text-[#C9D3E6] hover:bg-white/5 hover:text-white";
 const TAB_ACTIVE = "bg-[#2563EB] text-white";
 
@@ -128,14 +132,17 @@ export function SiteHeader({
         <span className="hidden whitespace-nowrap text-[18px] font-bold text-white xl:inline">BettingView</span>
       </Link>
 
-      {/* From 1024px, in the header's single row (see TAB for the sizes per width). The nav fills the space between the logo and the right-hand buttons and spreads the tabs evenly across it.
+      {/* From 1024px, in the header's single row (see TAB for the sizes per width). The nav fills the space between the logo and the right-hand buttons and spreads the tabs across it, with a divider between each pair.
           The header's 24px gap plus ml-4 / mr-2 keeps at least 40px after the logo and 32px before Drop Catalog. */}
-      <nav aria-label="Main" className={"hidden items-center lg:ml-4 lg:mr-2 lg:flex lg:flex-1 lg:justify-evenly " + NAV_GAP}>
-        {NAV_ITEMS.map((item) => {
+      <nav aria-label="Main" className={"hidden items-center lg:ml-4 lg:mr-2 lg:flex lg:flex-1 lg:justify-between " + NAV_GAP}>
+        {NAV_ITEMS.map((item, i) => {
           const Icon = item.icon;
           const active = isActiveHref(shownPath, item.href);
+          const prevActive = i > 0 && isActiveHref(shownPath, NAV_ITEMS[i - 1].href);
           return (
-            <Link key={item.href} href={item.href} onClick={onNavClick(item.href)} aria-current={isActiveHref(pathname, item.href) ? "page" : undefined} className={TAB + (active ? TAB_ACTIVE : TAB_IDLE)}>
+            <Fragment key={item.href}>
+            {i > 0 && <span aria-hidden="true" className={TAB_DIVIDER + (active || prevActive ? " invisible" : "")} />}
+            <Link href={item.href} onClick={onNavClick(item.href)} aria-current={isActiveHref(pathname, item.href) ? "page" : undefined} className={TAB + (active ? TAB_ACTIVE : TAB_IDLE)}>
               <span className="relative flex">
                 <Icon className={TAB_ICON} />
                 {item.liveDot && <LiveDot ringClassName={active ? "border-[#2563EB]" : "border-[#0A1530]"} />}
@@ -143,6 +150,7 @@ export function SiteHeader({
               {item.label}
               {item.slipBadge && <SlipBadge count={slipSize} tone="bar" />}
             </Link>
+            </Fragment>
           );
         })}
       </nav>
