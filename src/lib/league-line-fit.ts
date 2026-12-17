@@ -9,12 +9,18 @@
 // about. Where there is no posted line, the static ranges of ambiguous-line-plausibility.ts still rule out a number
 // no game in that league could have (a college basketball full-game total of 62).
 //
-// The decision (approved 2026-12-08):
-//   - exactly one candidate fits      -> that game, whatever the code says
-//   - none fits                       -> review
+// The decision (approved 2026-12-08; code rows changed 2026-12-17, see below):
+//   - exactly one candidate fits      -> that game, whatever the code says (with a code: asked when the code's own
+//                                        game has no posted line to rule it out)
+//   - none fits                       -> the code's league if the line has one, otherwise review
 //   - both fit                        -> the code's league if the line has one, otherwise review
 //   - no posted line to compare       -> the code's league if the number is possible there, otherwise review
-//   - a moneyline (nothing to compare) with a game in both leagues -> review
+//   - a moneyline (nothing to compare) with a game in both leagues -> the code's league if the line has one,
+//                                        otherwise review
+// 2026-12-17: the reader's "ncaaf" prefix is a model's read of the capper's post, so it is only overruled by a number
+// that fits the other league's game and not the code's (or a number impossible for the code's league). A moneyline or
+// a line neither game fits was asked every time ("ncaaf Tulsa Golden Hurricane ML" offered the NCAAB game), and every
+// such answer on 2026-12-15/16 was the code's league.
 // "Fits" means within the tolerances below of a posted line. A candidate with no posted line for this bet (no market,
 // a first half, a quarter, a team total) neither fits nor fails unless its static range rules the number out.
 import { filterPlausibleCandidates } from "@/lib/ambiguous-line-plausibility";
@@ -118,6 +124,20 @@ export function decideLeague(current: string, code: string | null, candidates: L
     if (only && only.sport !== anchor && only.fit === "fit" && !anchorPossible) return choose(only.sport, `the line fits the ${only.sport} game and is impossible for ${anchor}`);
     if (!anchorPossible) return { kind: "review", reason: `the line is impossible for ${anchor}` };
     return { kind: "keep" };
+  }
+
+  // A league code on the line (the Telegram reader's "ncaaf" / "cbb" prefix, or a section header) settles it unless
+  // the number points at the other league: the line fits the other league's posted line and not the code's, or the
+  // number is impossible for the code's league. A moneyline, a line neither game fits, or a line only the code's game
+  // has an opinion on stays in the code's league instead of asking (2026-12-17: "ncaaf Tulsa Golden Hurricane ML"
+  // was asked NCAAF or NCAAB every time).
+  if (code && anchorPossible) {
+    const mine = playing.find((c) => c.sport === code);
+    const other = playing.find((c) => c.sport !== code);
+    const otherOnly = other?.fit === "fit" && mine?.fit !== "fit";
+    const bothFit = other?.fit === "fit" && mine?.fit === "fit";
+    // (Both fitting is the decision table's own "the line's code names" row below.)
+    if (!otherOnly && !bothFit) return choose(code, "the line's code names " + code + " and the line does not fit only the " + (other?.sport ?? "other") + " game");
   }
 
   if (!hasComparableLine(bet)) {
