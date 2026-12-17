@@ -11,6 +11,9 @@
 // summarizeHydration() turns that into one short line: where the server and client text first differ, plus any
 // early edit. It goes into the report's `hydration` field and the "[client-error]" log line only: no database.
 //
+// Comment nodes are skipped: React's Suspense markers (<!--$-->, <!--/$-->) are comments whose text ("$") would
+// otherwise make every server/client diff start at its first character.
+//
 // The script is plain ES5 and never throws (a reporting aid must not break the page).
 
 export const HYDRATION_ERROR_NUMBERS = [418, 422, 423, 425];
@@ -32,9 +35,9 @@ declare global {
 export const HYDRATION_WATCH_SCRIPT = `(function(){try{
 var M=${TEXT_MAX},t0=Date.now(),last=null;
 function grab(rs){var rem="",add="",ch=[];for(var i=0;i<rs.length;i++){var r=rs[i];
-if(r.type==="characterData"){if(ch.length<5)ch.push(String(r.oldValue).slice(0,80)+" -> "+String(r.target.data).slice(0,80));continue}
-for(var j=0;j<r.removedNodes.length;j++){var x=r.removedNodes[j].textContent;if(x&&rem.length<M)rem+=x.slice(0,M-rem.length)}
-for(j=0;j<r.addedNodes.length;j++){var y=r.addedNodes[j].textContent;if(y&&add.length<M)add+=y.slice(0,M-add.length)}}
+if(r.type==="characterData"){if(r.target.nodeType===8)continue;if(ch.length<5)ch.push(String(r.oldValue).slice(0,80)+" -> "+String(r.target.data).slice(0,80));continue}
+for(var j=0;j<r.removedNodes.length;j++){if(r.removedNodes[j].nodeType===8)continue;var x=r.removedNodes[j].textContent;if(x&&rem.length<M)rem+=x.slice(0,M-rem.length)}
+for(j=0;j<r.addedNodes.length;j++){if(r.addedNodes[j].nodeType===8)continue;var y=r.addedNodes[j].textContent;if(y&&add.length<M)add+=y.slice(0,M-add.length)}}
 return{removed:rem,added:add,changed:ch}}
 var L={early:[],take:null};
 var o=new MutationObserver(function(rs){if(document.readyState==="loading"||L.early.length>=5)return;var g=grab(rs);
