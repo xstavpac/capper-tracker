@@ -357,6 +357,40 @@ async function main() {
       if (sum.wins !== all.summary.wins || sum.losses !== all.summary.losses || sum.pushes !== all.summary.pushes) fail(`${w} sum of sports`);
     }
     check("page view: every sport x window equals legacy, sports sum to All Sports, recents are the selection's newest", bad === 0, `${bad} differ; first: ${first}`);
+    // Record by stake: each stake size's row is the legacy record of exactly the picks staked at it
+    // (units to 2dp), for every sport x window; stake sizes with no decided pick have no row.
+    let stakeBad = 0;
+    let stakeFirst = "";
+    let stakeRows = 0;
+    for (const w of SCORECARD_WINDOWS) {
+      const range = scorecardWindowRange(w, NOW);
+      for (const sport of [undefined, "MLB", "NFL", "NHL"]) {
+        const v = await getCapperPageData(userId, capperId, { sport, window: w, recentLimit: 10 }, NOW);
+        const decided = rows.filter(
+          (p) =>
+            ["WIN", "LOSS", "PUSH"].includes(p.status) &&
+            (sport === undefined || p.sport.name === sport) &&
+            (range === null || (p.gradedAt !== null && p.gameTime >= range.start && p.gameTime < range.end))
+        );
+        const stakes = Array.from(new Set(decided.map((p) => round2(p.units)))).sort((a, b) => a - b);
+        const expected = stakes.map((stake) => {
+          const legacy = computeCapperDetailLegacy(
+            rows.filter((p) => round2(p.units) === stake),
+            params(w, w, sport),
+            NOW
+          );
+          const r = sport === undefined ? legacy.stats : legacy.activeSportStats;
+          return { stake, wins: r?.wins, losses: r?.losses, pushes: r?.pushes, roi: r?.roi, netUnits: r?.netUnits };
+        });
+        const got = v.stakes.map((t) => ({ stake: t.stake, wins: t.wins, losses: t.losses, pushes: t.pushes, roi: t.roi, netUnits: t.netUnits }));
+        stakeRows += got.length;
+        if (firstDiff(got, expected)) {
+          stakeBad++;
+          stakeFirst ||= `${w} ${sport}: ${JSON.stringify(got[0])} vs ${JSON.stringify(expected[0])}`;
+        }
+      }
+    }
+    check(`page view: record by stake equals legacy per stake size (${stakeRows} rows)`, stakeBad === 0 && stakeRows > 20, `${stakeBad} differ; first: ${stakeFirst}`);
     const unknown = await getCapperPageData(userId, capperId, { sport: "Curling", window: "ALL", recentLimit: 10 }, NOW);
     check("page view: a sport the capper lacks resolves to All Sports (null)", unknown.selectedSport === null);
 

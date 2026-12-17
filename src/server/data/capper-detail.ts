@@ -11,6 +11,7 @@
 //   recent       the newest 10 picks of every sport plus the newest 10 overall
 //   series       the capper's DECIDED picks, narrow (no relations), in canonical order
 //   meta         pick count / tracked-since / last-pick over every status
+//   stakes       (the page only) the selection's totals per stake size - the record by stake
 // and everything else runs the EXISTING JS over that narrow series (Q2, no SQL twins): the current
 // streak (Q11), momentum, consistency, best odds range and both units charts (Q7, full fidelity,
 // no downsampling). Only the totals involve SQL float math (ordered sums, as /cappers has done
@@ -27,6 +28,7 @@ import type { PickStatus } from "@prisma/client";
 import { Prisma } from "@prisma/client";
 import { windowTotalsSelect, zeroOddsWinUnitsWon, type WindowTotals } from "@/server/data/capper-list-aggregates";
 import { startOfEasternDay } from "@/lib/dates";
+import { MAX_STAKE_UNITS } from "@/lib/stake";
 import { cacheKeys } from "@/lib/cache-keys";
 import { cachedByTag } from "@/server/data/cached";
 import {
@@ -138,7 +140,15 @@ function onlyWindow(select: Prisma.Sql, window: ScorecardWindow): Prisma.Sql {
 
 // The one statement. Exported so the measurement script runs exactly what production runs.
 // `recent` replaces the default recent part (the page's own list - getCapperPageData).
-export function buildCapperDetailBundleQuery(userId: string, capperId: string, params: CapperDetailParams, now: Date, recent?: BundlePart) {
+// `extra` adds parts only the page reads (its record per stake size).
+export function buildCapperDetailBundleQuery(
+  userId: string,
+  capperId: string,
+  params: CapperDetailParams,
+  now: Date,
+  recent?: BundlePart,
+  extra: BundlePart[] = []
+) {
   const scope = { userId, capperId };
   return buildPageBundleQuery({
     windows: { windows: windowsForCapperDetail(params), now },
@@ -153,6 +163,7 @@ export function buildCapperDetailBundleQuery(userId: string, capperId: string, p
       recent ?? { name: "recent", select: capperRecentPicksSelect(scope), orderBy: CAPPER_RECENT_ORDER_BY },
       { name: "series", select: decidedSeriesSelect(scope), orderBy: DECIDED_SERIES_ORDER_BY },
       { name: "meta", select: capperPickMetaSelect(scope) },
+      ...extra,
     ],
   });
 }
@@ -309,7 +320,27 @@ export type CapperPageView = {
   bestMarkets: BestMarkets | null; // picked from `tiles` (bestMarketsOf); null when there are none
   recentPicks: (CapperRecentPickView & { sport: string })[];
   hasMoreRecent: boolean;
+  // The selection's record per stake size ("1u", "2u", ... as each pick was staked), smallest first.
+  stakes: StakeRecordView[];
 };
+
+// One stake size's record: every decided pick of the selection staked at `stake` units (2dp).
+export type StakeRecordView = CapperRecordView & { stake: number; label: string; graded: number };
+
+// A MAX play is stored as 5u (parse-catalog's MAX_STAKE_UNITS), so the 5u row says so.
+export function stakeLabel(stake: number): string {
+  const text = String(round2(stake)) + "u";
+  return stake === MAX_STAKE_UNITS ? text + " (MAX)" : text;
+}
+
+// The stake rows of the page's window, decided picks only (a stake with only pending picks has
+// no record yet), smallest stake first.
+export function stakeRecordsFromRows(rows: WindowTotals[]): StakeRecordView[] {
+  return rows
+    .filter((t) => typeof t.stake === "number" && t.wins + t.losses + t.pushes > 0)
+    .sort((a, b) => (a.stake as number) - (b.stake as number))
+    .map((t) => ({ ...recordFromTotals(t), stake: t.stake as number, label: stakeLabel(t.stake as number), graded: t.wins + t.losses + t.pushes }));
+}
 
 // The recent list's game-time range for a window. Unlike the record windows it has no gradedAt
 // gate and runs to the end of the Eastern day rather than to `now`, so tonight's ungraded picks
@@ -420,6 +451,7 @@ export function capperPageFromBundle(bundle: Record<string, unknown[]>, params: 
     ),
     recentPicks: recent.slice(0, params.recentLimit).map(({ ev: _ev, ...p }) => ({ ...p, ...recentEv({ ...p, ev: _ev }) })),
     hasMoreRecent: recent.length > params.recentLimit,
+    stakes: stakeRecordsFromRows((bundle.stakes ?? []) as WindowTotals[]),
   };
 }
 
@@ -465,6 +497,12 @@ function queryCapperPageBundle(userId: string, capperId: string, params: CapperP
     }),
     orderBy: CAPPER_RECENT_LIST_ORDER_BY,
   };
-  const query = buildCapperDetailBundleQuery(userId, capperId, { window: params.window, categoryWindow: params.window }, now, recent);
+  // The record per stake size for the selection: a handful of rows (one per stake size the capper
+  // has used), totalled in Postgres. A sport scope leaves MLPs out, as the sport's own record does.
+  const stakes: BundlePart = {
+    name: "stakes",
+    select: onlyWindow(windowTotalsSelect({ userId, capperIds: [capperId], sportName: params.sport, groupByStake: true }), params.window),
+  };
+  const query = buildCapperDetailBundleQuery(userId, capperId, { window: params.window, categoryWindow: params.window }, now, recent, [stakes]);
   return queryPageBundle(query);
 }
