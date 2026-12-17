@@ -135,10 +135,16 @@ async function main() {
     await run("2026-12-05T22:54:23Z", item({ sportName: "NCAAB", betType: "SPREAD", description: "UCLA +16", raw: "cbb UCLA +16", teamNicknames: ["ucla"] })),
     { sport: "NCAAF", game: "UCLA Bruins @ Indiana Hoosiers", held: null }
   );
+  // 2026-12-17: the code settles a moneyline with both games in the window; without a code it is still asked.
   expect(
-    "cbb UCLA ML with both games in the window -> held",
+    "cbb UCLA ML with both games in the window -> NCAAB (the code), not held",
     await run("2026-12-05T16:15:55Z", item({ sportName: "NCAAB", betType: "MONEYLINE", description: "UCLA ML", raw: "cbb UCLA ML", teamNicknames: ["ucla"] })),
-    { sport: "NCAAB", game: "Gonzaga Bulldogs @ UCLA Bruins", held: ["NCAAB", "NCAAF"] }
+    { sport: "NCAAB", game: "Gonzaga Bulldogs @ UCLA Bruins", held: null }
+  );
+  expect(
+    "UCLA ML (no code) with both games in the window -> held",
+    (await run("2026-12-05T16:15:55Z", item({ sportName: "NCAAB", betType: "MONEYLINE", description: "UCLA ML", raw: "UCLA ML", teamNicknames: ["ucla"] }))).held,
+    ["NCAAB", "NCAAF"]
   );
   expect(
     "cbb UCLA +2.5 (the basketball line) -> stays NCAAB",
