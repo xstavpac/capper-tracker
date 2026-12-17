@@ -40,6 +40,9 @@ export const cacheKeys = {
   // Every feature flag with the users it is switched on for - one entry shared
   // by all users (see feature-flags.ts). Nothing writes flags at request time
   // (they are flipped in SQL), so there is no revalidateTag for it: TTL only.
+  // The admin-only Momentum stretch readout's hourly Unique net rows (server/data/momentum-stretches.ts). TTL only, no
+  // tag: an average over weeks doesn't need to move on every grading pass.
+  momentumStretches: (userId: string) => `momentum-stretches:v1:${userId}`,
   featureFlags: () => "feature-flags:all",
   // Every pro team row (teams table, ~139 rows) - one entry shared by all users, read by resolveTeam
   // (server/data/teams.ts). Busted only by the team-data cron's seed step when it wrote a row.

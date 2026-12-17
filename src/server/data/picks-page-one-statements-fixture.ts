@@ -7,11 +7,17 @@
 // two columns. And 2026-11-23: the picks read selects one more column, "enteredLive" (the ledger's
 // "Live entry" chip; FILTERED_PICK_SELECT), appended after "category". And 2026-12-01: the same read selects the eight +EV badge columns (EV_BADGE_SELECT, lib/ev-badge.ts),
 // appended after "enteredLive". Nothing else on the page changed.
+// And 2026-12-17: the page reads the feature-flag snapshot (getNavFeatureFlags, the same
+// cached entry the (app) layout reads on every page) to show the admin-only stretch line under
+// Momentum. Outside Next the cache falls through, so its two statements show here; in real
+// traffic it is the layout's cached snapshot (cacheKeys.featureFlags, single-flight), not a new read.
 //
 // Generated - re-capture rather than hand-edit.
 export const PAGE_ONE_STATEMENTS: Record<string, string[]> = {
   "single day": [
     "SELECT \"cappers\".\"id\", \"cappers\".\"name\", \"cappers\".\"colorTag\", \"cappers\".\"isFavorite\" FROM \"cappers\" WHERE \"cappers\".\"userId\" = $? ORDER BY \"cappers\".\"isFavorite\" DESC, \"cappers\".\"name\" ASC OFFSET $?",
+    "SELECT \"feature_flag_user_overrides\".\"id\", \"feature_flag_user_overrides\".\"userId\", \"feature_flag_user_overrides\".\"flagKey\" FROM \"feature_flag_user_overrides\" WHERE (\"feature_flag_user_overrides\".\"enabled\" = $? AND \"feature_flag_user_overrides\".\"flagKey\" IN ($?...)) OFFSET $?",
+    "SELECT \"feature_flags\".\"key\", \"feature_flags\".\"enabled\" FROM \"feature_flags\" WHERE 1=1 OFFSET $?",
     "SELECT \"game_results\".\"id\", \"game_results\".\"sportKey\", \"game_results\".\"gameDate\", \"game_results\".\"homeTeam\", \"game_results\".\"awayTeam\", \"game_results\".\"homeScore\", \"game_results\".\"awayScore\", \"game_results\".\"gameNumber\" FROM \"game_results\" WHERE (\"game_results\".\"sportKey\" IN ($?...) AND \"game_results\".\"gameDate\" >= $? AND \"game_results\".\"gameDate\" < $?) OFFSET $?",
     "SELECT \"leagues\".\"id\", \"leagues\".\"name\", \"leagues\".\"sportId\" FROM \"leagues\" WHERE \"leagues\".\"sportId\" IN ($?...) OFFSET $?",
     "SELECT \"parlay_bets\".\"id\", \"parlay_bets\".\"units\", \"parlay_bets\".\"status\"::text, \"parlay_bets\".\"datePosted\", \"parlay_bets\".\"capperId\" FROM \"parlay_bets\" WHERE (\"parlay_bets\".\"userId\" = $? AND (\"parlay_bets\".\"status\" = CAST($?::text AS \"PickStatus\") OR (\"parlay_bets\".\"datePosted\" >= $? AND \"parlay_bets\".\"datePosted\" < $?))) ORDER BY \"parlay_bets\".\"datePosted\" DESC OFFSET $?",
@@ -24,6 +30,8 @@ export const PAGE_ONE_STATEMENTS: Record<string, string[]> = {
   ],
   "single day, capper + status": [
     "SELECT \"cappers\".\"id\", \"cappers\".\"name\", \"cappers\".\"colorTag\", \"cappers\".\"isFavorite\" FROM \"cappers\" WHERE \"cappers\".\"userId\" = $? ORDER BY \"cappers\".\"isFavorite\" DESC, \"cappers\".\"name\" ASC OFFSET $?",
+    "SELECT \"feature_flag_user_overrides\".\"id\", \"feature_flag_user_overrides\".\"userId\", \"feature_flag_user_overrides\".\"flagKey\" FROM \"feature_flag_user_overrides\" WHERE (\"feature_flag_user_overrides\".\"enabled\" = $? AND \"feature_flag_user_overrides\".\"flagKey\" IN ($?...)) OFFSET $?",
+    "SELECT \"feature_flags\".\"key\", \"feature_flags\".\"enabled\" FROM \"feature_flags\" WHERE 1=1 OFFSET $?",
     "SELECT \"game_results\".\"id\", \"game_results\".\"sportKey\", \"game_results\".\"gameDate\", \"game_results\".\"homeTeam\", \"game_results\".\"awayTeam\", \"game_results\".\"homeScore\", \"game_results\".\"awayScore\", \"game_results\".\"gameNumber\" FROM \"game_results\" WHERE (\"game_results\".\"sportKey\" IN ($?...) AND \"game_results\".\"gameDate\" >= $? AND \"game_results\".\"gameDate\" < $?) OFFSET $?",
     "SELECT \"leagues\".\"id\", \"leagues\".\"name\", \"leagues\".\"sportId\" FROM \"leagues\" WHERE \"leagues\".\"sportId\" IN ($?...) OFFSET $?",
     "SELECT \"parlay_bets\".\"id\", \"parlay_bets\".\"units\", \"parlay_bets\".\"status\"::text, \"parlay_bets\".\"datePosted\", \"parlay_bets\".\"capperId\" FROM \"parlay_bets\" WHERE (\"parlay_bets\".\"userId\" = $? AND \"parlay_bets\".\"capperId\" = $? AND (\"parlay_bets\".\"status\" = CAST($?::text AS \"PickStatus\") OR (\"parlay_bets\".\"datePosted\" >= $? AND \"parlay_bets\".\"datePosted\" < $?))) ORDER BY \"parlay_bets\".\"datePosted\" DESC OFFSET $?",
@@ -36,6 +44,8 @@ export const PAGE_ONE_STATEMENTS: Record<string, string[]> = {
   ],
   "single day, sport + bet type": [
     "SELECT \"cappers\".\"id\", \"cappers\".\"name\", \"cappers\".\"colorTag\", \"cappers\".\"isFavorite\" FROM \"cappers\" WHERE \"cappers\".\"userId\" = $? ORDER BY \"cappers\".\"isFavorite\" DESC, \"cappers\".\"name\" ASC OFFSET $?",
+    "SELECT \"feature_flag_user_overrides\".\"id\", \"feature_flag_user_overrides\".\"userId\", \"feature_flag_user_overrides\".\"flagKey\" FROM \"feature_flag_user_overrides\" WHERE (\"feature_flag_user_overrides\".\"enabled\" = $? AND \"feature_flag_user_overrides\".\"flagKey\" IN ($?...)) OFFSET $?",
+    "SELECT \"feature_flags\".\"key\", \"feature_flags\".\"enabled\" FROM \"feature_flags\" WHERE 1=1 OFFSET $?",
     "SELECT \"game_results\".\"id\", \"game_results\".\"sportKey\", \"game_results\".\"gameDate\", \"game_results\".\"homeTeam\", \"game_results\".\"awayTeam\", \"game_results\".\"homeScore\", \"game_results\".\"awayScore\", \"game_results\".\"gameNumber\" FROM \"game_results\" WHERE (\"game_results\".\"sportKey\" IN ($?...) AND \"game_results\".\"gameDate\" >= $? AND \"game_results\".\"gameDate\" < $?) OFFSET $?",
     "SELECT \"leagues\".\"id\", \"leagues\".\"name\", \"leagues\".\"sportId\" FROM \"leagues\" WHERE \"leagues\".\"sportId\" IN ($?...) OFFSET $?",
     "SELECT \"parlay_bets\".\"id\", \"parlay_bets\".\"units\", \"parlay_bets\".\"status\"::text, \"parlay_bets\".\"datePosted\", \"parlay_bets\".\"capperId\" FROM \"parlay_bets\" WHERE (\"parlay_bets\".\"userId\" = $? AND (\"parlay_bets\".\"status\" = CAST($?::text AS \"PickStatus\") OR (\"parlay_bets\".\"datePosted\" >= $? AND \"parlay_bets\".\"datePosted\" < $?))) ORDER BY \"parlay_bets\".\"datePosted\" DESC OFFSET $?",
@@ -47,6 +57,8 @@ export const PAGE_ONE_STATEMENTS: Record<string, string[]> = {
   ],
   "range": [
     "SELECT \"cappers\".\"id\", \"cappers\".\"name\", \"cappers\".\"colorTag\", \"cappers\".\"isFavorite\" FROM \"cappers\" WHERE \"cappers\".\"userId\" = $? ORDER BY \"cappers\".\"isFavorite\" DESC, \"cappers\".\"name\" ASC OFFSET $?",
+    "SELECT \"feature_flag_user_overrides\".\"id\", \"feature_flag_user_overrides\".\"userId\", \"feature_flag_user_overrides\".\"flagKey\" FROM \"feature_flag_user_overrides\" WHERE (\"feature_flag_user_overrides\".\"enabled\" = $? AND \"feature_flag_user_overrides\".\"flagKey\" IN ($?...)) OFFSET $?",
+    "SELECT \"feature_flags\".\"key\", \"feature_flags\".\"enabled\" FROM \"feature_flags\" WHERE 1=1 OFFSET $?",
     "SELECT \"game_results\".\"id\", \"game_results\".\"sportKey\", \"game_results\".\"gameDate\", \"game_results\".\"homeTeam\", \"game_results\".\"awayTeam\", \"game_results\".\"homeScore\", \"game_results\".\"awayScore\", \"game_results\".\"gameNumber\" FROM \"game_results\" WHERE (\"game_results\".\"sportKey\" IN ($?...) AND \"game_results\".\"gameDate\" >= $? AND \"game_results\".\"gameDate\" < $?) OFFSET $?",
     "SELECT \"leagues\".\"id\", \"leagues\".\"name\", \"leagues\".\"sportId\" FROM \"leagues\" WHERE \"leagues\".\"sportId\" IN ($?...) OFFSET $?",
     "SELECT \"parlay_bets\".\"id\", \"parlay_bets\".\"units\", \"parlay_bets\".\"status\"::text, \"parlay_bets\".\"datePosted\", \"parlay_bets\".\"capperId\" FROM \"parlay_bets\" WHERE (\"parlay_bets\".\"userId\" = $? AND (\"parlay_bets\".\"status\" = CAST($?::text AS \"PickStatus\") OR (\"parlay_bets\".\"datePosted\" >= $? AND \"parlay_bets\".\"datePosted\" < $?))) ORDER BY \"parlay_bets\".\"datePosted\" DESC OFFSET $?",
