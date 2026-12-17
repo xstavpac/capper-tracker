@@ -145,6 +145,8 @@ export type PickInsertData = {
   oddsNullReason?: string | null;
   // Set by the bulk import when the matched game was already in progress (Pick.enteredLive). Omitted = false.
   enteredLive?: boolean;
+  // Set by the bulk import when the capper called the pick a MAX play (Pick.maxStake, parse-catalog isMaxStake). Omitted = false.
+  maxStake?: boolean;
   // Only ever set by pick-recipients.ts, on a copy delivered to a recipient (never on a user's own pick).
   isRecipientCopy?: boolean;
   sourcePickId?: string | null;

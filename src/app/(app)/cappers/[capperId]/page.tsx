@@ -5,12 +5,12 @@ import { requireUser } from "@/server/auth";
 import { getCapperById, getCappersWithPickCounts } from "@/server/data/cappers";
 import { CapperEditPanel } from "@/components/dashboard/capper-edit-panel";
 import { MergeDuplicateNotice } from "@/components/dashboard/merge-duplicate-notice";
-import { CAPPER_RECENT_PAGE_SIZE, clampRecentLimit, getCapperPageData } from "@/server/data/capper-detail";
+import { CAPPER_RECENT_PAGE_SIZE, clampRecentLimit, getCapperPageData, type StakeRecordView } from "@/server/data/capper-detail";
 import { SCORECARD_WINDOWS, SCORECARD_WINDOW_LABELS, type ScorecardWindow } from "@/server/data/stats";
 import { CapperHero } from "@/components/dashboard/capper-hero";
 import { CapperUnitsChart } from "@/components/dashboard/capper-units-chart";
 import { CATEGORY_GRID, CategoryCard } from "@/components/dashboard/category-card";
-import { ListIcon, TargetIcon, TrendingUpIcon } from "@/components/dashboard/cappers-icons";
+import { LayersIcon, ListIcon, TargetIcon, TrendingUpIcon } from "@/components/dashboard/cappers-icons";
 import { Message, PanelShell, TINTS } from "@/components/dashboard/panel-shell";
 import { RecentPickRow } from "@/components/dashboard/recent-pick-row";
 import { MUTED } from "@/components/dashboard/stat-card";
@@ -61,6 +61,28 @@ function ChartStat({ label, value, tone, large }: { label: string; value: number
       >
         {formatSignedUnits(value, 1)}
       </span>
+    </div>
+  );
+}
+
+// The record per stake size as Market breakdown tiles: one tile per stake the capper has used
+// ("1U", "2U", ... then "MAX"), each with its own W-L-P, win %, graded count and net units.
+function StakeTiles({ stakes }: { stakes: StakeRecordView[] }) {
+  return (
+    <div className={CATEGORY_GRID}>
+      {stakes.map((row) => (
+        <CategoryCard
+          key={row.max ? "max" : String(row.stake)}
+          label={row.label}
+          wins={row.wins}
+          losses={row.losses}
+          pushes={row.pushes}
+          winPct={row.winPct}
+          graded={row.graded}
+          netUnits={row.netUnits}
+          tinted
+        />
+      ))}
     </div>
   );
 }
@@ -117,6 +139,7 @@ export default async function CapperDetailPage({
     bestMarkets,
     recentPicks,
     hasMoreRecent,
+    stakes,
     trackedSinceMs,
     lastPickMs,
     associatedPickCount,
@@ -259,6 +282,17 @@ export default async function CapperDetailPage({
             ) : (
               <Message>No graded picks in this window.</Message>
             )}
+          </PanelShell>
+
+          {/* How the capper does at each stake size they post: 1U plays, 2U plays, ... and MAX plays on their own tile. */}
+          <PanelShell
+            theme={{ ...TINTS.neutral, title: "Record by stake", subtitle: filterLabel, icon: <LayersIcon className={PANEL_ICON} /> }}
+            control={
+              <p className={"flex-none text-xs font-medium max-sm:hidden " + TINTS.neutral.subtitleClass}>No stake = 1U · MAX plays on their own</p>
+            }
+            footer={undefined}
+          >
+            {stakes.length > 0 ? <StakeTiles stakes={stakes} /> : <Message>No graded picks in this window.</Message>}
           </PanelShell>
 
           <PanelShell

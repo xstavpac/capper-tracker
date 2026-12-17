@@ -1,5 +1,6 @@
 import { foldDiacritics, normalizeName } from "@/lib/fuzzy-match";
 import { leagueLabel } from "@/lib/league-label";
+import { MAX_STAKE_UNITS } from "@/lib/stake";
 import { looksPickLikeHeader } from "@/lib/market-hint";
 import { withRegulationPeriod, threeWayToken, threeWayWording } from "@/lib/nhl-three-way";
 import {
@@ -2232,6 +2233,50 @@ function isTeamNameParenthetical(text: string, start: number, end: number): bool
   });
 }
 
+export { MAX_STAKE_UNITS };
+// The most stars read as a stake; a bigger number before a "*" is not a star rating.
+const MAX_STAR_STAKE = 10;
+
+// A capper's stake written as stars or MAX, and the exact text that wrote it:
+//   - "3*", "3 star", "3 stars", "3-star" (whole numbers 1-10, not part of a line like "+3" or "8.5")
+//   - a run of star glyphs, "★★★" / "⭐⭐⭐", one unit each
+//   - "max play", "max bet", "max units" in any case, or MAX in capitals as its own word. In a line
+//     written all in capitals a bare MAX counts only at the end of the line, so "MAX FRIED UNDER 5.5"
+//     (Max Fried) is not read as a MAX stake; mixed-case "Max Fried" never is.
+export function stakeToken(text: string): { units: number; token: string; max: boolean } | null {
+  const stars = text.match(/(?<![+\-\d.\w])(\d{1,2})(?:\s*\*|\s*-?\s*stars?\b)/i);
+  if (stars) {
+    const n = parseInt(stars[1], 10);
+    if (n >= 1 && n <= MAX_STAR_STAKE) return { units: n, token: stars[0], max: false };
+  }
+  const glyphs = text.match(/(?:\u2605|\u2b50\ufe0f?)+/u);
+  if (glyphs) {
+    const n = [...glyphs[0].matchAll(/\u2605|\u2b50/gu)].length;
+    if (n >= 1 && n <= MAX_STAR_STAKE) return { units: n, token: glyphs[0], max: false };
+  }
+  const maxPhrase = text.match(/\bmax(?:imum)?\s*(?:play|bet|wager|units?)\b/i);
+  if (maxPhrase) return { units: MAX_STAKE_UNITS, token: maxPhrase[0], max: true };
+  const allCaps = !/[a-z]/.test(text);
+  const bareMax = allCaps ? text.match(/\bMAX\b(?=[\s!.)]*$)/) : text.match(/\bMAX\b/);
+  if (bareMax) return { units: MAX_STAKE_UNITS, token: bareMax[0], max: true };
+  return null;
+}
+
+// Whether a pick's line calls it a MAX play (Pick.maxStake). Read from the line as written, so a MAX play keeps its own
+// record on the capper page even when the capper also writes a unit size ("MAX 3u") or plays plain 5u picks.
+export function isMaxStake(line: string | undefined | null): boolean {
+  if (!line) return false;
+  let rest = line;
+  // A stars stake earlier on the line ("3* ... max") is not the MAX token; look past it.
+  for (let i = 0; i < 3; i++) {
+    const t = stakeToken(rest);
+    if (!t) return false;
+    if (t.max) return true;
+    rest = rest.replace(t.token, " ");
+  }
+  return false;
+}
+
 // `sport`: the pick's sport name when the caller already knows it. Passed to
 // bet-line's betScope, which reads the bare "1P"/"2P"/"3P" shorthand as a
 // hockey period only for "NHL"; any other sport, or none, reads what it always did.
@@ -2296,6 +2341,12 @@ export function parsePickText(description: string, sport?: string): {
     }
   }
 
+  // A stake written as stars or MAX: "3*", "3 stars", "3-star", "★★★" / "⭐⭐⭐" = that many units,
+  // "MAX" / "max play" = MAX_STAKE_UNITS. A written unit size ("2u") still wins; the token is
+  // dropped from the stored text either way.
+  const stake = stakeToken(description);
+  if (stake && units === null) units = stake.units;
+
   // Parentheticals are dropped from the stored text (units, a price, a tag
   // like "POTD"), except one that is part of a team's name. A period written
   // in one ("Liberty Flames -3.5 (1H)") is read here, before it's gone, and
@@ -2311,6 +2362,7 @@ export function parsePickText(description: string, sport?: string): {
     return "";
   });
   if (bareUnitPhrase) cleanDescription = cleanDescription.replace(bareUnitPhrase, "");
+  if (stake) cleanDescription = cleanDescription.replace(stake.token, " ");
   cleanDescription = cleanDescription.replace(/\s{2,}/g, " ").trim();
   // Odds written without parentheses: "Yankees ML -132", "Giants +6.5 -110",
   // "Over 8.5 -115". Only when no parenthesised price was found (that form

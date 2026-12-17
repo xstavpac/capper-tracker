@@ -30,6 +30,12 @@ const TINT = {
   red: "border border-[#F0BCBC] bg-[#FFF1F1] dark:border-red-500/45 dark:bg-red-500/10",
 };
 
+// "+4.3u", "-2u", "0u".
+function signedUnits(value: number): string {
+  const rounded = Math.round(value * 10) / 10;
+  return (rounded > 0 ? "+" : "") + String(rounded === 0 ? 0 : rounded) + "u";
+}
+
 // The thin win % bar lives in win-pct-bar.tsx (client-safe); re-exported for existing importers.
 export { WinPctBar, WIN_PCT_TRACK };
 
@@ -47,6 +53,7 @@ export function CategoryCard({
   pickCount,
   skinIndex,
   trim,
+  netUnits,
 }: {
   label: string;
   wins: number;
@@ -65,6 +72,9 @@ export function CategoryCard({
   // /dashboard: the calm green / red tile trim (category-tile.css .ct-tile), green at 50% and up, red below.
   // Skin only: its edge is an inset ring, so the tile keeps its size.
   trim?: boolean;
+  // The capper page's Record by stake tiles: net units won or lost, signed and in the win / loss color,
+  // at the right end of the "N graded" line (shown only with `graded`).
+  netUnits?: number;
 }) {
   const decided = wins + losses > 0;
   const good = getRecordColor(winPct) === "green";
@@ -120,7 +130,14 @@ export function CategoryCard({
           </p>
         )}
       </div>
-      {graded !== undefined && <p className={"-mt-0.5 text-[11px] font-medium leading-4 tabular-nums " + (pickCount === undefined ? "mb-2 " : "") + MUTED}>{graded} graded</p>}
+      {graded !== undefined && (
+        <p className={"-mt-0.5 flex items-baseline justify-between gap-x-2 text-[11px] font-medium leading-4 tabular-nums " + (pickCount === undefined ? "mb-2 " : "") + MUTED}>
+          <span>{graded} graded</span>
+          {netUnits !== undefined && (
+            <span className={"font-semibold " + (netUnits > 0 ? GREEN : netUnits < 0 ? RED : MUTED)}>{signedUnits(netUnits)}</span>
+          )}
+        </p>
+      )}
       {pickCount !== undefined && (
         <div className="mb-2 flex h-4 items-center">
           <PicksCountPill count={pickCount} />

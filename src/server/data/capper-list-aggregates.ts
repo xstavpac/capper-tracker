@@ -44,6 +44,9 @@ export type WindowTotals = {
   zeroOddsWinFlags: number;
   // Only present when the totals were requested with groupBySport.
   sport?: string;
+  // Only present when the totals were requested with groupByStake: the stake in units (2dp),
+  // or null for the capper's MAX plays (Pick.maxStake), which group together whatever their units.
+  stake?: number | null;
 };
 
 export type StreakRow = { capperId: string; window: ScorecardWindow; type: "WIN" | "LOSS"; count: number };
@@ -98,6 +101,9 @@ export type WindowScope = {
   // known after the all-time tab list is computed - design doc §3.a). Default
   // false: the rows are then exactly what /cappers has always received.
   groupBySport?: boolean;
+  // Also group by the pick's stake (units, to 2dp; adds a `stake` column, NULL
+  // for MAX plays): the capper page's record per stake size. Default false.
+  groupByStake?: boolean;
 };
 
 // Exported (with IN_WINDOW, windowsValues and WIN_UNITS below) so the page-level
@@ -154,7 +160,15 @@ export function windowTotalsSelect(scope: WindowScope): Prisma.Sql {
   const capperSelect = scope.pooled ? Prisma.sql`NULL::text AS "capperId",` : Prisma.sql`p."capperId" AS "capperId",`;
   const sportSelect = scope.groupBySport ? Prisma.sql`s.name AS "sport",` : Prisma.empty;
   const sportJoin = scope.groupBySport ? Prisma.sql`JOIN sports s ON s.id = p."sportId"` : Prisma.empty;
-  const groupCols = [scope.pooled ? null : Prisma.sql`p."capperId"`, Prisma.sql`w.win`, scope.groupBySport ? Prisma.sql`s.name` : null].filter(
+  // A MAX play (Pick.maxStake) is its own stake row whatever units it carries: stake NULL = MAX.
+  const STAKE = Prisma.sql`(CASE WHEN p."maxStake" THEN NULL ELSE round(p.units::numeric, 2)::float8 END)`;
+  const stakeSelect = scope.groupByStake ? Prisma.sql`${STAKE} AS "stake",` : Prisma.empty;
+  const groupCols = [
+    scope.pooled ? null : Prisma.sql`p."capperId"`,
+    Prisma.sql`w.win`,
+    scope.groupBySport ? Prisma.sql`s.name` : null,
+    scope.groupByStake ? STAKE : null,
+  ].filter(
     (c): c is Prisma.Sql => c !== null
   );
   return Prisma.sql`
@@ -162,6 +176,7 @@ export function windowTotalsSelect(scope: WindowScope): Prisma.Sql {
       ${capperSelect}
       w.win AS "window",
       ${sportSelect}
+      ${stakeSelect}
       count(*)::int AS "nPicks",
       (count(*) FILTER (WHERE p.status = 'WIN'))::int AS "wins",
       (count(*) FILTER (WHERE p.status = 'LOSS'))::int AS "losses",
