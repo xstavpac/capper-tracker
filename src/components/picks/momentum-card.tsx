@@ -8,6 +8,7 @@ import { TINTS } from "@/components/dashboard/panel-shell";
 import { buildDailyMomentum, MOMENTUM_RANGES, type DailyNet, type MomentumRange } from "@/lib/momentum-daily";
 import { loadMomentumDailyAction } from "@/server/actions/momentum-daily";
 import { LoadError } from "@/components/load-error";
+import { stretchReadout, type StretchSummary } from "@/lib/momentum-stretches";
 
 const GREEN_LINE = "#22a55a";
 const RED_LINE = "#dc2626";
@@ -39,6 +40,7 @@ export function MomentumCard({
   dayEnd,
   todayKey,
   rangeFilters,
+  stretches,
 }: {
   events: MomentumEvent[];
   unstamped: number;
@@ -54,6 +56,9 @@ export function MomentumCard({
   // window; rangeFilters are the page's capper / sport / result chips, which the daily query honours too.
   todayKey?: string;
   rangeFilters?: { capperId?: string; sportId?: string; status?: string };
+  // Admin-only stretch readout (lib/momentum-stretches.ts), always Unique Picks and account-wide, so it
+  // does not follow the toggles or the page's chips. Null for everyone else and on past days.
+  stretches?: StretchSummary | null;
 }) {
   const uid = useId().replace(/:/g, "");
   const [tz, setTz] = useState<string | null>(null);
@@ -198,8 +203,21 @@ export function MomentumCard({
             </div>
           )}
         </div>
+        {stretches && <StretchLine s={stretches} now={now} />}
       </div>
     </section>
+  );
+}
+
+// One quiet line under the chart. The current swing's age needs the clock, so it appears after mount.
+function StretchLine({ s, now }: { s: StretchSummary; now: number }) {
+  const r = stretchReadout(s, now);
+  return (
+    <p className="pk-stretch mt-1 text-[13px] leading-snug text-foreground/75 tabular-nums">
+      <span className="mr-1.5 rounded bg-foreground/10 px-1.5 py-px text-[11px] font-semibold uppercase tracking-wide text-foreground/60">Admin</span>
+      {r.averages}
+      {now > 0 && r.current ? " " + r.current : ""}
+    </p>
   );
 }
 

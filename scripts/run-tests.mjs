@@ -66,6 +66,8 @@ const NEEDS_DB = new Set([
   "src/server/data/heavy-consensus-per-user-acceptance-test.ts",
   // Imports the app's client dynamically (after loading .env), inside a rolled-back transaction.
   "src/server/data/momentum-daily-unique-parity-acceptance-test.ts",
+  // The same: the admin Momentum stretch readout's hourly Unique query, rolled-back fixtures.
+  "src/server/data/momentum-stretches-acceptance-test.ts",
   // Its own query-logging client: the grade-picks cron live snapshot statement counts.
   "src/server/data/live-snapshot-cron-statements-acceptance-test.ts",
   // The same: its own query-logging client, odds_snapshots reads per sport across one catalog import.

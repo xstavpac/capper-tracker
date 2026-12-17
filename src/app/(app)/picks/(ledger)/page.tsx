@@ -46,6 +46,9 @@ import { ThemedPage } from "@/components/dashboard/themed-page";
 import { TINTS } from "@/components/dashboard/panel-shell";
 import { LivePortfolioProvider } from "@/components/picks/live-portfolio";
 import { toLivePortfolioRows } from "@/server/data/live-portfolio-rows";
+import { getNavFeatureFlags, ADMIN_OPS_CONSOLE_FLAG_KEY } from "@/server/data/feature-flags";
+import { getUniqueHourlyNetCached } from "@/server/data/momentum-stretches";
+import { summarizeStretches } from "@/lib/momentum-stretches";
 
 // betTypeOptionsForChipSet/firstHalfLabelPrefixForChipSet/
 // visibleBetTypeOptionsForChipSet now live in lib/bet-type-filter.ts (moved
@@ -128,7 +131,12 @@ export default async function PicksPage({
   // Most Backed is about games still to come: today or later only. A past day has no such card.
   const showBacked = endDateKey >= todayKey;
 
-  const [loadedPicks, cappers, sports, parlays, sqlSummary, glance, backed, dayConsensus] = await Promise.all([
+  // The Momentum card's stretch readout is admin-only and about right now, so it shows on today's view
+  // only. The flag answer is the layout's cached snapshot (same request), not a new read.
+  const [isAdmin] = await getNavFeatureFlags([ADMIN_OPS_CONSOLE_FLAG_KEY], user.id);
+  const showStretches = isAdmin && !isRange && startDateKey === todayKey;
+
+  const [loadedPicks, cappers, sports, parlays, sqlSummary, glance, backed, dayConsensus, stretchRows] = await Promise.all([
     // The sport chip is applied in JS below (not in this query) so the sport
     // chips' counts can reflect every sport under the other active filters.
     getFilteredPicksForUser(user.id, { ...filters, sportId: undefined }),
@@ -147,7 +155,10 @@ export default async function PicksPage({
     showBacked ? getMostBacked(user.id, startDateKey, endDateKey, now) : Promise.resolve(null),
     // The pills count the whole day, never just the rows the filters leave on screen.
     getDayConsensus(user.id, startDateKey, endDateKey),
+    // One grouped hourly query, cached 15 min (momentum-stretches.ts); nothing for anyone else.
+    showStretches ? getUniqueHourlyNetCached(user.id, now) : Promise.resolve(null),
   ]);
+  const stretches = stretchRows ? summarizeStretches(stretchRows) : null;
   // Capper and sport names come from the roster and sports list loaded above, not a per-pick include.
   const allPicks = await withCapperAndSportNames(loadedPicks, cappers, sports);
 
@@ -341,7 +352,7 @@ export default async function PicksPage({
 
           {/* One day only: a range has no single "today" to chart. Same rows and filters as the Net Units tile. */}
           {!isRange && (
-            <MomentumCard events={momentum.events} unstamped={momentum.unstamped} uniqueEvents={uniqueMomentum.events} uniqueUnstamped={uniqueMomentum.unstamped} tileNet={summary.netUnits} isToday={startDateKey === todayKey} dayEnd={easternDateRange(startDateKey, startDateKey).end.getTime()} todayKey={betTypeFilter ? undefined : todayKey} rangeFilters={betTypeFilter ? undefined : { capperId: filters.capperId, sportId: sportIdFilter, status: filters.status }} />
+            <MomentumCard events={momentum.events} unstamped={momentum.unstamped} uniqueEvents={uniqueMomentum.events} uniqueUnstamped={uniqueMomentum.unstamped} tileNet={summary.netUnits} isToday={startDateKey === todayKey} dayEnd={easternDateRange(startDateKey, startDateKey).end.getTime()} todayKey={betTypeFilter ? undefined : todayKey} rangeFilters={betTypeFilter ? undefined : { capperId: filters.capperId, sportId: sportIdFilter, status: filters.status }} stretches={stretches} />
           )}
 
           <AtAGlance label={dateChipLabel + " at a glance"} columns={backed ? 3 : 2}>
