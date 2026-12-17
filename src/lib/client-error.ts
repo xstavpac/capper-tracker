@@ -104,8 +104,11 @@ export function sanitizeClientErrorReport(body: unknown): ClientErrorReport | nu
 }
 
 // The one log line per report: the prefix, then compact JSON.
+// The stack goes last: Vercel's log view cuts a long line, and the stack is the least useful part to lose (a cut
+// line used to hide the hydration summary behind 2 KB of stack).
 export function clientErrorLogLine(r: ClientErrorReport): string {
-  return CLIENT_ERROR_LOG_PREFIX + " " + JSON.stringify(r);
+  const { stack, ...rest } = r;
+  return CLIENT_ERROR_LOG_PREFIX + " " + JSON.stringify({ ...rest, stack });
 }
 
 // At most `max` reports per client per window, and the same message from one client at most once per window.

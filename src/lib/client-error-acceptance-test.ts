@@ -53,6 +53,7 @@ async function main() {
   const huge = sanitizeClientErrorReport({ ...r, stack: "s".repeat(50_000), message: "m".repeat(9_000), path: "/p".repeat(1000), openMin: -3 });
   check("clips client-sent sizes again", [huge?.stack?.length, huge?.message.length, (huge?.path.length ?? 0) <= 300, huge?.openMin], [STACK_MAX, MESSAGE_MAX, true, null]);
   check("log line: prefix + compact JSON", clientErrorLogLine(r).startsWith('[client-error] {"source":"boundary","message":"TypeError: Illegal invocation"'), true);
+  check("log line: the stack comes last", Object.keys(JSON.parse(clientErrorLogLine(r).slice("[client-error] ".length))).pop(), "stack");
 
   // ---- limiter ----
   {

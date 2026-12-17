@@ -66,6 +66,17 @@ async function main() {
   check("a second error in the same commit gets the same text", watch.take().added, "Starts 6:05 PM");
   check("summary of the page", summarizeHydration(snap)?.startsWith('server "Starts [7:05 PM!]" client "Starts [6:05 PM]"'), true);
 
+  // React's Suspense markers are comments ("$"); they must not count as text, or every diff starts at character 0.
+  const dom2 = new JSDOM(`<!doctype html><html><head></head><body><main id="m"><!--$--><h1>Picks</h1><p>92-133-3</p><!--/$--></main></body></html>`, { runScripts: "outside-only" });
+  const w2 = dom2.window;
+  if (w2.document.readyState === "loading") await new Promise((res) => w2.document.addEventListener("DOMContentLoaded", res));
+  w2.eval(HYDRATION_WATCH_SCRIPT);
+  const watch2 = (w2 as unknown as { __bvHydration: { take: () => HydrationSnapshot } }).__bvHydration;
+  w2.document.getElementById("m")!.innerHTML = "<h1>Picks</h1><p>92-134-3</p>";
+  const snap2 = watch2.take();
+  check("Suspense comment markers are not counted", [snap2.removed, snap2.added], ["Picks92-133-3", "Picks92-134-3"]);
+  check("diff points at the real difference", firstDifference(snap2.removed, snap2.added)?.server, "Picks92-13[3-3]");
+
   if (failures) {
     console.log(`\n${failures} FAILED`);
     process.exit(1);
