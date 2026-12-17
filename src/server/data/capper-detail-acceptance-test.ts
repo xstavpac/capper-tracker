@@ -74,6 +74,7 @@ type Spec = {
   odds?: number;
   line?: number | null;
   units?: number;
+  maxStake?: boolean;
   status?: Prisma.PickUncheckedCreateInput["status"];
   gameTime: Date;
   gradedAt?: Date | null | "auto";
@@ -109,6 +110,7 @@ function row(userId: string, s: Spec): Prisma.PickCreateManyInput {
     line,
     period,
     units: s.units ?? 1,
+    ...(s.maxStake ? { maxStake: true } : {}),
     datePosted: new Date(s.gameTime.getTime() - 5 * 3600000 - (seq % 7) * 1000),
     gameTime: s.gameTime,
     status,
@@ -143,6 +145,8 @@ function randomSpecs(capperId: string, n: number, seed: number, spanDays = 70, s
       odds: pick([-110, -110, -130, -180, -250, 100, 120, 150, 210, 340, -105, 500, -600]),
       line,
       units: pick([0.5, 1, 1, 1.5, 2, 0.25, 3, 0.1]),
+      // Every ninth pick is a MAX play at whatever units it drew: the MAX tile groups them all.
+      maxStake: i % 9 === 4,
       status,
       gameTime: i % 6 === 5 && prev ? prev.gameTime : ago(Math.floor(r() * spanDays * 1440)),
       gradedAt: status === "PENDING" ? null : r() < 0.1 ? null : "auto",
@@ -357,11 +361,13 @@ async function main() {
       if (sum.wins !== all.summary.wins || sum.losses !== all.summary.losses || sum.pushes !== all.summary.pushes) fail(`${w} sum of sports`);
     }
     check("page view: every sport x window equals legacy, sports sum to All Sports, recents are the selection's newest", bad === 0, `${bad} differ; first: ${first}`);
-    // Record by stake: each stake size's row is the legacy record of exactly the picks staked at it
-    // (units to 2dp), for every sport x window; stake sizes with no decided pick have no row.
+    // Record by stake: each stake size's row is the legacy record of exactly the plain (not MAX) picks
+    // staked at it (units to 2dp), then one MAX row of every MAX play whatever its units, for every
+    // sport x window; a stake with no decided pick has no row.
     let stakeBad = 0;
     let stakeFirst = "";
     let stakeRows = 0;
+    let maxRows = 0;
     for (const w of SCORECARD_WINDOWS) {
       const range = scorecardWindowRange(w, NOW);
       for (const sport of [undefined, "MLB", "NFL", "NHL"]) {
@@ -372,25 +378,29 @@ async function main() {
             (sport === undefined || p.sport.name === sport) &&
             (range === null || (p.gradedAt !== null && p.gameTime >= range.start && p.gameTime < range.end))
         );
-        const stakes = Array.from(new Set(decided.map((p) => round2(p.units)))).sort((a, b) => a - b);
-        const expected = stakes.map((stake) => {
-          const legacy = computeCapperDetailLegacy(
-            rows.filter((p) => round2(p.units) === stake),
-            params(w, w, sport),
-            NOW
-          );
-          const r = sport === undefined ? legacy.stats : legacy.activeSportStats;
-          return { stake, wins: r?.wins, losses: r?.losses, pushes: r?.pushes, roi: r?.roi, netUnits: r?.netUnits };
+        const legacyOf = (subset: typeof rows) => {
+          const legacy = computeCapperDetailLegacy(subset, params(w, w, sport), NOW);
+          return sport === undefined ? legacy.stats : legacy.activeSportStats;
+        };
+        const plainStakes = Array.from(new Set(decided.filter((p) => !p.maxStake).map((p) => round2(p.units)))).sort((a, b) => a - b);
+        const expected = plainStakes.map((stake) => {
+          const r = legacyOf(rows.filter((p) => !p.maxStake && round2(p.units) === stake));
+          return { stake, max: false, label: stake + "U", wins: r?.wins, losses: r?.losses, pushes: r?.pushes, roi: r?.roi, netUnits: r?.netUnits };
         });
-        const got = v.stakes.map((t) => ({ stake: t.stake, wins: t.wins, losses: t.losses, pushes: t.pushes, roi: t.roi, netUnits: t.netUnits }));
+        if (decided.some((p) => p.maxStake)) {
+          const r = legacyOf(rows.filter((p) => p.maxStake));
+          expected.push({ stake: 5, max: true, label: "MAX", wins: r?.wins, losses: r?.losses, pushes: r?.pushes, roi: r?.roi, netUnits: r?.netUnits });
+        }
+        const got = v.stakes.map((t) => ({ stake: t.stake, max: t.max, label: t.label, wins: t.wins, losses: t.losses, pushes: t.pushes, roi: t.roi, netUnits: t.netUnits }));
         stakeRows += got.length;
+        maxRows += got.filter((t) => t.max).length;
         if (firstDiff(got, expected)) {
           stakeBad++;
-          stakeFirst ||= `${w} ${sport}: ${JSON.stringify(got[0])} vs ${JSON.stringify(expected[0])}`;
+          stakeFirst ||= `${w} ${sport}: ${JSON.stringify(got)} vs ${JSON.stringify(expected)}`;
         }
       }
     }
-    check(`page view: record by stake equals legacy per stake size (${stakeRows} rows)`, stakeBad === 0 && stakeRows > 20, `${stakeBad} differ; first: ${stakeFirst}`);
+    check(`page view: record by stake equals legacy per stake size, MAX plays on their own row (${stakeRows} rows, ${maxRows} MAX)`, stakeBad === 0 && stakeRows > 20 && maxRows > 4, `${stakeBad} differ; first: ${stakeFirst}`);
     const unknown = await getCapperPageData(userId, capperId, { sport: "Curling", window: "ALL", recentLimit: 10 }, NOW);
     check("page view: a sport the capper lacks resolves to All Sports (null)", unknown.selectedSport === null);
 

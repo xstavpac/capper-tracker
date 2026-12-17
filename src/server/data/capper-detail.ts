@@ -65,6 +65,7 @@ import {
   filterPicksByGameWindow,
   recordStatsFromTotals,
   round2,
+  winPctOf,
   scorecardWindowRange,
   type CategoryBreakdownItem,
   type MomentumBreakdown,
@@ -320,26 +321,30 @@ export type CapperPageView = {
   bestMarkets: BestMarkets | null; // picked from `tiles` (bestMarketsOf); null when there are none
   recentPicks: (CapperRecentPickView & { sport: string })[];
   hasMoreRecent: boolean;
-  // The selection's record per stake size ("1u", "2u", ... as each pick was staked), smallest first.
+  // The selection's record per stake size ("1U", "2U", ... as each pick was staked, then MAX plays).
   stakes: StakeRecordView[];
 };
 
-// One stake size's record: every decided pick of the selection staked at `stake` units (2dp).
-export type StakeRecordView = CapperRecordView & { stake: number; label: string; graded: number };
+// One stake size's record: every decided pick of the selection staked at `stake` units (2dp), or,
+// when `max`, every decided pick the capper called a MAX play (Pick.maxStake), whatever its units.
+export type StakeRecordView = CapperRecordView & { stake: number; max: boolean; label: string; graded: number; winPct: number };
 
-// A MAX play is stored as 5u (parse-catalog's MAX_STAKE_UNITS), so the 5u row says so.
-export function stakeLabel(stake: number): string {
-  const text = String(round2(stake)) + "u";
-  return stake === MAX_STAKE_UNITS ? text + " (MAX)" : text;
+// "1U", "2.5U", or "MAX".
+export function stakeLabel(stake: number, max = false): string {
+  return max ? "MAX" : String(round2(stake)) + "U";
 }
 
 // The stake rows of the page's window, decided picks only (a stake with only pending picks has
-// no record yet), smallest stake first.
+// no record yet), smallest stake first and MAX last.
 export function stakeRecordsFromRows(rows: WindowTotals[]): StakeRecordView[] {
   return rows
-    .filter((t) => typeof t.stake === "number" && t.wins + t.losses + t.pushes > 0)
-    .sort((a, b) => (a.stake as number) - (b.stake as number))
-    .map((t) => ({ ...recordFromTotals(t), stake: t.stake as number, label: stakeLabel(t.stake as number), graded: t.wins + t.losses + t.pushes }));
+    .filter((t) => (typeof t.stake === "number" || t.stake === null) && t.wins + t.losses + t.pushes > 0)
+    .map((t) => {
+      const max = t.stake === null;
+      const stake = max ? MAX_STAKE_UNITS : (t.stake as number);
+      return { ...recordFromTotals(t), stake, max, label: stakeLabel(stake, max), graded: t.wins + t.losses + t.pushes, winPct: winPctOf(t.wins, t.losses) };
+    })
+    .sort((a, b) => Number(a.max) - Number(b.max) || a.stake - b.stake);
 }
 
 // The recent list's game-time range for a window. Unlike the record windows it has no gradedAt

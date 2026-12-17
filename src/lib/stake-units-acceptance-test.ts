@@ -4,7 +4,7 @@
 // Every pick used to be stored at 1u unless it said "2u" / "2 units". Stav's rules: MAX = 5u,
 // N stars = Nu, no stake stated = 1u. A written unit size still wins, and the stake token is
 // dropped from the stored text.
-import { MAX_STAKE_UNITS, parseCatalog, parsePickText, stakeToken } from "@/lib/parse-catalog";
+import { MAX_STAKE_UNITS, isMaxStake, parseCatalog, parsePickText, stakeToken } from "@/lib/parse-catalog";
 
 let failures = 0;
 function check(label: string, actual: unknown, expected: unknown) {
@@ -56,10 +56,22 @@ check("'Giants +3*' is not 3 stars", stakeToken("Giants +3*"), null);
 check("'25*' is not a star stake", stakeToken("Cubs ML 25*"), null);
 check("'3+ receptions' is not a stake", stakeToken("Zach Ertz 3+ receptions"), null);
 
+console.log("\n########## MAX plays are flagged (Pick.maxStake) ##########");
+check("'Cubs ML MAX' is a MAX play", isMaxStake("Cubs ML MAX"), true);
+check("'Cubs ML max play' is a MAX play", isMaxStake("Cubs ML max play"), true);
+check("'Cubs ML 5u MAX' is a MAX play", isMaxStake("Cubs ML 5u MAX"), true);
+check("the bot's 'Cubs ML 3u MAX' -> 3u and a MAX play", [units("Cubs ML 3u MAX"), isMaxStake("Cubs ML 3u MAX")], [3, true]);
+check("'Cubs ML 3* MAX' is a MAX play (past the stars)", isMaxStake("Cubs ML 3* MAX"), true);
+check("'Cubs ML 5u' is not a MAX play", isMaxStake("Cubs ML 5u"), false);
+check("'Cubs ML 5*' is not a MAX play", isMaxStake("Cubs ML 5*"), false);
+check("'Max Fried Under 5.5 Strikeouts' is not a MAX play", isMaxStake("Max Fried Under 5.5 Strikeouts"), false);
+check("no line is not a MAX play", isMaxStake(undefined), false);
+
 console.log("\n########## through the catalog import ##########");
 {
   const picks = parseCatalog("SHARP CAPPER\nChicago Cubs ML MAX\nDuke -4.5 3*\nUnder 8.5 Yankees Red Sox", []).picks;
   check("catalog lines -> 5u, 3u, 1u", picks.map((p) => p.units), [5, 3, 1]);
+  check("catalog lines: only the MAX line is flagged MAX (from its raw line)", picks.map((p) => isMaxStake(p.raw)), [true, false, false]);
 }
 
 console.log(`\n${failures === 0 ? "ALL CHECKS PASSED" : `${failures} CHECK(S) FAILED`}`);

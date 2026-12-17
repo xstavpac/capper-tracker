@@ -65,44 +65,24 @@ function ChartStat({ label, value, tone, large }: { label: string; value: number
   );
 }
 
-// Positive green, negative red, zero plain - the colours ChartStat uses.
-function toneClass(value: number): string {
-  return value > 0 ? "text-[#059669] dark:text-emerald-400" : value < 0 ? "text-[#DC2626] dark:text-red-400" : "";
-}
-function signedPercent(value: number): string {
-  return (value > 0 ? "+" : value < 0 ? "−" : "") + Math.abs(value) + "%";
-}
-
-// The record per stake size: one row per stake the capper has used ("1u", "2u", "5u (MAX)"),
-// each with its own W-L-P, net units and ROI.
-function StakeRecords({ stakes }: { stakes: StakeRecordView[] }) {
+// The record per stake size as Market breakdown tiles: one tile per stake the capper has used
+// ("1U", "2U", ... then "MAX"), each with its own W-L-P, win %, graded count and net units.
+function StakeTiles({ stakes }: { stakes: StakeRecordView[] }) {
   return (
-    <div role="table" aria-label="Record by stake" className="text-sm">
-      <div role="row" className={"grid grid-cols-[minmax(5.5rem,1fr)_1fr_1fr_1fr] gap-2 px-1 pb-2 text-[11px] font-semibold uppercase tracking-[0.07em] " + MUTED}>
-        <span role="columnheader">Stake</span>
-        <span role="columnheader" className="text-right">Record</span>
-        <span role="columnheader" className="text-right">Units</span>
-        <span role="columnheader" className="text-right">ROI</span>
-      </div>
-      <div className="divide-y divide-[#0F1420]/[0.06] dark:divide-white/10">
-        {stakes.map((row) => (
-          <div key={row.stake} role="row" className="grid grid-cols-[minmax(5.5rem,1fr)_1fr_1fr_1fr] items-baseline gap-2 px-1 py-2.5 tabular-nums">
-            <span role="cell" className="font-semibold text-[#0F172A] dark:text-foreground">
-              {row.label}
-            </span>
-            <span role="cell" className="text-right font-medium text-[#0F172A] dark:text-foreground">
-              {row.wins}-{row.losses}
-              {row.pushes > 0 ? "-" + row.pushes : ""}
-            </span>
-            <span role="cell" className={"text-right font-semibold " + toneClass(row.netUnits)}>
-              {formatSignedUnits(row.netUnits, 2)}
-            </span>
-            <span role="cell" className={"text-right font-semibold " + toneClass(row.roi)}>
-              {signedPercent(row.roi)}
-            </span>
-          </div>
-        ))}
-      </div>
+    <div className={CATEGORY_GRID}>
+      {stakes.map((row) => (
+        <CategoryCard
+          key={row.max ? "max" : String(row.stake)}
+          label={row.label}
+          wins={row.wins}
+          losses={row.losses}
+          pushes={row.pushes}
+          winPct={row.winPct}
+          graded={row.graded}
+          netUnits={row.netUnits}
+          tinted
+        />
+      ))}
     </div>
   );
 }
@@ -304,15 +284,15 @@ export default async function CapperDetailPage({
             )}
           </PanelShell>
 
-          {/* How the capper does at each stake size they post: 1u plays, 2u plays, MAX plays (5u). */}
+          {/* How the capper does at each stake size they post: 1U plays, 2U plays, ... and MAX plays on their own tile. */}
           <PanelShell
             theme={{ ...TINTS.neutral, title: "Record by stake", subtitle: filterLabel, icon: <LayersIcon className={PANEL_ICON} /> }}
             control={
-              <p className={"flex-none text-xs font-medium max-sm:hidden " + TINTS.neutral.subtitleClass}>MAX = 5u · no stake = 1u</p>
+              <p className={"flex-none text-xs font-medium max-sm:hidden " + TINTS.neutral.subtitleClass}>No stake = 1U · MAX plays on their own</p>
             }
             footer={undefined}
           >
-            {stakes.length > 0 ? <StakeRecords stakes={stakes} /> : <Message>No graded picks in this window.</Message>}
+            {stakes.length > 0 ? <StakeTiles stakes={stakes} /> : <Message>No graded picks in this window.</Message>}
           </PanelShell>
 
           <PanelShell

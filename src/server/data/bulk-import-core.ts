@@ -47,7 +47,7 @@ import { normalizeNbaNPlus, parseNbaProp } from "@/lib/nba-prop";
 import { threeWayWording } from "@/lib/nhl-three-way";
 import { isInvalidOdds } from "@/lib/pick-validation";
 import { isFarFutureGame, farFutureWarning } from "@/lib/far-future-game";
-import { TEAM_NICKNAME_CANONICAL, stripTeamNamesFromPlayerName } from "@/lib/parse-catalog";
+import { TEAM_NICKNAME_CANONICAL, stripTeamNamesFromPlayerName, isMaxStake } from "@/lib/parse-catalog";
 import { sideForNickname } from "@/lib/team-name-match";
 import { normalizeName } from "@/lib/fuzzy-match";
 import { pickCategory } from "@/server/data/stats";
@@ -1388,6 +1388,8 @@ export async function importPicksForUser(
         gameNumber: resolvedGameNumber,
         // Only when true: every other row's insert stays exactly what it was (the column defaults to false).
         ...(enteredLive ? { enteredLive: true } : {}),
+        // The capper called it a MAX play (Pick.maxStake): its own Record by stake tile, apart from plain 5u picks.
+        ...(isMaxStake(item.raw) ? { maxStake: true } : {}),
         overrideDuplicate: item.overrideDuplicate === true,
         raw: item.raw,
       };
@@ -1639,6 +1641,7 @@ export function createPickRowResolver(
           propMarket: playerProp?.propMarket,
           gameNumber: r.resolvedGameNumber,
           ...(r.enteredLive ? { enteredLive: true } : {}),
+          ...(isMaxStake(item.raw) ? { maxStake: true } : {}),
           overrideDuplicate: false,
           raw: item.raw,
         },

@@ -2243,23 +2243,38 @@ const MAX_STAR_STAKE = 10;
 //   - "max play", "max bet", "max units" in any case, or MAX in capitals as its own word. In a line
 //     written all in capitals a bare MAX counts only at the end of the line, so "MAX FRIED UNDER 5.5"
 //     (Max Fried) is not read as a MAX stake; mixed-case "Max Fried" never is.
-export function stakeToken(text: string): { units: number; token: string } | null {
+export function stakeToken(text: string): { units: number; token: string; max: boolean } | null {
   const stars = text.match(/(?<![+\-\d.\w])(\d{1,2})(?:\s*\*|\s*-?\s*stars?\b)/i);
   if (stars) {
     const n = parseInt(stars[1], 10);
-    if (n >= 1 && n <= MAX_STAR_STAKE) return { units: n, token: stars[0] };
+    if (n >= 1 && n <= MAX_STAR_STAKE) return { units: n, token: stars[0], max: false };
   }
   const glyphs = text.match(/(?:\u2605|\u2b50\ufe0f?)+/u);
   if (glyphs) {
     const n = [...glyphs[0].matchAll(/\u2605|\u2b50/gu)].length;
-    if (n >= 1 && n <= MAX_STAR_STAKE) return { units: n, token: glyphs[0] };
+    if (n >= 1 && n <= MAX_STAR_STAKE) return { units: n, token: glyphs[0], max: false };
   }
   const maxPhrase = text.match(/\bmax(?:imum)?\s*(?:play|bet|wager|units?)\b/i);
-  if (maxPhrase) return { units: MAX_STAKE_UNITS, token: maxPhrase[0] };
+  if (maxPhrase) return { units: MAX_STAKE_UNITS, token: maxPhrase[0], max: true };
   const allCaps = !/[a-z]/.test(text);
   const bareMax = allCaps ? text.match(/\bMAX\b(?=[\s!.)]*$)/) : text.match(/\bMAX\b/);
-  if (bareMax) return { units: MAX_STAKE_UNITS, token: bareMax[0] };
+  if (bareMax) return { units: MAX_STAKE_UNITS, token: bareMax[0], max: true };
   return null;
+}
+
+// Whether a pick's line calls it a MAX play (Pick.maxStake). Read from the line as written, so a MAX play keeps its own
+// record on the capper page even when the capper also writes a unit size ("MAX 3u") or plays plain 5u picks.
+export function isMaxStake(line: string | undefined | null): boolean {
+  if (!line) return false;
+  let rest = line;
+  // A stars stake earlier on the line ("3* ... max") is not the MAX token; look past it.
+  for (let i = 0; i < 3; i++) {
+    const t = stakeToken(rest);
+    if (!t) return false;
+    if (t.max) return true;
+    rest = rest.replace(t.token, " ");
+  }
+  return false;
 }
 
 // `sport`: the pick's sport name when the caller already knows it. Passed to
