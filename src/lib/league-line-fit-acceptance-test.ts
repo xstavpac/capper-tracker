@@ -73,7 +73,9 @@ expect(
 expect("one fits (football), code says basketball -> switch", decideLeague("NCAAB", "NCAAB", [cand("NCAAB", "no"), cand("NCAAF", "fit")], total(62.5)).kind, "switch");
 expect("one fits (basketball), code says basketball -> keep", decideLeague("NCAAB", "NCAAB", [cand("NCAAB", "fit"), cand("NCAAF", "no")], spread(-6.5)), { kind: "keep" });
 // None fits -> review.
-expect("none fits -> review", decideLeague("NCAAB", "NCAAB", [cand("NCAAB", "no"), cand("NCAAF", "no")], spread(30)).kind, "review");
+expect("none fits, no code -> review", decideLeague("NCAAB", null, [cand("NCAAB", "no"), cand("NCAAF", "no")], spread(30)).kind, "review");
+// 2026-12-17: a code on the line stands unless the number fits only the other league's game.
+expect("none fits, code -> the code's league", decideLeague("NCAAB", "NCAAB", [cand("NCAAB", "no"), cand("NCAAF", "no")], spread(30)), { kind: "keep" });
 // Both fit -> the code if there is one, otherwise review.
 expect("both fit, code -> the code's league", decideLeague("NCAAF", "NCAAB", [cand("NCAAF", "fit"), cand("NCAAB", "fit")], spread(-3)), { kind: "switch", sport: "NCAAB", reason: "the line fits both games; the line's code names NCAAB" });
 expect("both fit, no code -> review", decideLeague("NCAAF", null, [cand("NCAAF", "fit"), cand("NCAAB", "fit")], spread(-3)).kind, "review");
@@ -92,7 +94,14 @@ expect(
 expect("fits the other league, code's league unknown -> review", decideLeague("NCAAB", "NCAAB", [cand("NCAAB", "unknown"), cand("NCAAF", "fit")], spread(3.5)).kind, "review");
 expect("fits the code's league, other unknown -> keep", decideLeague("NCAAB", "NCAAB", [cand("NCAAB", "fit"), cand("NCAAF", "unknown")], spread(3.5)), { kind: "keep" });
 // Moneylines.
-expect("cbb UCLA ML with both games in the window -> review", decideLeague("NCAAB", "NCAAB", [cand("NCAAB", "unknown"), cand("NCAAF", "unknown")], ml).kind, "review");
+expect("cbb UCLA ML with both games in the window -> NCAAB (the code)", decideLeague("NCAAB", "NCAAB", [cand("NCAAB", "unknown"), cand("NCAAF", "unknown")], ml), { kind: "keep" });
+expect("UCLA ML (no code) with both games in the window -> review", decideLeague("NCAAB", null, [cand("NCAAB", "unknown"), cand("NCAAF", "unknown")], ml).kind, "review");
+expect("ncaaf Tulsa ML read as NCAAB, both games -> NCAAF (the code)", decideLeague("NCAAB", "NCAAF", [cand("NCAAB", "unknown"), cand("NCAAF", "unknown")], ml), { kind: "switch", sport: "NCAAF", reason: "the line's code names NCAAF and the line does not fit only the NCAAB game" });
+// The 2026-12-15 rows: "ncaaf North Texas +12.5" (no fit on the football line, no basketball line yet) stays NCAAF;
+// "cbb North Texas -11.5" and "cbb Kennesaw State +4" fit only the football line, so they are still asked.
+expect("ncaaf North Texas +12.5: football line says no, no basketball line -> NCAAF", decideLeague("NCAAF", "NCAAF", [cand("NCAAF", "no"), cand("NCAAB", "unknown")], spread(12.5)), { kind: "keep" });
+expect("cbb Kennesaw State +4: fits only the football line, no basketball line -> review", decideLeague("NCAAB", "NCAAB", [cand("NCAAB", "unknown"), cand("NCAAF", "fit")], spread(4)).kind, "review");
+expect("code's league fits, other says no -> the code's league", decideLeague("NCAAF", "NCAAF", [cand("NCAAF", "fit"), cand("NCAAB", "no")], spread(-6.5)), { kind: "keep" });
 expect("UCLA ML with only the basketball game -> keep", decideLeague("NCAAB", "NCAAB", [cand("NCAAB", "unknown"), cand("NCAAF", "unknown", false)], ml), { kind: "keep" });
 // Partial game and team totals use the static ranges only.
 expect("cbb UCLA 1H over 70.5, both games -> keep NCAAB", decideLeague("NCAAB", "NCAAB", [cand("NCAAB", lineFit("NCAAB", total(70.5, "FIRST_HALF"), null)), cand("NCAAF", lineFit("NCAAF", total(70.5, "FIRST_HALF"), null))], total(70.5, "FIRST_HALF")), { kind: "keep" });
