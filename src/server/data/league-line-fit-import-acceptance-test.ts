@@ -261,6 +261,42 @@ async function main() {
     { sport: "NCAAB", game: "Gonzaga Bulldogs @ UCLA Bruins", held: null }
   );
 
+  // ---- a league code with nothing pointing the other way stands (2026-12-17) ----
+  // Matt Severance 2026-12-15 21:28:48Z "ncaaf Tulsa Golden Hurricane ML": football Kennesaw St @ Tulsa that afternoon,
+  // basketball Jackson St @ Tulsa that night. Both games in the window; the code settles it, no question.
+  board = [
+    game(NCAAF, "Kennesaw State Owls", "Tulsa Golden Hurricane", "2026-12-15T22:30:00Z", { homeSpread: -3.5, total: 51.5 }),
+    game(NCAAB, "Jackson State Tigers", "Tulsa Golden Hurricane", "2026-12-16T01:00:00Z"),
+  ];
+  expect(
+    "ncaaf Tulsa Golden Hurricane ML, both games -> NCAAF, not held",
+    await run("2026-12-15T21:28:48Z", item({ sportName: "NCAAF", betType: "MONEYLINE", description: "Tulsa Golden Hurricane ML", raw: "ncaaf Tulsa Golden Hurricane ML", teamNicknames: ["tulsa"] })),
+    { sport: "NCAAF", game: "Kennesaw State Owls @ Tulsa Golden Hurricane", held: null }
+  );
+  expect(
+    "Tulsa Golden Hurricane ML with no code, both games -> held",
+    (await run("2026-12-15T21:28:48Z", item({ sportName: "NCAAF", betType: "MONEYLINE", description: "Tulsa Golden Hurricane ML", raw: "Tulsa Golden Hurricane ML", teamNicknames: ["tulsa"] }))).held,
+    ["NCAAF", "NCAAB"]
+  );
+  // MidwestMikeSports 2026-12-15 21:58:52Z "ncaaf North Texas +12.5": football Buffalo @ North Texas that night (stand-in
+  // North Texas -9.5, so +12.5 fits neither side's posted number), basketball Winthrop @ North Texas the next night
+  // with no line posted. Nothing points at basketball: NCAAF. ALGOPICKS 21:58:21Z "cbb North Texas -11.5" fits only the
+  // football number, so it is still asked.
+  board = [
+    game(NCAAF, "Buffalo Bulls", "North Texas Mean Green", "2026-12-16T02:00:00Z", { homeSpread: -9.5, total: 58.5 }),
+    game(NCAAB, "Winthrop Eagles", "North Texas Mean Green", "2026-12-17T01:00:00Z"),
+  ];
+  expect(
+    "ncaaf North Texas +12.5 -> NCAAF Buffalo @ North Texas, not held",
+    await run("2026-12-15T21:58:52Z", item({ sportName: "NCAAF", betType: "SPREAD", description: "North Texas +12.5", raw: "ncaaf North Texas +12.5", teamNicknames: ["north texas"] })),
+    { sport: "NCAAF", game: "Buffalo Bulls @ North Texas Mean Green", held: null }
+  );
+  expect(
+    "cbb North Texas -11.5 (fits only the football number) -> held",
+    (await run("2026-12-15T21:58:21Z", item({ sportName: "NCAAB", betType: "SPREAD", description: "North Texas -11.5", raw: "cbb North Texas -11.5", teamNicknames: ["north texas"] }))).held,
+    ["NCAAB", "NCAAF"]
+  );
+
   // ---- NFL / NBA shared city ----
   board = [
     game(NFL, "Philadelphia Eagles", "Dallas Cowboys", "2026-12-06T21:25:00Z", { homeSpread: 3.5, total: 46.5 }),
