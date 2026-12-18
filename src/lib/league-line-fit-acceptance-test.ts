@@ -8,6 +8,7 @@ import {
   isPossibleInLeague,
   leagueCodeIn,
   lineFit,
+  lineMatchesExactly,
   totalFitTolerance,
   type LeagueCandidate,
   type LeagueFitBet,
@@ -101,6 +102,41 @@ expect("ncaaf Tulsa ML read as NCAAB, both games -> NCAAF (the code)", decideLea
 // "cbb North Texas -11.5" and "cbb Kennesaw State +4" fit only the football line, so they are still asked.
 expect("ncaaf North Texas +12.5: football line says no, no basketball line -> NCAAF", decideLeague("NCAAF", "NCAAF", [cand("NCAAF", "no"), cand("NCAAB", "unknown")], spread(12.5)), { kind: "keep" });
 expect("cbb Kennesaw State +4: fits only the football line, no basketball line -> review", decideLeague("NCAAB", "NCAAB", [cand("NCAAB", "unknown"), cand("NCAAF", "fit")], spread(4)).kind, "review");
+// 2026-12-18 (TPD): the reader tagged two football picks "cbb"; each number IS the posted football line, and neither
+// basketball game had a posted line. Moved, not asked. Within tolerance but not exact stays a question (Kennesaw above).
+const exactCand = (sport: string, fit: LeagueCandidate["fit"], exact: boolean): LeagueCandidate => ({ sport, hasGame: true, fit, exact });
+expect("exact: +4 is a posted +4", lineMatchesExactly(spread(4), posted({ spread: 4 })), true);
+expect("exact: +4.5 is not a posted +4 (fits, not exact)", lineMatchesExactly(spread(4.5), posted({ spread: 4 })), false);
+expect("exact: -4 is not a posted +4 (the pick's side)", lineMatchesExactly(spread(-4), posted({ spread: 4 })), false);
+expect("exact: total 45.5 is a posted 45.5", lineMatchesExactly(total(45.5), posted({ total: 45.5 })), true);
+expect("exact: nothing posted -> no", lineMatchesExactly(spread(4), null), false);
+expect("exact: a 1H line is never the full-game line", lineMatchesExactly(spread(4, "FIRST_HALF"), posted({ spread: 4 })), false);
+expect("exact: a moneyline has no number", lineMatchesExactly(ml, posted({ spread: 4 })), false);
+expect(
+  "cbb Iowa Hawkeyes +4: the football game's posted +4, no basketball line -> NCAAF",
+  decideLeague("NCAAB", "NCAAB", [exactCand("NCAAB", "unknown", false), exactCand("NCAAF", "fit", true)], spread(4)),
+  { kind: "switch", sport: "NCAAF", reason: "the line is the NCAAF game's posted line and the NCAAB game has none" }
+);
+expect(
+  "cbb BYU Cougars +1.5: the football game's posted +1.5 -> NCAAF",
+  decideLeague("NCAAB", "NCAAB", [exactCand("NCAAB", "unknown", false), exactCand("NCAAF", "fit", true)], spread(1.5)).kind,
+  "switch"
+);
+expect(
+  "exact on the other league but the code's game HAS a line it fits -> the code (both fit)",
+  decideLeague("NCAAB", "NCAAB", [exactCand("NCAAB", "fit", false), exactCand("NCAAF", "fit", true)], spread(4)),
+  { kind: "keep" }
+);
+expect(
+  "no code, exact on the other league, parsed league has no line -> the other league",
+  decideLeague("NCAAB", null, [exactCand("NCAAB", "unknown", false), exactCand("NCAAF", "fit", true)], spread(4)).kind,
+  "switch"
+);
+expect(
+  "no code, fits (not exact) the other league, parsed league has no line -> review as before",
+  decideLeague("NCAAB", null, [exactCand("NCAAB", "unknown", false), exactCand("NCAAF", "fit", false)], spread(4)).kind,
+  "review"
+);
 expect("code's league fits, other says no -> the code's league", decideLeague("NCAAF", "NCAAF", [cand("NCAAF", "fit"), cand("NCAAB", "no")], spread(-6.5)), { kind: "keep" });
 expect("UCLA ML with only the basketball game -> keep", decideLeague("NCAAB", "NCAAB", [cand("NCAAB", "unknown"), cand("NCAAF", "unknown", false)], ml), { kind: "keep" });
 // Partial game and team totals use the static ranges only.

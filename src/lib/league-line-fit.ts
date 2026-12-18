@@ -17,6 +17,8 @@
 //   - no posted line to compare       -> the code's league if the number is possible there, otherwise review
 //   - a moneyline (nothing to compare) with a game in both leagues -> the code's league if the line has one,
 //                                        otherwise review
+// 2026-12-18: a number that is exactly the other league's posted line, where the code's (or the parse's) league game
+// has no posted line, moves the pick instead of asking (see decideLeague).
 // 2026-12-17: the reader's "ncaaf" prefix is a model's read of the capper's post, so it is only overruled by a number
 // that fits the other league's game and not the code's (or a number impossible for the code's league). A moneyline or
 // a line neither game fits was asked every time ("ncaaf Tulsa Golden Hurricane ML" offered the NCAAB game), and every
@@ -100,9 +102,20 @@ export function lineFit(sport: string, bet: LeagueFitBet, posted: PostedLines | 
   return "unknown";
 }
 
+// Whether the pick's number is exactly the candidate game's posted full-game line (the pick's side's spread, or the
+// total). Stronger than "fit": an alternate line or a bought half point fits, only the posted number itself is exact.
+export function lineMatchesExactly(bet: LeagueFitBet, posted: PostedLines | null): boolean {
+  if (!posted || !hasComparableLine(bet) || bet.period !== "FULL_GAME") return false;
+  const line = bet.line as number;
+  const same = (n: number | null) => n !== null && Math.abs(line - n) < 1e-9;
+  if (bet.betType === "TOTAL") return same(posted.total);
+  if (bet.betType === "SPREAD") return posted.spread !== null ? same(posted.spread) : posted.spreadMagnitude !== null && Math.abs(Math.abs(line) - Math.abs(posted.spreadMagnitude)) < 1e-9;
+  return false;
+}
+
 // One candidate league. hasGame: the matcher found a game for the team in that league inside the window
-// (bulk-import-core.ts). fit: lineFit against that game (ignored without a game).
-export type LeagueCandidate = { sport: string; hasGame: boolean; fit: LeagueFit };
+// (bulk-import-core.ts). fit: lineFit against that game (ignored without a game). exact: lineMatchesExactly.
+export type LeagueCandidate = { sport: string; hasGame: boolean; fit: LeagueFit; exact?: boolean };
 
 export type LeagueDecision =
   | { kind: "keep" }
@@ -136,6 +149,11 @@ export function decideLeague(current: string, code: string | null, candidates: L
     const other = playing.find((c) => c.sport !== code);
     const otherOnly = other?.fit === "fit" && mine?.fit !== "fit";
     const bothFit = other?.fit === "fit" && mine?.fit === "fit";
+    // The number IS the other league's posted line and the code's game has none to compare: the code was the reader's
+    // guess (2026-12-18: "cbb Iowa Hawkeyes +4" and "cbb BYU Cougars +1.5" were Iowa +4 at Tennessee and BYU +1.5 vs
+    // Indiana, both the posted football lines, while neither basketball game had a line - they were asked, with the
+    // basketball game picked).
+    if (other && otherOnly && other.exact && mine?.fit === "unknown") return choose(other.sport, `the line is the ${other.sport} game's posted line and the ${code} game has none`);
     // (Both fitting is the decision table's own "the line's code names" row below.)
     if (!otherOnly && !bothFit) return choose(code, "the line's code names " + code + " and the line does not fit only the " + (other?.sport ?? "other") + " game");
   }
@@ -151,8 +169,11 @@ export function decideLeague(current: string, code: string | null, candidates: L
   if (fits.length === 1) {
     const other = playing.find((c) => c !== fits[0])!;
     if (other.fit === "no") return choose(fits[0].sport, `the line fits the ${fits[0].sport} game and not the ${other.sport} game`);
-    // The other league has no posted line to rule it out: only the league the pick already names may stand.
-    return fits[0].sport === anchor ? choose(anchor, "") : { kind: "review", reason: `the line fits the ${fits[0].sport} game, and ${other.sport} has no posted line to rule out` };
+    // The other league has no posted line to rule it out: only the league the pick already names may stand - or the
+    // fitting league when the number is exactly its posted line.
+    if (fits[0].sport === anchor) return choose(anchor, "");
+    if (fits[0].exact && other.fit === "unknown") return choose(fits[0].sport, `the line is the ${fits[0].sport} game's posted line and the ${other.sport} game has none`);
+    return { kind: "review", reason: `the line fits the ${fits[0].sport} game, and ${other.sport} has no posted line to rule out` };
   }
   if (playing.every((c) => c.fit === "no")) return { kind: "review", reason: "the line fits neither game" };
   const anchorCandidate = playing.find((c) => c.sport === anchor);

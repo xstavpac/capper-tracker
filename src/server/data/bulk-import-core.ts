@@ -28,7 +28,7 @@ import {
   RESOLVABLE_SPORT_KEYS,
 } from "@/server/data/odds";
 import { addDaysToDateKey, easternDateKey } from "@/lib/dates";
-import { decideLeague, leagueCodeIn, lineFit, type LeagueCandidate, type LeagueFitBet, type PostedLines } from "@/lib/league-line-fit";
+import { decideLeague, leagueCodeIn, lineFit, lineMatchesExactly, type LeagueCandidate, type LeagueFitBet, type PostedLines } from "@/lib/league-line-fit";
 import { leagueCounterpart } from "@/lib/league-counterpart";
 import { slashOpponentMismatch } from "@/lib/slash-matchup";
 import type { AmbiguousOption } from "@/lib/parse-catalog";
@@ -343,7 +343,7 @@ export async function checkPickLeague(item: ResolvableItem, getOdds: OddsLoader,
       const { game } = await lookupGame(sportKey, leg.nicknames, item.gameNumber, getOdds, dayMatch, at).catch(() => ({ game: null }));
       if (!game || (leg.windowed && easternDateKey(new Date(game.commenceTime)) > lastPairedDay)) return { sport: leg.sport, hasGame: false, fit: "unknown" };
       const posted = await postedLinesFor(sportKey, game, leg.nicknames, bet, getOdds).catch(() => null);
-      return { sport: leg.sport, hasGame: true, fit: lineFit(leg.sport, bet, posted) };
+      return { sport: leg.sport, hasGame: true, fit: lineFit(leg.sport, bet, posted), exact: lineMatchesExactly(bet, posted) };
     })
   );
   const decision = decideLeague(current, code, candidates, bet);
