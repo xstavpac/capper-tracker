@@ -73,3 +73,21 @@ export function parseHistoryFromKey(raw: string, now: Date): string | null {
   if (key > easternDateKey(now)) return null;
   return key;
 }
+
+// Where a private client lands after signing in, and the sign-in page's two sides.
+export const PORTAL_PATH = "/portal";
+export type SignInMode = "member" | "client";
+
+// /sign-in opens the Private client side for ?as=client, or when the sign-in was sent there from the portal
+// (?callbackUrl=/portal...); anything else opens Member.
+export function signInModeFromParams(as: string | null | undefined, callbackUrl: string | null | undefined): SignInMode {
+  if (as === "client") return "client";
+  return callbackUrl === PORTAL_PATH || callbackUrl?.startsWith(`${PORTAL_PATH}/`) ? "client" : "member";
+}
+
+// Whether a signed-in email belongs in the portal instead of the regular app. The source account itself never
+// does, even if it were listed, so the admin can't lock himself out of his own site.
+export function belongsInPortal(email: string | null | undefined, listed: boolean): boolean {
+  if (!email || !listed) return false;
+  return normalizeClientEmail(email) !== PRIVATE_CLIENT_SOURCE_EMAIL;
+}

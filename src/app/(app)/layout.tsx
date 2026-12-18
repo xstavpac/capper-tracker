@@ -5,7 +5,10 @@ import { ThemeProvider } from "@/components/layout/theme-provider";
 import { SITE_FONT } from "@/components/dashboard/themed-page";
 import { ParlayPoolProvider } from "@/components/parlay/parlay-pool-context";
 import { getLiveTickerGames } from "@/server/data/live-ticker";
+import { redirect } from "next/navigation";
 import { requireUser } from "@/server/auth";
+import { findPrivateClientEntry } from "@/server/data/private-clients";
+import { belongsInPortal, PORTAL_PATH } from "@/lib/private-client";
 import { getPendingReviewCount } from "@/server/data/ingest-review-queue";
 import { getNavFeatureFlags, ADMIN_OPS_CONSOLE_FLAG_KEY } from "@/server/data/feature-flags";
 import { getFeedHealthSummary } from "@/server/data/feed-health";
@@ -19,6 +22,9 @@ export const dynamic = "force-dynamic";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const [user, tickerGames] = await Promise.all([requireUser(), getLiveTickerGames()]);
+  // A private client (an email listed in /admin > Private clients) only ever sees the portal, never the app.
+  // The lookup reads the one cached client list (server/data/private-clients.ts), so it adds no query per page.
+  if (belongsInPortal(user.email, (await findPrivateClientEntry(user.email)) !== null)) redirect(PORTAL_PATH);
   // Admin menu-item visibility only, from the shared flag snapshot (no per-request
   // query). The gated pages do their own uncached check - see feature-flags.ts.
   // Pending Telegram-ingest review items for the Catalog Import badge: a cached per-user count, never a per-render query.
