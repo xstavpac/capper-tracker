@@ -343,6 +343,27 @@ check(
     "Market not supported for NFL yet — only full-game player props.",
   ]
 );
+const ncaab = { sportKey: "basketball_ncaab", leagueName: "NCAAB", homeTeam: "Pacific Tigers", awayTeam: "Southern Jaguars", odds: -110 };
+const PACIFIC = { team: "Pacific Tigers", opponent: "Southern Jaguars" };
+check(
+  "NCAAB halves: the first-half moneyline, spread (with its alternates) and total; the second half's main markets; no quarters",
+  [
+    target({ ...ncaab, betDetail: "Pacific 1H ML", period: "FIRST_HALF" }),
+    target({ ...ncaab, betType: "SPREAD", betDetail: "Pacific 1st Half -7.5", line: -7.5, period: "FIRST_HALF" }),
+    target({ ...ncaab, betType: "TOTAL", betDetail: "1H Over 70.5", line: 70.5, period: "FIRST_HALF" }),
+    target({ ...ncaab, betType: "SPREAD", betDetail: "Pacific 2H -3.5", line: -3.5, period: "SECOND_HALF" }),
+    reason({ ...ncaab, period: "FIRST_QUARTER" }),
+    reason({ ...ncaab, betType: "TEAM_TOTAL", betDetail: "Pacific 1H Team Total Over 35.5", line: 35.5, period: "FIRST_HALF" }),
+  ],
+  [
+    { marketKey: "h2h_h1", outcome: { team: PACIFIC } },
+    { marketKey: "spreads_h1", altMarketKey: "alternate_spreads_h1", outcome: { team: PACIFIC }, point: -7.5, easier: "higher", maxLineMove: Infinity },
+    { marketKey: "totals_h1", altMarketKey: "alternate_totals_h1", outcome: { name: "Over" }, point: 70.5, easier: "lower", maxLineMove: 0.5 },
+    { marketKey: "spreads_h2", outcome: { team: PACIFIC }, point: -3.5, easier: "higher", maxLineMove: Infinity },
+    "Market unavailable — no first quarter bets for NCAAB.",
+    "Market unavailable — no team totals for NCAAB first half.",
+  ]
+);
 check(
   "period keys: MLB first five, NHL periods, the hockey 3-way moneyline and its draw",
   [
