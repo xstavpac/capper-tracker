@@ -350,6 +350,17 @@ const PERIOD_MARKETS: Record<string, Record<string, PeriodMarkets>> = {
     FIRST_HALF: { suffix: "_1st_5_innings", alternates: ["spreads", "totals"], teamTotals: false },
   },
   basketball_nba: NFL_MARKETS,
+  // NCAAB plays two halves, no quarters. The full game is unchanged from
+  // OTHER_LEAGUE_MARKETS. FanDuel's Half tab carries 1st Half Moneyline /
+  // Spread / Total Points and 1st Half Alternate Spreads (seen on Pacific vs
+  // Southern, 2026-12-18); a second-half line only posts at halftime. Not yet
+  // pinned by a captured Odds API response: a half market FanDuel doesn't
+  // carry for a game comes back "not found" and costs nothing.
+  basketball_ncaab: {
+    FULL_GAME: { suffix: "", alternates: ["spreads", "totals"], teamTotals: false },
+    FIRST_HALF: { suffix: "_h1", alternates: ["spreads", "totals"], teamTotals: false },
+    SECOND_HALF: mainOnly("_h2"),
+  },
 };
 // Every other league the feed carries: the full game, with the alternate
 // spreads and totals the import already buys (ALT_LINE_MARKET_KEYS).
