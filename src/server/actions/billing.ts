@@ -2,6 +2,7 @@
 
 import { requireUser } from "@/server/auth";
 import { getStripe, tierToPriceId } from "@/lib/stripe";
+import { prisma } from "@/lib/prisma";
 import { getSubscriptionForUser } from "@/server/data/subscriptions";
 
 export type CheckoutActionResult = { success: true; url: string } | { success: false; error: string };
@@ -17,6 +18,15 @@ export async function createCheckoutSessionAction(origin: string): Promise<Check
   try {
     const stripe = getStripe();
     const existing = await getSubscriptionForUser(user.id);
+    // Every account made since Aug 2026 has its Subscription row from first
+    // sign-in (upsertUserFromSupabase), but an earlier one can lack it - and
+    // the webhook only ever updates that row (a missing row is a P2025 and a
+    // Stripe retry loop, see stripe-webhook-acceptance-test case 10). Create
+    // the default FREE row here, before the user can pay, so the webhook
+    // always has a row to update. One write, only for such an account.
+    if (!existing) {
+      await prisma.subscription.upsert({ where: { userId: user.id }, create: { userId: user.id }, update: {} });
+    }
 
     const session = await stripe.checkout.sessions.create({
       mode: "subscription",

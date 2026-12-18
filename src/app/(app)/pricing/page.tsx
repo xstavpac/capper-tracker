@@ -9,13 +9,18 @@ export default async function PricingPage({
 }) {
   const user = await requireUser();
   const entitlements = await getEntitlementsForUser(user.id);
+  // Only a test-mode key (sk_test_...) gets the "no real charges" line, so
+  // going live is an env var change with no code change.
+  const testMode = process.env.STRIPE_SECRET_KEY?.startsWith("sk_test_") ?? false;
 
   return (
     <div className="mx-auto max-w-4xl">
       <div className="mb-6">
         <h1 className="text-xl font-semibold">Plans &amp; billing</h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          Test mode - no real charges. Upgrades use Stripe Checkout.
+          {testMode
+            ? "Test mode - no real charges. Upgrades use Stripe Checkout."
+            : "Upgrades use Stripe Checkout. Cancel anytime from Settings."}
         </p>
       </div>
 
