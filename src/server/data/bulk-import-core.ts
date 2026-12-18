@@ -201,6 +201,19 @@ export function declareImportItems(getOdds: OddsLoader, items: Pick<ResolvableIt
   for (const [sportKey, sets] of bySport) declareOddsNicknames(getOdds, sportKey, sets);
 }
 
+// Of a two-team line's nicknames, the one its bet text names (the parenthetical opponent has been cut from it), or null
+// when the text names both or neither. Whole words, so "iowa" is not found inside "iowa state".
+export function leadNickname(description: string, nicknames: string[]): string | null {
+  const text = " " + description.toLowerCase().replace(/[^a-z0-9&']+/g, " ") + " ";
+  const named = nicknames.filter((n) => {
+    const key = " " + n.toLowerCase().replace(/[^a-z0-9&']+/g, " ").trim() + " ";
+    if (!text.includes(key)) return false;
+    // A shorter name found only inside the other nickname's match does not count.
+    return !nicknames.some((o) => o !== n && o.length > n.length && o.toLowerCase().includes(n.toLowerCase()) && text.includes(" " + o.toLowerCase() + " "));
+  });
+  return named.length === 1 ? named[0] : null;
+}
+
 // How long a line with no matching game waits before its one second look.
 export const UNMATCHED_RETRY_DELAY_MS = 1000;
 
@@ -343,7 +356,14 @@ export async function checkPickLeague(item: ResolvableItem, getOdds: OddsLoader,
       const { game } = await lookupGame(sportKey, leg.nicknames, item.gameNumber, getOdds, dayMatch, at).catch(() => ({ game: null }));
       if (!game || (leg.windowed && easternDateKey(new Date(game.commenceTime)) > lastPairedDay)) return { sport: leg.sport, hasGame: false, fit: "unknown" };
       const posted = await postedLinesFor(sportKey, game, leg.nicknames, bet, getOdds).catch(() => null);
-      return { sport: leg.sport, hasGame: true, fit: lineFit(leg.sport, bet, posted), exact: lineMatchesExactly(bet, posted) };
+      return {
+        sport: leg.sport,
+        hasGame: true,
+        fit: lineFit(leg.sport, bet, posted),
+        exact: lineMatchesExactly(bet, posted),
+        ...(dayMatch.namedDay ? { onNamedDay: easternDateKey(new Date(game.commenceTime)) === dayMatch.namedDay } : {}),
+        ...(leg.nicknames.length >= 2 ? { bothTeams: true } : {}),
+      };
     })
   );
   const decision = decideLeague(current, code, candidates, bet);
@@ -565,6 +585,15 @@ async function resolveInLeague(
         nicknames.length === 1
       ) {
         pickedSide = sideForNickname(game, nicknames[0], liveSportKey);
+      } else if (
+        (item.betType === "MONEYLINE" || item.betType === "SPREAD" || item.betType === "TEAM_TOTAL") &&
+        nicknames.length === 2 &&
+        liveSportKey !== MMA_SPORT_KEY
+      ) {
+        // The line names its opponent too ("Iowa Hawkeyes +4 (vs Tennessee Volunteers 12/19)", the Telegram reader's
+        // form): the side is the one team the bet text itself names. Both or neither named: no side, as before.
+        const lead = leadNickname(item.description, nicknames);
+        if (lead) pickedSide = sideForNickname(game, lead, liveSportKey);
       } else if (item.betType === "MONEYLINE" && liveSportKey === MMA_SPORT_KEY && nicknames.length === 2) {
         // A fighter's moneyline carries [fighter, opponent] (recover-unresolved-lines), the pair the fight is found by:
         // the first name is the side picked. Without it the pick had no side, so it sat under Other markets on Live,

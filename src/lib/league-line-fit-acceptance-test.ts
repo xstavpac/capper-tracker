@@ -137,6 +137,22 @@ expect(
   decideLeague("NCAAB", null, [exactCand("NCAAB", "unknown", false), exactCand("NCAAF", "fit", false)], spread(4)).kind,
   "review"
 );
+// 2026-12-18: the line names its day or its opponent (the Telegram reader's "(vs Opponent 12/19)").
+const dayCand = (sport: string, onNamedDay: boolean): LeagueCandidate => ({ sport, hasGame: true, fit: "unknown", onNamedDay });
+expect("named day: only the football game is on it -> NCAAF, whatever the code", decideLeague("NCAAB", "NCAAB", [dayCand("NCAAB", false), dayCand("NCAAF", true)], spread(4)).kind, "switch");
+expect("named day: only the code's game is on it -> keep", decideLeague("NCAAB", "NCAAB", [dayCand("NCAAB", true), dayCand("NCAAF", false)], spread(4)), { kind: "keep" });
+expect("named day: both games on it -> the usual rules (code)", decideLeague("NCAAB", "NCAAB", [dayCand("NCAAB", true), dayCand("NCAAF", true)], spread(4)), { kind: "keep" });
+expect("named day: impossible number for that league -> not moved there", decideLeague("NCAAF", "NCAAF", [dayCand("NCAAF", false), dayCand("NCAAB", true)], total(44.5)).kind === "switch", false);
+expect(
+  "both teams named, only the football game between them -> NCAAF",
+  decideLeague("NCAAB", "NCAAB", [{ sport: "NCAAB", hasGame: false, fit: "unknown", bothTeams: true }, { sport: "NCAAF", hasGame: true, fit: "unknown", bothTeams: true }], spread(4)).kind,
+  "switch"
+);
+expect(
+  "one team named, only the football game -> the code stands (as before)",
+  decideLeague("NCAAB", "NCAAB", [{ sport: "NCAAB", hasGame: false, fit: "unknown" }, { sport: "NCAAF", hasGame: true, fit: "unknown" }], spread(4)),
+  { kind: "keep" }
+);
 expect("code's league fits, other says no -> the code's league", decideLeague("NCAAF", "NCAAF", [cand("NCAAF", "fit"), cand("NCAAB", "no")], spread(-6.5)), { kind: "keep" });
 expect("UCLA ML with only the basketball game -> keep", decideLeague("NCAAB", "NCAAB", [cand("NCAAB", "unknown"), cand("NCAAF", "unknown", false)], ml), { kind: "keep" });
 // Partial game and team totals use the static ranges only.

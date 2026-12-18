@@ -115,7 +115,9 @@ export function lineMatchesExactly(bet: LeagueFitBet, posted: PostedLines | null
 
 // One candidate league. hasGame: the matcher found a game for the team in that league inside the window
 // (bulk-import-core.ts). fit: lineFit against that game (ignored without a game). exact: lineMatchesExactly.
-export type LeagueCandidate = { sport: string; hasGame: boolean; fit: LeagueFit; exact?: boolean };
+// onNamedDay: the line names a day or date and this game is on it (undefined when the line names none). bothTeams:
+// the line names two teams and this game is between them (the lookup matched both).
+export type LeagueCandidate = { sport: string; hasGame: boolean; fit: LeagueFit; exact?: boolean; onNamedDay?: boolean; bothTeams?: boolean };
 
 export type LeagueDecision =
   | { kind: "keep" }
@@ -129,6 +131,18 @@ export function decideLeague(current: string, code: string | null, candidates: L
   const choose = (sport: string, reason: string): LeagueDecision => (sport === current ? { kind: "keep" } : { kind: "switch", sport, reason });
   const anchorPossible = isPossibleInLeague(anchor, bet);
   const playing = candidates.filter((c) => c.hasGame);
+
+  // The line says which game: the day it is played, or both teams. When only one league has that game, it is the
+  // pick's league whatever the code says (2026-12-18: "cbb Iowa Hawkeyes +4" from a card showing Iowa @ Tennessee,
+  // Dec 19 - the reader's "cbb" was a guess, the opponent and the date on the card were not).
+  const onDay = playing.filter((c) => c.onNamedDay === true);
+  if (playing.some((c) => c.onNamedDay !== undefined) && onDay.length === 1 && isPossibleInLeague(onDay[0].sport, bet)) {
+    return choose(onDay[0].sport, `the line names the day of the ${onDay[0].sport} game`);
+  }
+  const matchup = playing.filter((c) => c.bothTeams);
+  if (matchup.length === 1 && playing.length === 1 && isPossibleInLeague(matchup[0].sport, bet)) {
+    return choose(matchup[0].sport, `only the ${matchup[0].sport} game is between the two teams the line names`);
+  }
 
   // A game in only one league (or none): nothing to compare against. The code's (or the parse's) league stands unless
   // the number is impossible there, or that league has no game while the other's posted line fits the pick.

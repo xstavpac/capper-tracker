@@ -330,6 +330,53 @@ async function main() {
     ["NCAAB", "NCAAF"]
   );
 
+  // ---- the line names its opponent and date (the Telegram reader's form, 2026-12-18) ----
+  // The card showed "Iowa @ Tennessee, Dec 19th 12:00 PM EST"; the reader now writes that after the bet. Here neither game
+  // has a posted line, so only the opponent / date can say which game it is.
+  board = [
+    game(NCAAF, "Iowa Hawkeyes", "Tennessee Volunteers", "2026-12-19T17:00:00Z"),
+    game(NCAAB, "Alabama Crimson Tide", "Iowa Hawkeyes", "2026-12-22T00:00:00Z"),
+    game(NCAAF, "Indiana Hoosiers", "BYU Cougars", "2026-12-19T01:00:00Z"),
+    game(NCAAB, "BYU Cougars", "San Diego State Aztecs", "2026-12-20T03:00:00Z"),
+  ];
+  const sided = async (receivedAt: string, it: ReturnType<typeof item>) => {
+    nowMs = Date.parse(receivedAt);
+    const r = await resolveGameAndOdds(it, getOdds, { retryOnMiss: false });
+    return { sport: r.league.sportName, game: r.matched ? r.awayTeam + " @ " + r.homeTeam : null, held: r.leagueHold ? r.leagueHold.options.map((o) => o.sport) : null, side: r.pickedSide };
+  };
+  expect(
+    "cbb Iowa +4 (vs Tennessee Volunteers 12/19) -> NCAAF Iowa @ Tennessee, Iowa's side",
+    await sided("2026-12-18T20:57:53Z", item({ sportName: "NCAAB", betType: "SPREAD", description: "Iowa Hawkeyes +4", raw: "cbb Iowa Hawkeyes +4 (vs Tennessee Volunteers 12/19) 1.5u", teamNicknames: ["tennessee", "iowa"] })),
+    { sport: "NCAAF", game: "Iowa Hawkeyes @ Tennessee Volunteers", held: null, side: "AWAY" }
+  );
+  expect(
+    "cbb BYU +1.5 (vs Indiana Hoosiers 12/18) -> NCAAF Indiana @ BYU, BYU's side",
+    await sided("2026-12-18T20:57:53Z", item({ sportName: "NCAAB", betType: "SPREAD", description: "BYU Cougars +1.5", raw: "cbb BYU Cougars +1.5 (vs Indiana Hoosiers 12/18) 1u", teamNicknames: ["indiana", "byu"] })),
+    { sport: "NCAAF", game: "Indiana Hoosiers @ BYU Cougars", held: null, side: "HOME" }
+  );
+  expect(
+    "cbb Iowa +4 12/19 (date only, no opponent) -> NCAAF, the game on that day",
+    await sided("2026-12-18T20:57:53Z", item({ sportName: "NCAAB", betType: "SPREAD", description: "Iowa Hawkeyes +4", raw: "cbb Iowa Hawkeyes +4 12/19", teamNicknames: ["iowa"] })),
+    { sport: "NCAAF", game: "Iowa Hawkeyes @ Tennessee Volunteers", held: null, side: "AWAY" }
+  );
+  expect(
+    "cbb Iowa +4 12/21 (the basketball date) -> stays NCAAB",
+    (await sided("2026-12-18T20:57:53Z", item({ sportName: "NCAAB", betType: "SPREAD", description: "Iowa Hawkeyes +4", raw: "cbb Iowa Hawkeyes +4 12/21", teamNicknames: ["iowa"] }))).sport,
+    "NCAAB"
+  );
+  expect(
+    "ncaaf Iowa ML (vs Tennessee Volunteers 12/19) -> NCAAF, Iowa's side",
+    await sided("2026-12-18T20:57:53Z", item({ sportName: "NCAAF", betType: "MONEYLINE", description: "Iowa Hawkeyes ML", raw: "ncaaf Iowa Hawkeyes ML (vs Tennessee Volunteers 12/19)", teamNicknames: ["tennessee", "iowa"] })),
+    { sport: "NCAAF", game: "Iowa Hawkeyes @ Tennessee Volunteers", held: null, side: "AWAY" }
+  );
+  // Pro teams: the opponent only adds the side check, nothing else changes.
+  board = [game(NBA, "Los Angeles Lakers", "Minnesota Timberwolves", "2026-12-19T01:00:00Z")];
+  expect(
+    "Minnesota Timberwolves ML (vs Los Angeles Lakers 12/18) -> the game, Minnesota's side",
+    await sided("2026-12-18T20:57:53Z", item({ sportName: "NBA", betType: "MONEYLINE", description: "Minnesota Timberwolves ML", raw: "Minnesota Timberwolves ML (vs Los Angeles Lakers 12/18) 1.5u", teamNicknames: ["timberwolves", "lakers"] })),
+    { sport: "NBA", game: "Los Angeles Lakers @ Minnesota Timberwolves", held: null, side: "HOME" }
+  );
+
   // ---- NFL / NBA shared city ----
   board = [
     game(NFL, "Philadelphia Eagles", "Dallas Cowboys", "2026-12-06T21:25:00Z", { homeSpread: 3.5, total: 46.5 }),
