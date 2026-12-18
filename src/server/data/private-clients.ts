@@ -15,6 +15,7 @@ import {
   isPlausibleEmail,
   normalizeClientEmail,
   parseHistoryFromKey,
+  PRIVATE_CLIENT_SOURCE_EMAIL,
   trialAccessUntil,
   type PrivateClientStatusValue,
 } from "@/lib/private-client";
@@ -84,6 +85,7 @@ export type PrivateClientMutation = { ok: true } | { ok: false; error: string };
 export async function addPrivateClient(rawEmail: string, now: Date = new Date()): Promise<PrivateClientMutation> {
   const email = normalizeClientEmail(rawEmail);
   if (!isPlausibleEmail(email)) return { ok: false, error: "That doesn't look like an email address." };
+  if (email === PRIVATE_CLIENT_SOURCE_EMAIL) return { ok: false, error: "That's your own account, whose picks clients see." };
   try {
     await prisma.privateClient.create({
       data: { email, historyFrom: dateKeyToDbDate(defaultHistoryFromKey(now)), accessUntil: trialAccessUntil(now) },
