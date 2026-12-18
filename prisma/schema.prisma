@@ -2363,6 +2363,30 @@ model PrivateClient {
   note        String?
   createdAt   DateTime            @default(now())
   updatedAt   DateTime            @updatedAt
+  payments    PrivateClientPayment[]
 
   @@map("private_clients")
+}
+
+// One crypto checkout a private client started on /portal/membership (NOWPayments invoice). Its id is the order id
+// NOWPayments echoes back in each payment notification; creditedAt is set once, when that payment added access.
+model PrivateClientPayment {
+  id            String         @id @default(cuid())
+  clientId      String?
+  client        PrivateClient? @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  email         String // kept so the record survives the client being removed
+  provider      String         @default("nowpayments")
+  invoiceId     String?        @unique
+  invoiceUrl    String?
+  paymentId     String?
+  status        String         @default("created") // NOWPayments payment_status, or "created" before any notification
+  priceUsdCents Int
+  payCurrency   String?
+  periodDays    Int
+  creditedAt    DateTime?
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  @@index([clientId, createdAt])
+  @@map("private_client_payments")
 }

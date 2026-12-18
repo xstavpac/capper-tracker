@@ -29,6 +29,9 @@ export default async function PortalLayout({ children }: { children: React.React
             </span>
           </Link>
           <div className="flex items-center gap-3">
+            <Link href="/portal/membership" className="text-sm font-medium text-slate-600 hover:text-slate-900">
+              Membership
+            </Link>
             <span className="hidden max-w-[220px] truncate text-sm text-slate-500 sm:inline">{user.email}</span>
             <PortalSignOut />
           </div>
