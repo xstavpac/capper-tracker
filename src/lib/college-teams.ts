@@ -34,7 +34,8 @@ const NCAAB_ALIASES: Record<string, string[]> = {
   "George Mason": ["gmu"],
   "George Washington": ["gw", "gwu", "g. washington"],
   Gonzaga: ["zags"],
-  "Grand Canyon": ["gcu"],
+  // ESPN calls the mascot "Lopes"; the full "Antelopes" is how the Telegram bot's model writes it.
+  "Grand Canyon": ["gcu", "grand canyon antelopes"],
   "Green Bay": ["uw green bay", "uwgb"],
   "IU Indianapolis": ["iupui", "iu indianapolis"],
   "Kansas City": ["umkc"],
@@ -119,6 +120,9 @@ const NCAAB_ALIASES: Record<string, string[]> = {
   "William & Mary": ["william and mary", "w&m"],
 
   // FBS, spellings NCAAF_SCHOOLS doesn't carry
+  BYU: ["brigham young"],
+  // "UNC Charlotte" is the old formal name; without it "UNC" reads as North Carolina and the line names two teams.
+  Charlotte: ["unc charlotte"],
   "North Carolina": ["n. carolina", "n carolina"],
   // South Dakota State is the other SDSU. It writes out its name or "S Dakota St".
   "San Diego State": ["sdsu"],

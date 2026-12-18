@@ -198,11 +198,16 @@ export function findFeedTeamHits(text: string, teams: FeedTeam[], otherTeamSpans
   const hits: (FeedTeamHit & { joined: Span[] })[] = [];
 
   for (const team of teams) {
+    // A school's other spellings followed by its own mascot ("Brigham Young Cougars", "UNC Charlotte 49ers") are the
+    // full name written another way: matched like the name, but still made to stand alone.
+    const ownMascot = mascotOf(team);
+    const schoolKeys = [team.shortName, ...(team.aliases ?? [])].filter((k): k is string => !!k);
     const keys: [FeedTeamHit["via"], string | undefined][] = [
       ["name", team.name],
       ["location", team.location],
       ["short", team.shortName],
       ...(team.aliases ?? []).map((alias): [FeedTeamHit["via"], string] => ["short", alias]),
+      ...(ownMascot ? schoolKeys.map((k): [FeedTeamHit["via"], string] => ["short", k + " " + ownMascot]) : []),
       ["mascot", team.mascot],
     ];
     // The team's longest standing match: "UT-Chattanooga" is the alias "ut chattanooga", not the location
