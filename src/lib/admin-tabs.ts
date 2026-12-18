@@ -11,6 +11,7 @@ export const ADMIN_TABS = [
   { key: "generator", href: "/admin/generator", label: "Generator" },
   { key: "imports", href: "/admin/imports", label: "Imports" },
   { key: "recipients", href: "/admin/recipients", label: "Recipients" },
+  { key: "private-clients", href: "/admin/private-clients", label: "Private clients" },
 ] as const;
 
 export type AdminTabKey = (typeof ADMIN_TABS)[number]["key"];

@@ -2344,3 +2344,25 @@ model TeamProfileSnapshot {
   @@index([sportKey, slug])
   @@map("team_profile_snapshots")
 }
+
+enum PrivateClientStatus {
+  ACTIVE
+  PAUSED
+}
+
+// Admin-managed Private Clients (/admin/private-clients). Keyed by EMAIL, not by user: the admin adds an email before
+// that person has an account, and the row is matched to whoever signs in with that email (users.email is unique). A
+// client sees the source account's own picks read-only (no copies), from historyFrom onward; access ends at accessUntil
+// (the 14-day trial on add, extended by hand after a payment). PAUSED blocks access regardless of accessUntil.
+model PrivateClient {
+  id          String              @id @default(cuid())
+  email       String              @unique // stored lower-case, trimmed
+  status      PrivateClientStatus @default(ACTIVE)
+  historyFrom DateTime            @db.Date // first slate day the client sees; default 60 days before they were added
+  accessUntil DateTime // end of trial / paid period (UTC)
+  note        String?
+  createdAt   DateTime            @default(now())
+  updatedAt   DateTime            @updatedAt
+
+  @@map("private_clients")
+}
