@@ -303,6 +303,33 @@ async function main() {
     ["NCAAB", "NCAAF"]
   );
 
+  // ---- the line IS the other league's posted line (2026-12-18) ----
+  // TPD, received 2026-12-18 20:57:53Z, two football picks the reader tagged "cbb": Iowa +4 at Tennessee (Sat 17:00Z,
+  // posted Iowa +4) and BYU +1.5 vs Indiana (tonight 01:00Z, posted BYU +1.5). Neither basketball game had a posted
+  // line (Alabama @ Iowa Mon, BYU @ San Diego State Sat). Both were asked, with the basketball game picked.
+  board = [
+    game(NCAAF, "Iowa Hawkeyes", "Tennessee Volunteers", "2026-12-19T17:00:00Z", { homeSpread: -4, total: 44.5 }),
+    game(NCAAF, "Indiana Hoosiers", "BYU Cougars", "2026-12-19T01:00:00Z", { homeSpread: 1.5, total: 50.5 }),
+    game(NCAAB, "Alabama Crimson Tide", "Iowa Hawkeyes", "2026-12-22T00:00:00Z"),
+    game(NCAAB, "BYU Cougars", "San Diego State Aztecs", "2026-12-20T03:00:00Z"),
+  ];
+  expect(
+    "TPD cbb Iowa Hawkeyes +4 -> NCAAF Iowa @ Tennessee, not asked",
+    await run("2026-12-18T20:57:53Z", item({ sportName: "NCAAB", betType: "SPREAD", description: "Iowa Hawkeyes +4", raw: "cbb Iowa Hawkeyes +4 1.5u", teamNicknames: ["iowa hawkeyes"] })),
+    { sport: "NCAAF", game: "Iowa Hawkeyes @ Tennessee Volunteers", held: null }
+  );
+  expect(
+    "TPD cbb BYU Cougars +1.5 -> NCAAF Indiana @ BYU, not asked",
+    await run("2026-12-18T20:57:53Z", item({ sportName: "NCAAB", betType: "SPREAD", description: "BYU Cougars +1.5", raw: "cbb BYU Cougars +1.5 1u", teamNicknames: ["byu cougars"] })),
+    { sport: "NCAAF", game: "Indiana Hoosiers @ BYU Cougars", held: null }
+  );
+  // A number that only fits the football line (not its exact posted number) is still asked.
+  expect(
+    "cbb Iowa Hawkeyes +5.5 (fits, not exact) -> still asked",
+    (await run("2026-12-18T20:57:53Z", item({ sportName: "NCAAB", betType: "SPREAD", description: "Iowa Hawkeyes +5.5", raw: "cbb Iowa Hawkeyes +5.5", teamNicknames: ["iowa hawkeyes"] }))).held,
+    ["NCAAB", "NCAAF"]
+  );
+
   // ---- NFL / NBA shared city ----
   board = [
     game(NFL, "Philadelphia Eagles", "Dallas Cowboys", "2026-12-06T21:25:00Z", { homeSpread: 3.5, total: 46.5 }),
