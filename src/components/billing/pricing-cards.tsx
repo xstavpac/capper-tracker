@@ -5,6 +5,10 @@ import { useRouter } from "next/navigation";
 import { createCheckoutSessionAction } from "@/server/actions/billing";
 import type { Tier } from "@/lib/entitlements";
 
+// What the Basic card shows. Stripe's Price (STRIPE_BASIC_PRICE_ID) is what is
+// actually charged - keep the two in step when either changes.
+const BASIC_PRICE_LABEL = "$8.99/mo";
+
 function CheckIcon() {
   return (
     <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0 text-emerald-600" fill="none" stroke="currentColor" strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -124,7 +128,7 @@ export function PricingCards({ currentTier, checkoutStatus }: { currentTier: Tie
 
         <CardShell
           name="Basic"
-          price="$5.99/mo"
+          price={BASIC_PRICE_LABEL}
           highlight
           badge={currentTier === "BASIC" ? <CurrentPlanBadge /> : undefined}
         >
