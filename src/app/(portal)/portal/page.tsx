@@ -2,7 +2,8 @@ import { requireUser } from "@/server/auth";
 import { findPrivateClientEntry, getPrivateClientDirectory } from "@/server/data/private-clients";
 import { getPortalDailyRollup, getPortalDayPicks, getPortalSourceUserId, type PortalPick } from "@/server/data/portal";
 import { recordStatsFromTotals, round2 } from "@/server/data/stats";
-import { clientAccess, daysLeft } from "@/lib/private-client";
+import Link from "next/link";
+import { clientAccess, daysLeft, PRIVATE_CLIENT_PERIOD_DAYS, PRIVATE_CLIENT_PRICE_USD } from "@/lib/private-client";
 import { portalDayList, portalDayToShow, portalRollupFromKey, portalTotalsFrom } from "@/lib/portal";
 import { buildPickLabel, formatOdds, marketTag } from "@/lib/pick-display";
 import { winUnits } from "@/lib/settle";
@@ -11,6 +12,9 @@ import { PortalDayNav } from "@/components/portal/portal-day-nav";
 
 // The private client's portal: the source account's record from the client's history start, and its picks one
 // Eastern day at a time, read-only. Every number comes from the shared cached reads in server/data/portal.ts.
+
+// The renew notice shows in the last few days of a trial or a paid month.
+const PORTAL_RENEW_NOTICE_DAYS = 5;
 
 function dayLabel(key: string, todayKey: string): string {
   const label = formatEastern(new Date(key + "T12:00:00.000Z"), { weekday: "short", month: "short", day: "numeric" });
@@ -60,10 +64,21 @@ export default async function PortalPage({ searchParams }: { searchParams: { day
     return (
       <div className="rounded-2xl border border-slate-200 bg-white p-8">
         <h1 className="text-2xl font-semibold text-slate-900">Your membership isn&apos;t active</h1>
-        <p className="mt-2 text-slate-600">
-          {access === "paused" ? "Your access is paused right now." : `Your access ended on ${until}.`} Message the person
-          who invited you to get it going again.
-        </p>
+        {access === "paused" ? (
+          <p className="mt-2 text-slate-600">Your access is paused right now. Message the person who invited you to get it going again.</p>
+        ) : (
+          <>
+            <p className="mt-2 text-slate-600">
+              Your access ended on {until}. Keep following the picks for ${PRIVATE_CLIENT_PRICE_USD} for {PRIVATE_CLIENT_PERIOD_DAYS} days.
+            </p>
+            <Link
+              href="/portal/membership"
+              className="mt-5 inline-flex h-11 items-center justify-center rounded-full bg-brand-600 px-6 text-sm font-semibold text-white hover:bg-brand-700"
+            >
+              Continue for ${PRIVATE_CLIENT_PRICE_USD}
+            </Link>
+          </>
+        )}
       </div>
     );
   }
@@ -94,9 +109,23 @@ export default async function PortalPage({ searchParams }: { searchParams: { day
           <p className="mt-1 text-sm text-slate-500">Every graded pick since {since}.</p>
         </div>
         <p className="text-sm text-slate-500">
-          Access until {until} ({left} {left === 1 ? "day" : "days"} left)
+          Access until {until} ({left} {left === 1 ? "day" : "days"} left) ·{" "}
+          <Link href="/portal/membership" className="font-medium text-brand-700 hover:underline">
+            Extend
+          </Link>
         </p>
       </div>
+
+      {left <= PORTAL_RENEW_NOTICE_DAYS && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3">
+          <p className="text-sm text-amber-900">
+            Your access ends in {left} {left === 1 ? "day" : "days"}. Keep it going for ${PRIVATE_CLIENT_PRICE_USD} for {PRIVATE_CLIENT_PERIOD_DAYS} days.
+          </p>
+          <Link href="/portal/membership" className="rounded-full bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-700">
+            Continue
+          </Link>
+        </div>
+      )}
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <Stat label="Record" value={`${record.wins}-${record.losses}-${record.pushes}`} />

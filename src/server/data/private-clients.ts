@@ -71,7 +71,7 @@ export async function findPrivateClientEntry(email: string | null | undefined): 
 }
 
 // No-op outside a Next request (bare scripts, tests): there is no Data Cache to clear there.
-function bustDirectory(): void {
+export function bustDirectory(): void {
   try {
     revalidateTag(PRIVATE_CLIENTS_TAG);
   } catch (err) {
