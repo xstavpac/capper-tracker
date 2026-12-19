@@ -7,7 +7,7 @@ import { prisma } from "@/lib/prisma";
 import { extendedAccessUntil, normalizeClientEmail, PRIVATE_CLIENT_PERIOD_DAYS, PRIVATE_CLIENT_PRICE_USD } from "@/lib/private-client";
 import { ipnPaysFor, type NowPaymentsIpn } from "@/lib/nowpayments";
 import { createNowPaymentsInvoice } from "@/server/payments/nowpayments";
-import { bustDirectory } from "@/server/data/private-clients";
+import { bustDirectory, fillGapIfCopyingResumed } from "@/server/data/private-clients";
 
 // A checkout the client started in the last half hour and hasn't paid is reused, so pressing Pay twice doesn't open
 // two invoices.
@@ -65,6 +65,11 @@ export type IpnOutcome = "credited" | "recorded" | "already_credited" | "unknown
 // conditional update first, so a repeated or concurrent "finished" notification adds nothing.
 export async function applyNowPaymentsIpn(ipn: NowPaymentsIpn, now: Date = new Date()): Promise<IpnOutcome> {
   if (!ipn.order_id) return "unknown_order";
+  // The client as it was before the credit, for the gap fill below (copying resumes when a lapsed client pays).
+  const credit: {
+    before?: { status: "ACTIVE" | "PAUSED"; accessUntil: Date; pausedAt: Date | null; setupAt: Date | null; userId: string | null };
+    afterUntil?: Date;
+  } = {};
   const outcome = await prisma.$transaction(async (tx) => {
     const payment = await tx.privateClientPayment.findUnique({
       where: { id: ipn.order_id! },
@@ -81,15 +86,31 @@ export async function applyNowPaymentsIpn(ipn: NowPaymentsIpn, now: Date = new D
 
     const claim = await tx.privateClientPayment.updateMany({ where: { id: payment.id, creditedAt: null }, data: { creditedAt: now } });
     if (claim.count !== 1) return "already_credited" as const;
-    const client = await tx.privateClient.findUnique({ where: { id: payment.clientId }, select: { accessUntil: true } });
-    if (!client) return "recorded" as const;
-    await tx.privateClient.update({
+    const client = await tx.privateClient.findUnique({
       where: { id: payment.clientId },
-      data: { accessUntil: extendedAccessUntil(client.accessUntil, now, payment.periodDays) },
+      select: { status: true, accessUntil: true, pausedAt: true, setupAt: true, userId: true },
     });
+    if (!client) return "recorded" as const;
+    const afterUntil = extendedAccessUntil(client.accessUntil, now, payment.periodDays);
+    credit.before = client;
+    credit.afterUntil = afterUntil;
+    await tx.privateClient.update({ where: { id: payment.clientId }, data: { accessUntil: afterUntil } });
     return "credited" as const;
   });
-  if (outcome === "credited") bustDirectory();
+  if (outcome === "credited") {
+    bustDirectory();
+    const b = credit.before;
+    const afterUntil = credit.afterUntil;
+    if (b && afterUntil) {
+      // Best-effort, after the credit committed: a failure here never undoes the payment, and the next extend or the
+      // admin's history date can fill it.
+      try {
+        await fillGapIfCopyingResumed(b, { ...b, accessUntil: afterUntil }, now);
+      } catch (err) {
+        console.error("[private-client-payments] gap fill failed", err instanceof Error ? err.message : err);
+      }
+    }
+  }
   return outcome;
 }
 

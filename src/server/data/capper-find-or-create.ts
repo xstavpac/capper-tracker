@@ -161,3 +161,43 @@ export async function findCapperNameCollision(
     (c) => (normalized !== "" && normalizeName(c.name) === normalized) || c.name.trim().toLowerCase() === lowered
   );
 }
+
+// The SQL twin of the app's capper identity (normalizeName, the strict match above; readCappersByNormalizedNames has the
+// same expression), falling back to the index key for a name that normalizes to nothing. `col` is a trusted column
+// reference written in code, never user input.
+export function capperKeySql(col: string): Prisma.Sql {
+  // Literals only (no bound parameters), so two uses of the same column are the same expression to Postgres - what
+  // DISTINCT ON ... ORDER BY needs.
+  const norm = `regexp_replace(lower(translate(${col}, 'İK', 'ik')), '[^a-z0-9]', '', 'g')`;
+  return Prisma.raw(`(CASE WHEN ${norm} = '' THEN 'raw:' || lower(btrim(${col})) ELSE ${norm} END)`);
+}
+
+// The private-client history copy's cappers (private-client-history.ts): every non-test capper of the source account
+// with a copyable pick since `from` that the target account doesn't already have under the same identity, added in ONE
+// INSERT ... SELECT inside the database (no rows travel to the app). Source, photo, sport and colour come with the
+// name; notes and favourite don't. ON CONFLICT on the index key makes a concurrent create a no-op. Returns how many
+// were added. Same columns as CAPPER_INSERT_COLUMNS (private-client-history-acceptance-test.ts checks).
+export async function copyCappersForRecipient(
+  db: Db,
+  args: { sourceUserId: string; targetUserId: string; from: Date }
+): Promise<number> {
+  const { sourceUserId, targetUserId, from } = args;
+  const cols = Prisma.join(CAPPER_INSERT_COLUMNS.map((c) => Prisma.raw(`"${c}"`)));
+  return db.$executeRaw`
+    INSERT INTO cappers (${cols})
+    SELECT gen_random_uuid()::text, ${targetUserId}, s.name, s."photoUrl", s.source, s."customSource", NULL,
+           s."sportSpecialization", s."colorTag", now()
+    FROM (
+      SELECT DISTINCT ON (${capperKeySql('c.name')}) c.name, c."photoUrl", c.source, c."customSource", c."sportSpecialization", c."colorTag"
+      FROM cappers c
+      WHERE c."userId" = ${sourceUserId} AND NOT c."isTest"
+        AND EXISTS (
+          SELECT 1 FROM picks p
+          WHERE p."capperId" = c.id AND p."userId" = ${sourceUserId} AND NOT p."isRecipientCopy"
+            AND p.status <> 'CANCELLED' AND p."gameTime" >= ${from}
+        )
+      ORDER BY ${capperKeySql('c.name')}, c."createdAt"
+    ) s
+    WHERE NOT EXISTS (SELECT 1 FROM cappers t WHERE t."userId" = ${targetUserId} AND ${capperKeySql('t.name')} = ${capperKeySql('s.name')})
+    ON CONFLICT ("userId", lower(btrim(name))) DO NOTHING`;
+}

@@ -4,7 +4,8 @@
 //   - only imported picks fan out (Telegram ingest, the catalog import form, review-queue approvals); the hook is called
 //     from importPicksForUser and resolveReviewItem, NOT from insertPicksDeduped, so createPick (manual) never fans out;
 //   - only ACTIVE recipients get one, read at import time - so Pause is immediate, and Resume has no catch-up: a pick is
-//     only ever copied once, when it is imported;
+//     only ever copied once, when it is imported (a private client is the exception: their copying also stops while
+//     their access has lapsed, and private-clients.ts copies the missed picks in when it comes back);
 //   - the copy is an ordinary pick on the recipient's account (their own capper, their own duplicate check), marked
 //     isRecipientCopy with sourcePickId, and bypasses the Free-plan limit (admin-granted);
 //   - copies are independent: edits, deletes and automatic (cron / page-load) grades of the source pick do not
@@ -25,10 +26,16 @@ export type RecipientCopyInput = { row: DedupPickRow; sourcePickId: string };
 export type FanOutResult = { recipients: number; delivered: number; skippedDuplicates: number; failed: number };
 
 // ONE small read per import: the recipient ids, ACTIVE only. Deliberately uncached so a pause takes effect on the very
-// next import.
-export async function getActiveRecipientIds(sourceUserId: string): Promise<string[]> {
+// next import. A recipient who is a private client (private_clients.userId) also needs that client row ACTIVE with
+// access still running: when their access lapses or the admin pauses them, copying stops at the next import with no
+// write anywhere (private-clients.ts fills the gap when it comes back).
+export async function getActiveRecipientIds(sourceUserId: string, now: Date = new Date()): Promise<string[]> {
   const rows = await prisma.pickRecipient.findMany({
-    where: { sourceUserId, status: "ACTIVE" },
+    where: {
+      sourceUserId,
+      status: "ACTIVE",
+      recipient: { OR: [{ privateClient: { is: null } }, { privateClient: { is: { status: "ACTIVE", accessUntil: { gt: now } } } }] },
+    },
     select: { recipientUserId: true },
   });
   return rows.map((r) => r.recipientUserId);

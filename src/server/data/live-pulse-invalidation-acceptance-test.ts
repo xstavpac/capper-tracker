@@ -102,6 +102,7 @@ const SET_CHANGES: { file: string; fn: string; what: string }[] = [
   { file: "src/server/data/bulk-import-core.ts", fn: "importPicksForUser", what: "bulk / catalog / Telegram / API import" },
   { file: "src/server/data/ingest-review.ts", fn: "insertReviewPick", what: "ingest-review approval (both answer paths)" },
   { file: "src/server/data/pick-recipients.ts", fn: "fanOutImportedPicks", what: "recipient copy creation" },
+  { file: "src/server/data/private-client-history.ts", fn: "copySourceHistoryToClient", what: "private-client history copy" },
 ];
 for (const s of SET_CHANGES) {
   const body = functionBody(read(s.file), s.fn);
@@ -124,6 +125,8 @@ for (const s of SET_CHANGES) {
     "src/server/data/cappers.ts",
     // recipient-copy delete: admin cleanup helper, no runtime caller
     "src/server/data/pick-recipients.ts",
+    // the private-client history copy (B)
+    "src/server/data/private-client-history.ts",
     // uniqueKey only, which the Pulse does not read
     "src/server/data/pick-unique-key.ts",
     // +EV columns only (ev*), which the Pulse does not read

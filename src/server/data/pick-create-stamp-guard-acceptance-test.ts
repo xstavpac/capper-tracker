@@ -104,6 +104,11 @@ const STAMPED_FILE = "src/server/data/subscriptions.ts";
 // duplicate-checked insertPicksDeduped (pick-dedup.ts) all end here; the insert itself lives here.
 const STAMPED_FUNCTION = "export async function insertPicksInTransaction";
 
+// The one other creator: the private-client history copy, which INSERT ... SELECTs copies of rows that are already
+// stamped and carries their category / categoryVersion over as they are (it sets only id, userId, capperId and the
+// copy markers). Allowed only while that stays true - checked below.
+const COPY_FILE = "src/server/data/private-client-history.ts";
+
 const srcFiles = walk(join(repoRoot, "src"), [".ts", ".tsx", ".mjs", ".js"]).filter((f) => !/-test\.ts$/.test(f));
 check(`scanned ${srcFiles.length} non-test source files under src/`, srcFiles.length > 100);
 
@@ -113,6 +118,13 @@ for (const file of srcFiles) {
   const source = readFileSync(file, "utf8");
   const hits = findPickCreations(source);
   if (hits.length === 0) continue;
+  if (rel(file) === COPY_FILE) {
+    const setLine = /PICK_COPY_SET_COLUMNS = \[([^\]]*)\]/.exec(source)?.[1] ?? "category";
+    if (/category/.test(setLine) || !source.includes("pickCopiedColumns()")) {
+      offenders.push(`${COPY_FILE}  the history copy must carry category / categoryVersion over from the stamped source row`);
+    }
+    continue;
+  }
   if (rel(file) !== STAMPED_FILE) {
     for (const h of hits) offenders.push(`${rel(file)}:${h.line}  ${h.text}  [${h.name}]`);
     continue;
