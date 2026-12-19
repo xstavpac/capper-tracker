@@ -41,9 +41,9 @@ expect("the source account never does, even if listed", belongsInPortal(` ${PRIV
 expect("email is trimmed and lower-cased", normalizeClientEmail("  Client@Example.COM "), "client@example.com");
 expect("plausible emails", [isPlausibleEmail("a@b.co"), isPlausibleEmail("a@b"), isPlausibleEmail("a b@c.co"), isPlausibleEmail("")], [true, false, false, false]);
 
-expect("default history start is 60 Eastern days back", defaultHistoryFromKey(NOW), "2026-10-19");
+expect("default history start is 30 Eastern days back", defaultHistoryFromKey(NOW), "2026-11-18");
 // 03:00 UTC Dec 18 is still Dec 17 in Eastern time.
-expect("default history start uses the Eastern day", defaultHistoryFromKey(new Date("2026-12-18T03:00:00.000Z")), "2026-10-18");
+expect("default history start uses the Eastern day", defaultHistoryFromKey(new Date("2026-12-18T03:00:00.000Z")), "2026-11-17");
 expect("date key round-trips through the DB date", dbDateToDateKey(dateKeyToDbDate("2026-10-19")), "2026-10-19");
 
 expect("trial is 14 days", trialAccessUntil(NOW).toISOString(), new Date(NOW.getTime() + 14 * DAY).toISOString());

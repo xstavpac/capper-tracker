@@ -1,16 +1,22 @@
 // Private Clients: pure rules, no DB (the table and its reads live in server/data/private-clients.ts).
 //
-// A Private Client is an email the admin adds in /admin/private-clients. Whoever signs in with that email sees the
-// SOURCE account's own picks, read-only, from `historyFrom` onward (no copies are made: the grader and every stat stay
-// the one system). Access runs until `accessUntil`: the 14-day trial on add, extended by hand after each payment.
+// A Private Client is an email the admin adds in /admin/private-clients. The person with that email is a full member
+// of the regular site, and their account receives copies of the SOURCE account's imported picks through the ordinary
+// pick-recipients fan-out (server/data/pick-recipients.ts). At setup their account also gets the source's picks from
+// `historyFrom` (default 30 days back) copied in, results kept (server/data/private-client-history.ts), so their capper
+// records are populated from day one. Access runs until `accessUntil`: the 14-day trial on add, then +30 days per
+// payment or admin extend. While access has lapsed or the admin has paused them, no new picks are copied; when access
+// comes back, the picks missed in between are copied in (copyGapFrom).
 import { addDaysToDateKey, easternDateKey } from "@/lib/dates";
 
 // The account whose picks every Private Client sees.
 export const PRIVATE_CLIENT_SOURCE_EMAIL = "xstavpac@gmail.com";
 
 export const PRIVATE_CLIENT_TRIAL_DAYS = 14;
-// A new client starts with this many days of history, then their record grows with them (nothing drops off).
-export const PRIVATE_CLIENT_DEFAULT_HISTORY_DAYS = 60;
+// A new client starts with this many days of the source's picks copied in, then their record grows with them.
+export const PRIVATE_CLIENT_DEFAULT_HISTORY_DAYS = 30;
+// The most a gap fill reaches back when access comes back after a lapse or a pause.
+export const PRIVATE_CLIENT_GAP_MAX_DAYS = 30;
 // One paid period.
 export const PRIVATE_CLIENT_PERIOD_DAYS = 30;
 export const PRIVATE_CLIENT_PRICE_USD = 50;
@@ -38,7 +44,7 @@ export function dbDateToDateKey(date: Date): string {
   return date.toISOString().slice(0, 10);
 }
 
-// The default first day a new client sees: 60 Eastern slate days before today.
+// The default first day of history copied in for a new client: 30 Eastern slate days before today.
 export function defaultHistoryFromKey(now: Date): string {
   return addDaysToDateKey(easternDateKey(now), -PRIVATE_CLIENT_DEFAULT_HISTORY_DAYS);
 }
@@ -90,4 +96,35 @@ export function signInModeFromParams(as: string | null | undefined, callbackUrl:
 export function belongsInPortal(email: string | null | undefined, listed: boolean): boolean {
   if (!email || !listed) return false;
   return normalizeClientEmail(email) !== PRIVATE_CLIENT_SOURCE_EMAIL;
+}
+
+// When copying to this client stopped, or null while it runs: the pause, or the end of access, whichever came first.
+export function copyingStoppedAt(
+  row: { status: PrivateClientStatusValue; accessUntil: Date; pausedAt: Date | null },
+  now: Date
+): Date | null {
+  const stops: number[] = [];
+  if (row.status === "PAUSED") stops.push((row.pausedAt ?? now).getTime());
+  if (row.accessUntil.getTime() <= now.getTime()) stops.push(row.accessUntil.getTime());
+  return stops.length === 0 ? null : new Date(Math.min(...stops));
+}
+
+// Where the gap fill starts when copying resumes: a day before it stopped (a pick imported just before the stop for a
+// game just after it is caught too; the copy skips anything already there), but never more than 30 days back.
+export function copyGapFrom(stoppedAt: Date, now: Date): Date {
+  return new Date(Math.max(stoppedAt.getTime() - DAY_MS, now.getTime() - PRIVATE_CLIENT_GAP_MAX_DAYS * DAY_MS));
+}
+
+// The history copy's batches: one day of game times each from `from` up to now, then one last batch with no upper
+// bound (today's and upcoming pending picks). Each batch is one INSERT ... SELECT inside the database.
+export type CopyWindow = { lo: Date; hi: Date | null };
+export function historyCopyWindows(from: Date, now: Date): CopyWindow[] {
+  const out: CopyWindow[] = [];
+  let lo = from.getTime();
+  while (lo + DAY_MS < now.getTime()) {
+    out.push({ lo: new Date(lo), hi: new Date(lo + DAY_MS) });
+    lo += DAY_MS;
+  }
+  out.push({ lo: new Date(lo), hi: null });
+  return out;
 }
