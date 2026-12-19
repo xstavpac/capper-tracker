@@ -5,7 +5,7 @@
 //
 // No test framework exists in this repo; this follows the same persisted
 // tsx-script convention parse-catalog-acceptance-test.ts established.
-import { easternDateKey, easternDayStart, easternDateRange, addDaysToDateKey, withinDateDriftDays } from "./dates";
+import { easternDateKey, easternDayStart, easternDateRange, addDaysToDateKey, withinDateDriftDays, formatInZone, formatEastern, joinDateTimeParts } from "./dates";
 
 let failures = 0;
 function check(label: string, actual: unknown, expected: unknown) {
@@ -92,6 +92,22 @@ function main() {
     // Direction doesn't matter - a stale pick imported a few days after a
     // game is still 'near' it.
     check("withinDateDriftDays: 2 days BEFORE reference also accepted", withinDateDriftDays(new Date("2026-08-27T19:00:00-04:00"), importDay, 2), true);
+  }
+
+  // Server (Node) and browser (newer locale data, e.g. iPhone Safari 26) must write the same text: the date-time
+  // joiner is fixed to ", " (Safari wrote "Dec 19 at 12:10 PM EST", Node "Dec 19, 12:10 PM EST" - #425 on /live).
+  {
+    const P = (type: Intl.DateTimeFormatPartTypes, value: string): Intl.DateTimeFormatPart => ({ type, value });
+    const safari = [P("month", "Dec"), P("literal", " "), P("day", "19"), P("literal", " at "), P("hour", "12"), P("literal", ":"), P("minute", "10"), P("literal", "\u202f"), P("dayPeriod", "PM"), P("literal", " "), P("timeZoneName", "EST")];
+    const node = [P("month", "Dec"), P("literal", " "), P("day", "19"), P("literal", ", "), P("hour", "12"), P("literal", ":"), P("minute", "10"), P("literal", " "), P("dayPeriod", "PM"), P("literal", " "), P("timeZoneName", "EST")];
+    check("Safari's \" at \" joiner becomes \", \"", joinDateTimeParts(safari), "Dec 19, 12:10 PM EST");
+    check("Node's parts give the same text", joinDateTimeParts(node), "Dec 19, 12:10 PM EST");
+    check("time only is untouched", joinDateTimeParts([P("hour", "7"), P("literal", ":"), P("minute", "05"), P("literal", " "), P("dayPeriod", "PM")]), "7:05 PM");
+    check("date only is untouched", joinDateTimeParts([P("weekday", "Sat"), P("literal", ", "), P("month", "Dec"), P("literal", " "), P("day", "19")]), "Sat, Dec 19");
+    const noon = new Date("2026-12-19T17:10:00Z");
+    check("formatInZone: Games list text", formatInZone(noon, "America/New_York", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }), "Dec 19, 12:10 PM EST");
+    check("formatInZone: time only", formatInZone(noon, "America/Chicago", { hour: "numeric", minute: "2-digit" }), "11:10 AM CST");
+    check("formatEastern: date only", formatEastern(noon, { weekday: "short", month: "short", day: "numeric" }), "Sat, Dec 19");
   }
 
   console.log(`\n${failures === 0 ? "ALL CHECKS PASSED" : `${failures} CHECK(S) FAILED`}`);
