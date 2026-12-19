@@ -135,7 +135,34 @@ export function easternDateRange(startKey: string, endKey: string): { start: Dat
 // call sites can't accidentally omit the timeZone and fall back to whatever
 // zone the rendering server happens to be in.
 export function formatEastern(date: Date, options: Intl.DateTimeFormatOptions): string {
-  return date.toLocaleString("en-US", { ...options, timeZone: APP_TIME_ZONE });
+  return stableFormat(new Intl.DateTimeFormat("en-US", { ...options, timeZone: APP_TIME_ZONE }), date);
+}
+
+// Browsers and Node ship different versions of the locale data, and newer ones join a date and a time with " at "
+// ("Dec 19 at 12:10 PM EST", iPhone Safari 26) where Node writes "Dec 19, 12:10 PM EST". Text a server renders and a
+// browser re-renders must match exactly (React hydration errors #425/#422 on /live otherwise), so the date-time
+// joiner is fixed to ", " here, and non-breaking spaces some versions put before AM/PM become plain spaces.
+const DATE_PART_TYPES = new Set(["weekday", "era", "year", "month", "day"]);
+const TIME_PART_TYPES = new Set(["hour", "minute", "second", "dayPeriod", "fractionalSecond"]);
+
+export function joinDateTimeParts(parts: Intl.DateTimeFormatPart[]): string {
+  let lastDate = -1;
+  let firstTime = -1;
+  parts.forEach((p, i) => {
+    if (DATE_PART_TYPES.has(p.type)) lastDate = i;
+    if (TIME_PART_TYPES.has(p.type) && firstTime === -1) firstTime = i;
+  });
+  const dateThenTime = lastDate !== -1 && firstTime !== -1 && lastDate < firstTime;
+  return parts
+    .map((p, i) => {
+      if (dateThenTime && i > lastDate && i < firstTime && p.type === "literal") return i === lastDate + 1 ? ", " : "";
+      return p.value.replace(/[\u00a0\u202f]/g, " ");
+    })
+    .join("");
+}
+
+function stableFormat(format: Intl.DateTimeFormat, date: Date): string {
+  return joinDateTimeParts(format.formatToParts(date));
 }
 
 // Formats `date` in an explicit IANA zone (unlike formatEastern, never
@@ -146,11 +173,14 @@ export function formatEastern(date: Date, options: Intl.DateTimeFormatOptions): 
 // timezone instead of the app's fixed Eastern zone used for scheduling/
 // bucketing logic elsewhere in this file.
 export function formatInZone(date: Date, timeZone: string, options: Intl.DateTimeFormatOptions): string {
-  return new Intl.DateTimeFormat("en-US", {
-    timeZoneName: "short",
-    ...options,
-    timeZone,
-  }).format(date);
+  return stableFormat(
+    new Intl.DateTimeFormat("en-US", {
+      timeZoneName: "short",
+      ...options,
+      timeZone,
+    }),
+    date
+  );
 }
 
 // Picks the item in `items` whose getTime() is nearest to `referenceTime` (ms).
