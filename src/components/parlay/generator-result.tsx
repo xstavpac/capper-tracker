@@ -15,6 +15,11 @@
 //     Other games tabs (legSwapOptions, generator.ts; swapRelation, swap-relation.ts) that
 //     replaces that one leg. Hedge lists the picks that win every way the leg loses and ends with
 //     "Unendorsed Hedge Options": the book's line on the other side, swappable as a MARKET leg (no capper, no record) while it has a price.
+//   - Beside Swap, an X takes a leg out of this parlay before it is sent (here in the browser: no
+//     request, the stored pick untouched). The legs left are renumbered and everything on the card -
+//     legs · games · leagues, SGP tags, combined odds, the exposure notices, Send to FanDuel and the
+//     My Parlays ticket - is worked out from them. "Removed" lists each one with Undo; Reset all
+//     brings them all back. The last leg can't be removed.
 //   - Generate / Regenerate build the card pick by pick (use-build-reveal.ts):
 //     an analyzing step, then the legs one at a time, strongest first, with the
 //     combined price of the legs shown so far. Presentation only - every leg and
@@ -175,7 +180,8 @@ const MANUAL_LEG = "!border-[#c9d9f8] shadow-[inset_3px_0_0_#2f6bff] dark:!borde
 
 // `combined`: the parlay was built under Fill from = Combined, so a slip leg is marked as one of your picks (pin, blue).
 // `siblings`: the parlay's other shown legs, for the Heavy on one side badge.
-function LegCard({ n, leg, arrive, action, overlay, combined = false, siblings }: { n: number; leg: EngineLeg; arrive?: boolean; action?: ReactNode; overlay?: ReactNode; combined?: boolean; siblings?: readonly ExposureBet[] }) {
+// `sameGame`: whether another leg still on the card shares this leg's game (a removed leg no longer counts).
+function LegCard({ n, leg, arrive, action, overlay, combined = false, siblings, sameGame = leg.sameGame }: { n: number; leg: EngineLeg; arrive?: boolean; action?: ReactNode; overlay?: ReactNode; combined?: boolean; siblings?: readonly ExposureBet[]; sameGame?: boolean }) {
   const { pick } = leg;
   const live = isGameLive(pick, new Date());
   // Lit from the moment it lands; the highlight starts fading once the slide-in is done.
@@ -201,7 +207,7 @@ function LegCard({ n, leg, arrive, action, overlay, combined = false, siblings }
       <div className="min-w-0 flex-1">
         <GameLine pick={pick} gameLabel={leg.gameLabel} gameTime={leg.gameTime} teams={pick}>
           {live && <span className={TAG + " bg-red-100 text-red-700 dark:bg-red-500/15 dark:text-red-300"}>Live</span>}
-          {leg.sameGame && <span className={TAG + " bg-[#E6ECFF] text-brand-600 dark:bg-brand-500/15 dark:text-brand-400"}>SGP</span>}
+          {sameGame && <span className={TAG + " bg-[#E6ECFF] text-brand-600 dark:bg-brand-500/15 dark:text-brand-400"}>SGP</span>}
           {leg.source === "SLIP" && combined && (
             <span data-your-pick-tag className={TAG + " bg-[#e8efff] text-[#2f6bff] dark:bg-[#2f6bff]/20 dark:text-[#8fb0ff]"} title="One of your picks - Regenerate rotates through them">
               <PinIcon className="h-3 w-3 stroke-[2.4]" />
@@ -292,6 +298,23 @@ function SwapButton({ n, onClick }: { n: number; onClick: () => void }) {
     </button>
   );
 }
+
+// Remove one leg before sending: a small round X beside Swap, the same height and tap target, neutral until hovered.
+const REMOVE_LEG_BUTTON =
+  "relative inline-flex h-[28px] w-[28px] shrink-0 items-center justify-center rounded-full bg-[#0F1420]/[0.05] text-muted-foreground transition hover:bg-red-600 hover:text-white dark:bg-white/10 dark:hover:bg-red-500 dark:hover:text-white after:absolute after:-inset-x-1 after:-inset-y-2 after:content-['']";
+
+function RemoveLegButton({ n, label, onClick }: { n: number; label: string; onClick: () => void }) {
+  return (
+    <button type="button" data-remove-leg-button onClick={onClick} aria-label={`Remove leg ${n}: ${label}`} title="Remove from this parlay" className={REMOVE_LEG_BUTTON}>
+      <svg aria-hidden="true" viewBox="0 0 16 16" className="h-3 w-3" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
+        <path d="M4 4l8 8M12 4l-8 8" />
+      </svg>
+    </button>
+  );
+}
+
+export const removedStatus = (n: number) => `Leg ${n} removed · Combined odds updated`;
+export const REMOVED_HEADING = "Removed from this parlay";
 
 function SwapOverlay() {
   return (
@@ -1052,6 +1075,9 @@ export function GeneratorResult({
   const [landed, setLanded] = useState<number | null>(null);
   // Combined odds ease to the new price after an animated swap.
   const [swapTween, setSwapTween] = useState(false);
+  // Legs taken out by hand before sending (the engine's indexes), in the order removed - Undo puts any one back.
+  // A swap of another leg keeps them out; a rebuild or Reset all brings them back.
+  const [removed, setRemoved] = useState<number[]>([]);
   const swapTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // A parlay the card sent for another reason than this card's swap (a rebuild, Reset all) clears the swap state.
   const ownSwap = useRef(false);
@@ -1066,6 +1092,7 @@ export function GeneratorResult({
     setSwapStatus(null);
     setLanded(null);
     setSwapTween(false);
+    setRemoved([]);
   }, [parlay]);
   useEffect(() => () => void (swapTimer.current && clearTimeout(swapTimer.current)), []);
   const cardRef = useRef<HTMLElement>(null);
@@ -1099,15 +1126,22 @@ export function GeneratorResult({
   if (parlay && orderRef.current?.key !== orderKey) orderRef.current = { key: orderKey, order: strengthOrder(legs) };
   const order = parlay ? orderRef.current!.order : [];
   const total = analyzing ? (reveal?.total ?? requestedLegs) : legs.length;
-  const shownOrder = analyzing ? [] : building ? order.slice(0, revealed) : order;
+  const removedSet = new Set(done ? removed.filter((i) => i < legs.length) : []);
+  // The legs still on the card (engine order): what is shown, priced, counted and sent.
+  const keptIndexes = legs.map((_, i) => i).filter((i) => !removedSet.has(i));
+  const keptLegs = keptIndexes.map((i) => legs[i]);
+  const shownOrder = analyzing ? [] : building ? order.slice(0, revealed) : order.filter((i) => !removedSet.has(i));
   const shownLegs = shownOrder.map((i) => legs[i]);
   // While building: Priced at FanDuel as soon as two shown legs share a game, as the full card would be.
   const gameIds = shownLegs.map((l) => l.gameId);
-  const sameGame = done ? done.sameGameGames > 0 : new Set(gameIds).size < gameIds.length;
+  const perGame = new Map<string, number>();
+  for (const id of gameIds) perGame.set(id, (perGame.get(id) ?? 0) + 1);
+  const sameGame = done && removedSet.size === 0 ? done.sameGameGames > 0 : new Set(gameIds).size < gameIds.length;
+  const gamesShown = done && removedSet.size === 0 ? done.gamesUsed : new Set(keptLegs.map((l) => l.gameId)).size;
   const shownPicks = shownLegs.map((l) => l.pick);
   const regenerate = done ? regenerateState(done, noAlternative) : null;
   const canSwap = Boolean(legSwap) && done !== null && swapping === null && !busy;
-  const modalIndex = canSwap && modal !== null && modal < legs.length ? modal : null;
+  const modalIndex = canSwap && modal !== null && modal < legs.length && !removedSet.has(modal) ? modal : null;
   const modalData = useMemo((): { options: LegSwapOptions | null; error: string | null } | null => {
     if (modalIndex === null || !legSwap) return null;
     try {
@@ -1121,7 +1155,7 @@ export function GeneratorResult({
     const opts = modalData?.options;
     const below = opts ? SWAP_TAB_KEYS.flatMap((t) => opts[t]).find((o) => o.pick.pickId === pickId)?.belowGate : undefined;
     setModal(null);
-    const n = order.indexOf(index) + 1;
+    const n = shownOrder.indexOf(index) + 1;
     const finish = () => {
       swapTimer.current = null;
       ownSwap.current = true;
@@ -1154,9 +1188,23 @@ export function GeneratorResult({
         ...(liveTargetLabels.length > 0 ? [`${liveTargetLabels.join(", ")}: ${LIVE_TARGET_NOTE}`] : []),
       ]
     : [];
-  const leagues = new Set(legs.map((l) => l.pick.leagueName)).size;
+  const leagues = new Set(keptLegs.map((l) => l.pick.leagueName)).size;
   const status = building ? (reveal?.status || ANALYZING_STATUS) : (swapStatus ?? (reveal ? `${total} of ${total} selections added` : null));
   const anySwapped = legs.some((l) => l.handSwapped);
+  // The X: on a built card while nothing is mid-swap, and never on the last leg left.
+  const canRemove = done !== null && swapping === null && !busy && shownOrder.length > 1;
+  const removeLeg = (index: number) => {
+    const n = shownOrder.indexOf(index) + 1;
+    if (modal === index) setModal(null);
+    setLanded(null);
+    setSwapTween(false);
+    setRemoved((r) => (r.includes(index) ? r : [...r, index]));
+    setSwapStatus(removedStatus(n));
+  };
+  const undoRemove = (index: number) => {
+    setRemoved((r) => r.filter((i) => i !== index));
+    setSwapStatus(null);
+  };
   const modalLeg = modalIndex !== null ? legs[modalIndex] : null;
 
   return (
@@ -1186,9 +1234,9 @@ export function GeneratorResult({
                 ) : (
                   <>
                     {/* Each item unbroken: a narrow line wraps between items, never inside one. */}
-                    <span className="whitespace-nowrap">{`${legs.length} legs`}</span>
+                    <span className="whitespace-nowrap">{`${keptLegs.length} leg${plural(keptLegs.length)}`}</span>
                     {" · "}
-                    <span className="whitespace-nowrap">{`${done!.gamesUsed} game${plural(done!.gamesUsed)}`}</span>
+                    <span className="whitespace-nowrap">{`${gamesShown} game${plural(gamesShown)}`}</span>
                     {" · "}
                     <span className="whitespace-nowrap">{`${leagues} league${plural(leagues)}`}</span>
                   </>
@@ -1255,7 +1303,7 @@ export function GeneratorResult({
         </div>
       )}
 
-      {done && <HeavyIfSentNotice className="mt-2.5" legs={legs.map((l) => ({ bet: boardBet(l.pick), label: l.pick.betDetail }))} />}
+      {done && <HeavyIfSentNotice className="mt-2.5" legs={keptLegs.map((l) => ({ bet: boardBet(l.pick), label: l.pick.betDetail }))} />}
 
       {/* The summary: only with 2+ open parlays (ParlaySummary decides), directly over the legs header. */}
       {done && <ParlaySummary className="mt-3.5 block" legs={shownLegs.map((l) => ({ bet: boardBet(l.pick), label: l.pick.betDetail }))} />}
@@ -1278,8 +1326,16 @@ export function GeneratorResult({
               leg={l}
               combined={Boolean(done?.combined ?? parlay?.combined)}
               siblings={shownOrder.filter((i) => i !== engineIndex).map((i) => boardBet(legs[i].pick))}
+              sameGame={removedSet.size === 0 ? l.sameGame : (perGame.get(l.gameId) ?? 0) > 1}
               arrive={(changedPickIds ? changedPickIds.has(l.pick.pickId) : arrive) || landed === engineIndex}
-              action={canSwap ? <SwapButton n={pos + 1} onClick={() => setModal(engineIndex)} /> : undefined}
+              action={
+                canSwap || canRemove ? (
+                  <div className="flex items-center gap-1.5">
+                    {canSwap && <SwapButton n={pos + 1} onClick={() => setModal(engineIndex)} />}
+                    {canRemove && <RemoveLegButton n={pos + 1} label={l.pick.betDetail} onClick={() => removeLeg(engineIndex)} />}
+                  </div>
+                ) : undefined
+              }
               overlay={swapping === engineIndex ? <SwapOverlay /> : undefined}
             />
           );
@@ -1288,29 +1344,58 @@ export function GeneratorResult({
           <PlaceholderLeg key={"placeholder-" + i} />
         ))}
       </ol>
+      {done && removed.some((i) => removedSet.has(i)) && (
+        <div data-removed-legs className="mt-2 rounded-[12px] border border-dashed border-[#DADDE5] px-3.5 py-2 dark:border-border">
+          <p className={LABEL}>
+            {REMOVED_HEADING} · {removedSet.size}
+          </p>
+          <ul className="divide-y divide-[#0F1420]/[0.06] dark:divide-white/10">
+            {removed
+              .filter((i) => removedSet.has(i))
+              .map((i) => (
+                <li key={legs[i].pick.pickId} data-removed-leg className="flex items-center justify-between gap-3 py-0.5">
+                  <p className="min-w-0 text-[13px] font-medium text-muted-foreground line-through [overflow-wrap:anywhere]">{legs[i].pick.betDetail}</p>
+                  <button
+                    type="button"
+                    onClick={() => undoRemove(i)}
+                    aria-label={"Undo removing " + legs[i].pick.betDetail}
+                    className="inline-flex h-11 shrink-0 items-center rounded-full px-3 text-xs font-semibold text-foreground underline-offset-2 hover:underline sm:h-8"
+                  >
+                    Undo
+                  </button>
+                </li>
+              ))}
+          </ul>
+        </div>
+      )}
 
       {/* The bottom bar */}
       <div
         ref={bannerRef}
-        data-parlay-complete={done && legs.length > 0 ? true : undefined}
+        data-parlay-complete={done && keptLegs.length > 0 ? true : undefined}
         className="mt-3 flex scroll-mb-4 flex-wrap items-center justify-between gap-x-4 gap-y-3 rounded-[14px] border border-[#E6E8EF] bg-white px-4 py-3 dark:border-border dark:bg-card"
       >
         <div ref={oddsRef} className="min-w-0 flex-1 scroll-mb-4">
           <CombinedPrice legs={shownPicks} sameGame={sameGame} tween={arrive || swapTween} />
         </div>
-        {done && legs.length > 0 && (
+        {done && keptLegs.length > 0 && (
           <div className="flex flex-wrap items-start justify-end gap-2">
             {onResetAll && (
               <button
                 type="button"
-                onClick={onResetAll}
-                disabled={!anySwapped || swapping !== null}
+                onClick={() => {
+                  // Removed legs come back; swapped legs go back to the build (only when there are any).
+                  setRemoved([]);
+                  setSwapStatus(null);
+                  if (anySwapped) onResetAll();
+                }}
+                disabled={(!anySwapped && removedSet.size === 0) || swapping !== null}
                 className="inline-flex h-10 items-center rounded-full border border-[#DADDE5] bg-white px-4 text-[13px] font-semibold text-foreground transition hover:bg-[#0F1420]/[0.03] disabled:cursor-not-allowed disabled:opacity-45 dark:border-border dark:bg-card"
               >
                 Reset all
               </button>
             )}
-            <SendToFanDuel legs={sendLegs(legs.map((l) => l.pick))} onOpened={onSent} ticketMode={ticketMode} />
+            <SendToFanDuel legs={sendLegs(keptLegs.map((l) => l.pick))} onOpened={onSent} ticketMode={ticketMode} />
           </div>
         )}
       </div>
@@ -1318,12 +1403,12 @@ export function GeneratorResult({
       {modalLeg && modalData && (
         <SwapModal
           key={modalIndex! + ":" + modalLeg.pick.pickId}
-          n={order.indexOf(modalIndex!) + 1}
+          n={shownOrder.indexOf(modalIndex!) + 1}
           leg={modalLeg}
           options={modalData.options}
           error={modalData.error}
-          legs={legs}
-          index={modalIndex!}
+          legs={keptLegs}
+          index={keptIndexes.indexOf(modalIndex!)}
           onClose={() => setModal(null)}
           onUpdate={(pickId) => chooseAlternative(modalIndex!, pickId)}
         />
