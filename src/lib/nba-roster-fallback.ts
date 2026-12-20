@@ -67,7 +67,7 @@ const describe = (matches: PlayerCandidate[]) => matches.map((m) => m.playerName
 // The pick text should take the roster's spelling: a typo-tier match, or several typed words that
 // are only the player's surname ("Gilgeous Alexander") - the grader reads the stored name.
 function takesRosterSpelling(res: Extract<PlayerPropResolution, { status: "resolved" }>, typedName: string): boolean {
-  return res.via === "fuzzy" || (res.via === "surname" && /\s/.test(typedName.trim()));
+  return res.via === "fuzzy" || res.via === "initial" || (res.via === "surname" && /\s/.test(typedName.trim()));
 }
 
 // One league's answer, in this module's terms.

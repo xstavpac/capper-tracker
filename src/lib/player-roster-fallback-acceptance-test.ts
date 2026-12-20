@@ -209,6 +209,50 @@ console.log("\n########## PART D: bare-surname tier ('Gibbs over 65.5 rushing ya
   }
 }
 
+console.log("\n########## PART Z: first initial + surname, and a bare stake on the line (2026-12) ##########");
+{
+  // The Dec 19 skipped lines: "NFL J Allen U41.5 rush yds -110", "E. Wilson over 37.5 rushing yards 1u",
+  // "Luther Burden III over 4.5 receptions 1u". Constructed roster rows, the shapes ESPN reports.
+  const P = (firstName: string, lastName: string, team: string, position: string, id: string): RosterPlayer => ({
+    playerName: firstName + " " + lastName, firstName, lastName, team, position, externalPlayerId: id,
+  });
+  const r: RosterPlayer[] = [
+    P("Josh", "Allen", "Buffalo Bills", "QB", "z1"),
+    P("Kyle", "Allen", "Buffalo Bills", "QB", "z2"),
+    P("Emanuel", "Wilson", "Seattle Seahawks", "RB", "z3"),
+    P("Joel", "Wilson", "Tennessee Titans", "TE", "z4"),
+    P("Luther", "Burden III", "Chicago Bears", "WR", "z5"),
+    P("Jalen", "Wilson", "Chicago Bears", "WR", "z6"),
+  ];
+  const team = (res: ReturnType<typeof resolvePlayerPropAgainstRoster>) =>
+    res.status === "resolved" ? [res.playerName, res.via] : res.status === "ambiguous" ? [res.tier, res.matches.map((m) => m.playerName)] : res.status;
+  check("'J Allen U41.5 rush yds' -> Josh Allen (initial)", team(resolvePlayerPropAgainstRoster("J Allen U41.5 rush yds", r)), ["Josh Allen", "initial"]);
+  check("'J. Allen under 41.5 rushing yards' -> Josh Allen", team(resolvePlayerPropAgainstRoster("J. Allen under 41.5 rushing yards", r)), ["Josh Allen", "initial"]);
+  check("'K Allen over 10.5 rushing yards' -> Kyle Allen", team(resolvePlayerPropAgainstRoster("K Allen over 10.5 rushing yards", r)), ["Kyle Allen", "initial"]);
+  check("'E.Wilson over 37.5 rushing yards' -> Emanuel Wilson", team(resolvePlayerPropAgainstRoster("E.Wilson over 37.5 rushing yards", r)), ["Emanuel Wilson", "initial"]);
+  check(
+    "'J Wilson over 30.5 receiving yards' -> two players, asked (never guessed)",
+    team(resolvePlayerPropAgainstRoster("J Wilson over 30.5 receiving yards", r)),
+    ["surname", ["Joel Wilson", "Jalen Wilson"]]
+  );
+  check(
+    "'J Wilson' settled by a complete slate when only one of them plays",
+    team(resolvePlayerPropAgainstRoster("J Wilson over 30.5 receiving yards", r, { teams: ["Chicago Bears", "Buffalo Bills"], complete: true })),
+    ["Jalen Wilson", "initial"]
+  );
+  check("'A Allen' (no Allen with that initial) stays unresolved", team(resolvePlayerPropAgainstRoster("A Allen over 10.5 rushing yards", r)), "unresolved");
+  check(
+    "'Luther Burden III over 4.5 receptions 1u' -> exact (the stake no longer sticks to the name)",
+    team(resolvePlayerPropAgainstRoster("Luther Burden III over 4.5 receptions 1u", r)),
+    ["Luther Burden III", "exact"]
+  );
+  check(
+    "'Emanuel Wilson over 37.5 rushing yards 2 units' -> exact",
+    team(resolvePlayerPropAgainstRoster("Emanuel Wilson over 37.5 rushing yards 2 units", r)),
+    ["Emanuel Wilson", "exact"]
+  );
+}
+
 console.log("\n########## Negative controls ##########");
 {
   const r1 = resolvePlayerPropAgainstRoster("Cowboys ML", roster);

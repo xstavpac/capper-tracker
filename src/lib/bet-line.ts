@@ -767,6 +767,10 @@ export function parsePlayerProp(rawText: string): { playerName: string; propMark
     .replace(PERIOD_TOKEN_RE, " ")
     .replace(statPattern, " ")
     .replace(/\b(over|under)\b/gi, " ")
+    // A stake written bare on the line ("1u", "2 units", "1.5u") is not part of the name. Without this the
+    // number went below and left a stray "u" on the name ("Luther Burden III u"), which then matched no
+    // roster player. Removed before the o/u shorthand below, which needs the digit AFTER the letter.
+    .replace(/\b\d+(?:\.\d+)?\s*u(?:nits?)?\b/gi, " ")
     // The "o"/"u" shorthand for over/under ("Mike Evans o56.5", "...o 56.5")
     // is a first-class format alongside the spelled-out word above, not an
     // edge case - stripped the same way, but ONLY when it's actually acting
