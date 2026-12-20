@@ -1433,9 +1433,11 @@ export function legAlternatives(
 //   HEDGE        picks that win every way the leg loses. hedgeMarket is the book's line on the other side, in its own
 //                "Unendorsed Hedge Options" section below them: swappable as a MARKET leg while it has a price, never
 //                one of the tab's rows.
-//   PARTIAL      same-game picks that win in some of the outcomes the leg loses, by market tier (ML, spreads, game
-//                totals, team totals, props / exotics), full game first, then combined win %.
-//   OTHER_GAMES  first "Same game" (sameGameSection: every other pick on the leg's game, and any it can't read), then
+//   PARTIAL      same-game picks that win in some of the outcomes the leg loses, and every other player prop on the
+//                leg's game (swap-relation.ts propOnGame), by market tier (ML, spreads, game totals, team totals,
+//                props / exotics), full game first, then combined win %.
+//   OTHER_GAMES  first "Same game" (sameGameSection: every other non-prop pick on the leg's game, and any it can't
+//                read), then
 //                every pick on a game outside the parlay.
 // Rows keep the build's ranking order within a tab (Partial: as above). A row may carry an outcome note.
 export type SwapTabKey = "PRIMARY" | "HEDGE" | "PARTIAL" | "OTHER_GAMES";
@@ -1479,13 +1481,14 @@ export function legSwapOptions(snapshot: GeneratorSnapshot, settings: GeneratorS
     else if (r.rel === "PARTIAL") partial.push({ row, tier: r.tier, period: a.pick.period, combinedWinPct: a.combinedWinPct });
     else sameGame.push({ ...row, sameGameSection: true });
   }
-  // Outside your Bet Types: only Hedge and Partial coverage (coverage reaches past the filter); the rest stay out.
+  // Outside your Bet Types: only Hedge and Partial coverage (coverage reaches past the filter); the rest stay out. A
+  // prop that is Partial only for being on the leg's game (propOnGame) is no coverage, so it stays out too.
   const outside: typeof partial = [];
   for (const a of alts.outsideBetTypes) {
     const r = swapRelation(legC, asCandidate(a.pick), (side) => teamName(side));
     const row: SwapOption = r.note ? { ...a, note: r.note } : a;
     if (r.rel === "HEDGE") out.HEDGE.push(row);
-    else if (r.rel === "PARTIAL") outside.push({ row, tier: r.tier, period: a.pick.period, combinedWinPct: a.combinedWinPct });
+    else if (r.rel === "PARTIAL" && !r.propOnGame) outside.push({ row, tier: r.tier, period: a.pick.period, combinedWinPct: a.combinedWinPct });
   }
   // Tier order among the rows that clear the gate, then the below-gate rows in tier order (the modal folds those away),
   // then the rows outside your Bet Types in tier order (folded away too).

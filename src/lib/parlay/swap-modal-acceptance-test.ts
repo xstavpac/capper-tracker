@@ -111,9 +111,8 @@ function main() {
   check("Hedge: every opposing bet covering all of W&M +5.5's losses (FAU -5.5 and FAU ML)", where("fau55") === "HEDGE" && where("fauml") === "HEDGE" && o.HEDGE.length === 2, ids(o.HEDGE).join(","));
   check("Partial: FAU -12.5 misses a FAU win by 6-12", where("fau125") === "PARTIAL", where("fau125"));
   check("Partial: the game total, both ways (a side against a game total counts either way)", where("over") === "PARTIAL" && where("under") === "PARTIAL", `${where("over")} ${where("under")}`);
-  eq("Partial order: spreads, then game totals (Over 32 before Under 30 by combined %)", ids(o.PARTIAL), ["fau125", "over", "under"]);
-  const propRow = o.OTHER_GAMES.find((r) => r.pick.pickId === "prop");
-  check("Same game: the player prop is under Other games' Same game section", where("prop") === "OTHER_GAMES" && propRow?.sameGameSection === true);
+  eq("Partial order: spreads, then game totals (Over 32 before Under 30 by combined %), then the prop on this game", ids(o.PARTIAL), ["fau125", "over", "under", "prop"]);
+  check("Partial: the player prop on the leg's game is Partial coverage, never Other games' Same game", where("prop") === "PARTIAL" && !o.OTHER_GAMES.some((r) => r.pick.pickId === "prop"), where("prop"));
   const low = o.PRIMARY.find((r) => r.pick.pickId === "wmlow");
   check("below the gate: the same-side alternate line is in Primary, marked, after every row that clears", where("wmlow") === "PRIMARY" && low?.belowGate?.gate === 55 && o.PRIMARY[o.PRIMARY.length - 1].pick.pickId === "wmlow", JSON.stringify(low?.belowGate));
   check("every row carries its combined win %", SWAP_TAB_KEYS.every((t) => o[t].every((r) => typeof r.combinedWinPct === "number")));
@@ -138,7 +137,7 @@ function main() {
   // ---- Counts equal rows ------------------------------------------------------------
   check("tab counts are the rows each tab renders", SWAP_TAB_KEYS.every((t) => tabRows(o, t).length === o[t].length));
   const chips = leagueChips(o.OTHER_GAMES);
-  check("league chips: All = every Other-games row, then each league present", chips[0].league === null && chips[0].count === o.OTHER_GAMES.length && sorted(chips.slice(1).map((c) => c.league!)) === "NBA,NCAAB,NHL", JSON.stringify(chips));
+  check("league chips: All = every Other-games row, then each league present", chips[0].league === null && chips[0].count === o.OTHER_GAMES.length && sorted(chips.slice(1).map((c) => c.league!)) === "NBA,NHL", JSON.stringify(chips));
   check("league chips: each count is that league's rows", chips.slice(1).every((c) => tabRows(o, "OTHER_GAMES", c.league).length === c.count) && chips.slice(1).reduce((n, c) => n + c.count, 0) === chips[0].count);
 
   // ---- Gates: the star, same-game conflicts, max legs per game -----------------------------
@@ -218,12 +217,12 @@ function main() {
   check("favorite-ML leg: the other team's ML and every plus spread are Hedge", ["wmml", "wm45", "wm65", "leg", "wmlow"].every((id) => fw(id) === "HEDGE") && fo.HEDGE.length === 5, ids(fo.HEDGE).join(","));
   check("favorite-ML leg: the totals are Partial", fw("over") === "PARTIAL" && fw("under") === "PARTIAL", `${fw("over")} ${fw("under")}`);
   check("favorite-ML leg: its own team's spreads (-5.5, -12.5) are Primary", fw("fau55") === "PRIMARY" && fw("fau125") === "PRIMARY", `${fw("fau55")} ${fw("fau125")}`);
-  // A total leg: the Under at the same number is Hedge, every side Partial, the prop Same game.
+  // A total leg: the Under at the same number is Hedge, every side Partial, the prop Partial too.
   const to = legSwapOptions(snap, base, parlayOf(["over", "nyy"]).legs, 0, NOW);
   const tw = (id: string) => tabOf(to, id).join("|") || "none";
   eq("Over leg: the Under (the exact opposite) is Hedge", ids(to.HEDGE), ["under"]);
   eq("Over leg: every side on the game is Partial (either team)", ["leg", "wm45", "wmml", "fau55", "fauml"].map(tw).join(), "PARTIAL,PARTIAL,PARTIAL,PARTIAL,PARTIAL");
-  eq("Over leg: the prop is in Other games' Same game", [tw("prop"), to.OTHER_GAMES.find((r) => r.pick.pickId === "prop")?.sameGameSection], ["OTHER_GAMES", true]);
+  eq("Over leg: the prop on the game is Partial coverage", tw("prop"), "PARTIAL");
   // An empty tab is still a tab (the modal renders it with its empty line).
   check("an empty same-game tab is an empty list, never missing", Array.isArray(one.PARTIAL) && one.PARTIAL.length === 0);
   check("prop: the same player the other way, past tolerance -> none (classifySwapCandidate)", classifySwapCandidate(lebron, nba("LeBron James Under 31.5 Points", "PLAYER_PROP", 31.5)).tab === null);
