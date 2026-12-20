@@ -1,5 +1,6 @@
 // Closing lines ingest: the team-data cron's "lines" step. Fills team_game_lines with every regular-season game
-// of the current season for the five pro leagues, from ESPN's core API, and keeps it current nightly.
+// of the current season for the five pro leagues and NCAAF / NCAAB, from ESPN's core API, and keeps it current
+// nightly.
 //
 // One code path does both the backfill and the nightly top-up. Per league, each run:
 //   1. reads the league's current season year and that season's regular-season window (ESPN);
@@ -14,11 +15,17 @@
 //      gap), so the resume point is always gap-free; the next run picks it up.
 // Future games are not stored; games that have started but aren't final are stored and revisited.
 //
+// College leagues differ in one place: a day's games are listed from ESPN's site scoreboard, once per ESPN group
+// (FBS, FCS / Division I), with no `limit` (see getEspnScoresForDate in odds.ts for why), because the core API's
+// day listing holds every division. A game whose two sides aren't both seeded teams (an FCS team's game against
+// a Division II school, a D1 team's exhibition) is dropped right there, before any per-game read. Everything
+// after that - the per-game reads, the row, the resume point - is the pro path unchanged.
+//
 // Only regular-season events (ESPN season type 2) of the current season are written. GameResult and every
 // existing query are untouched. ESPN's spreadWinner / moneylineWinner flags are never read.
 
 import { prisma } from "@/lib/prisma";
-import { PRO_TEAM_LEAGUES, type ProTeamLeague } from "@/lib/team-identity";
+import { TEAM_LEAGUES, type ProTeamLeague } from "@/lib/team-identity";
 import { espnCoreJson, refId } from "@/server/data/espn-core";
 
 export const REGULAR_SEASON_TYPE = 2;
@@ -183,6 +190,29 @@ export async function listEventIds(league: ProTeamLeague, day: string, limited: 
   return [...new Set(items.map((i) => refId(i, "events")).filter((x): x is string => x !== null))];
 }
 
+export const ESPN_SITE_BASE = "https://site.api.espn.com/apis/site/v2/sports/";
+
+// A college day's event ids from the site scoreboard, one read per group, merged. With `teamIds`, only games
+// whose two competitors are both seeded teams are kept. A failed read throws (the league stops for this run, so
+// the resume point never skips a day).
+export async function listCollegeEventIds(league: ProTeamLeague, day: string, limited: Limiter, teamIds?: ReadonlySet<string>): Promise<string[]> {
+  const college = league.college;
+  if (!college) return [];
+  const ids = new Set<string>();
+  for (const group of college.groups) {
+    const doc = await limited(() => espnCoreJson<any>(`${ESPN_SITE_BASE}${college.scoreboardPath}/scoreboard?dates=${day.replace(/-/g, "")}&groups=${group}`));
+    for (const ev of Array.isArray(doc?.events) ? doc.events : []) {
+      const id = ev?.id != null ? String(ev.id) : null;
+      if (!id) continue;
+      const sides: any[] = Array.isArray(ev?.competitions?.[0]?.competitors) ? ev.competitions[0].competitors : [];
+      const sideIds = sides.map((c) => String(c?.team?.id ?? c?.id ?? ""));
+      if (teamIds && !(sideIds.length === 2 && sideIds.every((t) => teamIds.has(t)))) continue;
+      ids.add(id);
+    }
+  }
+  return [...ids];
+}
+
 type GameFetch = { kind: "row"; row: TeamGameLineRow } | { kind: "skip"; reason: "not_regular_season" | "other_season" | "future" | "malformed" | "not_team_game" | "not_standings_game" };
 
 // One event -> its row, or why it isn't stored. 1 read for the event, then status, both scores and the odds
@@ -267,7 +297,7 @@ export async function ingestTeamLines(opts: { deadline: number; now?: Date; leag
   const now = opts.now ?? new Date();
   const limited = createLimiter(ESPN_CONCURRENCY);
   const outcomes: TeamLinesLeagueOutcome[] = [];
-  for (const league of opts.leagues ?? PRO_TEAM_LEAGUES) {
+  for (const league of opts.leagues ?? TEAM_LEAGUES) {
     const out: TeamLinesLeagueOutcome = { league: league.label, season: null, status: "partial", daysScanned: 0, gamesWritten: 0, finalsWritten: 0, finalsWithoutLine: 0, skippedDone: 0, prunedNonTeam: 0 };
     outcomes.push(out);
     try {
@@ -321,7 +351,7 @@ export async function ingestTeamLines(opts: { deadline: number; now?: Date; leag
 }
 
 async function ingestDay(league: ProTeamLeague, season: number, day: string, limited: Limiter, now: Date, out: TeamLinesLeagueOutcome, teamIds?: ReadonlySet<string>) {
-  const ids = await listEventIds(league, day, limited);
+  const ids = league.college ? await listCollegeEventIds(league, day, limited, teamIds) : await listEventIds(league, day, limited);
   if (ids.length === 0) return;
   const stored = await prisma.teamGameLine.findMany({
     where: { sportKey: league.sportKey, espnEventId: { in: ids } },

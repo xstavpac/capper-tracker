@@ -126,7 +126,7 @@ async function main() {
     "Athletics",
     "Utah Mammoth",
   ]);
-  expect("a league without teams rows resolves nothing", [name("NCAAF", "Carolina Panthers"), toTeamSportKey("basketball_ncaab")], [null, null]);
+  expect("a pro name never resolves in a college league; KBO has no teams rows", [name("NCAAF", "Carolina Panthers"), toTeamSportKey("baseball_kbo")], [null, null]);
   expect("blank input", [name("NHL", ""), name("NHL", "   ")], [null, null]);
   // Abbreviation collisions within a league (two teams, same tier) resolve to nothing rather than to a guess.
   const clash = buildTeamIndex([

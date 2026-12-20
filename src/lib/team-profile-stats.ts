@@ -51,6 +51,24 @@ export const TEAM_PROFILE_STATS: Record<string, readonly StatSpec[]> = {
     stat("thirdDownPct", "3rd Down %", "pct", "miscellaneous", "thirdDownConvPct"),
     stat("turnoverDifferential", "TO Diff", "signed", "miscellaneous", "turnOverDifferential"),
   ],
+  // College: the same ESPN core stat names as the NFL / WNBA lists (ESPN's college documents share their
+  // schema); one ESPN doesn't return is simply left off the card.
+  americanfootball_ncaaf: [
+    rec("pointsPerGame", "PPG", "dec1", "avgPointsFor"),
+    rec("oppPointsPerGame", "Opp PPG", "dec1", "avgPointsAgainst"),
+    stat("passingYardsPerGame", "Pass Yds/G", "dec1", "passing", "netPassingYardsPerGame"),
+    stat("rushingYardsPerGame", "Rush Yds/G", "dec1", "rushing", "rushingYardsPerGame"),
+    stat("thirdDownPct", "3rd Down %", "pct", "miscellaneous", "thirdDownConvPct"),
+    stat("turnoverDifferential", "TO Diff", "signed", "miscellaneous", "turnOverDifferential"),
+  ],
+  basketball_ncaab: [
+    stat("pointsPerGame", "PPG", "dec1", "offensive", "avgPoints"),
+    rec("oppPointsPerGame", "Opp PPG", "dec1", "avgPointsAgainst"),
+    stat("fieldGoalPct", "FG%", "pct", "offensive", "fieldGoalPct"),
+    stat("threePointPct", "3P%", "pct", "offensive", "threePointPct"),
+    stat("reboundsPerGame", "Reb/G", "dec1", "general", "avgRebounds"),
+    stat("assistsPerGame", "Ast/G", "dec1", "offensive", "avgAssists"),
+  ],
   baseball_mlb: [
     rec("runsPerGame", "Runs/G", "dec2", "avgPointsFor"),
     rec("runsAllowedPerGame", "Runs Allowed/G", "dec2", "avgPointsAgainst"),

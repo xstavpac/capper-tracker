@@ -1,5 +1,6 @@
-// Seeds the `teams` table from ESPN's core API: every team of the five pro leagues in PRO_TEAM_LEAGUES.
-// Run by the team-data cron (app/api/cron/team-data), never by a local script against prod.
+// Seeds the `teams` table from ESPN's core API: every team of the five pro leagues in PRO_TEAM_LEAGUES, then the
+// FBS + FCS (NCAAF) and Division I (NCAAB) programs in COLLEGE_TEAM_LEAGUES. Run by the team-data cron
+// (app/api/cron/team-data), never by a local script against prod.
 //
 // Idempotent: rows are keyed (sportKey, espnId); a row is written only when one of its fields differs from
 // what ESPN (plus the code-derived aliases) says now, so a normal nightly run writes nothing. A league whose
@@ -7,11 +8,11 @@
 // answer never half-updates a league. Teams are never deleted (a relocated/renamed franchise keeps its row and
 // ESPN id; a vanished id just stops being refreshed).
 //
-// Per run: per league 1 league read + 1 team-list read + one read per team (~139 reads total, 6 in flight),
-// and ONE narrow teams read (all rows, ~139 x ~250 B).
+// Per run: per league 1 league read + 1 team-list read per group + one read per team (~139 pro + ~630 college
+// reads, 6 in flight), and ONE narrow teams read (all rows, ~770 x ~250 B, ~190 KB).
 
 import { prisma } from "@/lib/prisma";
-import { PRO_TEAM_LEAGUES, type ProTeamLeague } from "@/lib/team-identity";
+import { TEAM_LEAGUES, type ProTeamLeague } from "@/lib/team-identity";
 import { CROSS_SOURCE_TEAM_ALIASES, normalizeTeamName } from "@/lib/team-name-match";
 import { normalizeEspnLogoUrl } from "@/lib/team-logo";
 import { PRO_TEAM_ALIASES } from "@/lib/parse-catalog";
@@ -32,7 +33,9 @@ export type TeamSeedRow = {
 };
 
 // Below this many teams a league's ESPN answer is treated as partial and not written (smallest league: WNBA, 15).
+// College leagues have their own, much higher floor (TeamLeague.college.teamCountFloor).
 export const TEAM_COUNT_FLOOR = 12;
+const floorOf = (league: ProTeamLeague) => league.college?.teamCountFloor ?? TEAM_COUNT_FLOOR;
 const TEAM_FETCH_CONCURRENCY = 6;
 
 // Former names still sitting in old picks / game_results, mapped by ESPN id (read off team-abbreviations.ts,
@@ -100,13 +103,35 @@ export function aliasesFor(team: Omit<TeamSeedRow, "aliases">, league: ProTeamLe
   return out.sort((a, b) => a.localeCompare(b));
 }
 
+type RefList = { count?: number; pageCount?: number; items?: { $ref?: string }[] };
+const refsOf = (list: RefList | null) => (list?.items ?? []).map((i) => i.$ref).filter((r): r is string => typeof r === "string");
+
+// A college league's team $refs: every team of each of its ESPN groups (regular season), de-duplicated by team
+// id. A group answer that is paged or short of its own count is a partial one, and throws.
+async function collegeTeamRefs(league: ProTeamLeague, year: number): Promise<string[]> {
+  const byId = new Map<string, string>();
+  for (const group of league.college?.groups ?? []) {
+    const list = await espnCoreJson<RefList>(`${league.espnPath}/seasons/${year}/types/2/groups/${group}/teams?limit=1000`);
+    const refs = refsOf(list);
+    if ((list?.pageCount ?? 1) > 1 || (typeof list?.count === "number" && refs.length < list.count)) {
+      throw new Error(`${league.label}: group ${group} came back partial (${refs.length} of ${list?.count})`);
+    }
+    for (const ref of refs) {
+      const id = /\/teams\/(\d+)/.exec(ref)?.[1];
+      if (id && !byId.has(id)) byId.set(id, ref);
+    }
+  }
+  return [...byId.values()];
+}
+
 // Every active team of one league for its current season, as seed rows.
 export async function fetchLeagueTeams(league: ProTeamLeague): Promise<TeamSeedRow[]> {
   const leagueDoc = await espnCoreJson<{ season?: { year?: number } }>(league.espnPath);
   const year = leagueDoc?.season?.year;
   if (typeof year !== "number") throw new Error(`${league.label}: ESPN league document has no season year`);
-  const list = await espnCoreJson<{ items?: { $ref?: string }[] }>(`${league.espnPath}/seasons/${year}/teams?limit=100`);
-  const refs = (list?.items ?? []).map((i) => i.$ref).filter((r): r is string => typeof r === "string");
+  const refs = league.college
+    ? await collegeTeamRefs(league, year)
+    : refsOf(await espnCoreJson<RefList>(`${league.espnPath}/seasons/${year}/teams?limit=100`));
   const docs = await mapLimit(refs, TEAM_FETCH_CONCURRENCY, (ref) => espnCoreJson(ref));
   const rows: TeamSeedRow[] = [];
   for (const doc of docs) {
@@ -152,7 +177,7 @@ export type TeamSeedLeagueOutcome = {
   error?: string;
 };
 
-export async function seedTeams(leagues: readonly ProTeamLeague[] = PRO_TEAM_LEAGUES): Promise<{ leagues: TeamSeedLeagueOutcome[]; wrote: boolean }> {
+export async function seedTeams(leagues: readonly ProTeamLeague[] = TEAM_LEAGUES): Promise<{ leagues: TeamSeedLeagueOutcome[]; wrote: boolean }> {
   const existing = await prisma.team.findMany({
     where: { sportKey: { in: leagues.map((l) => l.sportKey) } },
     select: { id: true, sportKey: true, espnId: true, displayName: true, shortName: true, abbreviation: true, slug: true, logoUrl: true, aliases: true },
@@ -168,7 +193,7 @@ export async function seedTeams(leagues: readonly ProTeamLeague[] = PRO_TEAM_LEA
       outcomes.push({ ...base, status: "failed", error: (err instanceof Error ? err.message : String(err)).slice(0, 200) });
       continue;
     }
-    if (fetched.length < TEAM_COUNT_FLOOR) {
+    if (fetched.length < floorOf(league)) {
       outcomes.push({ ...base, status: "skipped", teams: fetched.length, error: `only ${fetched.length} teams from ESPN` });
       continue;
     }

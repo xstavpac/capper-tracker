@@ -144,3 +144,13 @@ export function lastTenStraightUp(espnId: string, games: readonly LineGame[]): s
   const t = views.length - w - l;
   return t > 0 ? `${w}-${l}-${t}` : `${w}-${l}`;
 }
+
+// Straight-up W-L(-T) of the team's finished home (home = true) or away games - only where ESPN's record has no
+// home / road split (some college records). "0-0" with no games.
+export function homeAwayStraightUp(espnId: string, games: readonly LineGame[], home: boolean): string {
+  const views = games.map((g) => teamView(espnId, g)).filter((v): v is NonNullable<ReturnType<typeof teamView>> => v !== null && v.home === home);
+  const w = views.filter((v) => v.margin > 0).length;
+  const l = views.filter((v) => v.margin < 0).length;
+  const t = views.length - w - l;
+  return t > 0 ? `${w}-${l}-${t}` : `${w}-${l}`;
+}

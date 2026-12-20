@@ -1,5 +1,6 @@
 // Team profiles: the team-data cron's "profiles" step (after "lines") writes one team_profile_snapshots row
-// per pro team, and getTeamProfile reads one back. A modal needs exactly that one row.
+// per team (pro leagues, then NCAAF and NCAAB), and getTeamProfile reads one back. A modal needs exactly that
+// one row.
 //
 // Per league, the step:
 //   - is skipped when nothing could have changed: the lines step wrote no final for this league this run AND
@@ -10,18 +11,25 @@
 //   - reads each team's ESPN /record and /statistics (2 ESPN reads per team, 8 in flight);
 //   - upserts every team's row (overwrite, no history), then the route busts the profiles tag once.
 // A team whose ESPN record read fails keeps its previous row (and is counted as failed).
+//
+// College differences: ESPN keeps no season record for a few FCS / new Division I programs, so a college team
+// with no record is counted as noRecord, not failed, and the "already current" skip allows for up to
+// COLLEGE_NO_RECORD_ALLOWANCE such teams. Where ESPN's record has no home / road / last-ten split, those are
+// worked out from team_game_lines (games between two seeded teams only). Egress: the NCAAB lines read grows to
+// ~5,500 rows x ~100 B (~550 KB) by March, once a night; NCAAF is read once, then skipped (its season is over).
 
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { cacheKeys } from "@/lib/cache-keys";
 import { cachedByTag } from "@/server/data/cached";
-import { PRO_TEAM_LEAGUES, toTeamSportKey, type ProTeamLeague } from "@/lib/team-identity";
-import { computeTeamBettingRecords, lastTenOneGoalLosses, lastTenResults, lastTenStraightUp, type LineGame } from "@/lib/team-betting-records";
+import { TEAM_LEAGUES, toTeamSportKey, type ProTeamLeague } from "@/lib/team-identity";
+import { computeTeamBettingRecords, homeAwayStraightUp, lastTenOneGoalLosses, lastTenResults, lastTenStraightUp, type LineGame } from "@/lib/team-betting-records";
 import { pickTeamStats, recordStatValues, statisticsValues, type TeamStat } from "@/lib/team-profile-stats";
 import { espnCoreJson } from "@/server/data/espn-core";
 import { createLimiter, etDay, fetchSeasonWindow, REGULAR_SEASON_TYPE } from "@/server/data/team-lines";
 
 const ESPN_CONCURRENCY = 8;
+const COLLEGE_NO_RECORD_ALLOWANCE = 10;
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // ESPN /record -> the straight-up part of a profile. items are typed "total", "home", "road", "lasttengames".
@@ -38,8 +46,8 @@ export function parseRecord(sportKey: string, doc: any) {
     losses: Math.round(t.get("losses") ?? 0),
     otLosses: sportKey === "icehockey_nhl" ? Math.round(t.get("otLosses") ?? 0) : null,
     ties: sportKey === "americanfootball_nfl" ? Math.round(t.get("ties") ?? 0) : null,
-    homeRecord: summary("home") ?? "0-0",
-    awayRecord: summary("road") ?? "0-0",
+    homeRecord: summary("home"), // null where ESPN has no split (some college records): computed from lines
+    awayRecord: summary("road") ?? summary("away"),
     last10Record: summary("lasttengames"), // null for the NFL: computed from lines instead
     streak: streak > 0 ? `W${Math.round(streak)}` : streak < 0 ? `L${Math.round(-streak)}` : null,
     totalStats: t,
@@ -47,7 +55,7 @@ export function parseRecord(sportKey: string, doc: any) {
 }
 /* eslint-enable @typescript-eslint/no-explicit-any */
 
-export type TeamProfileLeagueOutcome = { league: string; status: "ok" | "skipped" | "failed"; written: number; failedTeams: number; reason?: string };
+export type TeamProfileLeagueOutcome = { league: string; status: "ok" | "skipped" | "failed"; written: number; failedTeams: number; noRecord?: number; reason?: string };
 
 export async function writeTeamProfiles(opts: {
   force: boolean;
@@ -58,7 +66,7 @@ export async function writeTeamProfiles(opts: {
   const now = opts.now ?? new Date();
   const limited = createLimiter(ESPN_CONCURRENCY);
   const outcomes: TeamProfileLeagueOutcome[] = [];
-  for (const league of opts.leagues ?? PRO_TEAM_LEAGUES) {
+  for (const league of opts.leagues ?? TEAM_LEAGUES) {
     const out: TeamProfileLeagueOutcome = { league: league.label, status: "ok", written: 0, failedTeams: 0 };
     outcomes.push(out);
     try {
@@ -77,7 +85,7 @@ export async function writeTeamProfiles(opts: {
       }
       if (!opts.force && !(opts.finalsWrittenByLeague[league.label] > 0)) {
         const current = await prisma.teamProfileSnapshot.count({ where: { sportKey: league.sportKey, season: win.year } });
-        if (current >= teams.length) {
+        if (current >= teams.length - (league.college ? COLLEGE_NO_RECORD_ALLOWANCE : 0)) {
           Object.assign(out, { status: "skipped", reason: "no new finals" });
           continue;
         }
@@ -112,6 +120,10 @@ export async function writeTeamProfiles(opts: {
               limited(() => espnCoreJson(`${base}/${team.espnId}/statistics`)),
             ]);
             const rec = parseRecord(league.sportKey, recordDoc);
+            if (!rec && league.college) {
+              out.noRecord = (out.noRecord ?? 0) + 1;
+              return;
+            }
             if (!rec) throw new Error("no record");
             const stats: TeamStat[] = pickTeamStats(league.sportKey, statisticsValues(statsDoc), rec.totalStats);
             const b = computeTeamBettingRecords(team.espnId, games);
@@ -134,8 +146,8 @@ export async function writeTeamProfiles(opts: {
               losses: rec.losses,
               otLosses: rec.otLosses,
               ties: rec.ties,
-              homeRecord: rec.homeRecord,
-              awayRecord: rec.awayRecord,
+              homeRecord: rec.homeRecord ?? homeAwayStraightUp(team.espnId, games, true),
+              awayRecord: rec.awayRecord ?? homeAwayStraightUp(team.espnId, games, false),
               last10Record: rec.last10Record ?? lastTenStraightUp(team.espnId, games),
               last10Results: last10Results || null,
               streak: rec.streak,

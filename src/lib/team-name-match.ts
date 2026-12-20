@@ -111,7 +111,7 @@ const ROW_LOOKUP: Record<string, Map<string, readonly string[]>> = Object.fromEn
 // which imports this file.
 const NCAAB_KEY = "basketball_ncaab";
 
-function foldNcaabState(normalized: string): string {
+export function foldNcaabState(normalized: string): string {
   return normalized.replace(/\bstate\b/g, "st");
 }
 

@@ -25,7 +25,7 @@ export const CRON_JOBS: CronJob[] = [
   { name: "nhl-goal-scorer-odds", path: "/api/cron/nhl-goal-scorer-odds", schedule: "30 16 * * *", maxDurationSec: 300, what: "second pass for NHL goal scorer / 3-way markets" },
   { name: "refresh-rosters", path: "/api/cron/refresh-rosters", schedule: "45 10 * * *", maxDurationSec: 60, what: "NFL / NHL / NBA / MLB roster tables" },
   { name: "db-stats-snapshot", path: "/api/cron/db-stats-snapshot", schedule: "15 8 * * *", maxDurationSec: 60, what: "daily per-query pg_stat_statements deltas for the DB Monitor trend" },
-  { name: "team-data", path: "/api/cron/team-data", schedule: "40 9 * * *", maxDurationSec: 300, what: "pro teams, regular-season closing lines and team profiles from ESPN (seed / backfill / nightly)" },
+  { name: "team-data", path: "/api/cron/team-data", schedule: "40 9 * * *", maxDurationSec: 300, what: "pro and college (NCAAF / NCAAB) teams, regular-season closing lines and team profiles from ESPN (seed / backfill / nightly)" },
 ];
 
 // ---------------------------------------------------------------------------
