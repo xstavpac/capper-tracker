@@ -91,7 +91,8 @@ const optionsFor = (legId: string): LegSwapOptions => legSwapOptions(snap, base,
 const ids = (rows: { pick: { pickId: string } }[]) => rows.map((r) => r.pick.pickId);
 const sorted = (xs: string[]) => [...xs].sort().join(",");
 const tabOf = (o: LegSwapOptions, id: string) => (["PRIMARY", "HEDGE", "PARTIAL", "OTHER_GAMES"] as const).filter((t) => o[t].some((r) => r.pick.pickId === id)).join("|") || "none";
-const sameGame = (o: LegSwapOptions) => ids(o.OTHER_GAMES.filter((r) => r.sameGameSection));
+// Other games never holds the leg's own game ("Other games" means other games, Dec 20 2026).
+const onLegGameInOther = (o: LegSwapOptions, legId: string) => ids(o.OTHER_GAMES.filter((r) => r.gameId === byId.get(legId)!.gameId));
 const asC = (id: string) => toParlayCandidate(toParlayLeg(byId.get(id)!));
 
 function main() {
@@ -102,8 +103,9 @@ function main() {
   check("Bulls U230.5: Over 232.5 (another number) is Partial", tabOf(u, "o2325") === "PARTIAL", tabOf(u, "o2325"));
   check("Bulls U230.5: Nets +3.5, Bulls ML, Bulls -3.5 are Partial (side vs game total counts)", ["nets35", "bullsml", "bulls35"].every((id) => tabOf(u, id) === "PARTIAL"), ["nets35", "bullsml", "bulls35"].map((id) => tabOf(u, id)).join());
   check("Bulls U230.5: Bulls team total Over is Partial", tabOf(u, "bullsTTo") === "PARTIAL", tabOf(u, "bullsTTo"));
-  check("Bulls U230.5: Bulls team total Under is Same game", sameGame(u).includes("bullsTTu"), tabOf(u, "bullsTTu"));
-  check("Bulls U230.5: the player prop on the game is Partial (props on the leg's game, Dec 20 2026)", tabOf(u, "nbaprop") === "PARTIAL" && !sameGame(u).includes("nbaprop"), tabOf(u, "nbaprop"));
+  check("Bulls U230.5: Bulls team total Under (moves with the leg) is Partial too, never Other games", tabOf(u, "bullsTTu") === "PARTIAL", tabOf(u, "bullsTTu"));
+  check("Bulls U230.5: the player prop on the game is Partial", tabOf(u, "nbaprop") === "PARTIAL", tabOf(u, "nbaprop"));
+  eq("Bulls U230.5: Other games holds nothing on the Nets @ Bulls game", onLegGameInOther(u, "bullsU2305"), []);
   const tiers = u.PARTIAL.map((r) => r.pick.betType);
   const rank = (t: string) => ["MONEYLINE", "SPREAD", "TOTAL", "TEAM_TOTAL", "PLAYER_PROP"].indexOf(t);
   check("Bulls U230.5: Partial sorted ML, spreads, game O/U, team totals", tiers.every((t, i) => i === 0 || rank(tiers[i - 1]) <= rank(t)) && tiers[0] === "MONEYLINE", tiers.join());
@@ -115,11 +117,11 @@ function main() {
   eq("Javonte o2.5 rec: Primary = the leg, then o3.5", ids(j.PRIMARY), ["jw25", "jw35"]);
   eq("Javonte o2.5 rec: Hedge = u2.5 only", ids(j.HEDGE), ["jwu25"]);
   check(
-    "Javonte o2.5 rec: Partial = his Under receiving yards, and every other prop on the game (O11.5 rec yds, rush yds, another player)",
-    sorted(ids(j.PARTIAL)) === sorted(["jwRecU", "jwRecO", "jwRush", "otherPlayer"]),
+    "Javonte o2.5 rec: Partial = his Under receiving yards and everything else on the game (Seahawks -6 first by tier, then O11.5 rec yds, rush yds, another player)",
+    sorted(ids(j.PARTIAL)) === sorted(["sea6", "jwRecU", "jwRecO", "jwRush", "otherPlayer"]) && ids(j.PARTIAL)[0] === "sea6",
     ids(j.PARTIAL).join()
   );
-  eq("Javonte o2.5 rec: Seahawks -6 (a game line on a prop leg) stays Same game", sameGame(j), ["sea6"]);
+  eq("Javonte o2.5 rec: Seahawks -6 (a game line on a prop leg) is Partial, never Other games", [tabOf(j, "sea6"), onLegGameInOther(j, "jw25")], ["PARTIAL", []]);
 
   // ---- Bulls -3.5 ----------------------------------------------------------------------------------
   const b = optionsFor("bulls35");
@@ -133,12 +135,16 @@ function main() {
   // ---- The rule table, directly -------------------------------------------------------------------------
   eq("other game -> OTHER_GAME", swapRelation(asC("bulls35"), asC("anchor")).rel, "OTHER_GAME");
   const pr = swapRelation(asC("bulls35"), asC("nbaprop"));
-  eq("a prop on a spread leg's game -> PARTIAL, marked propOnGame", [pr.rel, pr.propOnGame], ["PARTIAL", true]);
-  eq("structural partial coverage carries no propOnGame", swapRelation(asC("bulls35"), asC("netsml")).propOnGame, undefined);
-  eq("another player's prop on a prop leg's game -> PARTIAL, propOnGame", [swapRelation(asC("jw25"), asC("otherPlayer")).rel, swapRelation(asC("jw25"), asC("otherPlayer")).propOnGame], ["PARTIAL", true]);
-  eq("a game line on a prop leg's game -> SAME_GAME_OTHER", swapRelation(asC("jw25"), asC("sea6")).rel, "SAME_GAME_OTHER");
-  eq("a game line moving with a game leg (Bulls TT under for Bulls U230.5) -> SAME_GAME_OTHER", swapRelation(asC("bullsU2305"), asC("bullsTTu")).rel, "SAME_GAME_OTHER");
-  // Outside your Bet Types: a prop that is Partial only for being on the game stays out; real coverage still reaches past.
+  eq("a prop on a spread leg's game -> PARTIAL, marked sameGameOnly", [pr.rel, pr.sameGameOnly], ["PARTIAL", true]);
+  eq("structural partial coverage carries no sameGameOnly", swapRelation(asC("bulls35"), asC("netsml")).sameGameOnly, undefined);
+  const op = swapRelation(asC("jw25"), asC("otherPlayer"));
+  eq("another player's prop on a prop leg's game -> PARTIAL, sameGameOnly", [op.rel, op.sameGameOnly], ["PARTIAL", true]);
+  const gl = swapRelation(asC("jw25"), asC("sea6"));
+  eq("a game line on a prop leg's game -> PARTIAL, sameGameOnly", [gl.rel, gl.sameGameOnly], ["PARTIAL", true]);
+  const mw = swapRelation(asC("bullsU2305"), asC("bullsTTu"));
+  eq("a game line moving with a game leg (Bulls TT under for Bulls U230.5) -> PARTIAL, sameGameOnly", [mw.rel, mw.sameGameOnly], ["PARTIAL", true]);
+  eq("the hedge rule is unchanged: Javonte u2.5 rec hedges o2.5", swapRelation(asC("jw25"), asC("jwu25")).rel, "HEDGE");
+  // Outside your Bet Types: a pick that is Partial only for being on the game stays out; real coverage still reaches past.
   const mlOnly = legSwapOptions(snap, { ...base, include: ["MONEYLINE", "SPREAD", "TOTALS"] as never }, [asLeg("bulls35"), asLeg("anchor")], 0, NOW);
   check("Bet Types without props: the prop on the game is in no tab (not folded under Outside your Bet Types)", tabOf(mlOnly, "nbaprop") === "none", tabOf(mlOnly, "nbaprop"));
   check("...while the Nets ML still lands in Partial", tabOf(mlOnly, "netsml") === "PARTIAL", tabOf(mlOnly, "netsml"));
@@ -153,7 +159,7 @@ function main() {
   eq("partialOrder: tier, then full game, then combined %", ordered.map((r) => r.id), [3, 2, 4, 1]);
 
   // ---- The +1000 live filter --------------------------------------------------------------------------
-  const og = ids(b.OTHER_GAMES.filter((r) => !r.sameGameSection));
+  const og = ids(b.OTHER_GAMES);
   check("live +2500 is filtered out", !og.includes("live2500"), og.join());
   check("live +1000 is kept (the cap is inclusive)", og.includes("live1000"), og.join());
   check("pre-game +2500 is kept", og.includes("pre2500"), og.join());

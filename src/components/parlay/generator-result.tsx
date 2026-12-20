@@ -69,8 +69,6 @@ import {
   marketRowMeta,
   OUTSIDE_BET_TYPES_GROUP,
   OTHER_GAMES_NOTE,
-  OTHER_GAMES_SECTION,
-  SAME_GAME_SECTION,
   shownHedgeMarket,
   strengthOrder,
   SWAP_EMPTY,
@@ -457,9 +455,6 @@ export function SwapModal({
   const rows = options ? tabRows(options, tab, league) : [];
   // The same-game tabs: the rows that clear the gate, then "Below your gate" (shown, greyed out until chosen).
   const groups = gateGroups(rows);
-  // Other games: its rows on the leg's own game first, under "Same game", then the other games.
-  const sameGameRows = groups.clears.filter((o) => o.sameGameSection);
-  const sectioned = tab === "OTHER_GAMES" && sameGameRows.length > 0;
   const hedgeMarketShown = marketRow !== null;
   const [showOutside, setShowOutside] = useState(false);
   // Collapsed by default: the book's line is not a vetted pick, so picking it takes a deliberate tap.
@@ -669,22 +664,7 @@ export function SwapModal({
                 </p>
               )}
               <ul className="divide-y divide-[#0F1420]/[0.06] dark:divide-white/10">
-                {sectioned ? (
-                  <>
-                    <li data-swap-section="same-game" className="px-2 pb-1 pt-2 text-[10.5px] font-bold uppercase tracking-[0.06em] text-muted-foreground">
-                      {SAME_GAME_SECTION}
-                    </li>
-                    {sameGameRows.map(row)}
-                    {groups.clears.length > sameGameRows.length && (
-                      <li data-swap-section="other-games" className="px-2 pb-1 pt-3 text-[10.5px] font-bold uppercase tracking-[0.06em] text-muted-foreground">
-                        {OTHER_GAMES_SECTION}
-                      </li>
-                    )}
-                    {groups.clears.filter((o) => !o.sameGameSection).map(row)}
-                  </>
-                ) : (
-                  groups.clears.map(row)
-                )}
+                {groups.clears.map(row)}
                 {startedRow && (
                   <li data-swap-game-started>
                     <div aria-disabled="true" className="flex cursor-not-allowed items-center gap-3 rounded-xl px-2 py-2.5 opacity-60">
