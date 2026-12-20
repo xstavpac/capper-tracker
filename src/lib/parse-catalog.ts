@@ -1035,6 +1035,7 @@ const NCAAF_SCHOOLS: [string, string][] = [
   ["cincinnati", "cincinnati bearcats"],
   ["houston", "houston cougars"],
   ["ucf", "ucf knights"],
+  ["central florida", "ucf knights"],
   ["byu", "byu cougars"],
   ["baylor", "baylor bears"],
   ["iowa state", "iowa state cyclones"],
@@ -3953,7 +3954,16 @@ export function parseCatalog(
   const footballTeams = feedTeams?.filter((t) => t.sport !== "NCAAB") ?? [];
   const basketballTeams = feedTeams?.filter((t) => t.sport === "NCAAB") ?? [];
   const withFeedSport = (text: string, detected: ReturnType<typeof detectSport>): ReturnType<typeof detectSport> => {
-    if (!feedTeams || detected.rest !== text) return detected;
+    if (!feedTeams) return detected;
+    if (detected.rest !== text) {
+      // A league code is left as written - except a football code on a line naming a basketball-only school, which has
+      // no football game to be on (2026-12-19: "ncaaf Towson Tigers +6 (vs George Mason Patriots)", a basketball game;
+      // the Telegram reader's code is a model's guess). The import's league check never sees such a line otherwise.
+      if (detected.sportName !== "NCAAF" || basketballTeams.length === 0) return detected;
+      const names = feedTeamNicknames(detected.rest, basketballTeams);
+      const basketballOnly = names?.some((n) => ncaabFootballLevel(TEAM_NICKNAME_CANONICAL[n] ?? n) === null) ?? false;
+      return basketballOnly ? { ...detected, sportName: "NCAAB" } : detected;
+    }
     const football: ReturnType<typeof detectSport> =
       detected.sportName !== "NCAAF" && feedTeamNicknames(text, footballTeams) ? { sportName: "NCAAF", rest: text, leadingText: "" } : detected;
     if (basketballTeams.length === 0 || parseSupportedNbaProp(text)) return football;

@@ -145,10 +145,16 @@ export function decideLeague(current: string, code: string | null, candidates: L
   }
 
   // A game in only one league (or none): nothing to compare against. The code's (or the parse's) league stands unless
-  // the number is impossible there, or that league has no game while the other's posted line fits the pick.
+  // the number is impossible there, or that league has no game while the other's game is possible for the pick.
   if (playing.length < 2) {
     const only = playing[0];
     if (only && only.sport !== anchor && only.fit === "fit" && !anchorPossible) return choose(only.sport, `the line fits the ${only.sport} game and is impossible for ${anchor}`);
+    // The code's league has no game for the team at all, so keeping it can only refuse the pick: the other league's
+    // game stands unless its posted line rules the number out (2026-12-19: "ncaaf Kentucky Wildcats -1" and "ncaaf Tulsa
+    // Golden Hurricane +12.5" were basketball games; football was over for both).
+    if (only && only.sport !== anchor && only.fit !== "no" && isPossibleInLeague(only.sport, bet)) {
+      return choose(only.sport, `the ${anchor} team has no game, and the line ${only.fit === "fit" ? "fits" : "is possible for"} the ${only.sport} game`);
+    }
     if (!anchorPossible) return { kind: "review", reason: `the line is impossible for ${anchor}` };
     return { kind: "keep" };
   }

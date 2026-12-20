@@ -433,7 +433,8 @@ function main() {
     // for Miami (OH) (import-parser-gaps-acceptance-test.ts).
     // 183 -> 187: "ut san antonio"/"ut-san antonio"/"texas-san antonio"/"texas san antonio" for UTSA (the UT San Antonio
     // lines saved on the NBA Spurs - league-line-fit-acceptance-test.ts).
-    check("NCAAF list: 187 keys (138 FBS schools + capper-shorthand aliases + FCS money-game opponents)", keys.length, 187);
+    // 187 -> 188: "central florida" for UCF (2026-12-19, "cbb Central Florida Knights +3" matched no school).
+    check("NCAAF list: 188 keys (138 FBS schools + capper-shorthand aliases + FCS money-game opponents)", keys.length, 188);
     check("NCAAF list: no duplicate keys", new Set(keys).size, keys.length);
 
     // (a) Every key resolves to NCAAF from realistic capper text (the key +
