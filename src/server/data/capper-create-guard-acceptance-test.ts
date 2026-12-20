@@ -108,7 +108,9 @@ for (const file of files) {
   for (const h of hits) offenders.push(`${r}:${h.line}  ${h.text}  [${h.name}]`);
 }
 check("no capper creation outside findOrCreateCapper (tests, seed-dev.ts, t2-harness/fixtures.ts excepted)", offenders.length === 0, "\n    " + offenders.join("\n    "));
-check("the helper still contains its one INSERT", helperHits === 1, `found ${helperHits}`);
+// Two: findOrCreateCapper's single-name insert, and copyCappersForRecipient's INSERT ... SELECT (the private-client
+// history copy), both ON CONFLICT on the index key.
+check("the helper still contains its two INSERTs", helperHits === 2, `found ${helperHits}`);
 for (const a of ALLOWLIST) {
   try {
     statSync(join(repoRoot, a));

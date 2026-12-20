@@ -212,6 +212,7 @@ model User {
   ingestReviewItems       IngestReviewItem[]
   pickRecipientsAsSource    PickRecipient[] @relation("PickRecipientSource")
   pickRecipientsAsRecipient PickRecipient[] @relation("PickRecipientTarget")
+  privateClient             PrivateClient?
   apiTokens                 ApiToken[]
   screenshotReadUsage       ScreenshotReadUsage[]
   liveSnapshots             LiveSnapshot[]
@@ -534,6 +535,9 @@ model Pick {
   // (migration 20260930090000_add_picks_capper_streak_index) - the /cappers Hottest/Coldest streak lookup.
   // Likewise NOT EXPRESSIBLE HERE: picks_ev_due_idx ON picks ("gameTime") WHERE "evStatus" IS NOT NULL AND
   //   "evT2DoneAt" IS NULL (migration 20261201140000_add_pick_ev_columns) - the ev-check cron's per-minute due query.
+  // Likewise NOT EXPRESSIBLE HERE: picks_user_source_pick_key UNIQUE ON picks ("userId", "sourcePickId") WHERE
+  //   "sourcePickId" IS NOT NULL (migration 20261219010000_private_client_member_copy) - one copy of a source pick per
+  //   account, what makes the private-client history copy (private-client-history.ts) safe to run twice.
   @@map("picks")
 }
 
@@ -2358,9 +2362,15 @@ model PrivateClient {
   id          String              @id @default(cuid())
   email       String              @unique // stored lower-case, trimmed
   status      PrivateClientStatus @default(ACTIVE)
-  historyFrom DateTime            @db.Date // first slate day the client sees; default 60 days before they were added
+  historyFrom DateTime            @db.Date // first slate day of the source's picks copied in at setup; default 30 days before they were added
   accessUntil DateTime // end of trial / paid period (UTC)
   note        String?
+  // The client's own account, linked at setup (on add if the account exists, else on their first sign-in). SetNull if
+  // the account is deleted; the email row stays.
+  userId      String?             @unique
+  user        User?               @relation(fields: [userId], references: [id], onDelete: SetNull)
+  setupAt     DateTime? // set once setup made them a pick recipient and copied the history; null = not set up yet
+  pausedAt    DateTime? // when the admin last paused the client; the start of the gap a resume fills
   createdAt   DateTime            @default(now())
   updatedAt   DateTime            @updatedAt
   payments    PrivateClientPayment[]
