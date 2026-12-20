@@ -377,6 +377,48 @@ async function main() {
     { sport: "NBA", game: "Los Angeles Lakers @ Minnesota Timberwolves", held: null, side: "HOME" }
   );
 
+  // ---- a card's date one day off, opponent named (2026-12-19) ----
+  // Porter PICKS, received 2026-12-19 20:32:48Z: "(vs Michigan State Spartans 12/20)" and "(vs Arizona Wildcats 12/20)"
+  // for games tipping Dec 19 (22:00Z, 23:30Z). Refused: the named day was matched exactly. With both teams named, a day
+  // either side now finds their game.
+  board = [
+    game(NCAAB, "Gonzaga Bulldogs", "Michigan State Spartans", "2026-12-19T22:00:00Z", { homeSpread: -1.5, total: 150.5 }),
+    game(NCAAB, "Arkansas Razorbacks", "Arizona Wildcats", "2026-12-19T23:30:00Z", { homeSpread: -7, total: 160.5 }),
+    game(NBA, "Boston Celtics", "Utah Jazz", "2026-12-19T02:00:00Z"),
+  ];
+  const dated = async (receivedAt: string, it: ReturnType<typeof item>) => {
+    nowMs = Date.parse(receivedAt);
+    const r = await resolveGameAndOdds(it, getOdds, { retryOnMiss: false });
+    return { sport: r.league.sportName, game: r.matched ? r.awayTeam + " @ " + r.homeTeam : null, side: r.pickedSide };
+  };
+  expect(
+    "Porter cbb Gonzaga +1.5 (vs Michigan State Spartans 12/20) -> Dec 19 Gonzaga @ Michigan State",
+    await dated("2026-12-19T20:32:48Z", item({ sportName: "NCAAB", betType: "SPREAD", description: "Gonzaga Bulldogs +1.5", raw: "cbb Gonzaga Bulldogs +1.5 (vs Michigan State Spartans 12/20)", teamNicknames: ["michigan state", "gonzaga"] })),
+    { sport: "NCAAB", game: "Gonzaga Bulldogs @ Michigan State Spartans", side: "AWAY" }
+  );
+  expect(
+    "Porter cbb Arkansas +7 (vs Arizona Wildcats 12/20) -> Dec 19 Arkansas @ Arizona",
+    await dated("2026-12-19T20:32:48Z", item({ sportName: "NCAAB", betType: "SPREAD", description: "Arkansas Razorbacks +7", raw: "cbb Arkansas Razorbacks +7 (vs Arizona Wildcats 12/20)", teamNicknames: ["arizona", "arkansas"] })),
+    { sport: "NCAAB", game: "Arkansas Razorbacks @ Arizona Wildcats", side: "AWAY" }
+  );
+  expect(
+    "one team named, date one day off -> still refused (no opponent to confirm it)",
+    (await dated("2026-12-19T20:32:48Z", item({ sportName: "NCAAB", betType: "SPREAD", description: "Gonzaga Bulldogs +1.5", raw: "cbb Gonzaga Bulldogs +1.5 12/20", teamNicknames: ["gonzaga"] }))).game,
+    null
+  );
+  expect(
+    "both teams named, date two days off -> still refused",
+    (await dated("2026-12-19T20:32:48Z", item({ sportName: "NCAAB", betType: "SPREAD", description: "Gonzaga Bulldogs +1.5", raw: "cbb Gonzaga Bulldogs +1.5 (vs Michigan State Spartans 12/21)", teamNicknames: ["michigan state", "gonzaga"] }))).game,
+    null
+  );
+  // A series sport: the same teams on back-to-back days, so the date stays exact.
+  board = [game("baseball_mlb", "St. Louis Cardinals", "Chicago Cubs", "2027-06-11T18:00:00Z")];
+  expect(
+    "MLB Cubs -1.5 (vs St. Louis Cardinals 6/12) with only the 6/11 game listed -> refused (series)",
+    (await dated("2027-06-11T15:00:00Z", item({ sportName: "MLB", betType: "SPREAD", description: "Chicago Cubs -1.5", raw: "Chicago Cubs -1.5 (vs St. Louis Cardinals 6/12)", teamNicknames: ["st. louis cardinals", "cubs"] }))).game,
+    null
+  );
+
   // ---- NFL / NBA shared city ----
   board = [
     game(NFL, "Philadelphia Eagles", "Dallas Cowboys", "2026-12-06T21:25:00Z", { homeSpread: 3.5, total: 46.5 }),
