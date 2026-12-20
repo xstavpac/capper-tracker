@@ -1,6 +1,7 @@
 // Grid Live's panel (GameDetailPanel): each team's column header and the "Away @ Home" line open that team's
-// profile through TeamLink. The record and pick count stay outside the link, a click reaches no parent, and an
-// unresolved (college) name or the Totals group stays plain text.
+// profile through TeamLink. The record and pick count stay outside the link, a click reaches no parent, and the
+// Totals group stays plain text. College names link through their own league's list (fetched only for a college
+// game); a name that list doesn't have stays plain text.
 //
 // The real components are rendered on a jsdom document; fetch and the server actions are replaced.
 // Run: npx tsx src/components/live/team-panel-links-acceptance-test.ts
@@ -24,13 +25,19 @@ function replaceModule(path: string, exports: Record<string, unknown>) {
 replaceModule("../../server/actions/picks", { getLeagueRecordsAction: async () => ({ records: {}, streaks: {}, last20: {} }) });
 replaceModule("../../server/actions/parlay-slip", { getSlipPickStatesAction: async () => ({}) });
 
-const team = (slug: string, displayName: string, shortName: string, abbreviation: string) => ({
-  sportKey: "basketball_nba", slug, displayName, shortName, abbreviation, aliases: [],
+const team = (slug: string, displayName: string, shortName: string, abbreviation: string, sportKey = "basketball_nba") => ({
+  sportKey, slug, displayName, shortName, abbreviation, aliases: [],
 });
 const profileRequests: string[] = [];
+const indexRequests: string[] = [];
 globalThis.fetch = (async (url: string) => {
   if (url === "/api/teams/index") {
+    indexRequests.push(url);
     return Response.json({ teams: [team("utah-jazz", "Utah Jazz", "Jazz", "UTA"), team("portland-trail-blazers", "Portland Trail Blazers", "Trail Blazers", "POR")] });
+  }
+  if (url === "/api/teams/index?league=basketball_ncaab") {
+    indexRequests.push(url);
+    return Response.json({ teams: [team("duke-blue-devils", "Duke Blue Devils", "Duke", "DUKE", "basketball_ncaab"), team("kansas-jayhawks", "Kansas Jayhawks", "Kansas", "KU", "basketball_ncaab")] });
   }
   profileRequests.push(url);
   return new Response("", { status: 404 });
@@ -119,10 +126,18 @@ async function main() {
   await React.act(async () => nba.root.unmount());
   nba.container.remove();
 
+  expect("an NBA-only page never loads a college list", indexRequests, ["/api/teams/index"]);
   const college = await mount({ homeTeam: "Duke Blue Devils", awayTeam: "Kansas Jayhawks" }, "basketball_ncaab", "NCAAB", []);
-  expect("a college game has no links", college.container.querySelectorAll("[data-team-link]").length, 0);
-  expect("its names are still printed", (college.container.querySelector("h2")?.textContent ?? "").includes("@"), true);
+  expect("a college game links both teams through the NCAAB list", links(college.container, "h2").map((l) => l.getAttribute("data-team-link")), ["kansas-jayhawks", "duke-blue-devils"]);
+  expect("the NCAAB list was fetched once", indexRequests, ["/api/teams/index", "/api/teams/index?league=basketball_ncaab"]);
+  await click(links(college.container, "h2")[0]);
+  expect("a college link asks for its NCAAB profile", profileRequests[profileRequests.length - 1], "/api/teams/profile?sport=basketball_ncaab&team=kansas-jayhawks");
+  await click(win.document.querySelectorAll("[data-team-profile-backdrop]")[0]);
   await React.act(async () => college.root.unmount());
+  const unknown = await mount({ homeTeam: "Grace Christian Tigers", awayTeam: "Kansas Jayhawks" }, "basketball_ncaab", "NCAAB", []);
+  expect("a college name the list doesn't have stays plain text", links(unknown.container, "h2").map((l) => l.getAttribute("data-team-link")), ["kansas-jayhawks"]);
+  expect("its names are still printed", (unknown.container.querySelector("h2")?.textContent ?? "").includes("Grace Christian Tigers"), true);
+  await React.act(async () => unknown.root.unmount());
 
   console.log(failures === 0 ? "\nAll checks passed." : `\n${failures} check(s) FAILED.`);
   process.exit(failures === 0 ? 0 : 1);

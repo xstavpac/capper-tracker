@@ -1,14 +1,16 @@
 "use client";
 
 import { useEffect, useState, type KeyboardEvent, type MouseEvent, type ReactNode, type SyntheticEvent } from "react";
-import { buildTeamIndex, matchTeam, toTeamSportKey, type TeamIndex } from "@/lib/team-identity";
+import { buildTeamIndex, isCollegeTeamLeague, matchTeam, toTeamSportKey, type TeamIndex } from "@/lib/team-identity";
 import { TeamProfileModal } from "@/components/teams/team-profile-modal";
 
 // A team name that opens the team profile modal. (sportKey, name): the league as an Odds API key or a label
 // ("icehockey_nhl" / "NHL") and the name as the page already prints it. Resolved with the same matching as
 // resolveTeam (lib/team-identity.ts) against the cached team list, fetched ONCE per page load and shared by every
-// TeamLink on it - no request per name. A name that doesn't resolve (college, an unknown or ambiguous name, a
-// league without profiles, the list not loaded yet) renders as plain text, exactly as before.
+// TeamLink on it - no request per name. The pro list and each college league's list (NCAAF, NCAAB) are separate
+// fetches, so a college list is only loaded on a page that shows a name from that league. A name that doesn't
+// resolve (an unknown or ambiguous name, a league without profiles, the list not loaded yet) renders as plain
+// text, exactly as before.
 //
 // It often sits inside a clickable card or row (a <button>, a <Link>), so it is a span with role="button", never
 // a nested <button>/<a>, and a click / double-click / key press on it is stopped (and, inside a link, its
@@ -16,20 +18,23 @@ import { TeamProfileModal } from "@/components/teams/team-profile-modal";
 
 type IndexTeam = { sportKey: string; slug: string; displayName: string; shortName: string; abbreviation: string; aliases: string[] };
 
-let indexPromise: Promise<TeamIndex<IndexTeam>> | null = null;
-function loadIndex(): Promise<TeamIndex<IndexTeam>> {
-  if (!indexPromise) {
-    indexPromise = fetch("/api/teams/index")
+// One promise per list: "" = the pro list, otherwise the college league's sportKey.
+const indexPromises = new Map<string, Promise<TeamIndex<IndexTeam>>>();
+function loadIndex(scope: string): Promise<TeamIndex<IndexTeam>> {
+  let p = indexPromises.get(scope);
+  if (!p) {
+    p = fetch(scope ? "/api/teams/index?league=" + encodeURIComponent(scope) : "/api/teams/index")
       .then(async (res) => {
         if (!res.ok) throw new Error(String(res.status));
         return buildTeamIndex(((await res.json()) as { teams: IndexTeam[] }).teams);
       })
       .catch((err) => {
-        indexPromise = null; // a later mount may retry
+        indexPromises.delete(scope); // a later mount may retry
         throw err;
       });
+    indexPromises.set(scope, p);
   }
-  return indexPromise;
+  return p;
 }
 
 // Names that didn't resolve on this page (league|name), for checking coverage from the console:
@@ -46,7 +51,7 @@ function useResolvedTeam(sportKey: string, name: string): IndexTeam | null {
   useEffect(() => {
     if (!league || !name) return;
     let live = true;
-    loadIndex().then(
+    loadIndex(isCollegeTeamLeague(league) ? league : "").then(
       (index) => {
         if (!live) return;
         const hit = matchTeam(index, league, name);
