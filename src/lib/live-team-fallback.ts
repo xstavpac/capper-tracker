@@ -33,7 +33,8 @@
 // separate matching implementation had the identical exposure, since #83
 // never touched this file (2026-09 follow-up).
 
-import { normalizeForGrouping, teamPhraseRegex, isPlayerPropSurnameCollision } from "@/lib/parse-catalog";
+import { normalizeForGrouping, teamPhraseRegex, isPlayerPropSurnameCollision, hasNoSubject } from "@/lib/parse-catalog";
+import { teamShortName } from "@/lib/team-abbreviations";
 import { isTeamTotalText, isOverShorthand, isUnderShorthand, stripOverUnderMarket } from "@/lib/bet-line";
 
 export type LiveTeam = {
@@ -57,7 +58,7 @@ export type LineResolution =
       // from that same feed, so it matches the game exactly.
       nickname: string;
       matchedName: string;
-      via: "name" | "prefix" | "acronym";
+      via: "name" | "prefix" | "acronym" | "code";
     }
   | { status: "ambiguous"; matches: { sport: string; name: string }[] }
   | { status: "unresolved" };
@@ -172,7 +173,7 @@ export function resolveLineAgainstLiveTeams(line: string, liveTeams: LiveTeam[])
   }
 
   const matched = [...hits.values()];
-  if (matched.length === 0) return { status: "unresolved" };
+  if (matched.length === 0) return resolveTeamCode(line, keyed.map((k) => k.team));
   if (matched.length > 1) {
     return { status: "ambiguous", matches: matched.map((m) => ({ sport: m.team.sport, name: m.team.name })) };
   }
@@ -185,6 +186,28 @@ export function resolveLineAgainstLiveTeams(line: string, liveTeams: LiveTeam[])
     matchedName: team.name,
     via,
   };
+}
+
+// A pro team written only as its code with a line or market ("NYJ -4.5", "KC ML", "NE over 20.5 team total"), when
+// nothing else in the line named a team. The code alone can be two leagues' team ("KC": Chiefs and Royals), so it
+// resolves only when exactly one team on the slate answers to it, and only when the rest of the line names nothing
+// ("NY Mets ML" with the Mets off the slate is not a Knicks pick).
+function resolveTeamCode(line: string, teams: LiveTeam[]): LineResolution {
+  const answering = new Map<string, LiveTeam>();
+  for (const token of new Set(line.match(STANDALONE_ACRONYM) ?? [])) {
+    const rest = line.replace(new RegExp("(?<![A-Za-z0-9])" + token + "(?![A-Za-z0-9])", "g"), " ");
+    if (!hasNoSubject(rest)) continue;
+    for (const team of teams) {
+      if (teamShortName(team.name) === token && !isPlayerPropSurnameCollision(line, token.toLowerCase())) {
+        answering.set(team.sport + "|" + normalizeForGrouping(team.name), team);
+      }
+    }
+  }
+  const found = [...answering.values()];
+  if (found.length === 0) return { status: "unresolved" };
+  if (found.length > 1) return { status: "ambiguous", matches: found.map((t) => ({ sport: t.sport, name: t.name })) };
+  const team = found[0];
+  return { status: "resolved", sport: team.sport, nickname: team.name.toLowerCase(), matchedName: team.name, via: "code" };
 }
 
 // ---- minimal bet-text extraction ---------------------------------------------

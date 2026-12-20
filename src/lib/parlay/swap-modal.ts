@@ -12,8 +12,8 @@ export const SWAP_TAB_LABELS: Record<SwapTabKey, string> = { PRIMARY: "Primary",
 export const SWAP_TAB_HELP: Record<SwapTabKey, string> = {
   PRIMARY: "The same bet — other lines and cappers",
   HEDGE: "Same game — wins every way this leg loses",
-  PARTIAL: "Same game — wins in some of the ways this leg loses",
-  OTHER_GAMES: "Other picks on this game, then games not in your parlay",
+  PARTIAL: "Same game — wins in some of the ways this leg loses, plus player props on this game",
+  OTHER_GAMES: "Other picks on this game (not props), then games not in your parlay",
 };
 export const SWAP_EMPTY: Record<SwapTabKey, string> = {
   PRIMARY: "No Primary picks for this game",
