@@ -80,22 +80,44 @@ export function parseHistoryFromKey(raw: string, now: Date): string | null {
   return key;
 }
 
-// Where a private client lands after signing in, and the sign-in page's two sides.
-export const PORTAL_PATH = "/portal";
+// The sign-in page's two sides. A private client signs in like any member and lands on the regular site.
+export const CLIENT_HOME_PATH = "/dashboard";
+// The membership / pay page, and the one-time setup stop on a client's first sign-in. Both sit outside the (app)
+// group so the app layout can send clients there without a loop.
+export const MEMBERSHIP_PATH = "/membership";
+export const WELCOME_PATH = "/welcome";
+// The old read-only portal; its URLs only redirect now.
+export const LEGACY_PORTAL_PATH = "/portal";
+// The member site shows an active client a renew notice when this many days or fewer are left.
+export const PRIVATE_CLIENT_RENEW_NOTICE_DAYS = 5;
 export type SignInMode = "member" | "client";
 
-// /sign-in opens the Private client side for ?as=client, or when the sign-in was sent there from the portal
-// (?callbackUrl=/portal...); anything else opens Member.
+const CLIENT_CALLBACKS = [MEMBERSHIP_PATH, WELCOME_PATH, LEGACY_PORTAL_PATH];
+
+// /sign-in opens the Private client side for ?as=client, or when the sign-in was sent there from a client-only page
+// (?callbackUrl=/membership, /welcome, or an old /portal link); anything else opens Member.
 export function signInModeFromParams(as: string | null | undefined, callbackUrl: string | null | undefined): SignInMode {
   if (as === "client") return "client";
-  return callbackUrl === PORTAL_PATH || callbackUrl?.startsWith(`${PORTAL_PATH}/`) ? "client" : "member";
+  if (!callbackUrl) return "member";
+  return CLIENT_CALLBACKS.some((p) => callbackUrl === p || callbackUrl.startsWith(`${p}/`) || callbackUrl.startsWith(`${p}?`)) ? "client" : "member";
 }
 
-// Whether a signed-in email belongs in the portal instead of the regular app. The source account itself never
-// does, even if it were listed, so the admin can't lock himself out of his own site.
-export function belongsInPortal(email: string | null | undefined, listed: boolean): boolean {
+// Whether a signed-in email is a private client's. The source account itself never is, even if it were listed, so the
+// admin can't lock himself out of his own site.
+export function isPrivateClientEmail(email: string | null | undefined, listed: boolean): boolean {
   if (!email || !listed) return false;
   return normalizeClientEmail(email) !== PRIVATE_CLIENT_SOURCE_EMAIL;
+}
+
+// Where the member site sends a listed client before showing a page: the membership page while their access isn't
+// active (lapsed or paused), the one-time setup stop if setup hasn't run, else nowhere (they're a member like anyone).
+export function clientRedirect(
+  entry: { status: PrivateClientStatusValue; accessUntilMs: number; setUp: boolean },
+  now: Date
+): typeof MEMBERSHIP_PATH | typeof WELCOME_PATH | null {
+  if (clientAccess({ status: entry.status, accessUntil: new Date(entry.accessUntilMs) }, now) !== "active") return MEMBERSHIP_PATH;
+  if (!entry.setUp) return WELCOME_PATH;
+  return null;
 }
 
 // When copying to this client stopped, or null while it runs: the pause, or the end of access, whichever came first.

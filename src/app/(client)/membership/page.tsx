@@ -7,7 +7,8 @@ import { paymentStatusLabel } from "@/lib/nowpayments";
 import { formatEastern } from "@/lib/dates";
 import { CryptoPayButton } from "@/components/portal/crypto-pay-button";
 
-// The private client's membership page: where their access stands, and $50 for 30 more days by crypto (NOWPayments).
+// The private client's membership page (/membership): where their access stands, and $50 for 30 more days by crypto
+// (NOWPayments). A lapsed or paused client is sent here from every member page.
 // Card is shown as coming soon. Access is added by the payment notification, never by landing here with ?paid=1.
 export default async function MembershipPage({ searchParams }: { searchParams: { paid?: string } }) {
   const user = await requireUser();
@@ -24,13 +25,15 @@ export default async function MembershipPage({ searchParams }: { searchParams: {
   return (
     <div className="mx-auto max-w-xl space-y-6">
       <div>
-        <Link href="/portal" className="text-sm font-medium text-brand-700 hover:underline">
-          ← Back to picks
-        </Link>
+        {access === "active" && (
+          <Link href="/dashboard" className="text-sm font-medium text-brand-700 hover:underline">
+            ← Back to the site
+          </Link>
+        )}
         <h1 className="mt-3 text-2xl font-semibold text-slate-900">Membership</h1>
         <p className="mt-1 text-sm text-slate-600">
           {access === "active" && `Your access runs until ${until} (${left} ${left === 1 ? "day" : "days"} left).`}
-          {access === "expired" && `Your access ended on ${until}.`}
+          {access === "expired" && `Your access ended on ${until}. Pay below to pick up where you left off: the picks you missed are added back.`}
           {access === "paused" && "Your access is paused right now. Message the person who invited you."}
         </p>
       </div>

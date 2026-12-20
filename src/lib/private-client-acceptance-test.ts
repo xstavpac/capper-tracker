@@ -2,7 +2,8 @@
 // +30-day extensions, access state and days left, and the admin's history-start date check. Pure, no DB.
 //   npx tsx src/lib/private-client-acceptance-test.ts
 import {
-  belongsInPortal,
+  clientRedirect,
+  isPrivateClientEmail,
   clientAccess,
   PRIVATE_CLIENT_SOURCE_EMAIL,
   signInModeFromParams,
@@ -31,12 +32,21 @@ const NOW = new Date("2026-12-18T08:00:00.000Z");
 // Sign-in sides and portal routing.
 expect("sign-in opens Member by default", signInModeFromParams(null, null), "member");
 expect("?as=client opens Private client", signInModeFromParams("client", null), "client");
-expect("a bounce from /portal opens Private client", [signInModeFromParams(null, "/portal"), signInModeFromParams(null, "/portal/x")], ["client", "client"]);
-expect("other callbacks open Member", [signInModeFromParams(null, "/dashboard"), signInModeFromParams(null, "/portalx"), signInModeFromParams("member", "/picks")], ["member", "member", "member"]);
-expect("a listed email belongs in the portal", belongsInPortal("Client@Example.com", true), true);
-expect("an unlisted email does not", belongsInPortal("client@example.com", false), false);
-expect("no email never does", belongsInPortal(null, true), false);
-expect("the source account never does, even if listed", belongsInPortal(` ${PRIVATE_CLIENT_SOURCE_EMAIL.toUpperCase()} `, true), false);
+expect("a bounce from a client page opens Private client", [signInModeFromParams(null, "/membership"), signInModeFromParams(null, "/membership?paid=1"), signInModeFromParams(null, "/welcome"), signInModeFromParams(null, "/portal"), signInModeFromParams(null, "/portal/membership")], ["client", "client", "client", "client", "client"]);
+expect("other callbacks open Member", [signInModeFromParams(null, "/dashboard"), signInModeFromParams(null, "/portalx"), signInModeFromParams(null, "/membershipx"), signInModeFromParams("member", "/picks")], ["member", "member", "member", "member"]);
+expect("a listed email is a client's", isPrivateClientEmail("Client@Example.com", true), true);
+expect("an unlisted email is not", isPrivateClientEmail("client@example.com", false), false);
+expect("no email never is", isPrivateClientEmail(null, true), false);
+expect("the source account never is, even if listed", isPrivateClientEmail(` ${PRIVATE_CLIENT_SOURCE_EMAIL.toUpperCase()} `, true), false);
+{
+  const t = new Date("2026-12-19T12:00:00.000Z").getTime();
+  const now = new Date(t);
+  expect("active and set up: no redirect", clientRedirect({ status: "ACTIVE", accessUntilMs: t + 86400000, setUp: true }, now), null);
+  expect("active, not set up: setup stop", clientRedirect({ status: "ACTIVE", accessUntilMs: t + 86400000, setUp: false }, now), "/welcome");
+  expect("lapsed: membership page", clientRedirect({ status: "ACTIVE", accessUntilMs: t - 1, setUp: true }, now), "/membership");
+  expect("paused: membership page", clientRedirect({ status: "PAUSED", accessUntilMs: t + 86400000, setUp: true }, now), "/membership");
+  expect("lapsed beats not set up", clientRedirect({ status: "ACTIVE", accessUntilMs: t - 1, setUp: false }, now), "/membership");
+}
 
 expect("email is trimmed and lower-cased", normalizeClientEmail("  Client@Example.COM "), "client@example.com");
 expect("plausible emails", [isPlausibleEmail("a@b.co"), isPlausibleEmail("a@b"), isPlausibleEmail("a b@c.co"), isPlausibleEmail("")], [true, false, false, false]);
