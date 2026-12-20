@@ -3692,7 +3692,7 @@ function hasBetContent(text: string): boolean {
 }
 
 // A pro team written as its code ("NFL NYJ -4.5", "NBA PHX vs DEN over 228.5"). Read only through withCityTeams -
-// once a leading code or a section header settled the league and the lists found no team - and only as a standalone
+// once a leading code or a section header settled the league and the lists found at most one team - and only as a standalone
 // all-capitals token: a code alone can be two leagues' team ("KC" is the Chiefs and the Royals), and "ne" / "no" are
 // words. The import's live-schedule pass reads a code written with no league (live-team-fallback.ts).
 function codedTeams(text: string, sportName: string): string[] {
@@ -3715,13 +3715,15 @@ function codedTeams(text: string, sportName: string): string[] {
 // kept no team at all and never matched a game. A city already part of a found team ("Tampa Bay
 // Lightning") adds nothing, and neither does a player prop ("Dallas Goedert over
 // 4.5 receptions" is no Cowboys line) or a line already naming two teams. With no team found, a team code
-// ("NFL NYJ -4.5") is read first (codedTeams).
+// ("NFL KC -3", "NFL NYJ vs ARI") is read first (codedTeams).
 function withCityTeams(text: string, sportName: string, found: string[]): string[] {
   if (found.length >= 2 || sportName === "NCAAF" || sportName === "NCAAB") return found;
   if (parseNflNhlPlayerProp(text) ?? parseSupportedMlbProp(text) ?? parseSupportedNbaProp(text)) return found;
-  if (found.length === 0) {
-    const coded = codedTeams(text, sportName);
-    if (coded.length > 0) return coded.length > 2 ? found : coded;
+  const sameTeam = (a: string, b: string) => (TEAM_NICKNAME_CANONICAL[a] ?? a) === (TEAM_NICKNAME_CANONICAL[b] ?? b);
+  const coded = codedTeams(text, sportName).filter((c) => !found.some((f) => sameTeam(f, c)));
+  if (coded.length > 0) {
+    const named = [...found, ...coded];
+    return named.length > 2 ? found : named;
   }
   const out = [...found];
   for (const key of findAllAmbiguousNicknames(text)) {
