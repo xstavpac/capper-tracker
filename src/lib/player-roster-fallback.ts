@@ -82,7 +82,7 @@ export type RosterSport = "NFL" | "NHL" | "NBA";
 // the player(s) in `matches` - possibly just one) are the user's to settle by
 // choosing; an exact full-name collision stays unresolved, as it always has.
 export type PlayerPropResolution =
-  | { status: "resolved"; sport: RosterSport; team: string; playerName: string; via: "exact" | "fuzzy" | "surname" }
+  | { status: "resolved"; sport: RosterSport; team: string; playerName: string; via: "exact" | "fuzzy" | "surname" | "initial" }
   | { status: "ambiguous"; tier: "exact" | "near-miss" | "surname"; matches: PlayerCandidate[] }
   | { status: "unresolved" };
 
@@ -202,7 +202,23 @@ export function resolveNameAgainstRoster(
     return { status: "ambiguous", tier: "exact", matches: toCandidates(exact) };
   }
 
-  const fuzzy = distinctPlayers(roster.filter((p) => isLikelyDuplicateName(plain(p.playerName), typedName)));
+  // First initial + surname ("J Allen", "E. Wilson", "J.Allen"): the surname tier below, narrowed to the
+  // players whose first name starts with that letter. Same policy as a bare surname - one player resolves,
+  // two or more go to the complete-slate tiebreak and otherwise to the user, never a guess. Tried before
+  // the fuzzy tier, which would read "J Allen" as a near-miss of any Allen.
+  const initialMatch = typedName.match(/^([a-z])(?:\.\s*|\s+)([a-z].*)$/i);
+  if (initialMatch) {
+    const initial = initialMatch[1].toLowerCase();
+    const surname = normalizeName(initialMatch[2]);
+    const byInitial = distinctPlayers(
+      roster.filter(
+        (p) => normalizeName(plain(p.lastName)) === surname && foldDiacritics(p.firstName).trim().toLowerCase().startsWith(initial)
+      )
+    );
+    if (byInitial.length > 0) return pickBySurname(byInitial, slate, sport, "initial");
+  }
+
+  const fuzzy =distinctPlayers(roster.filter((p) => isLikelyDuplicateName(plain(p.playerName), typedName)));
   if (fuzzy.length > 0) {
     // A near-miss: resolved only when exactly one of them is in the pick's game.
     const inGame = slate?.nearMissTeams ? fuzzy.filter((p) => slate.nearMissTeams!.includes(p.team)) : [];
@@ -224,23 +240,31 @@ export function resolveNameAgainstRoster(
     // lastName is literally "Walker III", not "Walker"), so a bare "Walker"
     // needs the same stripping applied on this side of the comparison too.
     const bySurname = distinctPlayers(roster.filter((p) => normalizeName(plain(p.lastName)) === normalizedTyped));
-    if (bySurname.length === 1) {
-      return { status: "resolved", sport, team: bySurname[0].team, playerName: bySurname[0].playerName, via: "surname" };
-    }
-    if (bySurname.length > 1) {
-      // The one automatic tiebreak: a complete slate on which exactly one
-      // candidate's team plays. Anything else is the user's call.
-      if (slate?.complete) {
-        const playing = bySurname.filter((p) => slate.teams.includes(p.team));
-        if (playing.length === 1) {
-          return { status: "resolved", sport, team: playing[0].team, playerName: playing[0].playerName, via: "surname" };
-        }
-      }
-      return { status: "ambiguous", tier: "surname", matches: toCandidates(bySurname) };
-    }
+    if (bySurname.length > 0) return pickBySurname(bySurname, slate, sport);
   }
 
   return { status: "unresolved" };
+}
+
+// The surname tiers' answer for 1+ candidates: one resolves; 2+ resolve only by
+// the one automatic tiebreak - a complete slate on which exactly one candidate's
+// team plays. Anything else is the user's call.
+function pickBySurname(
+  candidates: RosterPlayer[],
+  slate: SlateContext | undefined,
+  sport: RosterSport,
+  via: "surname" | "initial" = "surname"
+): PlayerPropResolution {
+  if (candidates.length === 1) {
+    return { status: "resolved", sport, team: candidates[0].team, playerName: candidates[0].playerName, via };
+  }
+  if (slate?.complete) {
+    const playing = candidates.filter((p) => slate.teams.includes(p.team));
+    if (playing.length === 1) {
+      return { status: "resolved", sport, team: playing[0].team, playerName: playing[0].playerName, via };
+    }
+  }
+  return { status: "ambiguous", tier: "surname", matches: toCandidates(candidates) };
 }
 
 // Passing touchdowns (PASS_TDS) - and pass attempts, completions and interceptions thrown, graded from
@@ -254,7 +278,7 @@ export function resolveNameAgainstRoster(
 // player) instead of just "unresolved", and applies the "has a game in the window" check when the live
 // slate is known: a QB whose team isn't on the NFL schedule/odds board can't be matched to a game anyway.
 export type PassTdResolution =
-  | { status: "resolved"; team: string; playerName: string; via: "exact" | "fuzzy" | "surname" }
+  | { status: "resolved"; team: string; playerName: string; via: "exact" | "fuzzy" | "surname" | "initial" }
   | { status: "ambiguous"; tier: "surname" | "near-miss"; matches: PlayerCandidate[] }
   | { status: "failed"; reason: string };
 

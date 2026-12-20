@@ -536,7 +536,7 @@ export function recoverUnresolvedLines(
         capperName,
         sportName: res.sport,
         description: withGameNumberSuffix(
-          res.via === "fuzzy" || (res.via === "surname" && /\s/.test(nhlTyped)) ? withRosterName(parsed.cleanDescription, nhlTyped, res.playerName) : parsed.cleanDescription,
+          res.via === "fuzzy" || res.via === "initial" || (res.via === "surname" && /\s/.test(nhlTyped)) ? withRosterName(parsed.cleanDescription, nhlTyped, res.playerName) : parsed.cleanDescription,
           gameNumber
         ),
         betType: parsed.betType,
@@ -616,7 +616,7 @@ export function recoverUnresolvedLines(
           continue;
         }
         team = qb.team;
-        if (qb.via === "fuzzy") rosterName = qb.playerName;
+        if (qb.via === "fuzzy" || qb.via === "initial") rosterName = qb.playerName;
       } else {
         const res = resolvePlayerPropAgainstRoster(body, roster, slateFor("NFL"));
         if (res.status === "ambiguous" && (res.tier === "surname" || res.tier === "near-miss")) {
@@ -631,7 +631,7 @@ export function recoverUnresolvedLines(
         }
         team = res.team;
         // The pick text takes the roster's name for a typo, a multi-word surname or an alias ("CMC").
-        if (res.via === "fuzzy" || (res.via === "surname" && /\s/.test(typed)) || nflPlayerAliasName(typed) !== null) rosterName = res.playerName;
+        if (res.via === "fuzzy" || res.via === "initial" || (res.via === "surname" && /\s/.test(typed)) || nflPlayerAliasName(typed) !== null) rosterName = res.playerName;
       }
 
       const parsed = parsePickText(lineForParsing, "NFL");
