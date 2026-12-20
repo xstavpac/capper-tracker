@@ -47,6 +47,8 @@ const LEAGUE_LABEL: Record<string, string> = {
   americanfootball_nfl: "NFL",
   baseball_mlb: "MLB",
   basketball_wnba: "WNBA",
+  americanfootball_ncaaf: "NCAAF",
+  basketball_ncaab: "NCAAB",
 };
 export const leagueLabel = (sportKey: string) => LEAGUE_LABEL[sportKey] ?? sportKey.toUpperCase();
 

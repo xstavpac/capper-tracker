@@ -12,7 +12,7 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
 // Team data from ESPN's core API (see vercel.json for the nightly schedule), in order:
-//   teams - the pro `teams` table (team-seed.ts). Idempotent; writes only changed rows.
+//   teams - the `teams` table, pro leagues then NCAAF / NCAAB (team-seed.ts). Idempotent; writes only changed rows.
 //   lines - team_game_lines (team-lines.ts): resumes the current season's backfill / nightly top-up where it
 //           left off and stops at LINES_BUDGET_MS, well inside maxDuration. A run that ends "partial" just
 //           continues on the next run.
@@ -28,9 +28,9 @@ export const maxDuration = 300;
 //           profiles cache tag is busted once.
 const STEPS = ["teams", "lines", "profiles"] as const;
 type Step = (typeof STEPS)[number];
-// Measured from the run's start: leaves ~130 s of maxDuration for the profiles step (~280 ESPN reads, 8 in
-// flight) plus slack.
-const LINES_BUDGET_MS = 170_000;
+// Measured from the run's start: leaves ~150 s of maxDuration for the profiles step (~280 pro + ~1,250 college
+// ESPN reads, 8 in flight) plus slack. Only a backfill ever reaches it: a normal nightly run takes seconds.
+const LINES_BUDGET_MS = 150_000;
 
 export async function GET(req: Request) {
   if (!isAuthorizedCronRequest(req.headers.get("authorization"), process.env.CRON_SECRET)) {
@@ -92,7 +92,7 @@ async function run(steps: Set<Step>): Promise<Response> {
       finalsWrittenByLeague: Object.fromEntries((linesOutcomes ?? []).map((l) => [l.league, l.finalsWritten])),
     });
     if (profiles.some((p) => p.written > 0)) revalidateTag(cacheKeys.teamProfilesTag());
-    for (const p of profiles) console.log(`[team-data] profiles ${p.league}: ${p.status} written=${p.written} failed=${p.failedTeams}${p.reason ? " (" + p.reason + ")" : ""}`);
+    for (const p of profiles) console.log(`[team-data] profiles ${p.league}: ${p.status} written=${p.written} failed=${p.failedTeams}${p.noRecord ? " noRecord=" + p.noRecord : ""}${p.reason ? " (" + p.reason + ")" : ""}`);
     body.profiles = { leagues: profiles };
     ok &&= profiles.every((p) => p.status !== "failed");
   }
