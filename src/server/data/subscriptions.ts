@@ -27,7 +27,22 @@ export async function getSubscriptionForUser(userId: string) {
   return prisma.subscription.findUnique({ where: { userId } });
 }
 
+// A private client (server/data/private-clients.ts) whose access is running is a full member for that time: Pro,
+// whatever their own plan. One indexed read of their private_clients row (unique on userId); null-safe for a db
+// handle without that model (a test double).
+export async function hasActivePrivateClientAccess(
+  db: { privateClient?: { findFirst: (args: Prisma.PrivateClientFindFirstArgs) => Promise<{ id: string } | null> } },
+  userId: string,
+  now: Date = new Date()
+): Promise<boolean> {
+  if (!db.privateClient) return false;
+  const row = await db.privateClient.findFirst({ where: { userId, status: "ACTIVE", accessUntil: { gt: now } }, select: { id: true } });
+  return row !== null;
+}
+
 export type Entitlements = {
+  // true while a private client's access is running (tier is then PRO)
+  privateClient: boolean;
   tier: Tier;
   planOnFile: Tier; // what they last paid for, even if currently not entitled (e.g. lapsed)
   status: string;
@@ -44,8 +59,11 @@ export type Entitlements = {
 export async function getEntitlementsForUser(userId: string): Promise<Entitlements> {
   const sub = await getSubscriptionForUser(userId);
   const state = toSubscriptionState(sub);
-  const tier = resolveEffectiveTier(state);
+  const paidTier = resolveEffectiveTier(state);
+  const privateClient = paidTier !== "PRO" && (await hasActivePrivateClientAccess(prisma, userId));
+  const tier: Tier = privateClient ? "PRO" : paidTier;
   return {
+    privateClient,
     tier,
     planOnFile: (sub?.plan as Tier) ?? "FREE",
     status: sub?.status ?? "active",
@@ -86,6 +104,8 @@ export async function canTrackPick(userId: string, additionalPicks = 1): Promise
 
   const pickCount = await countPicksForLimit(prisma, userId);
   if (pickCount + additionalPicks > FREE_PICK_LIMIT) {
+    // Only over the limit is it worth asking: an active private client has no limit (their copies alone pass it).
+    if (await hasActivePrivateClientAccess(prisma, userId)) return { allowed: true, tier: "PRO" };
     return {
       allowed: false,
       tier,
@@ -256,7 +276,8 @@ export async function insertPicksInTransaction(
 
   if (tier === "FREE") {
     const pickCount = await countPicksForLimit(tx, userId);
-    if (pickCount + rowCount > FREE_PICK_LIMIT) {
+    // An active private client has no limit; asked only when the count would refuse, so other inserts read nothing more.
+    if (pickCount + rowCount > FREE_PICK_LIMIT && !(await hasActivePrivateClientAccess(tx, userId))) {
       const remaining = Math.max(0, FREE_PICK_LIMIT - pickCount);
       return {
         allowed: false,

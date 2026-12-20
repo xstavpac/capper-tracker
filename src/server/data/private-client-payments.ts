@@ -44,8 +44,8 @@ export async function startCryptoCheckout(rawEmail: string, origin: string, now:
       priceUsd: PRIVATE_CLIENT_PRICE_USD,
       description: `Bettingview private client, ${PRIVATE_CLIENT_PERIOD_DAYS} days`,
       ipnCallbackUrl: `${origin}/api/webhooks/nowpayments`,
-      successUrl: `${origin}/portal/membership?paid=1`,
-      cancelUrl: `${origin}/portal/membership`,
+      successUrl: `${origin}/membership?paid=1`,
+      cancelUrl: `${origin}/membership`,
     });
     await prisma.privateClientPayment.update({
       where: { id: payment.id },

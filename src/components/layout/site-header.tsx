@@ -72,9 +72,12 @@ export function SiteHeader({
   showAdminOps = false,
   reviewCount = 0,
   adminAlertCount = 0,
+  privateClient = false,
 }: {
   user: HeaderUser;
   showAdminOps?: boolean;
+  // A private client: the menu's Plans & Billing row becomes Membership (their $50 / 30 days page).
+  privateClient?: boolean;
   // Leagues in Feed health's ⚠ Check feed; a count badge on the menu's Admin item (admins only).
   adminAlertCount?: number;
   // Pending Telegram-ingest review items; a badge on Drop Catalog (the link to the Catalog Import page).
@@ -214,7 +217,7 @@ export function SiteHeader({
         </div>
       </div>
 
-      {open && <HeaderMenu ref={menuRef} id={menuId} user={user} showAdminOps={showAdminOps} adminAlertCount={adminAlertCount} slipSize={slipSize} onNavigate={() => setOpen(false)} />}
+      {open && <HeaderMenu ref={menuRef} id={menuId} user={user} showAdminOps={showAdminOps} adminAlertCount={adminAlertCount} slipSize={slipSize} privateClient={privateClient} onNavigate={() => setOpen(false)} />}
     </div>
     </header>
   );

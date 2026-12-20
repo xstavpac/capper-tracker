@@ -96,13 +96,15 @@ type HeaderMenuProps = {
   // Leagues in Feed health's ⚠ Check feed - the count badge on Admin.
   adminAlertCount?: number;
   slipSize: number;
+  // A private client sees Membership in place of Plans & Billing.
+  privateClient?: boolean;
   onNavigate: () => void;
 };
 
 // The hamburger's dropdown. Opening, closing (outside click, Esc, route
 // change) and placement are SiteHeader's; this is the card's content.
 export const HeaderMenu = forwardRef<HTMLDivElement, HeaderMenuProps>(function HeaderMenu(
-  { id, user, showAdminOps, adminAlertCount = 0, slipSize, onNavigate },
+  { id, user, showAdminOps, adminAlertCount = 0, slipSize, privateClient = false, onNavigate },
   ref
 ) {
   const pathname = usePathname();
@@ -162,10 +164,17 @@ export const HeaderMenu = forwardRef<HTMLDivElement, HeaderMenuProps>(function H
         </div>
       )}
 
-      <Link href="/pricing" onClick={onNavigate} className={linkRow("/pricing")}>
-        <PricingIcon className={ICON} />
-        <span className="flex-1">Plans &amp; Billing</span>
-      </Link>
+      {privateClient ? (
+        <Link href="/membership" onClick={onNavigate} className={linkRow("/membership")}>
+          <PricingIcon className={ICON} />
+          <span className="flex-1">Membership</span>
+        </Link>
+      ) : (
+        <Link href="/pricing" onClick={onNavigate} className={linkRow("/pricing")}>
+          <PricingIcon className={ICON} />
+          <span className="flex-1">Plans &amp; Billing</span>
+        </Link>
+      )}
 
       {showAdminOps && (
         <Link href="/admin" onClick={onNavigate} className={linkRow("/admin")}>

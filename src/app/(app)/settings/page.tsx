@@ -1,11 +1,15 @@
 import { requireUser } from "@/server/auth";
-import { getEntitlementsForUser, getSubscriptionForUser } from "@/server/data/subscriptions";
+import {
+  getEntitlementsForUser,
+  getSubscriptionForUser,
+} from "@/server/data/subscriptions";
 import { BillingSummary } from "@/components/billing/billing-summary";
 import { ThemeToggle } from "@/components/settings/theme-toggle";
 import { BugReportCard } from "@/components/settings/bug-report-card";
 import { ApiTokensPanel } from "@/components/settings/api-tokens-panel";
 import { listApiTokensForUser } from "@/server/data/api-tokens";
 import { formatEastern } from "@/lib/dates";
+import Link from "next/link";
 
 export default async function SettingsPage() {
   const user = await requireUser();
@@ -19,19 +23,40 @@ export default async function SettingsPage() {
     <div className="mx-auto max-w-5xl">
       <h1 className="mb-6 text-xl font-semibold">Settings</h1>
 
-      <div className="mb-6">
-        <BillingSummary
-          tier={entitlements.tier}
-          status={entitlements.status}
-          cancelAtPeriodEnd={entitlements.cancelAtPeriodEnd}
-          currentPeriodEnd={
-            entitlements.currentPeriodEnd
-              ? formatEastern(entitlements.currentPeriodEnd, { month: "short", day: "numeric", year: "numeric" })
-              : null
-          }
-          hasStripeCustomer={Boolean(subscription?.stripeCustomerId)}
-        />
-      </div>
+      {entitlements.privateClient ? (
+        <div className="mb-6 rounded-xl border border-border bg-card p-4">
+          <p className="text-sm font-medium text-foreground">
+            Private client membership
+          </p>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Full access while your membership runs.{" "}
+            <Link
+              href="/membership"
+              className="font-medium text-brand-600 hover:underline"
+            >
+              See or extend your membership
+            </Link>
+          </p>
+        </div>
+      ) : (
+        <div className="mb-6">
+          <BillingSummary
+            tier={entitlements.tier}
+            status={entitlements.status}
+            cancelAtPeriodEnd={entitlements.cancelAtPeriodEnd}
+            currentPeriodEnd={
+              entitlements.currentPeriodEnd
+                ? formatEastern(entitlements.currentPeriodEnd, {
+                    month: "short",
+                    day: "numeric",
+                    year: "numeric",
+                  })
+                : null
+            }
+            hasStripeCustomer={Boolean(subscription?.stripeCustomerId)}
+          />
+        </div>
+      )}
 
       <div className="mb-6">
         <ThemeToggle />

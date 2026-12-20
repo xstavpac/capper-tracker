@@ -1,6 +1,8 @@
 import { requireUser } from "@/server/auth";
 import { getEntitlementsForUser } from "@/server/data/subscriptions";
 import { PricingCards } from "@/components/billing/pricing-cards";
+import { redirect } from "next/navigation";
+import { MEMBERSHIP_PATH } from "@/lib/private-client";
 
 export default async function PricingPage({
   searchParams,
@@ -9,6 +11,8 @@ export default async function PricingPage({
 }) {
   const user = await requireUser();
   const entitlements = await getEntitlementsForUser(user.id);
+  // A private client's plan is their membership ($50 / 30 days), not a Stripe plan.
+  if (entitlements.privateClient) redirect(MEMBERSHIP_PATH);
   // Only a test-mode key (sk_test_...) gets the "no real charges" line, so
   // going live is an env var change with no code change.
   const testMode = process.env.STRIPE_SECRET_KEY?.startsWith("sk_test_") ?? false;

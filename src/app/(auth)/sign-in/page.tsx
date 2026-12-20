@@ -7,12 +7,12 @@ import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { GoogleIcon } from "@/components/auth/google-icon";
 import { XIcon } from "@/components/auth/x-icon";
 import { LandingBackdrop } from "@/components/marketing/landing-backdrop";
-import { PORTAL_PATH, signInModeFromParams, type SignInMode } from "@/lib/private-client";
+import { CLIENT_HOME_PATH, signInModeFromParams, type SignInMode } from "@/lib/private-client";
 
 // One panel, two sides: Member (Google, X, email and password, Get started free) and Private client (invitation
 // only: email and password, plus a first-time "set your password" step). Same video backdrop as the landing page.
-// The Private client side only changes where a sign-in lands (/portal); who may use the portal is checked there,
-// against the list in /admin > Private clients, never here.
+// Both sides sign in the same way and land on the regular site: a private client is a full member. Whether an email
+// is a private client is checked by the app layout, against the list in /admin > Private clients, never here.
 
 const INPUT_CLASS =
   "h-[46px] w-full rounded-[10px] border border-slate-300 bg-white px-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-brand-600 focus:outline-none focus:ring-1 focus:ring-brand-600";
@@ -27,12 +27,11 @@ function friendlyError(message: string) {
 function SignInPanel() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  // ?as=client, or a bounce from /portal, opens the Private client side.
+  // ?as=client, or a bounce from a client page (/membership, /welcome, an old /portal link), opens the Private client side.
   const [mode, setMode] = useState<SignInMode>(() =>
     signInModeFromParams(searchParams.get("as"), searchParams.get("callbackUrl"))
   );
-  const memberCallback = searchParams.get("callbackUrl") || "/dashboard";
-  const callbackUrl = mode === "client" ? PORTAL_PATH : memberCallback;
+  const callbackUrl = searchParams.get("callbackUrl") || CLIENT_HOME_PATH;
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -81,8 +80,8 @@ function SignInPanel() {
   }
 
   // A private client's first visit: they make a password with the email Stav listed. Supabase sends its usual
-  // confirmation mail, whose link lands on /portal. Whether the email is listed is checked at /portal, so this form
-  // never reveals who is or isn't a client.
+  // confirmation mail, whose link lands on the site. Whether the email is listed is checked by the app layout, so this
+  // form never reveals who is or isn't a client.
   async function handleSetPassword(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
@@ -91,7 +90,7 @@ function SignInPanel() {
     const { data, error: signUpError } = await supabase.auth.signUp({
       email,
       password,
-      options: { emailRedirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(PORTAL_PATH)}` },
+      options: { emailRedirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(callbackUrl)}` },
     });
     setLoading(null);
     if (signUpError) {
@@ -100,7 +99,7 @@ function SignInPanel() {
     }
     // A session comes back at once only when email confirmation is off in Supabase.
     if (data.session) {
-      router.push(PORTAL_PATH);
+      router.push(callbackUrl);
       router.refresh();
     } else {
       setCheckEmail(true);
@@ -182,7 +181,7 @@ function SignInPanel() {
           <div className="mt-6 rounded-xl bg-slate-50 p-4 text-sm text-slate-600">
             <p className="font-medium text-slate-900">Check your email</p>
             <p className="mt-1">
-              We sent a confirmation link to {email}. Open it to finish, and you&apos;ll land in your portal. If this
+              We sent a confirmation link to {email}. Open it to finish, and you&apos;ll land in your account. If this
               email already had a password, sign in with that instead.
             </p>
             <button
@@ -247,7 +246,7 @@ function SignInPanel() {
                 : isClient
                   ? firstTime
                     ? "Set password"
-                    : "Sign in to portal"
+                    : "Sign in"
                   : "Sign in"}
             </button>
           </form>

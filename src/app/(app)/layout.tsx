@@ -7,8 +7,9 @@ import { ParlayPoolProvider } from "@/components/parlay/parlay-pool-context";
 import { getLiveTickerGames } from "@/server/data/live-ticker";
 import { redirect } from "next/navigation";
 import { requireUser } from "@/server/auth";
+import Link from "next/link";
 import { findPrivateClientEntry } from "@/server/data/private-clients";
-import { belongsInPortal, PORTAL_PATH } from "@/lib/private-client";
+import { clientRedirect, daysLeft, isPrivateClientEmail, MEMBERSHIP_PATH, PRIVATE_CLIENT_RENEW_NOTICE_DAYS } from "@/lib/private-client";
 import { getPendingReviewCount } from "@/server/data/ingest-review-queue";
 import { getNavFeatureFlags, ADMIN_OPS_CONSOLE_FLAG_KEY } from "@/server/data/feature-flags";
 import { getFeedHealthSummary } from "@/server/data/feed-health";
@@ -22,9 +23,17 @@ export const dynamic = "force-dynamic";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const [user, tickerGames] = await Promise.all([requireUser(), getLiveTickerGames()]);
-  // A private client (an email listed in /admin > Private clients) only ever sees the portal, never the app.
+  // A private client (an email listed in /admin > Private clients) is a full member while their access runs. Lapsed or
+  // paused, they go to the membership page; on their first visit with access, to the one-time setup stop (/welcome).
   // The lookup reads the one cached client list (server/data/private-clients.ts), so it adds no query per page.
-  if (belongsInPortal(user.email, (await findPrivateClientEntry(user.email)) !== null)) redirect(PORTAL_PATH);
+  const now = new Date();
+  const listed = await findPrivateClientEntry(user.email);
+  const client = listed && isPrivateClientEmail(user.email, true) ? listed : null;
+  if (client) {
+    const to = clientRedirect(client, now);
+    if (to) redirect(to);
+  }
+  const clientDaysLeft = client ? daysLeft(new Date(client.accessUntilMs), now) : null;
   // Admin menu-item visibility only, from the shared flag snapshot (no per-request
   // query). The gated pages do their own uncached check - see feature-flags.ts.
   // Pending Telegram-ingest review items for the Catalog Import badge: a cached per-user count, never a per-render query.
@@ -47,7 +56,16 @@ export default async function AppLayout({ children }: { children: React.ReactNod
             showAdminOps={showAdminOps}
             reviewCount={reviewCount}
             adminAlertCount={adminAlertCount}
+            privateClient={client !== null}
           />
+          {clientDaysLeft !== null && clientDaysLeft <= PRIVATE_CLIENT_RENEW_NOTICE_DAYS && (
+            <div className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-center text-sm text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+              Your access ends in {clientDaysLeft} {clientDaysLeft === 1 ? "day" : "days"}.{" "}
+              <Link href={MEMBERSHIP_PATH} className="font-semibold underline">
+                Extend for 30 days
+              </Link>
+            </div>
+          )}
           {/* Full width. Below md the bottom padding also clears the fixed tab bar. Its padding (p-4, md:p-8) is what ThemedPage's backdrop cancels - see themed-page.tsx. */}
           <main className="flex-1 bg-background p-4 max-md:pb-[calc(56px+env(safe-area-inset-bottom)+16px)] md:p-8">{children}</main>
           <MobileTabBar />
