@@ -88,6 +88,25 @@ const NCAAF_DAY = [score("401874295", "BYU Cougars", "Indiana Hoosiers", "2026-1
   expect("(a) ...today's game @ UIC, never North Carolina's", dayGame("basketball_ncaab", clt.teams, "2026-12-18T15:48:29Z", NCAAB_DAY), "401925825");
 }
 
+// ---- (a2) 2026-12-19 ----
+// "cbb Central Florida Knights +3" (ANDERSPICKS): ESPN's school is "UCF", and "Central Florida" was no key. Game: Virginia
+// Tech @ UCF, 2026-12-19T21:30Z. "ncaaf Towson Tigers +6 (vs George Mason Patriots)" (Caruso): George Mason plays no
+// football, so the line can only be basketball. Game: Towson @ George Mason, 2026-12-19T20:30Z.
+{
+  const DEC19 = [
+    score("401-ucf", "UCF Knights", "Virginia Tech Hokies", "2026-12-19T21:30Z"),
+    score("401920081", "George Mason Patriots", "Towson Tigers", "2026-12-19T20:30Z"),
+  ];
+  const ucf = parsedTeams("cbb Central Florida Knights +3 2u");
+  expect("(a2) Central Florida Knights -> NCAAB UCF", ucf, { sport: "NCAAB", teams: ["ucf knights"] });
+  expect("(a2) ...that day's game vs Virginia Tech", dayGame("basketball_ncaab", ucf.teams, "2026-12-19T15:47:17Z", DEC19), "401-ucf");
+  expect("(a2) Central Florida in football reads UCF too", parsedTeams("ncaaf Central Florida Knights +3").teams, ["ucf knights"]);
+  const towson = parsedTeams("ncaaf Towson Tigers +6 (vs George Mason Patriots)");
+  expect("(a2) ncaaf Towson vs George Mason -> NCAAB (George Mason plays no football)", towson.sport, "NCAAB");
+  expect("(a2) ...Towson @ George Mason", dayGame("basketball_ncaab", towson.teams, "2026-12-19T15:52:53Z", DEC19), "401920081");
+  expect("(a2) an ncaaf line on two football schools keeps its code", parsedTeams("ncaaf BYU Cougars +1.5 (vs Indiana Hoosiers)").sport, "NCAAF");
+}
+
 // ---- (b) another spelling + the school's own mascot ----
 expect("(b) UNC Charlotte 49ers", parsedTeams("cbb UNC Charlotte 49ers +3").teams, ["charlotte 49ers"]);
 expect("(b) Brigham Young Cougars in basketball", parsedTeams("cbb Brigham Young Cougars -4").teams, ["byu cougars"]);

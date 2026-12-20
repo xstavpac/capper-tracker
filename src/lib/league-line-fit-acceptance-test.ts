@@ -148,10 +148,27 @@ expect(
   decideLeague("NCAAB", "NCAAB", [{ sport: "NCAAB", hasGame: false, fit: "unknown", bothTeams: true }, { sport: "NCAAF", hasGame: true, fit: "unknown", bothTeams: true }], spread(4)).kind,
   "switch"
 );
+// 2026-12-20: the code's league with no game at all only ever refused the pick ("ncaaf Kentucky Wildcats -1", a
+// basketball game). The other league's game is taken unless its posted line rules the number out.
 expect(
-  "one team named, only the football game -> the code stands (as before)",
-  decideLeague("NCAAB", "NCAAB", [{ sport: "NCAAB", hasGame: false, fit: "unknown" }, { sport: "NCAAF", hasGame: true, fit: "unknown" }], spread(4)),
+  "one team named, only the football game, no line -> NCAAF (the code's league has no game)",
+  decideLeague("NCAAB", "NCAAB", [{ sport: "NCAAB", hasGame: false, fit: "unknown" }, { sport: "NCAAF", hasGame: true, fit: "unknown" }], spread(4)).kind,
+  "switch"
+);
+expect(
+  "ncaaf Kentucky -1, no football game, fits the basketball line -> NCAAB",
+  decideLeague("NCAAF", "NCAAF", [{ sport: "NCAAF", hasGame: false, fit: "unknown" }, { sport: "NCAAB", hasGame: true, fit: "fit" }], spread(-1)),
+  { kind: "switch", sport: "NCAAB", reason: "the NCAAF team has no game, and the line fits the NCAAB game" }
+);
+expect(
+  "no football game, the basketball line rules the number out -> the code stands (refused, as before)",
+  decideLeague("NCAAF", "NCAAF", [{ sport: "NCAAF", hasGame: false, fit: "unknown" }, { sport: "NCAAB", hasGame: true, fit: "no" }], spread(-14.5)),
   { kind: "keep" }
+);
+expect(
+  "no basketball game, a total impossible for football is not moved there",
+  decideLeague("NCAAB", "NCAAB", [{ sport: "NCAAB", hasGame: false, fit: "unknown" }, { sport: "NCAAF", hasGame: true, fit: "unknown" }], total(145.5)).kind === "switch",
+  false
 );
 expect("code's league fits, other says no -> the code's league", decideLeague("NCAAF", "NCAAF", [cand("NCAAF", "fit"), cand("NCAAB", "no")], spread(-6.5)), { kind: "keep" });
 expect("UCLA ML with only the basketball game -> keep", decideLeague("NCAAB", "NCAAB", [cand("NCAAB", "unknown"), cand("NCAAF", "unknown", false)], ml), { kind: "keep" });

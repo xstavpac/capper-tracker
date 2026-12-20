@@ -120,6 +120,7 @@ const NCAAB_ALIASES: Record<string, string[]> = {
   "William & Mary": ["william and mary", "w&m"],
 
   // FBS, spellings NCAAF_SCHOOLS doesn't carry
+  UCF: ["central florida"],
   BYU: ["brigham young"],
   // "UNC Charlotte" is the old formal name; without it "UNC" reads as North Carolina and the line names two teams.
   Charlotte: ["unc charlotte"],

@@ -419,6 +419,30 @@ async function main() {
     null
   );
 
+  // ---- a football code on a team with no football game (2026-12-19) ----
+  // PROPJOE, received 19:16:14Z: "ncaaf Kentucky Wildcats -1 10u" and "ncaaf Tulsa Golden Hurricane +12.5". Football was
+  // over for both; the games were basketball (North Carolina @ Kentucky 19:30Z, Utah State @ Tulsa 01:30Z next day).
+  // Refused: the code's league stood although it had no game. Kentucky's posted line is a stand-in, Tulsa has none.
+  board = [
+    game(NCAAB, "North Carolina Tar Heels", "Kentucky Wildcats", "2026-12-19T19:30:00Z", { homeSpread: -1, total: 152.5 }),
+    game(NCAAB, "Utah State Aggies", "Tulsa Golden Hurricane", "2026-12-20T01:30:00Z"),
+  ];
+  expect(
+    "PROPJOE ncaaf Kentucky Wildcats -1 -> NCAAB North Carolina @ Kentucky",
+    await run("2026-12-19T19:16:14Z", item({ sportName: "NCAAF", betType: "SPREAD", description: "Kentucky Wildcats -1", raw: "ncaaf Kentucky Wildcats -1 10u", teamNicknames: ["kentucky"] })),
+    { sport: "NCAAB", game: "North Carolina Tar Heels @ Kentucky Wildcats", held: null }
+  );
+  expect(
+    "PROPJOE ncaaf Tulsa +12.5 (no posted line) -> NCAAB Utah State @ Tulsa",
+    await run("2026-12-19T19:16:14Z", item({ sportName: "NCAAF", betType: "SPREAD", description: "Tulsa Golden Hurricane +12.5", raw: "ncaaf Tulsa Golden Hurricane +12.5", teamNicknames: ["tulsa"] })),
+    { sport: "NCAAB", game: "Utah State Aggies @ Tulsa Golden Hurricane", held: null }
+  );
+  expect(
+    "ncaaf Kentucky -14.5 against a posted basketball -1 -> not moved (refused as before)",
+    (await run("2026-12-19T19:16:14Z", item({ sportName: "NCAAF", betType: "SPREAD", description: "Kentucky Wildcats -14.5", raw: "ncaaf Kentucky Wildcats -14.5", teamNicknames: ["kentucky"] }))).sport,
+    "NCAAF"
+  );
+
   // ---- NFL / NBA shared city ----
   board = [
     game(NFL, "Philadelphia Eagles", "Dallas Cowboys", "2026-12-06T21:25:00Z", { homeSpread: 3.5, total: 46.5 }),
