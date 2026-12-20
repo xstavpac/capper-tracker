@@ -9,7 +9,7 @@
 import { prisma } from "@/lib/prisma";
 import { cacheKeys } from "@/lib/cache-keys";
 import { cachedByTag } from "@/server/data/cached";
-import { buildTeamIndex, matchTeam, PRO_TEAM_LEAGUES, type TeamIndex } from "@/lib/team-identity";
+import { buildTeamIndex, isCollegeTeamLeague, matchTeam, PRO_TEAM_LEAGUES, type TeamIndex } from "@/lib/team-identity";
 
 export type Team = {
   id: string;
@@ -44,6 +44,24 @@ export function loadTeams(): Promise<Team[]> {
       select: TEAM_SELECT,
       orderBy: [{ sportKey: "asc" }, { displayName: "asc" }],
     })
+  );
+}
+
+// One college league's rows (sportKey "americanfootball_ncaaf" / "basketball_ncaab"), cached apart from the pro
+// list so a page with only pro teams never loads them. ~365 rows x ~250 B (~90 KB) per Data Cache fill, shared by
+// all users, refreshed at most daily (and busted with the pro list when the seed writes). [] for any other key.
+export function loadCollegeTeams(sportKey: string): Promise<Team[]> {
+  if (!isCollegeTeamLeague(sportKey)) return Promise.resolve([]);
+  return cachedByTag(
+    cacheKeys.collegeTeams(sportKey),
+    TEAMS_TTL_SECONDS,
+    () =>
+      prisma.team.findMany({
+        where: { sportKey },
+        select: TEAM_SELECT,
+        orderBy: { displayName: "asc" },
+      }),
+    [cacheKeys.teams()]
   );
 }
 
