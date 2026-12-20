@@ -217,6 +217,9 @@ export function leadNickname(description: string, nicknames: string[]): string |
 // How long a line with no matching game waits before its one second look.
 export const UNMATCHED_RETRY_DELAY_MS = 1000;
 
+// Leagues where the same two teams meet on consecutive days (a series), so a date one day off can name another game.
+const SERIES_SPORT_KEYS = new Set(["baseball_mlb", "baseball_kbo", "baseball_npb", "icehockey_nhl"]);
+
 // day: the day rule (odds.ts resolveTokenDayGameFromFeeds) - the one game-matching rule for every entry path.
 function lookupGame(
   liveSportKey: string,
@@ -226,7 +229,12 @@ function lookupGame(
   day: TokenDayMatch,
   referenceTime: Date
 ): Promise<ScheduleCandidateResult> {
-  if (nicknames.length >= 2) return resolveGameForTeams(liveSportKey, nicknames[0], nicknames[1], { gameNumber, getOdds, day, referenceTime });
+  if (nicknames.length >= 2) {
+    // Both teams named: a named day one off still finds their game (a card's date, 2026-12-19 Porter PICKS: "12/20" on
+    // Dec 19 games). Not in the series sports, where the same two teams play on back-to-back days.
+    const twoTeamDay = day.namedDay && !SERIES_SPORT_KEYS.has(liveSportKey) ? { ...day, namedDayTolerance: 1 } : day;
+    return resolveGameForTeams(liveSportKey, nicknames[0], nicknames[1], { gameNumber, getOdds, day: twoTeamDay, referenceTime });
+  }
   if (nicknames.length === 1) return resolveGameForNickname(liveSportKey, nicknames[0], { gameNumber, getOdds, day, referenceTime });
   return Promise.resolve({ game: null, doubleheaderBothLegsFinal: false });
 }

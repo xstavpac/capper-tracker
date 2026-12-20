@@ -2885,7 +2885,10 @@ function lateNightLiveGames(teamScores: ScoreGame[], referenceTime: Date, day: T
 // The day rule every import path matches by (ResolveGameOpts.day; resolveScheduleGame fills it in when unset).
 //   requestDay: the Eastern calendar date the pick arrived (midnight ET cutoff - no 6 a.m. slate rollover).
 //   namedDay:   the day the pick's own text names ("Thu", "11/27"), or null.
-export type TokenDayMatch = { requestDay: string; namedDay: string | null };
+// namedDayTolerance: how many days either side of namedDay a game may be when none is on namedDay itself. Set only where
+// the line names both teams (bulk-import-core.ts lookupGame), so the matchup confirms the game: a card's date can be
+// a day off ("12/20" for a Dec 19 Eastern tip, 2026-12-19). Absent means the named day is exact, as before.
+export type TokenDayMatch = { requestDay: string; namedDay: string | null; namedDayTolerance?: number };
 
 // The one game-matching rule for every entry path (paste, screenshots, Telegram, bot API, review answers), over the
 // score feed (yesterday..tomorrow, finished games included, every league) and the odds / schedule listings:
@@ -2943,7 +2946,20 @@ export function resolveTokenDayGameFromFeeds(
   const listedOnDay = listed.filter((g) => dayOf(g) === target);
   if (listedOnDay.length > 0) return pickBestScheduleCandidate(listedOnDay, dayReference, gameNumber);
 
-  if (day.namedDay) return noMatch();
+  if (day.namedDay) {
+    const tolerance = day.namedDayTolerance ?? 0;
+    if (tolerance <= 0) return noMatch();
+    // Nothing on the named day: the nearest day within the tolerance that has the game, when only one does.
+    const all = [...teamScores, ...listed];
+    for (let off = 1; off <= tolerance; off++) {
+      const days = [addDaysToDateKey(day.namedDay, -off), addDaysToDateKey(day.namedDay, off)];
+      const near = days.map((d) => all.filter((g) => dayOf(g) === d));
+      const withGames = near.filter((list) => list.length > 0);
+      if (withGames.length > 1) return noMatch();
+      if (withGames.length === 1) return pickBestScheduleCandidate(withGames[0], new Date(Date.parse(dayOf(withGames[0][0]) + "T17:00:00Z")), gameNumber);
+    }
+    return noMatch();
+  }
 
   const later = [...teamScores.filter((g) => g.status !== "final"), ...listed]
     .filter((g) => dayOf(g) > target)
