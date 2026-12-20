@@ -2006,6 +2006,29 @@ NC State +4.5`;
     check("'Van Rijthoven ML' still resolves ATP (not hijacked by an NHL 'van' alias)", { sport: vanRijthoven?.sportName, key: vanRijthoven?.teamNicknames?.[0] }, { sport: "ATP", key: "rijthoven" });
   }
 
+  // NFL 3-letter team codes (2026-12): "NFL NYJ -4.5" was skipped as
+  // "couldn't match to today's schedule".
+  {
+    const nflAbbrevs: [string, string, string][] = [
+      ["nyj", "new york jets", "New York Jets"],
+      ["nyg", "new york giants", "New York Giants"],
+      ["lar", "rams", "Los Angeles Rams"],
+    ];
+    for (const [abbrev, canonical, fullName] of nflAbbrevs) {
+      const pick = parseCatalog(`Cap\n${abbrev.toUpperCase()} -4.5`, []).picks[0];
+      check(`NFL abbrev '${abbrev.toUpperCase()} -4.5' -> NFL`, pick?.sportName, "NFL");
+      check(`NFL abbrev '${abbrev}' captured as the nickname`, pick?.teamNicknames, [abbrev]);
+      check(`NFL abbrev '${abbrev}' translates to '${canonical}'`, TEAM_NICKNAME_CANONICAL[abbrev], canonical);
+      check(`'${abbrev}' -> a suffix of "${fullName}"`, fullName.toLowerCase().endsWith(canonical), true);
+      const withLeague = parseCatalog(`Cap\nNFL ${abbrev.toUpperCase()} -4.5`, []).picks[0];
+      check(`'NFL ${abbrev.toUpperCase()} -4.5' -> NFL`, withLeague?.sportName, "NFL");
+      check(`'${abbrev} ml' (lowercase) -> NFL`, parseCatalog(`Cap\n${abbrev} ml`, []).picks[0]?.sportName, "NFL");
+    }
+    for (const token of ["jax", "ten"]) {
+      check(`excluded NFL abbrev '${token}': absent from the alias translation table`, TEAM_NICKNAME_CANONICAL[token], undefined);
+    }
+  }
+
   // ==========================================================================
   // PART U - findAmbiguousNickname player-prop guard (2026-09, the "Parker
   // Washington Over 4.5 Receptions" investigation): a bare AMBIGUOUS_NICKNAMES

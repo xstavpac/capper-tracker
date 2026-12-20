@@ -1297,6 +1297,18 @@ export const PRO_TEAM_ALIASES: [string, string, string][] = [
   ["vikes", "NFL", "vikings"],
   ["fins", "NFL", "dolphins"],
   ["falcs", "NFL", "falcons"],
+  // NFL 3-letter team codes (2026-12), vetted like the NBA and NHL batches:
+  // checked against ESPN's abbreviations for every NFL, MLB, NBA, NHL and
+  // WNBA team (__fixtures__/espn-pro-teams.ts) and every phrase in this file.
+  // A capper's "NYJ -4.5" was dropping to "couldn't match to today's
+  // schedule". "jets" (Winnipeg) and "giants" (San Francisco) are ambiguous
+  // nicknames, so these two map to the FULL name, like nyr/lak below.
+  // Excluded: jax (Jacksonville Dolphins' code in college basketball), ten
+  // (an ordinary word), and every code another tracked team shares - see the
+  // NBA exclusion list above for the cities.
+  ["nyj", "NFL", "new york jets"],
+  ["nyg", "NFL", "new york giants"],
+  ["lar", "NFL", "rams"],
   // NHL
   ["habs", "NHL", "canadiens"],
   ["preds", "NHL", "predators"],
