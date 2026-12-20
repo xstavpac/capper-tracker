@@ -26,6 +26,7 @@ import { isKnownFullPlayerName, withRosterName } from "@/lib/player-roster-fallb
 import { findFeedTeamHits, findSharedMascotTeams, type FeedTeam, type FeedTeamHit } from "@/lib/feed-teams";
 import { parseNhlPlayerProp } from "@/lib/nhl-prop";
 import { parseMlbPlayerProp, normalizeMlbNPlus } from "@/lib/mlb-prop";
+import { teamNamesForCode } from "@/lib/team-abbreviations";
 import { parseNbaProp, normalizeNbaNPlus, type ParsedNbaProp } from "@/lib/nba-prop";
 import { nbaPlayerAliasName } from "@/lib/nba-player-aliases";
 import {
@@ -3690,16 +3691,40 @@ function hasBetContent(text: string): boolean {
   return text.split(/\s+/).some((token) => BET_NUMBER_TOKEN.test(token.replace(/^[([{:,]+|[)\]}:,]+$/g, "")));
 }
 
+// A pro team written as its code ("NFL NYJ -4.5", "NBA PHX vs DEN over 228.5"). Read only through withCityTeams -
+// once a leading code or a section header settled the league and the lists found at most one team - and only as a standalone
+// all-capitals token: a code alone can be two leagues' team ("KC" is the Chiefs and the Royals), and "ne" / "no" are
+// words. The import's live-schedule pass reads a code written with no league (live-team-fallback.ts).
+function codedTeams(text: string, sportName: string): string[] {
+  const out: string[] = [];
+  for (const token of text.match(/(?<![A-Za-z0-9])[A-Z]{2,4}(?![A-Za-z0-9])/g) ?? []) {
+    for (const name of teamNamesForCode(token, sportName)) {
+      const hit = findTeamNicknames(name, sportName)[0];
+      if (hit === undefined) continue;
+      if (!out.includes(hit)) out.push(hit);
+      break;
+    }
+  }
+  return out;
+}
+
 // A pro league already settled ("NHL Anaheim vs Montreal o6.5", "NFL Bears ML"): a
 // bare city, or a nickname two leagues share (Bears, Cardinals, Giants, Kings ...),
 // is that league's team there when the league has exactly one, added to the teams
 // the lists found (a shared nickname only when they found none). Before Dec 12 2026 only cities were read here, so "NFL Bears ML"
 // kept no team at all and never matched a game. A city already part of a found team ("Tampa Bay
 // Lightning") adds nothing, and neither does a player prop ("Dallas Goedert over
-// 4.5 receptions" is no Cowboys line) or a line already naming two teams.
+// 4.5 receptions" is no Cowboys line) or a line already naming two teams. With no team found, a team code
+// ("NFL KC -3", "NFL NYJ vs ARI") is read first (codedTeams).
 function withCityTeams(text: string, sportName: string, found: string[]): string[] {
   if (found.length >= 2 || sportName === "NCAAF" || sportName === "NCAAB") return found;
   if (parseNflNhlPlayerProp(text) ?? parseSupportedMlbProp(text) ?? parseSupportedNbaProp(text)) return found;
+  const sameTeam = (a: string, b: string) => (TEAM_NICKNAME_CANONICAL[a] ?? a) === (TEAM_NICKNAME_CANONICAL[b] ?? b);
+  const coded = codedTeams(text, sportName).filter((c) => !found.some((f) => sameTeam(f, c)));
+  if (coded.length > 0) {
+    const named = [...found, ...coded];
+    return named.length > 2 ? found : named;
+  }
   const out = [...found];
   for (const key of findAllAmbiguousNicknames(text)) {
     // A shared nickname is read only when the lists found no team at all ("NFL Bears ML", "NFL Lions vs Bears"),
@@ -3781,7 +3806,7 @@ function savedCapper(name: string, knownCapperNames: readonly string[]): string 
 
 // Text that is only a market, line, odds or stake - no team or player in it
 // ("+21.5", "Moneyline", "Over 8.5 -110 (2u)").
-function hasNoSubject(text: string): boolean {
+export function hasNoSubject(text: string): boolean {
   return !/[a-z]/i.test(
     text.replace(/\b(?:ml|money\s*line|over|under|o|u|pk|pick'?em|spread|run\s*line|puck\s*line|total|team|tt|f5|1h|2h|1st|2nd|first|second|half|five|alt|units?)\b/gi, " ")
   );
