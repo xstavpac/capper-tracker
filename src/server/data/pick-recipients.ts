@@ -20,6 +20,7 @@ import { getCapperRoster, revalidateCapperRoster } from "@/server/data/capper-ro
 import { getCapperNameDecisions } from "@/server/data/capper-name-decisions";
 import { recipientCapperName } from "@/lib/capper-name-guard";
 import { insertPicksDeduped, type DedupPickRow } from "@/server/data/pick-dedup";
+import { listLiveReadClients } from "@/server/data/viewer-scope";
 
 export type RecipientCopyInput = { row: DedupPickRow; sourcePickId: string };
 
@@ -38,7 +39,9 @@ export async function getActiveRecipientIds(sourceUserId: string, now: Date = ne
     },
     select: { recipientUserId: true },
   });
-  return rows.map((r) => r.recipientUserId);
+  // A private client reading the source live (viewer-scope.ts) gets no copies: their pages already show the pick.
+  const live = new Set((await listLiveReadClients(now)).map((c) => c.viewerId));
+  return rows.map((r) => r.recipientUserId).filter((id) => !live.has(id));
 }
 
 export async function fanOutImportedPicks(sourceUserId: string, copies: RecipientCopyInput[]): Promise<FanOutResult> {
