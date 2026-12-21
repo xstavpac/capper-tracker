@@ -12,6 +12,7 @@ import { ORDER_GRADED_DESC } from "@/server/data/capper-list-aggregates";
 import { fallingCte, fallingEntriesFromRows, formLookupCte, panelRange, panelSql, streakEntriesFromRows } from "@/server/data/cappers-page-aggregates";
 import { SAVANT_OUTPUTS, savantCtes, savantFromRows, type SavantFeed } from "@/server/data/league-savant";
 import { LIVE_SPORTS } from "@/server/data/odds";
+import { scoreboardPostedSinceCappersSelect } from "@/server/data/scoreboard-fragments";
 import { DEFAULT_PANEL_WINDOW, LAST20_PANEL_COUNT, type FallingEntry, type StreakEntry } from "@/lib/cappers-panels";
 import type { LeagueSavant } from "@/lib/league-savant";
 import { cachedByTag } from "@/server/data/cached";
@@ -90,6 +91,8 @@ export function buildCapperPanelsQuery(userId: string, now: Date, feeds: readonl
     ["cold", panelSql("coldest", userId, weekRange)],
     formLookupCte(userId),
     fallingCte(),
+    // The cappers with a pick posted in the last ACTIVITY_WINDOW_DAYS (daily scoreboard plus that first day from picks).
+    ["l20_active", scoreboardPostedSinceCappersSelect({ userId, since: activityCutoff })],
     // Each active roster capper's newest RECENT_FORM_WINDOW graded picks (WIN / LOSS / PUSH), most
     // recently graded first, as W / L / P counts. One small row per capper with enough of them.
     [
@@ -110,7 +113,7 @@ export function buildCapperPanelsQuery(userId: string, now: Date, feeds: readonl
           ) q
         ) f
         WHERE f.wins + f.losses + f.pushes >= ${RECENT_FORM_MIN_SAMPLE}
-          AND EXISTS (SELECT 1 FROM picks p WHERE p."userId" = ${userId} AND p."capperId" = r.id AND p."datePosted" >= ${activityCutoff.toISOString()}::timestamp)
+          AND r.id IN (SELECT "capperId" FROM l20_active)
       `,
     ],
     ...savantCtes(userId, now, feeds),

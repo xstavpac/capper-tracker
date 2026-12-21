@@ -1,5 +1,5 @@
 // The /dashboard League Savant card: each in-season league's best cappers this season, as CTEs of the
-// one panels statement (capper-panels.ts). One grouped read of the picks (GROUP BY league, capper)
+// one panels statement (capper-panels.ts). One grouped read of the daily scoreboard (GROUP BY league, capper)
 // returns every league's top rows, last-30-day units included, so the card's league dropdown never
 // fetches. No pick row reaches JS.
 //
@@ -16,7 +16,8 @@
 //                in_season  a final in game_results within SAVANT_IN_SEASON_DAYS of today, or - only
 //                           when there is none - a game in the newest odds snapshot that close
 //                start/src  the season window's start (SavantSeasonSource)
-//   sv_g       decided-pick totals per league and roster capper inside the league's window. Leagues
+//   sv_g       decided-pick totals per league and roster capper inside the league's window (the daily
+//              scoreboard, scoreboard-fragments.ts, plus each window's first part day from picks). Leagues
 //              out of season are read only when the feed names no league in season at all.
 //   savant     ranked: adjusted = units / (decided + SAVANT_PRIOR_PICKS), best first, ties to more
 //              decided picks, then name. score = the percentile of `adjusted` in the league, a tie
@@ -24,7 +25,7 @@
 //              The top SAVANT_PANEL_COUNT per league.
 //   sv_leagues the leagues the card offers, with their window.
 import { Prisma } from "@prisma/client";
-import { WIN_UNITS } from "@/server/data/capper-list-aggregates";
+import { scoreboardSavantGroupsSelect } from "@/server/data/scoreboard-fragments";
 import { round2 } from "@/server/data/stats";
 import { APP_TIME_ZONE, startOfEasternDay } from "@/lib/dates";
 import {
@@ -61,10 +62,7 @@ export function savantCtes(userId: string, now: Date, feeds: readonly SavantFeed
   const lookback = ts(new Date(now.getTime() - SAVANT_FEED_LOOKBACK_DAYS * DAY_MS));
   // Whole Eastern days back from today (from noon, so a clock change in between cannot shift the day).
   const fallback = ts(startOfEasternDay(new Date(today.getTime() + DAY_MS / 2 - SAVANT_FALLBACK_DAYS * DAY_MS)));
-  const trend = ts(new Date(now.getTime() - SAVANT_TREND_DAYS * DAY_MS));
   const near = [new Date(now.getTime() - SAVANT_IN_SEASON_DAYS * DAY_MS), new Date(now.getTime() + SAVANT_IN_SEASON_DAYS * DAY_MS)];
-  const net = Prisma.sql`CASE WHEN p.status = 'WIN' THEN ${WIN_UNITS} WHEN p.status = 'LOSS' THEN -p.units ELSE 0 END`;
-  const decided = Prisma.sql`p.status IN ('WIN', 'LOSS')`;
   const feedRows = feeds.length > 0 ? Prisma.join(feeds.map((f) => Prisma.sql`(${f.key}::text, ${f.label}::text)`)) : Prisma.sql`(NULL::text, NULL::text)`;
 
   return [
@@ -122,25 +120,9 @@ export function savantCtes(userId: string, now: Date, feeds: readonly SavantFeed
         LEFT JOIN sv_season z ON z.key = k.key
       `,
     ],
-    [
-      "sv_g",
-      Prisma.sql`
-        SELECT l.league, p."capperId" AS cid,
-          (count(*) FILTER (WHERE ${decided}))::int AS decided,
-          count(*)::int AS picks,
-          COALESCE(sum(${net}), 0)::float8 AS units,
-          COALESCE(sum(${net}) FILTER (WHERE p."gameTime" >= ${trend}), 0)::float8 AS u30,
-          (count(*) FILTER (WHERE p."gameTime" >= ${trend}))::int AS n30
-        FROM picks p
-        JOIN sv_league l ON l.sid = p."sportId"
-        WHERE p."userId" = ${userId} AND p.status IN ('WIN', 'LOSS', 'PUSH') AND p."betType" <> 'MLP' -- an MLP is in no league's record
-          AND p."gameTime" >= ${lookback} AND p."gameTime" >= l.start
-          AND p."capperId" IN (SELECT id FROM roster)
-          AND (l.in_season OR NOT EXISTS (SELECT 1 FROM sv_league a WHERE a.in_season))
-        GROUP BY l.league, p."capperId"
-        HAVING count(*) FILTER (WHERE ${decided}) >= 1
-      `,
-    ],
+    // Decided-pick totals per league and roster capper, from the daily scoreboard (scoreboard-fragments.ts) plus the
+    // league's and the trend's first part days from picks. An MLP is in no league's record.
+    ["sv_g", scoreboardSavantGroupsSelect({ userId, lookback: new Date(now.getTime() - SAVANT_FEED_LOOKBACK_DAYS * DAY_MS), trend: new Date(now.getTime() - SAVANT_TREND_DAYS * DAY_MS) })],
     [
       "savant",
       Prisma.sql`

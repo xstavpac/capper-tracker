@@ -249,3 +249,84 @@ export function scoreboardWeeklyTrendSelect(scope: { userId: string; weekEdges: 
     HAVING sum(u.n) > 0
   `;
 }
+
+// Drop-in for League Savant's sv_g (league-savant.ts): decided-pick totals per league and roster capper from the
+// league's window start (the later of `lookback` and the league's own start) onward, last-30-day (`trend`) totals
+// included. Reads the sv_league and roster CTEs. sv_g counts a decided pick by its gameTime whatever its gradedAt, as
+// the scoreboard does, so no correction part is needed. Three parts:
+//   - the league's whole days                      -> scoreboard (u30 / n30 only on days from the trend's first whole day)
+//   - the league's first part day [s, aE)          -> picks (u30 / n30 when gameTime >= trend)
+//   - the trend's part day [trend, tS) when it lies on a whole league day -> picks, u30 / n30 only (the day's
+//     scoreboard row already counted those picks in the season totals)
+export function scoreboardSavantGroupsSelect(scope: { userId: string; lookback: Date; trend: Date }): Prisma.Sql {
+  const lookback = Prisma.sql`${scope.lookback.toISOString()}::timestamp`;
+  const trend = Prisma.sql`${scope.trend.toISOString()}::timestamp`;
+  const firstWholeDay = (t: Prisma.Sql) =>
+    Prisma.sql`(CASE WHEN ${eastern(t)}::time = '00:00'::time THEN ${eastern(t)}::date ELSE ${eastern(t)}::date + 1 END)`;
+  // One row per league that sv_g reads, with its window split, computed once (MATERIALIZED). Each league's part days
+  // are read per league row through the gameTime indexes: the OFFSET 0 inside each LATERAL keeps the planner from
+  // flattening it into a scan of every pick of the user's roster (measured on prod: 2 x 18.5k buffers).
+  const lw = Prisma.sql`
+    SELECT y.league, y.sid, y.s, y.dfrom, ${dayStart(Prisma.sql`y.dfrom`)} AS "aE", y.tday, ${dayStart(Prisma.sql`y.tday`)} AS "tS"
+    FROM (
+      SELECT x.league, x.sid, x.s, ${firstWholeDay(Prisma.sql`x.s`)} AS dfrom, ${firstWholeDay(trend)} AS tday
+      FROM (
+        SELECT l.league, l.sid, GREATEST(${lookback}, l.start) AS s
+        FROM sv_league l
+        WHERE l.sid IS NOT NULL AND (l.in_season OR NOT EXISTS (SELECT 1 FROM sv_league a WHERE a.in_season))
+      ) x
+    ) y`;
+  const pickNet = Prisma.sql`(${PICK_WON} - ${PICK_LOST})`;
+  const decidedPicksOfLeague = Prisma.sql`p."userId" = ${scope.userId} AND p."sportId" = l.sid AND p.status IN ('WIN', 'LOSS', 'PUSH') AND p."betType" <> 'MLP'`;
+  return Prisma.sql`
+    WITH lw AS MATERIALIZED (${lw})
+    SELECT u.league, u.cid,
+      sum(u.d)::int AS decided, sum(u.n)::int AS picks,
+      COALESCE(sum(u.net), 0)::float8 AS units, COALESCE(sum(u.net30), 0)::float8 AS u30, sum(u.n30)::int AS n30
+    FROM (
+      SELECT l.league, c."capperId" AS cid, c.wins + c.losses AS d, c.wins + c.losses + c.pushes AS n,
+        c."unitsWon" - c."unitsLost" AS net,
+        (CASE WHEN c.day >= l.tday THEN c."unitsWon" - c."unitsLost" ELSE 0 END) AS net30,
+        (CASE WHEN c.day >= l.tday THEN c.wins + c.losses + c.pushes ELSE 0 END) AS n30
+      FROM capper_day_records c
+      JOIN lw l ON l.sid = c."sportId" AND c.day >= l.dfrom
+      WHERE c."userId" = ${scope.userId} AND c."betType" <> 'MLP' AND c."capperId" IN (SELECT id FROM roster)
+        AND c.wins + c.losses + c.pushes > 0
+      UNION ALL
+      SELECT l.league, e.cid, e.d, 1, e.net, (CASE WHEN e.gt >= ${trend} THEN e.net ELSE 0 END), (e.gt >= ${trend})::int
+      FROM lw l
+      CROSS JOIN LATERAL (
+        SELECT p."capperId" AS cid, (p.status IN ('WIN', 'LOSS'))::int AS d, ${pickNet} AS net, p."gameTime" AS gt
+        FROM picks p
+        WHERE ${decidedPicksOfLeague} AND p."gameTime" >= l.s AND p."gameTime" < l."aE"
+        OFFSET 0
+      ) e
+      WHERE e.cid IN (SELECT id FROM roster)
+      UNION ALL
+      SELECT l.league, e.cid, 0, 0, 0, e.net, 1
+      FROM lw l
+      CROSS JOIN LATERAL (
+        SELECT p."capperId" AS cid, ${pickNet} AS net
+        FROM picks p
+        WHERE ${decidedPicksOfLeague} AND p."gameTime" >= GREATEST(${trend}, l."aE") AND p."gameTime" < l."tS"
+        OFFSET 0
+      ) e
+      WHERE e.cid IN (SELECT id FROM roster)
+    ) u
+    GROUP BY u.league, u.cid
+    HAVING sum(u.d) >= 1
+  `;
+}
+
+// The cappers with at least one pick posted (datePosted, any status) at or after `since`: the whole Eastern days
+// after since's own day from the scoreboard's posted counters, since's own day from picks (picks_user_posted_idx).
+export function scoreboardPostedSinceCappersSelect(scope: { userId: string; since: Date }): Prisma.Sql {
+  const since = Prisma.sql`${scope.since.toISOString()}::timestamp`;
+  return Prisma.sql`
+    SELECT c."capperId" FROM capper_day_records c
+    WHERE c."userId" = ${scope.userId} AND c.day > ${eastern(since)}::date AND c."postedPicks" > 0
+    UNION
+    SELECT p."capperId" FROM picks p
+    WHERE p."userId" = ${scope.userId} AND p."datePosted" >= ${since} AND p."datePosted" < ${dayStart(Prisma.sql`${eastern(since)}::date + 1`)}
+  `;
+}

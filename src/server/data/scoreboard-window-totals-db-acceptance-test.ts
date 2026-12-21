@@ -13,7 +13,14 @@ import { prisma } from "@/lib/prisma";
 import { DEFAULT_CHIP_SET, SCORECARD_WINDOWS } from "./stats";
 import { windowTotalsSelect, windowsCte, type WindowScope } from "./capper-list-aggregates";
 import { categoryTilesSelect, weeklyTrendSelect } from "./page-aggregate-fragments";
-import { scoreboardCategoryTilesSelect, scoreboardWeeklyTrendSelect, scoreboardWindowTotalsSelect } from "./scoreboard-fragments";
+import {
+  scoreboardCategoryTilesSelect,
+  scoreboardPostedSinceCappersSelect,
+  scoreboardSavantGroupsSelect,
+  scoreboardWeeklyTrendSelect,
+  scoreboardWindowTotalsSelect,
+} from "./scoreboard-fragments";
+import { WIN_UNITS } from "./capper-list-aggregates";
 
 const env = process.env as Record<string, string | undefined>;
 for (const name of ["DATABASE_URL", "DIRECT_URL"]) {
@@ -73,7 +80,29 @@ async function compare(label: string, scope: WindowScope, now: Date) {
   }
 }
 
-// Any two row sets: same keys, equal integer columns, units within 1e-6.
+// League Savant's sv_g as it read picks before the scoreboard (league-savant.ts), the reference for
+// scoreboardSavantGroupsSelect. Reads the sv_league and roster CTEs.
+function picksSavantGroups(userId: string, lookback: Date, trend: Date): Prisma.Sql {
+  const net = Prisma.sql`CASE WHEN p.status = 'WIN' THEN ${WIN_UNITS} WHEN p.status = 'LOSS' THEN -p.units ELSE 0 END`;
+  const lb = Prisma.sql`${lookback.toISOString()}::timestamp`;
+  const tr = Prisma.sql`${trend.toISOString()}::timestamp`;
+  return Prisma.sql`
+    SELECT l.league, p."capperId" AS cid,
+      (count(*) FILTER (WHERE p.status IN ('WIN', 'LOSS')))::int AS decided, count(*)::int AS picks,
+      COALESCE(sum(${net}), 0)::float8 AS units,
+      COALESCE(sum(${net}) FILTER (WHERE p."gameTime" >= ${tr}), 0)::float8 AS u30,
+      (count(*) FILTER (WHERE p."gameTime" >= ${tr}))::int AS n30
+    FROM picks p
+    JOIN sv_league l ON l.sid = p."sportId"
+    WHERE p."userId" = ${userId} AND p.status IN ('WIN', 'LOSS', 'PUSH') AND p."betType" <> 'MLP'
+      AND p."gameTime" >= ${lb} AND p."gameTime" >= l.start
+      AND p."capperId" IN (SELECT id FROM roster)
+      AND (l.in_season OR NOT EXISTS (SELECT 1 FROM sv_league a WHERE a.in_season))
+    GROUP BY l.league, p."capperId"
+    HAVING count(*) FILTER (WHERE p.status IN ('WIN', 'LOSS')) >= 1`;
+}
+
+// Any two row sets: same keys, equal integer columns, units (and u30) within 1e-6.
 async function compareRows(label: string, oldQ: Prisma.Sql, newQ: Prisma.Sql, keyCols: string[]) {
   const [oldRows, newRows] = await Promise.all([prisma.$queryRaw<Row[]>(oldQ), prisma.$queryRaw<Row[]>(newQ)]);
   checks++;
@@ -90,7 +119,7 @@ async function compareRows(label: string, oldQ: Prisma.Sql, newQ: Prisma.Sql, ke
     for (const c of Object.keys(x)) {
       if (keyCols.includes(c)) continue;
       const d = Math.abs(Number(x[c]) - Number(y[c]));
-      if (!(d <= (c.startsWith("units") ? 1e-6 : 0))) fail(`${label}: ${c}`, { key, picks: x[c], scoreboard: y[c] });
+      if (!(d <= (c.startsWith("units") || c === "u30" ? 1e-6 : 0))) fail(`${label}: ${c}`, { key, picks: x[c], scoreboard: y[c] });
     }
   }
 }
@@ -166,6 +195,43 @@ async function main() {
       weeklyTrendSelect({ userId, start: weekEdges[0], now }),
       scoreboardWeeklyTrendSelect({ userId, weekEdges }), ["kind", "week"]);
   }
+  // League Savant's per-league groups: league windows that start on an Eastern midnight, mid-day, before the
+  // lookback, and inside the trend's part day; the roster leaving one capper out; one league out of season.
+  const svNows = [nows[0], nows[1], nows[3], new Date(Date.UTC(2026, 10, 30, 21, 15))];
+  for (const now of svNows) {
+    const trend = new Date(now.getTime() - 30 * 86400_000);
+    const lookbacks = [new Date(now.getTime() - 400 * 86400_000), new Date(now.getTime() - 45 * 86400_000 - 7 * 3600_000)];
+    const starts: [Date, Date][] = [
+      [new Date(Date.UTC(2026, 9, 10, 4, 0)), new Date(Date.UTC(2026, 9, 20, 17, 25))], // EDT midnight; mid-day
+      [new Date(trend.getTime() + 2 * 3600_000), new Date(Date.UTC(2026, 8, 1, 4, 0))], // just after the trend; before the data
+    ];
+    for (const lookback of lookbacks) {
+      for (const [a, b] of starts) {
+        for (const nbaInSeason of [true, false]) {
+          const ctes = Prisma.sql`WITH roster AS (SELECT id FROM cappers WHERE "userId" = ${userId} AND id <> ${cappers[2]}),
+            sv_league AS (SELECT * FROM (VALUES ('NFL'::text, ${nfl}::text, true, ${a.toISOString()}::timestamp),
+                                                ('NBA'::text, ${nba}::text, ${nbaInSeason}, ${b.toISOString()}::timestamp),
+                                                ('XFL'::text, NULL::text, false, ${a.toISOString()}::timestamp)) v(league, sid, in_season, start))`;
+          await compareRows(`savant groups @${now.toISOString()} lookback ${lookback.toISOString()} starts ${a.toISOString()}/${b.toISOString()} nba ${nbaInSeason}`,
+            Prisma.sql`${ctes} ${picksSavantGroups(userId, lookback, trend)}`,
+            Prisma.sql`${ctes} SELECT * FROM (${scoreboardSavantGroupsSelect({ userId, lookback, trend })}) g`, ["league", "cid"]);
+        }
+      }
+    }
+  }
+  // Cappers with a pick posted since an instant: mid-day, an Eastern midnight, on a pick's datePosted, after the data.
+  for (const since of [new Date(Date.UTC(2026, 10, 6, 18, 37)), new Date(Date.UTC(2026, 10, 7, 5, 0)), rows[300].datePosted as Date, new Date(Date.UTC(2026, 11, 30))]) {
+    await compareRows(`posted since ${since.toISOString()}`,
+      Prisma.sql`SELECT DISTINCT p."capperId" FROM picks p WHERE p."userId" = ${userId} AND p."datePosted" >= ${since.toISOString()}::timestamp`,
+      Prisma.sql`${scoreboardPostedSinceCappersSelect({ userId, since })}`, ["capperId"]);
+  }
+  // One capper's only recent pick sits on since's own part day: the picks side alone must find it.
+  const lone = await prisma.capper.create({ data: { userId, name: `${TAG} lone`, source: "OTHER" }, select: { id: true } });
+  const loneSince = new Date(Date.UTC(2026, 10, 25, 15, 0));
+  await prisma.pick.create({ data: { ...rows[1], id: `${TAG}-lone`, capperId: lone.id, datePosted: new Date(loneSince.getTime() + 3600_000) } as Prisma.PickUncheckedCreateInput });
+  const loneRows = await prisma.$queryRaw<{ capperId: string }[]>(Prisma.sql`${scoreboardPostedSinceCappersSelect({ userId, since: loneSince })}`);
+  checks++;
+  if (!loneRows.some((r) => r.capperId === lone.id)) fail("posted since: a pick on since's own day", loneRows);
   console.log(`${checks} comparisons`);
 }
 

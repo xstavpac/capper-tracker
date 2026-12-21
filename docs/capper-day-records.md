@@ -16,13 +16,19 @@ Numbers equal the picks-scanning fragments' (parity test `scoreboard-window-tota
   dashboard all-time totals.
 - `scoreboardCategoryTilesSelect` = `categoryTilesSelect`: dashboard tiles, capper page tiles.
 - `scoreboardWeeklyTrendSelect` = `weeklyTrendSelect`: the dashboard stat cards' weekly posted / graded rows.
+- `scoreboardSavantGroupsSelect` = League Savant's `sv_g`: per league and roster capper from the league's window start
+  (whole days from the scoreboard; the league's first part day, and the last-30-day line's part day, from `picks` per
+  league through `picks_sportId_status_gameTime_idx`). Prod 2026-12-21: 2.6k buffers instead of 18.8k, same 721 rows.
+- `scoreboardPostedSinceCappersSelect`: the cappers with a pick posted since an instant (Best / Worst last 20's
+  "active in the last 14 days"), from the posted counters plus that first day from `picks_user_posted_idx`. Prod: 2.6k
+  buffers for the whole Best / Worst read instead of 9.9k.
 
 Two rules the scoreboard cannot hold by itself are read back from `picks`, both normally empty: windows other than ALL
 leave out a decided pick with no gradedAt (taken back out through `picks_userId_gradedAt_idx` at gradedAt IS NULL), and
 `zeroOddsWinFlags` needs the units' signs of zero-odds wins (read for a row only when it has one).
 
 Still on `picks` (they need picks in order or are small): streak panels, Falling off, Most Consistent, Best / Worst last
-20, sparklines, units charts, recent picks, the capper page's series, Unique Picks momentum.
+20's newest 20 picks, sparklines, units charts, recent picks, the capper page's series, Unique Picks momentum.
 
 ## How it stays right
 
