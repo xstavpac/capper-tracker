@@ -10,7 +10,9 @@ export const dynamic = "force-dynamic";
 //   GET /api/teams/index                          every pro team (~139 rows, ~25 KB)
 //   GET /api/teams/index?league=basketball_ncaab  one college league (NCAAF ~265 / NCAAB ~365 rows, ~45-60 KB,
 //                                                 much less gzipped), asked for only when a page shows a name
-//                                                 from that league
+//                                                 from that league. College rows also carry logoUrl (the
+//                                                 seed's stored ESPN logo) for the Parlay Generator's leg logos;
+//                                                 the pro list doesn't, since pro logos are built in.
 // Each is served from its own Data Cache entry (shared by all users, 24 h), so this is a DB read only on a cache
 // fill. The browser may keep it an hour.
 export async function GET(request: Request) {
@@ -29,6 +31,7 @@ export async function GET(request: Request) {
     shortName: t.shortName,
     abbreviation: t.abbreviation,
     aliases: t.aliases,
+    ...(league !== null ? { logoUrl: t.logoUrl } : {}),
   }));
   return Response.json({ teams }, { headers: { "cache-control": "private, max-age=3600" } });
 }

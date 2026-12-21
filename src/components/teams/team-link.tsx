@@ -16,7 +16,8 @@ import { TeamProfileModal } from "@/components/teams/team-profile-modal";
 // a nested <button>/<a>, and a click / double-click / key press on it is stopped (and, inside a link, its
 // navigation prevented) so the parent's own handler never fires. The modal stops its own events too.
 
-type IndexTeam = { sportKey: string; slug: string; displayName: string; shortName: string; abbreviation: string; aliases: string[] };
+// logoUrl: college lists only (the stored ESPN logo, read by the Parlay Generator's leg logos); absent on the pro list.
+type IndexTeam = { sportKey: string; slug: string; displayName: string; shortName: string; abbreviation: string; aliases: string[]; logoUrl?: string | null };
 
 // One promise per list: "" = the pro list, otherwise the college league's sportKey.
 const indexPromises = new Map<string, Promise<TeamIndex<IndexTeam>>>();
@@ -45,7 +46,7 @@ function noteMiss(sportKey: string, name: string) {
   if (typeof window !== "undefined") (window as unknown as { __teamLinkMisses?: string[] }).__teamLinkMisses = Array.from(misses);
 }
 
-// Also read by the Parlay Generator's leg logos (components/parlay/leg-logo.tsx) for a college team's ESPN abbreviation:
+// Also read by the Parlay Generator's leg logos (components/parlay/leg-logo.tsx) for a college team's ESPN abbreviation and logo:
 // the same shared list, so no extra request. An empty sportKey resolves nothing and fetches nothing.
 export function useResolvedTeam(sportKey: string, name: string): IndexTeam | null {
   const league = toTeamSportKey(sportKey ?? "");
