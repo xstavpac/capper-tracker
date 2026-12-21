@@ -3,7 +3,7 @@ import { parseCatalog, parseSupportedMlbProp } from "@/lib/parse-catalog";
 import type { LiveTeam } from "@/lib/live-team-fallback";
 import { recoverUnresolvedLines, type RecoverUnresolvedResult } from "@/lib/recover-unresolved-lines";
 import { parsePlayerProp } from "@/lib/bet-line";
-import { getLiveScoresForSport, getOddsForSport, LIVE_SPORTS, RESOLVABLE_SPORT_KEYS, type OddsLoader } from "@/server/data/odds";
+import { getLiveScoresForSport, getOddsListForSport, LIVE_SPORTS, RESOLVABLE_SPORT_KEYS, type OddsLoader } from "@/server/data/odds";
 import { getCachedNflRoster } from "@/server/data/nfl-roster-cache";
 import { getCachedNhlRoster } from "@/server/data/nhl-roster-cache";
 import { getCachedMlbRoster } from "@/server/data/mlb-roster-cache";
@@ -61,7 +61,7 @@ export type { RecoverUnresolvedResult };
 // games not yet started, so losing either one can hide a team that does have
 // a game this week - and "only one candidate is playing" would then be false.
 // getOdds: see recoverUnresolvedPicks.
-export async function gatherLiveTeamNames(getOdds: OddsLoader = getOddsForSport): Promise<{ teams: LiveTeam[]; completeSports: string[] }> {
+export async function gatherLiveTeamNames(getOdds: OddsLoader = getOddsListForSport): Promise<{ teams: LiveTeam[]; completeSports: string[] }> {
   const out: LiveTeam[] = [];
   const completeSports: string[] = [];
   await Promise.all(
@@ -83,11 +83,12 @@ export async function gatherLiveTeamNames(getOdds: OddsLoader = getOddsForSport)
 }
 
 // getOdds: the request's one odds loader when the caller has one (the catalog ingest passes its own, so the odds
-// board read here is shared with the rest of that import). Defaults to getOddsForSport, as before.
+// board read here is shared with the rest of that import). Defaults to getOddsListForSport: recovery reads only each
+// game's teams and start time (gatherLiveTeamNames), never a price.
 export async function recoverUnresolvedPicks(
   text: string,
   knownCapperNames: string[] = [],
-  getOdds: OddsLoader = getOddsForSport,
+  getOdds: OddsLoader = getOddsListForSport,
   // The importing user, so their learned team aliases apply here as in the first parse.
   userId?: string
 ): Promise<RecoverUnresolvedResult> {

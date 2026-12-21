@@ -133,8 +133,9 @@ async function main() {
 
   // ---- The modal's tabs are these alternatives, sorted ----
   const o0 = legSwapOptions(snap, base, p0.legs, 0, NOW);
-  check("swap options: Other games is its Same game rows, then exactly the alternatives' Other games", ids(o0.OTHER_GAMES.filter((x) => !x.sameGameSection)).join() === ids(a0.otherGames).join() && o0.OTHER_GAMES.findIndex((x) => !x.sameGameSection) === o0.OTHER_GAMES.filter((x) => x.sameGameSection).length);
-  const sameGameRows = [...o0.PRIMARY, ...o0.HEDGE, ...o0.PARTIAL, ...o0.OTHER_GAMES.filter((x) => x.sameGameSection)];
+  check("swap options: Other games is exactly the alternatives' Other games (never the leg's own game)", ids(o0.OTHER_GAMES).join() === ids(a0.otherGames).join() && o0.OTHER_GAMES.every((x) => x.gameId !== p0.legs[0].gameId));
+  const sameGameRows = [...o0.PRIMARY, ...o0.HEDGE, ...o0.PARTIAL];
+  check("swap options: every This-game alternative lands in Primary, Hedge or Partial coverage", a0.thisGame.every((l) => sameGameRows.some((x) => x.pick.pickId === l.pick.pickId)));
   check("swap options: every same-game row is a This-game alternative", sameGameRows.filter((x) => !x.current).every((x) => a0.thisGame.some((l) => l.pick.pickId === x.pick.pickId)));
   check("swap options: the opposing ML is Hedge, the totals Partial (an ML leg), the below-gate total last", ids(o0.HEDGE).join() === "g" + g0 + "a" && o0.PARTIAL.length === 3 && o0.PARTIAL[2].pick.pickId === `g${g0}low` && o0.PARTIAL[2].belowGate !== undefined, JSON.stringify(Object.fromEntries(SWAP_TAB_KEYS.map((t) => [t, ids(o0[t])]))));
 
@@ -282,7 +283,7 @@ async function main() {
   const oo = legSwapOptions(so, base, po.legs, g0Index, NOW);
   check(
     "the leg's own game started: gameStarted, same-game tabs hold only the leg",
-    g0Index >= 0 && oo.gameStarted === true && oo.PRIMARY.length === 1 && oo.PRIMARY[0].current === true && oo.HEDGE.length === 0 && oo.PARTIAL.length === 0 && oo.OTHER_GAMES.length > 0 && oo.OTHER_GAMES.every((x) => !x.sameGameSection) && oo.hedgeMarket === undefined,
+    g0Index >= 0 && oo.gameStarted === true && oo.PRIMARY.length === 1 && oo.PRIMARY[0].current === true && oo.HEDGE.length === 0 && oo.PARTIAL.length === 0 && oo.OTHER_GAMES.length > 0 && oo.OTHER_GAMES.every((x) => x.gameId !== oo.PRIMARY[0].gameId) && oo.hedgeMarket === undefined,
     JSON.stringify({ g0Index, started: oo.gameStarted, counts: SWAP_TAB_KEYS.map((t) => oo[t].length) })
   );
   check("a leg whose game hasn't started: no gameStarted", legSwapOptions(so, base, po.legs, po.legs.findIndex((l) => l.gameId !== "G0"), NOW).gameStarted === undefined);

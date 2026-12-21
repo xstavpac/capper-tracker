@@ -7,10 +7,8 @@
 //                    win. Overlap beyond that (a middle) is fine: Alabama +11.5 hedges Houston -10.5, Under 143.5
 //                    hedges Over 140.5. A result the leg pushes on is not a loss: Alabama +10 hedges Houston -10.
 //   PARTIAL          a same-game pick that wins in some of the outcomes where the leg loses (see "Partial" below), and
-//                    every player prop on the leg's game that is neither PRIMARY nor HEDGE (propOnGame, below).
-//   SAME_GAME_OTHER  every other pick on the leg's game, and any non-prop pick this can't read (shown in Other games'
-//                    "Same game").
-//   OTHER_GAME       a pick on another game.
+//                    every other pick on the leg's game, readable or not (sameGameOnly, below).
+//   OTHER_GAME       a pick on another game. Only these go to the Other games tab.
 //
 // Every bet is read as ONE quantity and a direction (betShape):
 //   MARGIN      ML / spread, as the HOME team's final margin m (whole numbers). A home bet at spread s wins when
@@ -33,21 +31,20 @@
 //     (receptions / receiving yards ...). The candidate's direction is carried through the link's sign.
 //   - a side (MARGIN) and a game total, either way round, count in BOTH directions (the user's cross-market rule: a game
 //     O/U can be partial coverage for an ML / spread leg and vice versa).
-// Props on the leg's game (the user's rule, Dec 20 2026): a player-prop candidate on the leg's game that isn't PRIMARY
-// or HEDGE is PARTIAL, linked or not, readable or not - the user counts any prop on the game as partial coverage, never
-// as "Other games". Those rows carry propOnGame: no structural link backs them, so they follow the Bet Types filter like
-// any pick (only structural coverage reaches past it). A game-level candidate for a prop leg is unchanged: only the same
-// player's own stats link, so it stays Same game.
+// Everything else on the leg's game (the user's rule, Dec 20 2026: "Other games" means other games): a same-game pick
+// that is neither PRIMARY, HEDGE nor structural PARTIAL is still PARTIAL, marked sameGameOnly - a prop on a game-line
+// leg, a game line on a prop leg, a line moving with the leg, anything unreadable. No structural link backs those, so
+// they follow the Bet Types filter like any pick (only structural coverage reaches past it).
 import { describePick, describeProp, sameGame, samePropPlayer, type ParlayCandidate, type PropDescription } from "@/lib/parlay/relationship-classifier";
 import { derivePickSide } from "@/lib/pick-side";
 import { threeWayWording } from "@/lib/nhl-three-way";
 import { gradeLine, sidesOpposition, overUnderOpposition, overUnderPushNote, sidesPushNote, type Grade, type Opposition } from "@/lib/parlay/opposition";
 
-export type SwapRelation = "PRIMARY" | "HEDGE" | "PARTIAL" | "SAME_GAME_OTHER" | "OTHER_GAME";
+export type SwapRelation = "PRIMARY" | "HEDGE" | "PARTIAL" | "OTHER_GAME";
 // The Partial tab's market tier: 1 moneylines, 2 spreads, 3 game over / unders, 4 team totals, 5 props and exotics.
 export type MarketTier = 1 | 2 | 3 | 4 | 5;
-// propOnGame: a PARTIAL row that is there only because it is a player prop on the leg's game (no structural link).
-export type SwapRelationResult = { rel: SwapRelation; tier: MarketTier; note?: string; propOnGame?: true };
+// sameGameOnly: a PARTIAL row that is there only because it is on the leg's game (no structural link).
+export type SwapRelationResult = { rel: SwapRelation; tier: MarketTier; note?: string; sameGameOnly?: true };
 
 // LEVEL: the draw of a 3-way moneyline.
 type Orient = "UP" | "DOWN" | "LEVEL";
@@ -257,8 +254,8 @@ function onSameGame(a: ParlayCandidate, b: ParlayCandidate): boolean {
 export function swapRelation(leg: ParlayCandidate, cand: ParlayCandidate, teamName: (side: Team, c: ParlayCandidate) => string = (side, c) => (side === "HOME" ? c.game.homeTeam : c.game.awayTeam)): SwapRelationResult {
   const tier = marketTier(cand.pick.betType);
   if (!onSameGame(leg, cand)) return { rel: "OTHER_GAME", tier };
-  // Anything else on the leg's game: a player prop is Partial coverage (propOnGame), the rest Same game.
-  const sameGameOther: SwapRelationResult = cand.pick.betType === "PLAYER_PROP" ? { rel: "PARTIAL", tier, propOnGame: true } : { rel: "SAME_GAME_OTHER", tier };
+  // Anything else on the leg's game is Partial coverage too, marked sameGameOnly (never Other games).
+  const sameGameOther: SwapRelationResult = { rel: "PARTIAL", tier, sameGameOnly: true };
   const a = betShape(leg);
   const b = betShape(cand);
   if (!a || !b) return sameGameOther;
