@@ -1,0 +1,182 @@
+// Whose picks a page reads for the signed-in user: the private-client "live reads" switch.
+//
+// Every user reads only their own picks and cappers, exactly as before - EXCEPT a private client whose live-read flag
+// (PRIVATE_CLIENT_LIVE_READS_FLAG_KEY) is on. That client's pages read:
+//   - their OWN rows (picks and cappers they added themselves), never their delivered copies (isRecipientCopy), so the
+//     copies made under the old copy model go invisible the moment the flag goes on and can be deleted at leisure;
+//   - plus the SOURCE account's rows (PRIVATE_CLIENT_SOURCE_EMAIL) for games from the first slate day of their history
+//     (private_clients.historyFrom, Eastern) onward - live, so a grade, edit or delete on the source shows at once, with
+//     no copy rows at all.
+// The two sides keep separate cappers (separate capper ids), so a client's own pick from a capper the source also
+// tracks builds the client's own record, never the source's.
+//
+// READS ONLY. Every write path (edit, delete, grade, favorite, merge, import) keeps its own `userId` ownership check
+// and must never take a scope from here: a client can read the source's rows but can never change one.
+//
+// Cost: resolving a scope reads nothing from the database on a warm instance - the private-client directory, the
+// feature-flag snapshot and the source account id are all cached entries (cached.ts), and the result is memoized per
+// request (React cache). A scoped query is the same per-user query with one OR branch: both branches lead with
+// "userId", so they use the same (userId, ...) indexes. For a client it reads about the rows their copies used to
+// read, so a page's database work is unchanged; what goes away is the copy rows themselves and the 1 + N writes per
+// import, grade and +EV check.
+import "server-only";
+import { Prisma } from "@prisma/client";
+import { prisma } from "@/lib/prisma";
+import { cacheKeys } from "@/lib/cache-keys";
+import { easternDayStart } from "@/lib/dates";
+import { clientAccess, normalizeClientEmail, PRIVATE_CLIENT_SOURCE_EMAIL } from "@/lib/private-client";
+import { cachedByTag } from "@/server/data/cached";
+import { perRequest } from "@/server/data/user-pick-caches";
+import { FEATURE_FLAGS_CACHE_TTL_SECONDS, isEnabledInSnapshot, loadFeatureFlagSnapshot, type FeatureFlagSnapshot } from "@/server/data/feature-flags";
+import { getPrivateClientDirectory, type PrivateClientEntry } from "@/server/data/private-clients";
+
+// Off until a feature_flags row turns it on (globally, or per client with a user override). A missing row fails closed.
+export const PRIVATE_CLIENT_LIVE_READS_FLAG_KEY = "private_client_live_reads";
+
+export type SharedSource = {
+  sourceUserId: string;
+  // The first instant of the client's history (Eastern start of historyFrom). Source picks with gameTime >= this.
+  from: Date;
+};
+
+export type ViewerScope = {
+  viewerId: string;
+  // null: the viewer reads only their own rows, exactly as before (every regular user, Maria, the source account).
+  shared: SharedSource | null;
+};
+
+export function ownScope(viewerId: string): ViewerScope {
+  return { viewerId, shared: null };
+}
+
+// The pure rule, for the tests. A client gets the source's rows only when ALL hold: their account is linked to a
+// private_clients row, that row is active (not paused, not past accessUntil), the flag is on for them, and the source
+// account exists and is not the viewer.
+export function resolveViewerScope(input: {
+  viewerId: string;
+  viewerEmail?: string | null;
+  directory: readonly PrivateClientEntry[];
+  flags: FeatureFlagSnapshot;
+  sourceUserId: string | null;
+  now: Date;
+}): ViewerScope {
+  const { viewerId, directory, flags, sourceUserId, now } = input;
+  if (!sourceUserId || sourceUserId === viewerId) return ownScope(viewerId);
+  if (input.viewerEmail && normalizeClientEmail(input.viewerEmail) === PRIVATE_CLIENT_SOURCE_EMAIL) return ownScope(viewerId);
+  const entry = directory.find((c) => c.userId === viewerId);
+  if (!entry) return ownScope(viewerId);
+  if (clientAccess({ status: entry.status, accessUntil: new Date(entry.accessUntilMs) }, now) !== "active") return ownScope(viewerId);
+  if (!isEnabledInSnapshot(flags, PRIVATE_CLIENT_LIVE_READS_FLAG_KEY, viewerId)) return ownScope(viewerId);
+  return { viewerId, shared: { sourceUserId, from: easternDayStart(entry.historyFromKey) } };
+}
+
+// The source account's id never changes; a long-lived shared entry. Null (no such account) is cached too.
+const SOURCE_USER_TTL_SECONDS = 86_400;
+async function getCachedSourceUserId(): Promise<string | null> {
+  return cachedByTag("private-client-source-user:v1", SOURCE_USER_TTL_SECONDS, async () => {
+    const u = await prisma.user.findFirst({
+      where: { email: { equals: PRIVATE_CLIENT_SOURCE_EMAIL, mode: "insensitive" } },
+      select: { id: true },
+    });
+    return u?.id ?? null;
+  });
+}
+
+async function loadScope(viewerId: string): Promise<ViewerScope> {
+  const directory = await getPrivateClientDirectory();
+  // Most users are not private clients: answer from the directory alone, with no other read.
+  if (!directory.some((c) => c.userId === viewerId)) return ownScope(viewerId);
+  const [flags, sourceUserId] = await Promise.all([
+    cachedByTag(cacheKeys.featureFlags(), FEATURE_FLAGS_CACHE_TTL_SECONDS, loadFeatureFlagSnapshot),
+    getCachedSourceUserId(),
+  ]);
+  return resolveViewerScope({ viewerId, directory, flags, sourceUserId, now: new Date() });
+}
+
+// Per request: every reader on a page shares one answer.
+export const getViewerScope: (viewerId: string) => Promise<ViewerScope> = perRequest(loadScope);
+
+// ---------------------------------------------------------------------------
+// Query fragments
+// ---------------------------------------------------------------------------
+
+function col(alias: string, name: string): Prisma.Sql {
+  if (!/^[a-z][a-z0-9_]*$/.test(alias)) throw new Error(`bad table alias: ${alias}`);
+  return Prisma.raw(`${alias}."${name}"`);
+}
+
+// The WHERE condition for "the picks this viewer sees", in place of `p."userId" = ${userId}`. Parenthesized, so it
+// can be ANDed with anything. Own-only scopes produce exactly the old condition.
+export function pickScopeSql(scope: ViewerScope, alias = "p"): Prisma.Sql {
+  const userId = col(alias, "userId");
+  if (!scope.shared) return Prisma.sql`(${userId} = ${scope.viewerId})`;
+  const copy = col(alias, "isRecipientCopy");
+  const gameTime = col(alias, "gameTime");
+  return Prisma.sql`((${userId} = ${scope.viewerId} AND NOT ${copy}) OR (${userId} = ${scope.shared.sourceUserId} AND ${gameTime} >= ${scope.shared.from} AND NOT ${copy}))`;
+}
+
+// The same rule as a Prisma filter. AND it with the rest of a query's filter (`{ AND: [pickScopeWhere(s), rest] }`)
+// rather than spreading it, so it can never collide with an OR of the caller's own.
+export function pickScopeWhere(scope: ViewerScope): Prisma.PickWhereInput {
+  if (!scope.shared) return { userId: scope.viewerId };
+  return {
+    OR: [
+      { userId: scope.viewerId, isRecipientCopy: false },
+      { userId: scope.shared.sourceUserId, isRecipientCopy: false, gameTime: { gte: scope.shared.from } },
+    ],
+  };
+}
+
+// The WHERE condition for "the cappers this viewer sees", in place of `c."userId" = ${userId}`: their own cappers,
+// plus - for a client - the source's non-test cappers that have at least one pick in the client's window (a source
+// capper with no pick since then would only be an empty row). The EXISTS runs on picks_user_capper_streak_idx
+// (userId, capperId, gameTime ...) and stops at the first row.
+export function capperScopeSql(scope: ViewerScope, alias = "c"): Prisma.Sql {
+  const userId = col(alias, "userId");
+  if (!scope.shared) return Prisma.sql`(${userId} = ${scope.viewerId})`;
+  const id = col(alias, "id");
+  const isTest = col(alias, "isTest");
+  const src = scope.shared.sourceUserId;
+  return Prisma.sql`(${userId} = ${scope.viewerId} OR (${userId} = ${src} AND NOT ${isTest} AND EXISTS (
+    SELECT 1 FROM picks scope_p
+    WHERE scope_p."userId" = ${src} AND scope_p."capperId" = ${id} AND scope_p."gameTime" >= ${scope.shared.from} AND NOT scope_p."isRecipientCopy"
+  )))`;
+}
+
+// The same rule as a Prisma filter (AND it with the rest, as above).
+export function capperScopeWhere(scope: ViewerScope): Prisma.CapperWhereInput {
+  if (!scope.shared) return { userId: scope.viewerId };
+  return {
+    OR: [
+      { userId: scope.viewerId },
+      {
+        userId: scope.shared.sourceUserId,
+        isTest: false,
+        picks: { some: { userId: scope.shared.sourceUserId, isRecipientCopy: false, gameTime: { gte: scope.shared.from } } },
+      },
+    ],
+  };
+}
+
+// A row the viewer can read but not change (the source's pick or capper on a client's page).
+export function isSharedRow(scope: ViewerScope, rowUserId: string): boolean {
+  return rowUserId !== scope.viewerId;
+}
+
+// ---------------------------------------------------------------------------
+// Cache tags
+// ---------------------------------------------------------------------------
+
+// The tags a per-viewer cache entry carries, from one per-user tag builder (cacheKeys.dashboard, picksTag, ...): the
+// viewer's own, plus - for a client - the source's, so every write, grade or +EV change on the source's picks clears
+// the client's entries through the source's existing busts, with no list of clients to keep at bust time.
+export function scopeTags(scope: ViewerScope, ...tagFns: ((userId: string) => string)[]): string[] {
+  const ids = scope.shared ? [scope.viewerId, scope.shared.sourceUserId] : [scope.viewerId];
+  return tagFns.flatMap((fn) => ids.map((id) => fn(id)));
+}
+
+// A cache key part that changes when the scope does (flag flipped, window moved), so a client's entry built under one
+// scope is never served under another. Empty for own-only scopes: their keys stay exactly as before.
+export function scopeKeyPart(scope: ViewerScope): string {
+  return scope.shared ? `:live:${scope.shared.from.getTime()}` : "";
+}
