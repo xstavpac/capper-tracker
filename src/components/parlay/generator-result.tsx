@@ -43,6 +43,7 @@ import { SWAP_TAB_KEYS, type BelowGate, type EngineLeg, type GeneratedParlay, ty
 import type { PropMarketKey } from "@/lib/prop-market-key";
 import { shortNames, swapBetLabel } from "@/lib/parlay/market-lines";
 import { TeamMatchup } from "@/components/teams/team-matchup";
+import { LegLogo } from "@/components/parlay/leg-logo";
 import { SELECTION_MODES, type SelectionMode } from "@/lib/parlay/selection";
 import { boardBet, type ExposureBet } from "@/lib/parlay/exposure";
 import { BadgeLegend, ExposureTags, HeavyIfSentNotice, ParlaySummary } from "@/components/parlay/exposure-tags";
@@ -171,7 +172,7 @@ const LIT = "ring-[1.5px] ring-brand-600 bg-brand-600/[0.04] dark:ring-brand-400
 const UNLIT = "ring-[1.5px] ring-transparent";
 const ARRIVE_MOTION = "animate-leg-land transition-[background-color,box-shadow] duration-[1900ms] ease-out motion-reduce:animate-none motion-reduce:transition-none";
 const LEG_CARD =
-  "group relative flex items-center gap-3 rounded-[14px] border border-[#E6E8EF] bg-white px-3.5 py-3 transition-[transform,box-shadow] duration-150 hover:-translate-y-px hover:shadow-[0_6px_18px_rgba(15,20,32,0.08)] dark:border-border dark:bg-card";
+  "group relative flex items-center gap-2 sm:gap-3 rounded-[14px] border border-[#E6E8EF] bg-white px-3.5 py-3 transition-[transform,box-shadow] duration-150 hover:-translate-y-px hover:shadow-[0_6px_18px_rgba(15,20,32,0.08)] dark:border-border dark:bg-card";
 
 // Combined (generator.ts rule 7): one of your picks - a blue-tinted border and a 3px blue inset left edge.
 const MANUAL_LEG = "!border-[#c9d9f8] shadow-[inset_3px_0_0_#2f6bff] dark:!border-[#2a3a63] dark:shadow-[inset_3px_0_0_#6f9bff]";
@@ -201,7 +202,7 @@ function LegCard({ n, leg, arrive, action, overlay, combined = false, siblings, 
       aria-busy={overlay ? true : undefined}
     >
       {overlay}
-      <span className="flex h-7 w-7 shrink-0 items-center justify-center self-start rounded-full bg-banner text-xs font-bold tabular-nums text-white">{n}</span>
+      <LegLogo n={n} pick={pick} />
       <div className="min-w-0 flex-1">
         <GameLine pick={pick} gameLabel={leg.gameLabel} gameTime={leg.gameTime} teams={pick}>
           {live && <span className={TAG + " bg-red-100 text-red-700 dark:bg-red-500/15 dark:text-red-300"}>Live</span>}
@@ -966,8 +967,9 @@ function BannerStatus({ text, active }: { text: string; active: boolean }) {
 function PlaceholderLeg() {
   const bar = "rounded-full bg-[#0F1420]/[0.07] dark:bg-white/10";
   return (
-    <li aria-hidden="true" data-placeholder-leg className="relative flex gap-3 overflow-hidden rounded-[14px] border border-[#E6E8EF] bg-white px-3.5 py-3 dark:border-border dark:bg-card">
-      <span className={"h-7 w-7 shrink-0 " + bar} />
+    <li aria-hidden="true" data-placeholder-leg className="relative flex gap-2 overflow-hidden rounded-[14px] border border-[#E6E8EF] bg-white px-3.5 py-3 sm:gap-3 dark:border-border dark:bg-card">
+      {/* The logo slot's size (leg-logo.tsx), so a leg lands in the same shape. */}
+      <span className={"h-10 w-10 shrink-0 sm:h-[52px] sm:w-[52px] " + bar} />
       <div className="min-w-0 flex-1 space-y-2 py-0.5">
         <span className={"block h-2.5 w-2/5 " + bar} />
         <span className={"block h-3.5 w-3/4 " + bar} />

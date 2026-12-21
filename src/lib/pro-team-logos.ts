@@ -196,3 +196,15 @@ const BY_NAME = new Map<string, string>(
 export function proTeamLogoUrl(sportKey: string, teamName: string): string | null {
   return BY_NAME.get(sportKey + "|" + normalizeTeamName(teamName)) ?? null;
 }
+
+// "<sportKey>|<normalized name>" -> ESPN's abbreviation, upper-cased ("KC", "NYY"): the text of a logo's
+// fallback circle (Parlay Generator leg tiles, lib/parlay/leg-logos.ts). Same list, same matching.
+const ABBR_BY_NAME = new Map<string, string>(
+  Object.entries(LEAGUES).flatMap(([sportKey, { teams }]) =>
+    Object.entries(teams).map(([name, abbr]): [string, string] => [sportKey + "|" + normalizeTeamName(name), abbr.toUpperCase()])
+  )
+);
+
+export function proTeamAbbreviation(sportKey: string, teamName: string): string | null {
+  return ABBR_BY_NAME.get(sportKey + "|" + normalizeTeamName(teamName)) ?? null;
+}

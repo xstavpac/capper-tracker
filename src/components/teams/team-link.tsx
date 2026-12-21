@@ -45,7 +45,9 @@ function noteMiss(sportKey: string, name: string) {
   if (typeof window !== "undefined") (window as unknown as { __teamLinkMisses?: string[] }).__teamLinkMisses = Array.from(misses);
 }
 
-function useResolvedTeam(sportKey: string, name: string): IndexTeam | null {
+// Also read by the Parlay Generator's leg logos (components/parlay/leg-logo.tsx) for a college team's ESPN abbreviation:
+// the same shared list, so no extra request. An empty sportKey resolves nothing and fetches nothing.
+export function useResolvedTeam(sportKey: string, name: string): IndexTeam | null {
   const league = toTeamSportKey(sportKey ?? "");
   const [team, setTeam] = useState<IndexTeam | null>(null);
   useEffect(() => {
