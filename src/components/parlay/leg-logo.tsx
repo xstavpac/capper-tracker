@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useResolvedTeam } from "@/components/teams/team-link";
-import { legLogos, type LegLogoPick, type LegTeamMark } from "@/lib/parlay/leg-logos";
+import { collegeLogoUrls, legLogos, type LegLogoPick, type LegTeamMark } from "@/lib/parlay/leg-logos";
 
 // The left slot of a Parlay Generator leg tile ("Option A"): the team's logo in a white circle, with the leg's
 // rank as a small navy badge over its top-left corner. A total shows both teams' logos, smaller and overlapping
@@ -27,10 +27,11 @@ function abbrText(abbr: string, size: "BIG" | "SMALL"): string {
 }
 
 function Mark({ mark, size }: { mark: LegTeamMark; size: "BIG" | "SMALL" }) {
-  // College: ESPN's abbreviation from the team list the page's team names already loaded ("" fetches nothing).
+  // College: ESPN's abbreviation and logo from the team list the page's team names already loaded ("" fetches
+  // nothing). The logo only for an exact, same-league name match (collegeLogoUrls); otherwise the circle.
   const college = useResolvedTeam(mark.collegeSportKey ?? "", mark.collegeSportKey ? mark.team : "");
   const abbr = college?.abbreviation ? college.abbreviation.toUpperCase() : mark.abbr;
-  const urls = mark.logos;
+  const urls = mark.collegeSportKey ? collegeLogoUrls(mark, college) : mark.logos;
   const key = urls.join(" ");
   // Which URL is showing; reset when the leg's team changes (a swap).
   const [tried, setTried] = useState({ key, i: 0 });
