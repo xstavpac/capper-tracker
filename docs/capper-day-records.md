@@ -1,8 +1,28 @@
 # Daily scoreboard of capper records (`capper_day_records`)
 
 One row per account x capper x Eastern day x league x category x prop market x bet type x period x stake (MAX plays
-apart), holding that day's counts and units. The panels that today recount every graded pick will add up these small
-rows instead (later PRs). Step 1 (this table) changes nothing on any page.
+apart), holding that day's counts and units. Pages add up these small rows instead of recounting every graded pick.
+
+## Readers (`server/data/scoreboard-fragments.ts`)
+
+A window is an instant range on gameTime (or datePosted), usually not on Eastern midnights (LAST_7 = now - 7 x 24 h).
+`windowSplitSql` splits it: the whole Eastern days inside come from the scoreboard, the part before the first whole day
+and after the last one come from `picks` (at most a day each, through `picks_userId_gameTime_idx` /
+`picks_user_posted_idx`), and a window with no whole day is read from `picks` alone. ALL is the whole scoreboard.
+Numbers equal the picks-scanning fragments' (parity test `scoreboard-window-totals-db-acceptance-test.ts`; prod checked
+2026-12-21), except units, which are NUMERIC per-pick values summed instead of float8 in pick order (within 1e-7).
+
+- `scoreboardWindowTotalsSelect` = `windowTotalsSelect`: /cappers (ut, lt, fs), capper page (totals, sportTotals, stakes),
+  dashboard all-time totals.
+- `scoreboardCategoryTilesSelect` = `categoryTilesSelect`: dashboard tiles, capper page tiles.
+- `scoreboardWeeklyTrendSelect` = `weeklyTrendSelect`: the dashboard stat cards' weekly posted / graded rows.
+
+Two rules the scoreboard cannot hold by itself are read back from `picks`, both normally empty: windows other than ALL
+leave out a decided pick with no gradedAt (taken back out through `picks_userId_gradedAt_idx` at gradedAt IS NULL), and
+`zeroOddsWinFlags` needs the units' signs of zero-odds wins (read for a row only when it has one).
+
+Still on `picks` (they need picks in order or are small): streak panels, Falling off, Most Consistent, Best / Worst last
+20, sparklines, units charts, recent picks, the capper page's series, Unique Picks momentum.
 
 ## How it stays right
 

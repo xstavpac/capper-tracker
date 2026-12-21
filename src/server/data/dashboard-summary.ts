@@ -16,12 +16,9 @@ import {
   UNITS_SERIES_ORDER_BY,
   buildPageBundleQuery,
   categoryTileRowsFromBundle,
-  categoryTilesSelect,
   chartPointsFromSeriesRows,
   dashboardRecentPicksFromRows,
   dashboardRecentPicksSelect,
-  dashboardScanSelect,
-  dashboardTotalsFromScanSelect,
   dashboardTrendsFromBundle,
   pendingCountsFromBundle,
   pendingCountsSelect,
@@ -29,10 +26,10 @@ import {
   rosterTrendSelect,
   unitsSeriesRowsFromBundle,
   unitsSeriesSelect,
-  weeklyTrendSelect,
 } from "@/server/data/page-aggregate-fragments";
 import { STAT_WEEKS } from "@/server/data/cappers-page-aggregates";
-import { windowTotalsSelect, zeroOddsWinUnitsWon, type WindowTotals } from "@/server/data/capper-list-aggregates";
+import { zeroOddsWinUnitsWon, type WindowTotals } from "@/server/data/capper-list-aggregates";
+import { scoreboardCategoryTilesSelect, scoreboardWeeklyTrendSelect, scoreboardWindowTotalsSelect } from "@/server/data/scoreboard-fragments";
 import { DASHBOARD_REPORTS_CACHE_TTL_SECONDS, DEFAULT_CHIP_SET, categoryBreakdownFromCounts, recordStatsFromTotals } from "@/server/data/stats";
 
 export const STALE_PENDING_HOURS = 24;
@@ -55,14 +52,14 @@ export function buildDashboardBundleQuery(userId: string, now: Date) {
   return buildPageBundleQuery({
     windows: { windows: ["ALL"], now },
     parts: [
-      // One pass over the user's picks: the all-time totals and the weekly "posted" counts (dashboardScanSelect).
-      { name: "scan", select: dashboardScanSelect({ userId, weekEdges }), hidden: true },
-      { name: "totals", select: dashboardTotalsFromScanSelect("scan") },
-      { name: "tiles", select: categoryTilesSelect({ userId, chipSet: DEFAULT_CHIP_SET }) },
+      // The all-time totals, the tiles and the weekly cards come from the daily scoreboard (scoreboard-fragments.ts):
+      // the same rows the picks-scanning fragments returned, without reading every pick.
+      { name: "totals", select: scoreboardWindowTotalsSelect({ userId, pooled: true }) },
+      { name: "tiles", select: scoreboardCategoryTilesSelect({ userId, chipSet: DEFAULT_CHIP_SET }) },
       { name: "series", select: unitsSeriesSelect({ userId }), orderBy: UNITS_SERIES_ORDER_BY },
       { name: "recent", select: dashboardRecentPicksSelect({ userId }), orderBy: DASHBOARD_RECENT_ORDER_BY },
       { name: "pending", select: pendingCountsSelect({ userId, staleCutoff }) },
-      { name: "weekly", select: weeklyTrendSelect({ userId, start: weekEdges[0], now, postedFrom: { cte: "scan", weeks: STAT_WEEKS } }) },
+      { name: "weekly", select: scoreboardWeeklyTrendSelect({ userId, weekEdges }) },
       { name: "roster", select: rosterTrendSelect({ userId, weekEnds: weekEdges.slice(1), monthAgo: new Date(now.getTime() - 30 * DAY_MS) }) },
     ],
   });
