@@ -732,11 +732,12 @@ export const STATEMENT_LABELS: StatementLabel[] = [
   },
   // ---- Labelled from the 2026-12-01 admin audit (prod pg_stat_statements texts) ----
   {
-    // A whole snapshot row, `data` (the day's odds board, ~281 KB as text) included: Prisma's
-    // findUnique with no select. One row per call, but the widest row the app reads.
+    // A day's whole odds board (`data`, 0.1-1.2 MB as text; ~1.1 MB for an NFL Sunday): readSnapshotData's
+    // findUnique (select data, Prisma adds id) or, before 2026-12-07, a findUnique with no select. One row per
+    // call, but the widest row the app reads.
     label: "Odds snapshot full row",
     source:
-      "prisma.oddsSnapshot.findUnique: readSnapshotData (odds-projections.ts) for getOddsForSportUncached / getPastDayOddsForSport (odds.ts) - no longer the import's read, which hydrates matched games only - and the nfl-prop-odds / nhl-goal-scorer-odds seeds",
+      "prisma.oddsSnapshot.findUnique: readSnapshotData (odds-projections.ts) on a cache miss of getOddsForSport's today read (getOddsForSportUncached) or getPastDayOddsForSport (odds.ts). Since 2026-12-21 the import's unresolved-line recovery, the disambiguation checks and the review row's game lists read the ticker projection instead (getOddsListForSport); the import prices matched games only (readOddsEvents) and the prop seeds no longer read the row back",
     matches: (s) =>
       reads(s, "odds_snapshots") &&
       has(s, /"odds_snapshots"\."data"/) &&
@@ -987,7 +988,8 @@ export const STATEMENT_LABELS: StatementLabel[] = [
   {
     // Each game's id, teams and start, projected in Postgres from the day's board.
     label: "Ticker odds (game list projection)",
-    source: "getTickerOddsUncached (odds.ts), via getTickerOddsForSport: the layout ticker, shared cache per sport and day (600 s, odds tag)",
+    source:
+      "getTickerOddsUncached (odds.ts), via getTickerOddsForSport: the layout ticker and getOddsListForSport (import recovery, disambiguation checks, review game lists), shared cache per sport and day (600 s, odds tag)",
     matches: (s) =>
       /^SELECT COALESCE\( ?\(SELECT jsonb_agg\( ?jsonb_build_object\( ?(?:'id'|\$\d+), g\.elem->>(?:'id'|\$\d+), (?:'homeTeam'|\$\d+), g\.elem->>/.test(s.text) &&
       /\) AS games FROM odds_snapshots s WHERE s\."sportKey" = \$\d+ AND s\."fetchDate" = \$\d+$/.test(s.text),

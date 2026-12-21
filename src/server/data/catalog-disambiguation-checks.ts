@@ -3,7 +3,7 @@
 import {
   resolveGameForNickname,
   getLiveScoresForSport,
-  getOddsForSport,
+  getOddsListForSport,
   getBoardOddsForSport,
   getNcaafUpcomingFcsGames,
   RESOLVABLE_SPORT_KEYS,
@@ -90,8 +90,9 @@ export async function runTeamInProgressCheck(queries: ScheduleCheckQuery[]): Pro
 // week still counts. Only ever called for the runner-up candidate(s) of a
 // key the near-term check already narrowed to one match.
 // getOdds: the request's one odds loader (createRequestOddsLoader) when the caller has one - the catalog ingest
-// passes its own so each sport's snapshot is read once per request. Defaults to getOddsForSport, as before.
-export async function runTeamWideScheduleCheck(queries: ScheduleCheckQuery[], getOdds: OddsLoader = getOddsForSport): Promise<Record<string, boolean>> {
+// passes its own so each sport's snapshot is read once per request. Defaults to getOddsListForSport: both checks read
+// only whether a team or league has a game and when, never a price.
+export async function runTeamWideScheduleCheck(queries: ScheduleCheckQuery[], getOdds: OddsLoader = getOddsListForSport): Promise<Record<string, boolean>> {
   const result: Record<string, boolean> = {};
   await Promise.all(
     queries.map(async ({ nickname, sport, upcomingOnly }) => {
@@ -129,7 +130,7 @@ export async function runTeamWideScheduleCheck(queries: ScheduleCheckQuery[], ge
 export async function runLeagueActivityCheck(
   sports: string[],
   referenceIso: string,
-  getOdds: OddsLoader = getOddsForSport
+  getOdds: OddsLoader = getOddsListForSport
 ): Promise<Record<string, boolean>> {
   const referenceDate = new Date(referenceIso);
   const result: Record<string, boolean> = {};

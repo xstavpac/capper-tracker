@@ -817,6 +817,21 @@ export async function getTickerOddsForSport(sportKey: string): Promise<TickerOdd
   });
 }
 
+// An OddsLoader for the readers that only ask which games a league has - each game's id, teams and start time - and
+// never look at a book or a price: catalog import's unresolved-line recovery (gatherLiveTeamNames), the
+// disambiguation checks (runTeamWideScheduleCheck, runLeagueActivityCheck), the review row's game lists
+// (listTeamCandidateGames, searchLeagueGames) and leagueDaySlateStored. Each used to default to getOddsForSport, whose
+// cache miss reads the day's whole board (~1.1 MB for an NFL Sunday, ~1.8 MB across every resolvable league).
+// Today is the ticker's read (getTickerOddsForSport: the same games in the same order, projected in Postgres to
+// ~1-13 KB per league, cached per sport and day under the odds tag, and already warm from the layout ticker); a past
+// day is that day's projected board (readPastDayList). Every game is a STUB: `bookmakers` is []. Anything that prices
+// a game keeps getOddsForSport / the request loader's hydration.
+export async function getOddsListForSport(sportKey: string, pastFetchDate?: string): Promise<OddsGame[]> {
+  const games: Pick<OddsGame, "id" | "homeTeam" | "awayTeam" | "commenceTime">[] =
+    pastFetchDate === undefined ? await getTickerOddsForSport(sportKey) : await readPastDayList(sportKey, pastFetchDate);
+  return games.map((g) => ({ id: g.id, sportKey, homeTeam: g.homeTeam, awayTeam: g.awayTeam, commenceTime: g.commenceTime, bookmakers: [] }));
+}
+
 // True only for a status that means a fresh OddsSnapshot row was actually
 // written - "cached"/"off_season"/"no_api_key"/"fetch_failed" all leave the
 // cache's current contents (or absence) accurate, so invalidating for those
@@ -3172,7 +3187,7 @@ export async function listTeamCandidateGames(
   nickname: string,
   fromDay: string,
   throughTime: Date,
-  { getOdds = getOddsForSport, getSchedule = getUpcomingScheduleGames }: { getOdds?: OddsLoader; getSchedule?: (sportKey: string) => Promise<ScoreGame[]> } = {}
+  { getOdds = getOddsListForSport, getSchedule = getUpcomingScheduleGames }: { getOdds?: OddsLoader; getSchedule?: (sportKey: string) => Promise<ScoreGame[]> } = {}
 ): Promise<TeamCandidateGame[]> {
   const matches = (g: { homeTeam: string; awayTeam: string }) =>
     teamNameEndsWith(g.homeTeam, nickname, sportKey) || teamNameEndsWith(g.awayTeam, nickname, sportKey);
@@ -3199,7 +3214,7 @@ export async function searchLeagueGames(
     q.length === 0 || g.homeTeam.toLowerCase().includes(q) || g.awayTeam.toLowerCase().includes(q);
   const [scores, odds, stored] = await Promise.all([
     fetchFeedOrEmpty("score", () => getLiveScoresForSport(sportKey)),
-    fetchFeedOrEmpty("odds", () => getOddsForSport(sportKey)),
+    fetchFeedOrEmpty("odds", () => getOddsListForSport(sportKey)),
     fetchFeedOrEmpty("stored schedule", () => getUpcomingScheduleGames(sportKey)),
   ]);
   const end = new Date(Date.parse(addDaysToDateKey(toDay, 1) + "T12:00:00Z"));
@@ -3222,7 +3237,7 @@ export async function leagueDaySlateStored(sportKey: string, dayKey: string, now
   }
   const onDay = (g: { commenceTime: string }) => easternDateKey(new Date(g.commenceTime)) === dayKey;
   if ((await fetchFeedOrEmpty("score", () => getLiveScoresForSport(sportKey))).some(onDay)) return true;
-  if ((await fetchFeedOrEmpty("odds", () => getOddsForSport(sportKey))).some(onDay)) return true;
+  if ((await fetchFeedOrEmpty("odds", () => getOddsListForSport(sportKey))).some(onDay)) return true;
   if (sportKey === "americanfootball_ncaaf") return (await fetchFeedOrEmpty("schedule", () => getNcaafUpcomingFcsGames())).some(onDay);
   return false;
 }
