@@ -61,6 +61,7 @@ export const CRON_GRACE_MINUTES = {
   "nhl-goal-scorer-odds": 60,
   "refresh-rosters": 60,
   "db-stats-snapshot": 60,
+  "scoreboard-check": 60,
   "team-data": 60,
 } as const;
 

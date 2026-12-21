@@ -33,6 +33,10 @@
       "schedule": "15 8 * * *"
     },
     {
+      "path": "/api/cron/scoreboard-check",
+      "schedule": "30 8 * * *"
+    },
+    {
       "path": "/api/cron/team-data",
       "schedule": "40 9 * * *"
     },

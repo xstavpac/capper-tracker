@@ -6,7 +6,7 @@ import type { AdminReport } from "@/lib/admin-report";
 // finished run's HTTP response becomes a cron_runs row (status, rows
 // touched, a small summary), and whether a cron is failing or overdue.
 
-export type CronName = "grade-picks" | "refresh-scores" | "refresh-odds" | "backfill-odds" | "nhl-goal-scorer-odds" | "refresh-rosters" | "db-stats-snapshot" | "team-data";
+export type CronName = "grade-picks" | "refresh-scores" | "refresh-odds" | "backfill-odds" | "nhl-goal-scorer-odds" | "refresh-rosters" | "db-stats-snapshot" | "scoreboard-check" | "team-data";
 
 export type CronJob = {
   name: CronName;
@@ -25,6 +25,7 @@ export const CRON_JOBS: CronJob[] = [
   { name: "nhl-goal-scorer-odds", path: "/api/cron/nhl-goal-scorer-odds", schedule: "30 16 * * *", maxDurationSec: 300, what: "second pass for NHL goal scorer / 3-way markets" },
   { name: "refresh-rosters", path: "/api/cron/refresh-rosters", schedule: "45 10 * * *", maxDurationSec: 60, what: "NFL / NHL / NBA / MLB roster tables" },
   { name: "db-stats-snapshot", path: "/api/cron/db-stats-snapshot", schedule: "15 8 * * *", maxDurationSec: 60, what: "daily per-query pg_stat_statements deltas for the DB Monitor trend" },
+  { name: "scoreboard-check", path: "/api/cron/scoreboard-check", schedule: "30 8 * * *", maxDurationSec: 60, what: "check the daily scoreboard of capper records against the picks; repair drift, clear all-zero rows" },
   { name: "team-data", path: "/api/cron/team-data", schedule: "40 9 * * *", maxDurationSec: 300, what: "pro and college (NCAAF / NCAAB) teams, regular-season closing lines and team profiles from ESPN (seed / backfill / nightly)" },
 ];
 
@@ -237,6 +238,10 @@ const SUMMARIZE: Record<CronName, (b: any) => { rowsTouched: number; summary: Re
     }
     return { rowsTouched: num(summary.teamsCreated) + num(summary.teamsUpdated) + num(summary.linesWritten) + num(summary.profilesWritten), summary };
   },
+  "scoreboard-check": (b) => ({
+    rowsTouched: num(b.rowsRepaired) + num(b.rowsDeleted) + num(b.zeroRowsRemoved),
+    summary: { driftKeys: num(b.driftKeys), rowsRepaired: num(b.rowsRepaired), rowsDeleted: num(b.rowsDeleted), zeroRowsRemoved: num(b.zeroRowsRemoved) },
+  }),
   "db-stats-snapshot": (b) => ({
     rowsTouched: num(b.dailyRows),
     summary: { statements: num(b.statements), tracked: num(b.tracked), stale: num(b.stale), resets: num(b.resets), firstRun: b.firstRun ? 1 : 0 },
