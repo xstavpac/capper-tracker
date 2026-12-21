@@ -12,10 +12,19 @@
 export type StatFormat = "dec1" | "dec2" | "pct" | "avg" | "signed";
 export type TeamStat = { key: string; label: string; value: number; format: StatFormat };
 
-type Source = { from: "stat"; category: string; name: string } | { from: "record"; name: string };
+// `alt`: other names the same stat goes by in some leagues' documents, tried in order when `name` is missing.
+type Source = { from: "stat"; category: string; name: string; alt?: readonly string[] } | { from: "record"; name: string };
 type StatSpec = { key: string; label: string; format: StatFormat } & Source;
 
-const stat = (key: string, label: string, format: StatFormat, category: string, name: string): StatSpec => ({ key, label, format, from: "stat", category, name });
+const stat = (key: string, label: string, format: StatFormat, category: string, name: string, alt?: readonly string[]): StatSpec => ({
+  key,
+  label,
+  format,
+  from: "stat",
+  category,
+  name,
+  ...(alt ? { alt } : {}),
+});
 const rec = (key: string, label: string, format: StatFormat, name: string): StatSpec => ({ key, label, format, from: "record", name });
 
 export const TEAM_PROFILE_STATS: Record<string, readonly StatSpec[]> = {
@@ -65,7 +74,9 @@ export const TEAM_PROFILE_STATS: Record<string, readonly StatSpec[]> = {
     stat("pointsPerGame", "PPG", "dec1", "offensive", "avgPoints"),
     rec("oppPointsPerGame", "Opp PPG", "dec1", "avgPointsAgainst"),
     stat("fieldGoalPct", "FG%", "pct", "offensive", "fieldGoalPct"),
-    stat("threePointPct", "3P%", "pct", "offensive", "threePointPct"),
+    // The first college run (2026-12-21) had no threePointPct for any of the 365 NCAAB teams, so ESPN's other
+    // name for it, threePointFieldGoalPct, is tried next.
+    stat("threePointPct", "3P%", "pct", "offensive", "threePointPct", ["threePointFieldGoalPct"]),
     stat("reboundsPerGame", "Reb/G", "dec1", "general", "avgRebounds"),
     stat("assistsPerGame", "Ast/G", "dec1", "offensive", "avgAssists"),
   ],
@@ -107,7 +118,10 @@ const round = (v: number, f: StatFormat) => (f === "avg" ? Math.round(v * 1000) 
 export function pickTeamStats(sportKey: string, statistics: Map<string, number>, totalRecord: Map<string, number>): TeamStat[] {
   const out: TeamStat[] = [];
   for (const spec of TEAM_PROFILE_STATS[sportKey] ?? []) {
-    const v = spec.from === "stat" ? statistics.get(`${spec.category}.${spec.name}`) : totalRecord.get(spec.name);
+    const v =
+      spec.from === "stat"
+        ? [spec.name, ...(spec.alt ?? [])].map((n) => statistics.get(`${spec.category}.${n}`)).find((x) => x !== undefined)
+        : totalRecord.get(spec.name);
     if (v !== undefined) out.push({ key: spec.key, label: spec.label, value: round(v, spec.format), format: spec.format });
   }
   return out;

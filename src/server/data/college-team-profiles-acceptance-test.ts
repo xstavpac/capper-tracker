@@ -17,7 +17,7 @@ import { createLimiter, listCollegeEventIds } from "@/server/data/team-lines";
 import { parseRecord } from "@/server/data/team-profiles";
 import { homeAwayStraightUp, type LineGame } from "@/lib/team-betting-records";
 import { COLLEGE_TEAM_LEAGUES, TEAM_LEAGUES, buildTeamIndex, matchTeam, toTeamSportKey } from "@/lib/team-identity";
-import { TEAM_PROFILE_STATS } from "@/lib/team-profile-stats";
+import { TEAM_PROFILE_STATS, pickTeamStats } from "@/lib/team-profile-stats";
 import { leagueLabel } from "@/lib/team-profile-view";
 
 let failures = 0;
@@ -183,6 +183,10 @@ async function main() {
   const g = (home: string, away: string, hs: number, as: number): LineGame => ({ gameDate: new Date(), homeEspnId: home, awayEspnId: away, homeScore: hs, awayScore: as, closeSpreadHome: null, closeTotal: null, closeMlHome: null, closeMlAway: null });
   const games = [g("A", "B", 70, 60), g("A", "C", 50, 60), g("B", "A", 80, 81), g("C", "A", 90, 70), g("C", "B", 1, 0)];
   expect("homeAwayStraightUp", [homeAwayStraightUp("A", games, true), homeAwayStraightUp("A", games, false), homeAwayStraightUp("Z", games, true)], ["1-1", "1-1", "0-0"]);
+  const ncaabStats = pickTeamStats("basketball_ncaab", new Map([["offensive.threePointFieldGoalPct", 34.56], ["offensive.avgPoints", 80.1]]), new Map());
+  expect("NCAAB 3P% is read from threePointFieldGoalPct", ncaabStats.map((s) => [s.key, s.value]), [["pointsPerGame", 80.1], ["threePointPct", 34.56]]);
+  const both = pickTeamStats("basketball_ncaab", new Map([["offensive.threePointPct", 30], ["offensive.threePointFieldGoalPct", 40]]), new Map());
+  expect("the main name wins when both are there", both.map((s) => s.value), [30]);
   expect("college leagues have 6 stats and a label", COLLEGE_TEAM_LEAGUES.map((l) => [TEAM_PROFILE_STATS[l.sportKey]?.length, leagueLabel(l.sportKey)]), [
     [6, "NCAAF"],
     [6, "NCAAB"],
