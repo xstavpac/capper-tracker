@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { AuthCard, AUTH_PRIMARY_BUTTON_CLASS, AUTH_INPUT_CLASS } from "@/components/auth/auth-card";
 import { GoogleIcon } from "@/components/auth/google-icon";
+import { shouldUseDirectGoogleSignin } from "@/lib/google-direct-signin";
 import { XIcon } from "@/components/auth/x-icon";
 
 export default function SignUpPage() {
@@ -20,9 +21,14 @@ export default function SignUpPage() {
   // Shared by both OAuth buttons - "x" is Supabase's OAuth 2.0 X/Twitter
   // provider (distinct from its legacy "twitter" OAuth 1.0a provider, which
   // this app doesn't use).
+  // On production, Google goes through /auth/google (own-domain sign-in, so Google's chooser names BettingView).
   async function handleOAuth(provider: "google" | "x") {
     setError(null);
     setLoading(provider);
+    if (provider === "google" && shouldUseDirectGoogleSignin(window.location.origin, process.env.NEXT_PUBLIC_GOOGLE_DIRECT_SIGNIN)) {
+      window.location.assign("/auth/google");
+      return;
+    }
     const supabase = createSupabaseBrowserClient();
     const { error: oauthError } = await supabase.auth.signInWithOAuth({
       provider,

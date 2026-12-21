@@ -14,6 +14,8 @@ const PUBLIC_ROUTES = [
   /^\/sign-up/,
   /^\/reset-password/,
   /^\/auth\/callback/,
+  // Own-domain Google sign-in: start (/auth/google) and Google's callback (/auth/google/callback).
+  /^\/auth\/google(\/|$)/,
   /^\/api\/webhooks/,
   /^\/api\/cron/,
   // The Telegram reader has no session either: the route authenticates it by the x-picks-token header.

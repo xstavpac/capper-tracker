@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { GoogleIcon } from "@/components/auth/google-icon";
+import { shouldUseDirectGoogleSignin } from "@/lib/google-direct-signin";
 import { XIcon } from "@/components/auth/x-icon";
 import { LandingBackdrop } from "@/components/marketing/landing-backdrop";
 import { CLIENT_HOME_PATH, signInModeFromParams, type SignInMode } from "@/lib/private-client";
@@ -50,9 +51,15 @@ function SignInPanel() {
   }
 
   // "x" is Supabase's OAuth 2.0 X/Twitter provider (not its legacy "twitter" OAuth 1.0a one).
+  // Google goes through /auth/google, which signs in on bettingview.app's own domain so Google's account chooser
+  // names BettingView rather than the Supabase auth server (Supabase's own flow on previews and localhost).
   async function handleOAuth(provider: "google" | "x") {
     setError(null);
     setLoading(provider);
+    if (provider === "google" && shouldUseDirectGoogleSignin(window.location.origin, process.env.NEXT_PUBLIC_GOOGLE_DIRECT_SIGNIN)) {
+      window.location.assign(`/auth/google?next=${encodeURIComponent(callbackUrl)}`);
+      return;
+    }
     const supabase = createSupabaseBrowserClient();
     const { error: oauthError } = await supabase.auth.signInWithOAuth({
       provider,
