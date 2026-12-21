@@ -90,9 +90,11 @@ export async function listPrivateClients(): Promise<PrivateClientRow[]> {
 }
 
 // The cached directory every non-admin reader uses. Dates travel as epoch ms (the Data Cache stores JSON).
-// setUp: setup has run (they are a pick recipient and their history is copied in).
+// setUp: setup has run (they are a pick recipient and their history is copied in). userId: their linked account, null
+// until setup links it (viewer-scope.ts reads it to decide whose picks a client sees).
 export type PrivateClientEntry = {
   email: string;
+  userId: string | null;
   status: PrivateClientStatusValue;
   historyFromKey: string;
   accessUntilMs: number;
@@ -101,12 +103,13 @@ export type PrivateClientEntry = {
 
 export async function getPrivateClientDirectory(): Promise<PrivateClientEntry[]> {
   return cachedByTag(
-    "private-clients-directory:v2",
+    "private-clients-directory:v3",
     DIRECTORY_TTL_SECONDS,
     async () => {
-      const rows = await prisma.privateClient.findMany({ select: { email: true, status: true, historyFrom: true, accessUntil: true, setupAt: true } });
+      const rows = await prisma.privateClient.findMany({ select: { email: true, userId: true, status: true, historyFrom: true, accessUntil: true, setupAt: true } });
       return rows.map((r) => ({
         email: r.email,
+        userId: r.userId,
         status: r.status,
         historyFromKey: dbDateToDateKey(r.historyFrom),
         accessUntilMs: r.accessUntil.getTime(),
