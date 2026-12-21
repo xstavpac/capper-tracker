@@ -37,6 +37,13 @@ export function revalidateUserPickCaches(userIds: Iterable<string> | string): vo
   for (const id of distinct(userIds)) for (const tag of userPickCacheTags(id)) bust(tag);
 }
 
+// The user's own edits (server/actions/picks.ts, server/actions/cappers.ts): also clear the slow stats pages, so the
+// person who just changed something sees it on the next load. Background writers never call this - see
+// cacheKeys.statsPages.
+export function revalidateUserStatsPages(userIds: Iterable<string> | string): void {
+  for (const id of distinct(userIds)) bust(cacheKeys.statsPages(id));
+}
+
 export function revalidatePicksTagOnly(userIds: Iterable<string> | string): void {
   for (const id of distinct(userIds)) bust(cacheKeys.picksTag(id));
 }

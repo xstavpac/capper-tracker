@@ -11,7 +11,7 @@ import {
   toggleFavoriteCapper,
   type MergeCappersResult,
 } from "@/server/data/cappers";
-import { revalidateUserPickCaches } from "@/server/data/pick-cache-invalidation";
+import { revalidateUserPickCaches, revalidateUserStatsPages } from "@/server/data/pick-cache-invalidation";
 import { revalidateCapperRoster } from "@/server/data/capper-roster";
 import { revalidateLivePulse } from "@/server/data/live-pulse-invalidation";
 import type { Source } from "@prisma/client";
@@ -25,6 +25,7 @@ import type { Source } from "@prisma/client";
 // picks:<userId>) join capper names, colours and isTest on, so they are cleared too.
 function revalidatePickStats(userId: string) {
   revalidateUserPickCaches(userId);
+  revalidateUserStatsPages(userId);
   revalidateCapperRoster(userId);
 }
 
