@@ -1,6 +1,7 @@
 import { requireAdminOpsPage } from "@/server/admin-gate";
 import { emailsWithAccounts, listPrivateClients } from "@/server/data/private-clients";
 import { AddPrivateClientForm, PrivateClientRowControls } from "@/components/admin/private-client-controls";
+import { DeleteAccountControl } from "@/components/admin/delete-account-control";
 import {
   PRIVATE_CLIENT_DEFAULT_HISTORY_DAYS,
   PRIVATE_CLIENT_PERIOD_DAYS,
@@ -33,7 +34,7 @@ export default async function PrivateClientsPage() {
           {PRIVATE_CLIENT_DEFAULT_HISTORY_DAYS} days of picks (results kept) from their history date. Adding an email sends nothing. If that person already has an
           account, setup runs now; otherwise it runs when they first sign in. A new client starts with a {PRIVATE_CLIENT_TRIAL_DAYS}-day trial, and each payment
           (${PRIVATE_CLIENT_PRICE_USD}) is {PRIVATE_CLIENT_PERIOD_DAYS} more days. While access has run out or they are paused, nothing new is copied; the missed
-          picks are copied in when access comes back. Removing a client stops the copying; their picks stay.
+          picks are copied in when access comes back. Removing a client stops the copying; their picks stay. Delete account and data removes the client's whole account, its picks and its sign-in.
         </p>
       </div>
 
@@ -57,6 +58,7 @@ export default async function PrivateClientsPage() {
                   {withAccounts.has(r.email) ? "Has an account" : "No account yet"} · {r.setupAt ? `set up ${fmt(r.setupAt)}` : "not set up yet"} · added {fmt(r.createdAt)} · access until {fmt(r.accessUntil)} · history from {r.historyFromKey}
                 </p>
                 <PrivateClientRowControls id={r.id} status={r.status} historyFromKey={r.historyFromKey} periodDays={PRIVATE_CLIENT_PERIOD_DAYS} />
+                <DeleteAccountControl email={r.email} />
               </li>
             );
           })}

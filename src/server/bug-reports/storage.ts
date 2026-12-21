@@ -1,27 +1,22 @@
 import "server-only";
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { BUG_REPORT_BUCKET } from "@/lib/bug-report";
+import { isServiceRoleConfigured, serviceRoleClient } from "@/server/supabase-service";
 
-// The ONLY file that reads SUPABASE_SERVICE_ROLE_KEY. Imported by the submit
-// action and the admin tab's actions, nothing else (bug-report-acceptance-test
-// enforces both, and that no client file reaches it). The key bypasses RLS, so
-// it stays server-side and every call here is made on behalf of a gate that has
-// already run (requireUser / requireAdminOpsAction).
+// Screenshot storage for bug reports. The service-role client comes from supabase-service.ts (the one file that reads
+// the key). Imported by the submit action and the admin tab's actions, nothing else (bug-report-acceptance-test
+// enforces both, and that no client file reaches it). Every call here is made on behalf of a gate that has already
+// run (requireUser / requireAdminOpsAction).
 //
-// Until the bucket and the key exist, isScreenshotStorageConfigured() is false
-// and a report is saved without its screenshot instead of failing.
+// Until the bucket and the key exist, isScreenshotStorageConfigured() is false and a report is saved without its
+// screenshot instead of failing.
 
 export function isScreenshotStorageConfigured(): boolean {
-  return Boolean(process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY);
+  return isServiceRoleConfigured();
 }
 
-let client: SupabaseClient | null = null;
-function admin(): SupabaseClient {
+function admin() {
   if (!isScreenshotStorageConfigured()) throw new Error("Screenshot storage is not configured");
-  client ??= createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
-  return client;
+  return serviceRoleClient();
 }
 
 export async function uploadScreenshot(path: string, bytes: Uint8Array, contentType: string): Promise<void> {

@@ -240,8 +240,10 @@ function keyBoundary() {
   const text = new Map(files.map((f) => [rel(f), readFileSync(f, "utf8")]));
 
   const STORAGE = "src/server/bug-reports/storage.ts";
+  // The key is read in supabase-service.ts alone; storage.ts and account-deletion.ts are its only importers.
+  const SERVICE = "src/server/supabase-service.ts";
   const mentioning = [...text].filter(([f, t]) => t.includes("SUPABASE_SERVICE_ROLE_KEY") && !f.endsWith("-test.ts")).map(([f]) => f);
-  expect("the key's name appears in exactly one source file", mentioning, [STORAGE]);
+  expect("the key's name appears in exactly one source file", mentioning, [SERVICE]);
   expect("never as NEXT_PUBLIC", [...text].some(([f, t]) => !f.endsWith("-test.ts") && t.includes("NEXT_PUBLIC_SUPABASE_SERVICE")), false);
 
   const importsOf = (f: string): string[] => {
@@ -262,6 +264,9 @@ function keyBoundary() {
   const importers = [...text.keys()].filter((f) => importsOf(f).includes(STORAGE) && !f.endsWith("-test.ts")).sort();
   expect("storage.ts is imported only by the submit action and the admin actions", importers, ["src/server/actions/bug-reports-admin.ts", "src/server/actions/bug-reports.ts"]);
   expect("storage.ts is server-only", /^import "server-only";/.test(text.get(STORAGE) ?? ""), true);
+  const serviceImporters = [...text.keys()].filter((f) => importsOf(f).includes(SERVICE) && !f.endsWith("-test.ts")).sort();
+  expect("supabase-service.ts is imported only by storage.ts and account-deletion.ts", serviceImporters, ["src/server/bug-reports/storage.ts", "src/server/data/account-deletion.ts"]);
+  expect("supabase-service.ts is server-only", /^import "server-only";/.test(text.get(SERVICE) ?? ""), true);
 
   // A client file reaches the key if its import graph hits storage.ts without
   // passing through a "use server" file (a server-action boundary).
@@ -277,12 +282,12 @@ function keyBoundary() {
       const f = stack.pop()!;
       if (seen.has(f)) continue;
       seen.add(f);
-      if (f === STORAGE) hit = true;
+      if (f === STORAGE || f === SERVICE) hit = true;
       else if (f === c || !isServerAction(f)) stack.push(...importsOf(f));
     }
     if (hit) reaching.push(c);
   }
-  expect(`no client file (${clients.length} scanned) reaches storage.ts or the key`, reaching, []);
+  expect(`no client file (${clients.length} scanned) reaches storage.ts, supabase-service.ts or the key`, reaching, []);
   expect("the bug-report client files are among those scanned", ["src/components/settings/bug-report-card.tsx", "src/components/admin/bug-report-controls.tsx"].every((f) => clients.includes(f)), true);
 }
 

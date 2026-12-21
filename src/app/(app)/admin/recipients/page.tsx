@@ -1,6 +1,10 @@
 import { requireAdminOpsPage } from "@/server/admin-gate";
 import { findUserById, listRecipients } from "@/server/data/pick-recipients";
 import { AddRecipientForm, RecipientRowControls, type SourceOption } from "@/components/admin/recipient-controls";
+import { DeleteAccountControl } from "@/components/admin/delete-account-control";
+
+// Delete account and data runs a few set-based DELETEs (thousands of copied picks) inside the action; room for that.
+export const maxDuration = 60;
 
 // Pick recipients, admin-only (requireAdminOpsPage): users who also receive the source's IMPORTED picks. One small
 // read for the list plus one lookup of the Telegram ingest user; no cache, no polling - reload to refresh.
@@ -25,7 +29,7 @@ export default async function RecipientsPage() {
         <h1 className="text-2xl font-semibold text-foreground">Pick recipients</h1>
         <p className="mt-1 text-sm text-muted-foreground">
           Recipients also receive the picks imported on the source account: Telegram ingest, the catalog import form and review-queue approvals. Manual picks are never sent.
-          Pause and Resume apply from the next import; Resume does not catch up on picks imported while paused. Remove stops new picks only; nothing already delivered is removed.
+          Pause and Resume apply from the next import; Resume does not catch up on picks imported while paused. Remove stops new picks only; nothing already delivered is removed. Delete account and data removes the recipient's whole account, its delivered picks and its sign-in.
           Each delivered pick is an independent copy: editing or deleting the original does not change it, and automatic grading grades each copy on its own. Grading or cancelling the original by hand also sets its copies that are still pending.
         </p>
       </div>
@@ -63,6 +67,7 @@ export default async function RecipientsPage() {
               </p>
               <p className="break-all font-mono text-xs text-muted-foreground">{r.recipient.id}</p>
               <RecipientRowControls id={r.id} status={r.status} />
+              <DeleteAccountControl email={r.recipient.email} />
             </li>
           ))}
         </ul>
