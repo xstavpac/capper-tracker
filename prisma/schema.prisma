@@ -72,7 +72,7 @@ enum Period {
   SECOND_PERIOD
   THIRD_PERIOD
   REGULATION // hockey 3-way moneyline: the result after 60 minutes (periods 1-3), overtime and shootout excluded.
-    // A game level after regulation is a draw - see lib/nhl-three-way.ts. NHL MONEYLINE picks only.
+  // A game level after regulation is a draw - see lib/nhl-three-way.ts. NHL MONEYLINE picks only.
 }
 
 enum PickedSide {
@@ -196,22 +196,22 @@ model User {
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
 
-  cappers                 Capper[]
-  picks                   Pick[]
-  parlayBets              ParlayBet[]
-  subscription            Subscription?
-  dismissedDuplicatePairs DismissedDuplicatePair[]
-  capperNameDecisions CapperNameDecision[]
-  customMetrics           CustomMetric[]
-  featureFlagOverrides    FeatureFlagUserOverride[]
-  importSkippedLines      ImportSkippedLine[]
-  importRuns              ImportRun[]
-  bugReports              BugReport[]
-  heavyConsensusMarkets   HeavyConsensusMarket[]
-  parlayGeneratorRuns     ParlayGeneratorRun[]
-  ingestReviewItems       IngestReviewItem[]
-  pickRecipientsAsSource    PickRecipient[] @relation("PickRecipientSource")
-  pickRecipientsAsRecipient PickRecipient[] @relation("PickRecipientTarget")
+  cappers                   Capper[]
+  picks                     Pick[]
+  parlayBets                ParlayBet[]
+  subscription              Subscription?
+  dismissedDuplicatePairs   DismissedDuplicatePair[]
+  capperNameDecisions       CapperNameDecision[]
+  customMetrics             CustomMetric[]
+  featureFlagOverrides      FeatureFlagUserOverride[]
+  importSkippedLines        ImportSkippedLine[]
+  importRuns                ImportRun[]
+  bugReports                BugReport[]
+  heavyConsensusMarkets     HeavyConsensusMarket[]
+  parlayGeneratorRuns       ParlayGeneratorRun[]
+  ingestReviewItems         IngestReviewItem[]
+  pickRecipientsAsSource    PickRecipient[]           @relation("PickRecipientSource")
+  pickRecipientsAsRecipient PickRecipient[]           @relation("PickRecipientTarget")
   privateClient             PrivateClient?
   apiTokens                 ApiToken[]
   screenshotReadUsage       ScreenshotReadUsage[]
@@ -310,8 +310,8 @@ model Capper {
   createdAt           DateTime @default(now())
   updatedAt           DateTime @updatedAt
 
-  picks Pick[]
-  parlayBets ParlayBet[]
+  picks             Pick[]
+  parlayBets        ParlayBet[]
   dismissedPairsAsA DismissedDuplicatePair[] @relation("DismissedDuplicatePairCapperA")
   dismissedPairsAsB DismissedDuplicatePair[] @relation("DismissedDuplicatePairCapperB")
 
@@ -385,127 +385,127 @@ model LearnedTeamAlias {
 }
 
 model Pick {
-  id         String     @id @default(cuid())
-  userId     String // denormalized for fast per-user aggregation
-  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
-  capperId   String
-  capper     Capper     @relation(fields: [capperId], references: [id], onDelete: Cascade)
-  sportId    String
-  sport      Sport      @relation(fields: [sportId], references: [id])
-  leagueId   String?
-  league     League?    @relation(fields: [leagueId], references: [id])
+  id       String  @id @default(cuid())
+  userId   String // denormalized for fast per-user aggregation
+  user     User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  capperId String
+  capper   Capper  @relation(fields: [capperId], references: [id], onDelete: Cascade)
+  sportId  String
+  sport    Sport   @relation(fields: [sportId], references: [id])
+  leagueId String?
+  league   League? @relation(fields: [leagueId], references: [id])
 
-  homeTeam   String
-  awayTeam   String
-  betType    BetType
-  betDetail  String? // e.g. "Lakers -4.5" or free-text player prop
-  odds       Int // American odds, e.g. -110, +150
-  oddsSource OddsSource? // where `odds` came from, set once at insert. null for every pick created before this
-    // column existed (never backfilled - the answer was not recorded) - read null as "unknown", not as any
-    // one of the three values. Nothing reads this yet.
-  line       Float? // spread/total number, e.g. -4.5 or 8.5 - lets favorite/underdog be derived for Spread bets
+  homeTeam            String
+  awayTeam            String
+  betType             BetType
+  betDetail           String? // e.g. "Lakers -4.5" or free-text player prop
+  odds                Int // American odds, e.g. -110, +150
+  oddsSource          OddsSource? // where `odds` came from, set once at insert. null for every pick created before this
+  // column existed (never backfilled - the answer was not recorded) - read null as "unknown", not as any
+  // one of the three values. Nothing reads this yet.
+  line                Float? // spread/total number, e.g. -4.5 or 8.5 - lets favorite/underdog be derived for Spread bets
   // Posted-odds capture (lib/odds-source.ts postedOddsCapture). Written ONCE, in the insert, and by nothing
   // afterwards (posted-odds-write-once-guard-acceptance-test.ts) - never backfilled, never refreshed from a later
   // price. All null for every pick created before these columns existed: read null as "not recorded".
-  postedLine     Float? // the line the stored price is for (the same number as `line` at insert)
-  oddsCapturedAt DateTime? // when the data that priced this pick was read: import time for STATED; for MARKET the
-    // fetchedAt of the fresh fetch, or the snapshot row's createdAt (the data is at least that new). null for DEFAULTED.
-    // NOT the capper's own post time - that is not recoverable from pasted text (datePosted stays our import time).
-  oddsBook       String? // the bookmaker key that supplied a MARKET game-line price; null otherwise
-  oddsNullReason String? // why there is no real price when oddsSource is DEFAULTED: no_market | game_started | unsupported_prop | no_exact_line
-  period     Period     @default(FULL_GAME)
-  sportsbook String?
-  units      Float
-  datePosted DateTime   @default(now())
-  gameTime   DateTime
-  notes      String?
-  status     PickStatus @default(PENDING)
-  gradedAt   DateTime? // set once, on first transition out of PENDING - not touched again
+  postedLine          Float? // the line the stored price is for (the same number as `line` at insert)
+  oddsCapturedAt      DateTime? // when the data that priced this pick was read: import time for STATED; for MARKET the
+  // fetchedAt of the fresh fetch, or the snapshot row's createdAt (the data is at least that new). null for DEFAULTED.
+  // NOT the capper's own post time - that is not recoverable from pasted text (datePosted stays our import time).
+  oddsBook            String? // the bookmaker key that supplied a MARKET game-line price; null otherwise
+  oddsNullReason      String? // why there is no real price when oddsSource is DEFAULTED: no_market | game_started | unsupported_prop | no_exact_line
+  period              Period      @default(FULL_GAME)
+  sportsbook          String?
+  units               Float
+  datePosted          DateTime    @default(now())
+  gameTime            DateTime
+  notes               String?
+  status              PickStatus  @default(PENDING)
+  gradedAt            DateTime? // set once, on first transition out of PENDING - not touched again
   gradedViaFuzzyMatch Boolean? // true if auto-graded against a fuzzy (non-exact-team-name) GameResult match -
-    // lets regradeFuzzyMatchedPicks find and re-check these later once a better/exact match may be available.
-    // null for manually-graded picks and picks predating this field, which are never auto-re-checked.
-  pickedSide PickedSide? // which side of homeTeam/awayTeam this pick is actually on, captured once at import
-    // time from the specific matched game (see resolveGameAndOdds in bulk-picks.ts) - not re-derived from
-    // betDetail text at grading time. Exists because gradePick's old bare-last-word-mascot text match breaks
-    // down for a same-mascot NCAAF matchup (Clemson Tigers @ LSU Tigers - both reduce to "tigers"), where
-    // detail.includes() can't tell the sides apart at all. null for picks predating this field and for any
-    // import where the side genuinely couldn't be determined (including a same-mascot game where even the
-    // matched nickname was ambiguous) - gradePick falls back to the old text-match path in that case, which
-    // itself now refuses to guess when homeTeam and awayTeam share a mascot.
-  mlFavoredSide PickedSide? // which side (HOME/AWAY) was the moneyline favorite per the h2h market resolved
-    // at bulk-import time (see findFavoredSide in server/data/odds.ts). Lets favoriteOrUnderdog classify a
-    // MONEYLINE pick as FAV_ML vs DOG_ML correctly even in a juiced near-pick'em where BOTH sides are priced
-    // negative (e.g. -112 / -104), which the odds-sign heuristic alone cannot. Set only for bulk-imported
-    // MONEYLINE picks whose game resolved to a live odds row with a usable h2h market. null for: every pick
-    // predating this column (no historical backfill - see docs/ml-favorite-classification.md), manually
-    // entered picks, and any import where the market couldn't be resolved (off-season, name mismatch, game
-    // already started). When null, favoriteOrUnderdog falls back to the odds sign exactly as it does today.
-  playerName String? // the PLAYER_PROP subject's name, captured once at import - schema-only for now (PR 1 of
-    // 3: schema, then parser/categorization, then grading). Nothing reads or writes this column yet; every
-    // existing PLAYER_PROP pick (all touchdown props today) stays null and keeps resolving via
-    // parseTouchdownProp/resolveTouchdownProp's existing betDetail-text re-derivation, untouched by this
-    // column's existence. No historical backfill, same as pickedSide/mlFavoredSide above.
-  propMarket PropMarket? // which specific stat this PLAYER_PROP pick is about (see the PropMarket enum) -
-    // same "schema-only for now, nothing wired yet" status as playerName above. Exists because pickCategory
-    // (stats.ts) collapses every PLAYER_PROP into one "TD_PROP" category today only because touchdown props
-    // are the only sub-type that exists; once passing/rushing/receiving-yards and receptions props are
-    // gradeable, pickCategory needs to tell them apart for every row it touches (leaderboards, category
-    // tiles) without re-running a betDetail text parse per row per query - a plain enum read here does that,
-    // the same way betType already does for every other category branch. null for every pick predating this
-    // column and, until PR 2/3 land, for every pick period.
-  gameNumber Int? // 1 or 2 - stamped at import ONLY when resolution actually used a doubleheader game number to
-    // pick between two MLB games for the same matchup on the same slate (from the pick's own "Game 2"/"G2"/...
-    // text, or from a user's choice on a flagged doubleheader pick) - see parse-catalog.ts's gameNumber
-    // extraction and resolveGameAndOdds in bulk-picks.ts. Null for every non-doubleheader pick, every non-MLB
-    // pick, and every pick predating this column (no backfill). matchGameResult (grading.ts) requires an exact
-    // GameResult.gameNumber match when this is set, instead of its normal closest-start-time tiebreak, so two
-    // legs of a traditional doubleheader (which can start minutes apart) can never grade against each other.
+  // lets regradeFuzzyMatchedPicks find and re-check these later once a better/exact match may be available.
+  // null for manually-graded picks and picks predating this field, which are never auto-re-checked.
+  pickedSide          PickedSide? // which side of homeTeam/awayTeam this pick is actually on, captured once at import
+  // time from the specific matched game (see resolveGameAndOdds in bulk-picks.ts) - not re-derived from
+  // betDetail text at grading time. Exists because gradePick's old bare-last-word-mascot text match breaks
+  // down for a same-mascot NCAAF matchup (Clemson Tigers @ LSU Tigers - both reduce to "tigers"), where
+  // detail.includes() can't tell the sides apart at all. null for picks predating this field and for any
+  // import where the side genuinely couldn't be determined (including a same-mascot game where even the
+  // matched nickname was ambiguous) - gradePick falls back to the old text-match path in that case, which
+  // itself now refuses to guess when homeTeam and awayTeam share a mascot.
+  mlFavoredSide       PickedSide? // which side (HOME/AWAY) was the moneyline favorite per the h2h market resolved
+  // at bulk-import time (see findFavoredSide in server/data/odds.ts). Lets favoriteOrUnderdog classify a
+  // MONEYLINE pick as FAV_ML vs DOG_ML correctly even in a juiced near-pick'em where BOTH sides are priced
+  // negative (e.g. -112 / -104), which the odds-sign heuristic alone cannot. Set only for bulk-imported
+  // MONEYLINE picks whose game resolved to a live odds row with a usable h2h market. null for: every pick
+  // predating this column (no historical backfill - see docs/ml-favorite-classification.md), manually
+  // entered picks, and any import where the market couldn't be resolved (off-season, name mismatch, game
+  // already started). When null, favoriteOrUnderdog falls back to the odds sign exactly as it does today.
+  playerName          String? // the PLAYER_PROP subject's name, captured once at import - schema-only for now (PR 1 of
+  // 3: schema, then parser/categorization, then grading). Nothing reads or writes this column yet; every
+  // existing PLAYER_PROP pick (all touchdown props today) stays null and keeps resolving via
+  // parseTouchdownProp/resolveTouchdownProp's existing betDetail-text re-derivation, untouched by this
+  // column's existence. No historical backfill, same as pickedSide/mlFavoredSide above.
+  propMarket          PropMarket? // which specific stat this PLAYER_PROP pick is about (see the PropMarket enum) -
+  // same "schema-only for now, nothing wired yet" status as playerName above. Exists because pickCategory
+  // (stats.ts) collapses every PLAYER_PROP into one "TD_PROP" category today only because touchdown props
+  // are the only sub-type that exists; once passing/rushing/receiving-yards and receptions props are
+  // gradeable, pickCategory needs to tell them apart for every row it touches (leaderboards, category
+  // tiles) without re-running a betDetail text parse per row per query - a plain enum read here does that,
+  // the same way betType already does for every other category branch. null for every pick predating this
+  // column and, until PR 2/3 land, for every pick period.
+  gameNumber          Int? // 1 or 2 - stamped at import ONLY when resolution actually used a doubleheader game number to
+  // pick between two MLB games for the same matchup on the same slate (from the pick's own "Game 2"/"G2"/...
+  // text, or from a user's choice on a flagged doubleheader pick) - see parse-catalog.ts's gameNumber
+  // extraction and resolveGameAndOdds in bulk-picks.ts. Null for every non-doubleheader pick, every non-MLB
+  // pick, and every pick predating this column (no backfill). matchGameResult (grading.ts) requires an exact
+  // GameResult.gameNumber match when this is set, instead of its normal closest-start-time tiebreak, so two
+  // legs of a traditional doubleheader (which can start minutes apart) can never grade against each other.
 
   enteredLive Boolean @default(false) // true when the import matched this pick to a game already IN PROGRESS
-    // (bulk-import-core resolveGameAndOdds, isInProgressAt). Priced like any started game: the capper's own odds, else
-    // the game's last pre-game price (#446). A display marker only ("Live entry"); graded as normal.
-    // false for every pick created before this column (no backfill) and for every manually entered pick.
+  // (bulk-import-core resolveGameAndOdds, isInProgressAt). Priced like any started game: the capper's own odds, else
+  // the game's last pre-game price (#446). A display marker only ("Live entry"); graded as normal.
+  // false for every pick created before this column (no backfill) and for every manually entered pick.
   maxStake    Boolean @default(false) // true when the capper called this pick a MAX play; it keeps its own Record by stake row apart from plain 5u picks
 
   category        String? // pickCategory() (stats.ts) result, stamped once at insert by createPicksWithEntitlementCheck
-    // so the /cappers aggregates can GROUP BY it in SQL instead of re-deriving it per pick in JS. TEXT, not an enum:
-    // PickCategoryKey includes generated segment keys, and an enum would need a migration per new key. null is a
-    // legitimate pickCategory result (e.g. a TOTAL with no over/under text), so null does NOT mean "not stamped" -
-    // categoryVersion does.
+  // so the /cappers aggregates can GROUP BY it in SQL instead of re-deriving it per pick in JS. TEXT, not an enum:
+  // PickCategoryKey includes generated segment keys, and an enum would need a migration per new key. null is a
+  // legitimate pickCategory result (e.g. a TOTAL with no over/under text), so null does NOT mean "not stamped" -
+  // categoryVersion does.
   isRecipientCopy Boolean @default(false) // true on a copy delivered to a pick recipient (pick_recipients). Cross-user
-    // aggregates (platform_category_rates, grading health, backtests) skip these so a delivered copy never counts twice.
+  // aggregates (platform_category_rates, grading health, backtests) skip these so a delivered copy never counts twice.
   sourcePickId    String? // the source user's pick this copy was made from. No FK on purpose: deleting the source
-    // must not un-mark the copy.
+  // must not un-mark the copy.
   categoryVersion Int     @default(0) // PICK_CATEGORY_VERSION at the time `category` was stamped; 0 = never stamped
-    // (every pick predating this column until scripts/backfill-pick-category.ts runs). The backfill selects rows
-    // below the current version, so bumping PICK_CATEGORY_VERSION and re-running it restamps everything.
+  // (every pick predating this column until scripts/backfill-pick-category.ts runs). The backfill selects rows
+  // below the current version, so bumping PICK_CATEGORY_VERSION and re-running it restamps everything.
   uniqueKey       String? // uniquePickKey() (lib/unique-picks.ts) of this row, so SQL can group "the same bet" (Unique
-    // Picks) without re-running the TS key per row. Stamped at insert (insertPicksInTransaction) and recomputed from the
-    // full row by any write that changes a key field (restampUniqueKeys, lib/pick-unique-key.ts UNIQUE_KEY_FIELDS).
-    // null only for rows not yet backfilled (scripts/backfill-unique-key.ts). No index: readers filter userId + gameTime.
+  // Picks) without re-running the TS key per row. Stamped at insert (insertPicksInTransaction) and recomputed from the
+  // full row by any write that changes a key field (restampUniqueKeys, lib/pick-unique-key.ts UNIQUE_KEY_FIELDS).
+  // null only for rows not yet backfilled (scripts/backfill-unique-key.ts). No index: readers filter userId + gameTime.
 
   // +EV (lib/ev.ts, server/data/ev-check.ts). Forward-only: all null on every pick created before these columns, and
   // on every pick that gets no EV at all (props, periods, team totals, a DEFAULTED price, a game already started at
   // insert). evStatus non-null = a full-game ML / spread / total pick the ev-check cron rechecks at T-20 and T-2.
   // Nothing writes any of these after evT2DoneAt is set or after gameTime.
-  evImportPct  Float? // EV% at import, against the pick's logged odds
-  evCurrentPct Float? // EV% at the latest check
-  evClosePct   Float? // EV% at the T-2 check: the closing-line snapshot
-  evFairProb   Float? // devigged fair probability of the pick's side at the latest check
-  evSource     String? // 'pinnacle' | 'consensus' | 'pinnacle_alt' (CHECK constraint)
-  evStatus     String? // 'positive' | 'confirmed' | 'flipped' | 'negative' | 'unavailable' (CHECK constraint)
-  evSharpLine  Float? // the spread/total number the fair price is for, or the number the market moved to when unavailable
-  evSharpOdds  Int? // Pinnacle's price for the pick's side at the latest check (null for consensus)
-  evCheckedAt  DateTime? // when the latest EV number was computed
-  evT20DoneAt  DateTime? // T-20 check done (or skipped: imported less than 20 min before the start)
-  evT2DoneAt   DateTime? // T-2 check done: EV is locked from here on
-  evAlertedAt  DateTime? // Telegram +EV alert sent (PR 3)
+  evImportPct         Float? // EV% at import, against the pick's logged odds
+  evCurrentPct        Float? // EV% at the latest check
+  evClosePct          Float? // EV% at the T-2 check: the closing-line snapshot
+  evFairProb          Float? // devigged fair probability of the pick's side at the latest check
+  evSource            String? // 'pinnacle' | 'consensus' | 'pinnacle_alt' (CHECK constraint)
+  evStatus            String? // 'positive' | 'confirmed' | 'flipped' | 'negative' | 'unavailable' (CHECK constraint)
+  evSharpLine         Float? // the spread/total number the fair price is for, or the number the market moved to when unavailable
+  evSharpOdds         Int? // Pinnacle's price for the pick's side at the latest check (null for consensus)
+  evCheckedAt         DateTime? // when the latest EV number was computed
+  evT20DoneAt         DateTime? // T-20 check done (or skipped: imported less than 20 min before the start)
+  evT2DoneAt          DateTime? // T-2 check done: EV is locked from here on
+  evAlertedAt         DateTime? // Telegram +EV alert sent (PR 3)
   evUnavailableReason String? // why the latest check had no number (lib/ev.ts EV_UNAVAILABLE_REASONS, CHECK constraint); null once priced
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  gradeFailure PickGradeFailure? // why the grading pass last couldn't grade this pick (admin Grading tab) - its own table, no column here
+  gradeFailure   PickGradeFailure? // why the grading pass last couldn't grade this pick (admin Grading tab) - its own table, no column here
   sentParlayLegs SentParlayLeg[] // My Parlays legs built from this pick (SetNull when the pick is deleted)
   legs           Leg[] // an MLP pick's (betType MLP) legs; empty for every other pick. Deleted with the pick.
 
@@ -514,6 +514,9 @@ model Pick {
   @@index([userId, sportId])
   @@index([userId, gameTime])
   @@index([userId, gradedAt])
+  // Most Active / Biggest Winners / weekly "posted" counts: the partial first day of a rolling window read by datePosted
+  // (migration 20261221210000_add_capper_day_records; the rest of the window comes from capper_day_records).
+  @@index([userId, datePosted], map: "picks_user_posted_idx")
   // Supports gradeAllPendingPicks' cross-user scan (WHERE sportId = ? AND
   // status = 'PENDING' ORDER BY gameTime) and the regrade jobs' bounded
   // WHERE sportId = ? AND status IN (...) AND gameTime >= cutoff - neither
@@ -535,6 +538,11 @@ model Pick {
   // (migration 20260930090000_add_picks_capper_streak_index) - the /cappers Hottest/Coldest streak lookup.
   // Likewise NOT EXPRESSIBLE HERE: picks_ev_due_idx ON picks ("gameTime") WHERE "evStatus" IS NOT NULL AND
   //   "evT2DoneAt" IS NULL (migration 20261201140000_add_pick_ev_columns) - the ev-check cron's per-minute due query.
+  // Likewise NOT EXPRESSIBLE HERE: picks_user_capper_graded_idx ON picks ("userId", "capperId", "gradedAt" DESC NULLS LAST,
+  //   "createdAt" DESC, (id COLLATE "C") DESC) INCLUDE (status) WHERE status IN ('WIN','LOSS','PUSH') (migration
+  //   20261221210000_add_capper_day_records) - Best / Worst last 20 (capper-panels.ts l20, ORDER_GRADED_DESC).
+  // Also: two triggers on this table (picks_scoreboard_insert_delete, picks_scoreboard_update) keep capper_day_records up
+  //   to date - see that model and docs/capper-day-records.md.
   // Likewise NOT EXPRESSIBLE HERE: picks_user_source_pick_key UNIQUE ON picks ("userId", "sourcePickId") WHERE
   //   "sourcePickId" IS NOT NULL (migration 20261219010000_private_client_member_copy) - one copy of a source pick per
   //   account, what makes the private-client history copy (private-client-history.ts) safe to run twice.
@@ -616,25 +624,25 @@ model Leg {
   leagueId String?
   league   League? @relation(fields: [leagueId], references: [id])
 
-  homeTeam  String
-  awayTeam  String
-  betType   BetType
-  betDetail String?
+  homeTeam            String
+  awayTeam            String
+  betType             BetType
+  betDetail           String?
   // null only on an MLP leg with no price recorded at its exact line and side (lib/mlp.ts): never a main-line or
   // placeholder price. A ParlayBet leg always carries its written price.
-  odds      Int?
-  line      Float?
-  period    Period     @default(FULL_GAME)
-  gameTime  DateTime
-  status    PickStatus @default(PENDING)
-  gradedAt  DateTime? // set once, on first transition out of PENDING - same rule as Pick.gradedAt
+  odds                Int?
+  line                Float?
+  period              Period      @default(FULL_GAME)
+  gameTime            DateTime
+  status              PickStatus  @default(PENDING)
+  gradedAt            DateTime? // set once, on first transition out of PENDING - same rule as Pick.gradedAt
   gradedViaFuzzyMatch Boolean?
   // MLP legs (pickId set) carry what a single pick carries for grading; null on a ParlayBet leg and on every leg
   // stored before these existed. Same meaning as the Pick columns of the same name.
-  pickedSide PickedSide?
-  playerName String?
-  propMarket PropMarket?
-  gameNumber Int?
+  pickedSide          PickedSide?
+  playerName          String?
+  propMarket          PropMarket?
+  gameNumber          Int?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -1152,15 +1160,15 @@ model GameStarters {
 // play-by-play pipeline this table does not build; left nullable for a
 // future backfill.
 model NflTeamStatSnapshot {
-  id       String  @id @default(cuid())
-  gameId   String // nflverse game_id, e.g. "2025_01_KC_LAC"
-  season   Int
-  week     Int
-  gameType String // games.csv game_type: REG | WC | DIV | CON | SB
-  gameDate String // "YYYY-MM-DD", from games.csv gameday
-  team     String // full "City Nickname" - joins to GameResult
-  opponent String // full "City Nickname"
-  homeAway String // "home" | "away"
+  id        String  @id @default(cuid())
+  gameId    String // nflverse game_id, e.g. "2025_01_KC_LAC"
+  season    Int
+  week      Int
+  gameType  String // games.csv game_type: REG | WC | DIV | CON | SB
+  gameDate  String // "YYYY-MM-DD", from games.csv gameday
+  team      String // full "City Nickname" - joins to GameResult
+  opponent  String // full "City Nickname"
+  homeAway  String // "home" | "away"
   completed Boolean
 
   points        Int? // null until the game is final
@@ -1323,14 +1331,14 @@ model NflReceivingRow {
 // season by /api/cron/refresh-rosters (server/data/roster-load.ts); the
 // script is the manual path.
 model NflRosterPlayer {
-  id           String   @id @default(cuid())
-  espnPlayerId String   @unique
+  id           String    @id @default(cuid())
+  espnPlayerId String    @unique
   fullName     String
   firstName    String
   lastName     String
   team         String
   position     String
-  createdAt    DateTime @default(now())
+  createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
   // Soft delete (all four roster tables): a refresh that no longer finds the
   // player on any roster sets active = false + removedAt instead of deleting the
@@ -1351,14 +1359,14 @@ model NflRosterPlayer {
 // per-league). Loaded by scripts/load-nhl-roster.ts; read by catalog-import
 // recovery and by NHL prop grading's id-verified did-not-play check.
 model NhlRosterPlayer {
-  id           String   @id @default(cuid())
-  espnPlayerId String   @unique
+  id           String    @id @default(cuid())
+  espnPlayerId String    @unique
   fullName     String
   firstName    String
   lastName     String
   team         String
   position     String
-  createdAt    DateTime @default(now())
+  createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
   // Soft delete - see NflRosterPlayer.
   active       Boolean   @default(true)
@@ -1376,14 +1384,14 @@ model NhlRosterPlayer {
 // server/data/nba-roster.ts). Refreshed daily in season by /api/cron/refresh-rosters; the manual
 // path is scripts/load-nba-roster.ts.
 model NbaRosterPlayer {
-  id           String   @id @default(cuid())
-  espnPlayerId String   @unique
+  id           String    @id @default(cuid())
+  espnPlayerId String    @unique
   fullName     String
   firstName    String
   lastName     String
   team         String
   position     String
-  createdAt    DateTime @default(now())
+  createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
   // Soft delete - see NflRosterPlayer.
   active       Boolean   @default(true)
@@ -1402,18 +1410,18 @@ model NbaRosterPlayer {
 // read by catalog-import recovery and by MLB prop grading. Refreshed daily in season by
 // /api/cron/refresh-rosters; scripts/load-mlb-roster.ts is the manual path.
 model MlbRosterPlayer {
-  id           String   @id @default(cuid())
-  mlbPlayerId  String   @unique
-  fullName     String
-  firstName    String
-  lastName     String
-  team         String
-  position     String
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime  @updatedAt
+  id          String    @id @default(cuid())
+  mlbPlayerId String    @unique
+  fullName    String
+  firstName   String
+  lastName    String
+  team        String
+  position    String
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
   // Soft delete - see NflRosterPlayer.
-  active       Boolean   @default(true)
-  removedAt    DateTime?
+  active      Boolean   @default(true)
+  removedAt   DateTime?
 
   @@index([team])
   @@index([lastName])
@@ -1430,12 +1438,12 @@ model MlbRosterPlayer {
 // built-in variables at request time - see getUserVariables in
 // server/data/custom-metrics.ts - never as a parallel/separate UI.
 model CustomMetric {
-  id            String    @id @default(cuid())
+  id            String     @id @default(cuid())
   userId        String
-  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user          User       @relation(fields: [userId], references: [id], onDelete: Cascade)
   sportKey      String
   name          String // user-editable label, defaults to the CSV column header
-  unit          String    @default("decimal") // matches lib/model-builder.ts's VariableUnit union
+  unit          String     @default("decimal") // matches lib/model-builder.ts's VariableUnit union
   // False when the uploaded CSV had no recognized team column - the metric
   // is then globally applicable (same team regardless of which team is
   // selected), matching the "no Team column -> global metric" import rule.
@@ -1450,9 +1458,9 @@ model CustomMetric {
   // a date - the reason the snapshot kind exists is to stop a season
   // aggregate being forced into a fake single date.
   periodLabel   String?
-  sourceId      String    @default("user_upload")
-  scope         DataScope @default(PER_USER)
-  createdAt     DateTime  @default(now())
+  sourceId      String     @default("user_upload")
+  scope         DataScope  @default(PER_USER)
+  createdAt     DateTime   @default(now())
 
   points CustomMetricPoint[]
 
@@ -1487,15 +1495,15 @@ model CustomMetricPoint {
 }
 
 model GameResult {
-  id                 String   @id @default(cuid())
-  sportKey           String
-  externalId         String
-  homeTeam           String
-  awayTeam           String
-  homeScore          Int
-  awayScore          Int
-  firstFiveHomeScore Int? // sum of innings 1-5 - null until 5 full innings have been played (MMA: see below)
-  firstFiveAwayScore Int?
+  id                   String   @id @default(cuid())
+  sportKey             String
+  externalId           String
+  homeTeam             String
+  awayTeam             String
+  homeScore            Int
+  awayScore            Int
+  firstFiveHomeScore   Int? // sum of innings 1-5 - null until 5 full innings have been played (MMA: see below)
+  firstFiveAwayScore   Int?
   // MMA (UFC fights) only: firstFiveHomeScore is the fight's length in seconds and firstFiveAwayScore its scheduled
   // length (900 for 3 rounds), for round totals and goes the distance (lib/ufc-fights.ts, resolveOutcome).
   firstInningHomeScore Int? // runs in inning 1 only - null until inning 1 is complete, for grading NRFI
@@ -1508,7 +1516,7 @@ model GameResult {
   // situational win-rate lookups only draw from rows where this is set, so
   // the usable sample starts accruing from whenever this shipped, not
   // retroactively.
-  inningsJson        Json?
+  inningsJson          Json?
   // NFL only - per-quarter {home, away} score array (Q1..Q4, plus any OT
   // periods) from ESPN's summary endpoint linescores, same "captured once at
   // persistFinalScores time, null for every other sport and for rows
@@ -1517,7 +1525,7 @@ model GameResult {
   // questions - see nfl-game-pulse-situations.ts. Kept NFL-only and unchanged
   // for Game Pulse; linescoreJson below is the sport-generic version grading
   // reads (for NFL the two hold the same data).
-  quartersJson       Json?
+  quartersJson         Json?
   // Per-segment {home, away} score array from ESPN's summary-endpoint
   // linescores - one entry per completed quarter (NFL, NBA, WNBA, NCAAF) or
   // period (NHL), in order, with any OT/shootout entries left on the end.
@@ -1526,30 +1534,30 @@ model GameResult {
   // grading.ts's resolveOutcome reads index 0..3 for FIRST_QUARTER..
   // FOURTH_QUARTER and 0..2 for FIRST_PERIOD..THIRD_PERIOD; a pick whose
   // segment index isn't present here stays PENDING rather than grading wrong.
-  linescoreJson      Json?
+  linescoreJson        Json?
   // NFL only - every scoring play in the game, in chronological order, as
   // {home, away} running score snapshots (the score immediately after that
   // play - which team scored is derivable from which number increased, so
   // team identity doesn't need to be stored separately). Feeds NFL Game
   // Pulse's scoredFirst (first entry) and ledByDoubleDigits (largest margin
   // reached at any entry) questions.
-  scoringPlaysJson   Json?
+  scoringPlaysJson     Json?
   // NFL only - total turnovers (interceptions thrown + fumbles lost) per
   // team for the game, from ESPN's boxscore team statistics. Feeds NFL Game
   // Pulse's wonTurnoverBattle question - fewer turnovers wins, equal counts
   // as no winner (null), same tie handling as every other Game Pulse
   // question.
-  homeTurnovers      Int?
-  awayTurnovers      Int?
+  homeTurnovers        Int?
+  awayTurnovers        Int?
   // MLB only - the MLB Stats API schedule's own `gameNumber` (1 or 2) for a
   // doubleheader leg, captured once at persistFinalScores CREATE time from
   // the same schedule fetch getMlbLiveScores already makes (no extra call).
   // Null for every non-doubleheader game, every non-MLB sport, and every row
   // persisted before this field existed (no backfill) - matchGameResult only
   // filters on this when the pick it's matching also carries a gameNumber.
-  gameNumber         Int?
-  gameDate           DateTime
-  createdAt          DateTime @default(now())
+  gameNumber           Int?
+  gameDate             DateTime
+  createdAt            DateTime @default(now())
 
   // True when this game fell in its sport's configured preseason window at
   // the time it was persisted (isPreseasonGame in lib/sport-seasons.ts -
@@ -1561,7 +1569,7 @@ model GameResult {
   // dilute the fav/dog/over/under tendency rates a model might consume;
   // every other GameResult consumer ignores it. Existing rows and every
   // non-preseason game are false.
-  isPreseason        Boolean  @default(false)
+  isPreseason Boolean @default(false)
 
   // ---- Team-trend ledger fields (Fav/Dog + Over/Under signal source) ----
   // Populated from the best odds data available around this game's date -
@@ -1575,7 +1583,7 @@ model GameResult {
   // deriving them at read time avoids a stored value ever drifting out of
   // sync with the raw scores.
   favTeam    String? // whichever of homeTeam/awayTeam was the moneyline favorite per the matched snapshot
-  totalLine  Float?  // the total (over/under) line from that same matched snapshot
+  totalLine  Float? // the total (over/under) line from that same matched snapshot
   lineSource String? // "odds_snapshot" today (best-available daily cache) - reserved for a future "closing_capture" value if true near-gametime capture gets built later
 
   @@unique([sportKey, externalId])
@@ -1682,7 +1690,7 @@ model FeatureFlag {
 }
 
 model FeatureFlagUserOverride {
-  id      String @id @default(cuid())
+  id      String      @id @default(cuid())
   flagKey String
   flag    FeatureFlag @relation(fields: [flagKey], references: [key], onDelete: Cascade)
   userId  String
@@ -1691,7 +1699,7 @@ model FeatureFlagUserOverride {
   // person's access without deleting the row (e.g. to keep an audit trail),
   // same "store the negative, don't just delete" option other toggles in
   // this app leave open.
-  enabled Boolean @default(true)
+  enabled Boolean     @default(true)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -1809,14 +1817,14 @@ model ScheduleDay {
 // read stays the same width. Deleted with its pick (cascade); a row whose
 // pick has since graded is ignored by the reader (status filter).
 model PickGradeFailure {
-  pickId       String    @id
-  pick         Pick      @relation(fields: [pickId], references: [id], onDelete: Cascade)
-  reason       String
-  gameResultId String? // the matched GameResult, when there was one
-  finalSeenAt  DateTime? // that GameResult's createdAt: when the score feed first showed it final
-  firstSeenAt  DateTime  @default(now())
-  lastSeenAt   DateTime  @default(now())
-  attempts     Int       @default(1)
+  pickId        String    @id
+  pick          Pick      @relation(fields: [pickId], references: [id], onDelete: Cascade)
+  reason        String
+  gameResultId  String? // the matched GameResult, when there was one
+  finalSeenAt   DateTime? // that GameResult's createdAt: when the score feed first showed it final
+  firstSeenAt   DateTime  @default(now())
+  lastSeenAt    DateTime  @default(now())
+  attempts      Int       @default(1)
   // When the grading pass may try this pick again (see gradeRetryDelaySeconds).
   // NULL = due now (every row written before the backoff existed); the far-future
   // GRADE_RETRY_STOPPED_AT = retries stopped, left for manual review.
@@ -1872,22 +1880,22 @@ enum IngestSourceType {
 }
 
 model IngestBatch {
-  id                 String            @id @default(cuid())
-  sourceType         IngestSourceType  @default(TELEGRAM)
+  id                 String              @id @default(cuid())
+  sourceType         IngestSourceType    @default(TELEGRAM)
   channelId          String? // TELEGRAM only
   messageId          Int? // TELEGRAM only
   tokenId            String? // API_TOKEN only; null once the token row is gone
-  token              ApiToken?         @relation(fields: [tokenId], references: [id], onDelete: SetNull)
-  sourceKey          String?           @unique // API_TOKEN "tok:<tokenId>:<request id>", SCREENSHOT "shot:<userId>:<request id>"
+  token              ApiToken?           @relation(fields: [tokenId], references: [id], onDelete: SetNull)
+  sourceKey          String?             @unique // API_TOKEN "tok:<tokenId>:<request id>", SCREENSHOT "shot:<userId>:<request id>"
   day                String // YYYY-MM-DD the batch is about, as sent by the reader
   text               String
-  status             IngestBatchStatus @default(RECEIVED)
-  importedCount      Int               @default(0)
-  skippedCount       Int               @default(0)
-  pendingReviewCount Int               @default(0)
+  status             IngestBatchStatus   @default(RECEIVED)
+  importedCount      Int                 @default(0)
+  skippedCount       Int                 @default(0)
+  pendingReviewCount Int                 @default(0)
   error              String? // <= 500 chars
-  createdAt          DateTime          @default(now())
-  updatedAt          DateTime          @updatedAt
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
   reviewItems        IngestReviewItem[]
   apiSubmissions     ApiPickSubmission[]
 
@@ -2173,18 +2181,18 @@ model LiveSnapshot {
 // generator reads it to choose legs. `number` is the user's own ticket number (#1, #2, ...). status / gradedAt are
 // reserved: a ticket's status is derived at read time (lib/parlay/my-parlays.ts) from its legs' statuses.
 model SentParlay {
-  id       String          @id @default(cuid())
-  userId   String
-  user     User            @relation(fields: [userId], references: [id], onDelete: Cascade)
-  number   Int
-  sentAt   DateTime        @default(now())
-  mode     ParlayRunMode
-  status   PickStatus      @default(PENDING)
-  gradedAt DateTime?
+  id        String          @id @default(cuid())
+  userId    String
+  user      User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  number    Int
+  sentAt    DateTime        @default(now())
+  mode      ParlayRunMode
+  status    PickStatus      @default(PENDING)
+  gradedAt  DateTime?
   // When the parlay became Settled (its legs resolve it, or every leg's game is 6 h+ past): stamped by every
   // grade-picks run (server/data/sent-parlay-settle.ts). The 6 AM CT cleanup deletes the parlay 24 h after this.
   settledAt DateTime?
-  legs     SentParlayLeg[]
+  legs      SentParlayLeg[]
 
   @@unique([userId, number])
   @@index([userId, status, sentAt])
@@ -2294,55 +2302,55 @@ model TeamGameLine {
 //     A push is an exact landing on the number. Last 10 = this team's last 10 final games.
 //   - stats: ~6 league-appropriate team stats, [{ key, label, value, format }] (team-profile-stats.ts).
 model TeamProfileSnapshot {
-  id           String   @id @default(cuid())
-  sportKey     String
-  espnId       String
-  slug         String
-  displayName  String
-  shortName    String
-  abbreviation String
-  logoUrl      String?
-  season       Int
-  seasonLabel  String // "2026-27 Regular Season"
-  wins         Int
-  losses       Int
-  otLosses     Int? // NHL only
-  ties         Int? // NFL only
-  homeRecord   String // "9-1-2" (W-L, plus OTL in the NHL / T in the NFL)
-  awayRecord   String
-  last10Record String
+  id            String   @id @default(cuid())
+  sportKey      String
+  espnId        String
+  slug          String
+  displayName   String
+  shortName     String
+  abbreviation  String
+  logoUrl       String?
+  season        Int
+  seasonLabel   String // "2026-27 Regular Season"
+  wins          Int
+  losses        Int
+  otLosses      Int? // NHL only
+  ties          Int? // NFL only
+  homeRecord    String // "9-1-2" (W-L, plus OTL in the NHL / T in the NFL)
+  awayRecord    String
+  last10Record  String
   last10Results String? // "WWLWWOWWWL", oldest -> newest; W / L / O (NHL OT or shootout loss) / T (tie)
-  streak       String? // "W5" / "L2"; null with no games
-  atsW         Int
-  atsL         Int
-  atsP         Int
-  atsHomeW     Int
-  atsHomeL     Int
-  atsHomeP     Int
-  atsAwayW     Int
-  atsAwayL     Int
-  atsAwayP     Int
-  atsLast10W   Int
-  atsLast10L   Int
-  atsLast10P   Int
-  ouO          Int
-  ouU          Int
-  ouP          Int
-  ouHomeO      Int
-  ouHomeU      Int
-  ouHomeP      Int
-  ouAwayO      Int
-  ouAwayU      Int
-  ouAwayP      Int
-  ouLast10O    Int
-  ouLast10U    Int
-  ouLast10P    Int
-  mlFavW       Int
-  mlFavL       Int
-  mlDogW       Int
-  mlDogL       Int
-  stats        Json // [{ key, label, value, format }]
-  updatedAt    DateTime @updatedAt
+  streak        String? // "W5" / "L2"; null with no games
+  atsW          Int
+  atsL          Int
+  atsP          Int
+  atsHomeW      Int
+  atsHomeL      Int
+  atsHomeP      Int
+  atsAwayW      Int
+  atsAwayL      Int
+  atsAwayP      Int
+  atsLast10W    Int
+  atsLast10L    Int
+  atsLast10P    Int
+  ouO           Int
+  ouU           Int
+  ouP           Int
+  ouHomeO       Int
+  ouHomeU       Int
+  ouHomeP       Int
+  ouAwayO       Int
+  ouAwayU       Int
+  ouAwayP       Int
+  ouLast10O     Int
+  ouLast10U     Int
+  ouLast10P     Int
+  mlFavW        Int
+  mlFavL        Int
+  mlDogW        Int
+  mlDogL        Int
+  stats         Json // [{ key, label, value, format }]
+  updatedAt     DateTime @updatedAt
 
   @@unique([sportKey, espnId])
   @@index([sportKey, slug])
@@ -2359,20 +2367,20 @@ enum PrivateClientStatus {
 // client sees the source account's own picks read-only (no copies), from historyFrom onward; access ends at accessUntil
 // (the 14-day trial on add, extended by hand after a payment). PAUSED blocks access regardless of accessUntil.
 model PrivateClient {
-  id          String              @id @default(cuid())
-  email       String              @unique // stored lower-case, trimmed
-  status      PrivateClientStatus @default(ACTIVE)
-  historyFrom DateTime            @db.Date // first slate day of the source's picks copied in at setup; default 30 days before they were added
+  id          String                 @id @default(cuid())
+  email       String                 @unique // stored lower-case, trimmed
+  status      PrivateClientStatus    @default(ACTIVE)
+  historyFrom DateTime               @db.Date // first slate day of the source's picks copied in at setup; default 30 days before they were added
   accessUntil DateTime // end of trial / paid period (UTC)
   note        String?
   // The client's own account, linked at setup (on add if the account exists, else on their first sign-in). SetNull if
   // the account is deleted; the email row stays.
-  userId      String?             @unique
-  user        User?               @relation(fields: [userId], references: [id], onDelete: SetNull)
+  userId      String?                @unique
+  user        User?                  @relation(fields: [userId], references: [id], onDelete: SetNull)
   setupAt     DateTime? // set once setup made them a pick recipient and copied the history; null = not set up yet
   pausedAt    DateTime? // when the admin last paused the client; the start of the gap a resume fills
-  createdAt   DateTime            @default(now())
-  updatedAt   DateTime            @updatedAt
+  createdAt   DateTime               @default(now())
+  updatedAt   DateTime               @updatedAt
   payments    PrivateClientPayment[]
 
   @@map("private_clients")
@@ -2399,4 +2407,47 @@ model PrivateClientPayment {
 
   @@index([clientId, createdAt])
   @@map("private_client_payments")
+}
+
+// Daily scoreboard of capper records: one row per account x capper x Eastern day x league x category x prop market x
+// bet type x period x stake (MAX plays apart). Filled and kept up to date ONLY by the database: two triggers on picks
+// (migration 20261221210000_add_capper_day_records; docs/capper-day-records.md). App code never writes it, so every
+// pick write path - including hand-run SQL - is covered. "Game" columns count a pick on the Eastern day of its
+// gameTime; "posted" columns on the Eastern day of its datePosted. Units are NUMERIC(18,9) so a pick added and taken
+// back out returns a row exactly to where it was. No foreign keys on purpose (a cascade delete of picks writes here).
+// Rows whose counters all fall to 0 stay until the nightly check removes them; readers sum, so a zero row adds nothing.
+model CapperDayRecord {
+  userId          String
+  capperId        String
+  day             DateTime @db.Date // Eastern calendar day
+  sportId         String
+  category        String   @default("") // "" = the pick has no stored category
+  propMarket      String   @default("") // "" = not a player prop (PropMarket enum value as text otherwise)
+  betType         BetType
+  period          Period
+  stake           Decimal  @db.Decimal(8, 2) // the pick's units, 2 decimals (record by stake)
+  isMax           Boolean  @default(false) // Pick.maxStake
+  // by game day
+  picks           Int      @default(0) // any status
+  graded          Int      @default(0) // gradedAt set, any status
+  wins            Int      @default(0)
+  losses          Int      @default(0)
+  pushes          Int      @default(0)
+  unitsWon        Decimal  @default(0) @db.Decimal(18, 9) // WIN profit, odds 0 left out (as WIN_UNITS)
+  unitsLost       Decimal  @default(0) @db.Decimal(18, 9) // LOSS stakes
+  unitsRisked     Decimal  @default(0) @db.Decimal(18, 9) // WIN + LOSS + PUSH stakes
+  zeroOddsWins    Int      @default(0) // WIN at odds 0 (none exist)
+  pricedWins      Int      @default(0) // WIN / LOSS with a real price (real-price-sql.ts)
+  pricedLosses    Int      @default(0)
+  breakEvenSum    Decimal  @default(0) @db.Decimal(18, 9) // sum of those picks' break-evens
+  // by posted day
+  postedPicks     Int      @default(0)
+  postedWins      Int      @default(0)
+  postedLosses    Int      @default(0)
+  postedPushes    Int      @default(0)
+  postedUnitsWon  Decimal  @default(0) @db.Decimal(18, 9)
+  postedUnitsLost Decimal  @default(0) @db.Decimal(18, 9)
+
+  @@id([userId, day, capperId, sportId, category, propMarket, betType, period, stake, isMax])
+  @@map("capper_day_records")
 }
