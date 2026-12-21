@@ -14,6 +14,7 @@ import { prisma } from "@/lib/prisma";
 import { APP_TIME_ZONE, addDaysToDateKey, easternDateRange } from "@/lib/dates";
 import { WIN_UNITS } from "@/server/data/capper-list-aggregates";
 import { MOMENTUM_RANGE_DAYS, type DailyNet, type MomentumRange } from "@/lib/momentum-daily";
+import { getViewerScope, pickScopeSql } from "@/server/data/viewer-scope";
 
 export type MomentumDailyFilters = { capperId?: string; sportId?: string; status?: string };
 
@@ -29,6 +30,8 @@ export async function getMomentumDaily(
   const db = opts.db ?? prisma;
   const startKey = addDaysToDateKey(endKey, -(MOMENTUM_RANGE_DAYS[range] - 1));
   const { start, end } = easternDateRange(startKey, endKey);
+  // A private client's chart covers the source's picks in their window too (viewer-scope.ts).
+  const owner = pickScopeSql(await getViewerScope(userId));
   const day = Prisma.sql`to_char((p."gameTime" AT TIME ZONE 'UTC' AT TIME ZONE ${APP_TIME_ZONE})::date, 'YYYY-MM-DD')`;
   const filters = Prisma.sql`
       ${f.capperId ? Prisma.sql`AND p."capperId" = ${f.capperId}` : Prisma.empty}
@@ -45,7 +48,7 @@ export async function getMomentumDaily(
           count(*)::float8 AS n,
           COALESCE(sum(CASE WHEN p.status = 'WIN' AND p.odds <> 0 THEN ${WIN_UNITS} WHEN p.status = 'LOSS' THEN -p.units ELSE 0 END), 0)::float8 AS s
         FROM picks p
-        WHERE p."userId" = ${userId}
+        WHERE ${owner}
           AND p."gameTime" >= ${start} AND p."gameTime" < ${end}
           AND p.status IN ('WIN', 'LOSS', 'PUSH')
           ${filters}
@@ -69,7 +72,7 @@ export async function getMomentumDaily(
       (COALESCE(sum(${WIN_UNITS}) FILTER (WHERE p.status = 'WIN' AND p.odds <> 0), 0)
         - COALESCE(sum(p.units) FILTER (WHERE p.status = 'LOSS'), 0))::float8 AS net
     FROM picks p
-    WHERE p."userId" = ${userId}
+    WHERE ${owner}
       AND p."gameTime" >= ${start} AND p."gameTime" < ${end}
       AND p.status IN ('WIN', 'LOSS')
       ${filters}

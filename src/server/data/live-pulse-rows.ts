@@ -17,6 +17,7 @@ import { easternDateRange } from "@/lib/dates";
 import type { LivePortfolioRow } from "@/lib/live-portfolio";
 import { cachedByTag } from "@/server/data/cached";
 import { toLivePortfolioRows, type LivePortfolioSourcePick } from "@/server/data/live-portfolio-rows";
+import { getViewerScope, pickScopeSql, scopeKeyPart, scopeTags, type ViewerScope } from "@/server/data/viewer-scope";
 
 export const LIVE_PULSE_ROWS_TTL_SECONDS = 15 * 60;
 
@@ -39,7 +40,8 @@ type PulseRowRaw = {
 };
 
 // The statement, exported so the byte measurement and the tests use exactly this text.
-export function livePulseRowsQuery(userId: string, start: Date, end: Date) {
+// `scope`: a private client's (viewer-scope.ts); omitted, the user's own picks.
+export function livePulseRowsQuery(userId: string, start: Date, end: Date, scope?: ViewerScope) {
   return Prisma.sql`
     SELECT p.id, p.units, p.odds, p.status::text AS status, p."gameTime",
       CASE WHEN p.status = 'PENDING' THEN p."betType"::text END AS "betType",
@@ -53,12 +55,12 @@ export function livePulseRowsQuery(userId: string, start: Date, end: Date) {
       CASE WHEN p.status = 'PENDING' THEN s.name END AS "sportName"
     FROM picks p
     JOIN sports s ON s.id = p."sportId"
-    WHERE p."userId" = ${userId} AND p."gameTime" >= ${start} AND p."gameTime" < ${end} AND p.status <> 'CANCELLED'`;
+    WHERE ${scope ? pickScopeSql(scope) : Prisma.sql`p."userId" = ${userId}`} AND p."gameTime" >= ${start} AND p."gameTime" < ${end} AND p.status <> 'CANCELLED'`;
 }
 
-async function readLivePulseRows(userId: string, dayKey: string): Promise<LivePortfolioRow[]> {
+async function readLivePulseRows(userId: string, dayKey: string, scope: ViewerScope): Promise<LivePortfolioRow[]> {
   const { start, end } = easternDateRange(dayKey, dayKey);
-  const rows = await prisma.$queryRaw<PulseRowRaw[]>(livePulseRowsQuery(userId, start, end));
+  const rows = await prisma.$queryRaw<PulseRowRaw[]>(livePulseRowsQuery(userId, start, end, scope));
   const picks = rows.map(
     (r) =>
       ({
@@ -82,11 +84,13 @@ async function readLivePulseRows(userId: string, dayKey: string): Promise<LivePo
   return toLivePortfolioRows(picks);
 }
 
-export function getLivePulseRows(userId: string, dayKey: string): Promise<LivePortfolioRow[]> {
+// A private client's entry also carries the source's day tag, so a change to the source's day clears it.
+export async function getLivePulseRows(userId: string, dayKey: string): Promise<LivePortfolioRow[]> {
+  const scope = await getViewerScope(userId);
   return cachedByTag(
-    cacheKeys.livePulseRows(userId, dayKey),
+    cacheKeys.livePulseRows(userId, dayKey) + scopeKeyPart(scope),
     LIVE_PULSE_ROWS_TTL_SECONDS,
-    () => readLivePulseRows(userId, dayKey),
-    [cacheKeys.livePulseTag(userId, dayKey)]
+    () => readLivePulseRows(userId, dayKey, scope),
+    scopeTags(scope, (id) => cacheKeys.livePulseTag(id, dayKey))
   );
 }

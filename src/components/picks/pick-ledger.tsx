@@ -23,6 +23,8 @@ import { TeamLink } from "@/components/teams/team-link";
 // are precomputed there via lib/pick-display so this file is layout only.
 export type LedgerRow = {
   id: string;
+  // Someone else's pick shown on this ledger (the source's, on a private client's /picks): no grade or delete.
+  readOnly?: boolean;
   sportName: string;
   gameTimeIso: string;
   label: string;
@@ -317,7 +319,7 @@ function Row({ row, showDate, onChanged, n }: { row: LedgerRow; showDate: boolea
           ) : (
             <span className={CONSENSUS_PILL}>{row.consensus}</span>
           ))}
-        {row.mlpLegs && row.mlpLegs.length > 0 && <MlpLegList legs={row.mlpLegs} onChanged={onChanged} />}
+        {row.mlpLegs && row.mlpLegs.length > 0 && <MlpLegList legs={row.mlpLegs} onChanged={onChanged} readOnly={row.readOnly} />}
       </div>
 
       <div className="flex flex-col items-end gap-1">
@@ -327,14 +329,14 @@ function Row({ row, showDate, onChanged, n }: { row: LedgerRow; showDate: boolea
         <RowStatus row={row} />
       </div>
 
-      <RowMenu row={row} onChanged={onChanged} />
+      {row.readOnly ? <span aria-hidden /> : <RowMenu row={row} onChanged={onChanged} />}
     </div>
   );
 }
 
 // An MLP row's legs, closed by default: each leg's bet, game, price and result, with grade buttons - a leg graded or
 // corrected by hand re-settles the MLP (parlays.ts updateLegStatus), so the page is refreshed after it.
-function MlpLegList({ legs, onChanged }: { legs: MlpLedgerLeg[]; onChanged?: (change: "status" | "deleted") => void }) {
+function MlpLegList({ legs, onChanged, readOnly }: { legs: MlpLedgerLeg[]; onChanged?: (change: "status" | "deleted") => void; readOnly?: boolean }) {
   const router = useRouter();
   return (
     <details className="mt-1.5 text-xs">
@@ -352,15 +354,19 @@ function MlpLegList({ legs, onChanged }: { legs: MlpLedgerLeg[]; onChanged?: (ch
                 {leg.tag} · {leagueLabel(leg.sportName)} · {leg.matchup} · {leg.oddsText}
               </span>
             </div>
-            <LegStatusButtons
-              legId={leg.id}
-              status={leg.status}
-              allowChange
-              onChanged={() => {
-                onChanged?.("status");
-                router.refresh();
-              }}
-            />
+            {readOnly ? (
+              <span className={"text-xs font-medium " + MUTED}>{leg.status.charAt(0) + leg.status.slice(1).toLowerCase()}</span>
+            ) : (
+              <LegStatusButtons
+                legId={leg.id}
+                status={leg.status}
+                allowChange
+                onChanged={() => {
+                  onChanged?.("status");
+                  router.refresh();
+                }}
+              />
+            )}
           </li>
         ))}
       </ul>

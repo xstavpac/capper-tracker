@@ -29,6 +29,7 @@ import { getCapperRoster } from "@/server/data/capper-roster";
 import { getSportIdByNameInsensitive } from "@/server/data/sport-ids";
 import { cacheKeys } from "@/lib/cache-keys";
 import { boardWindowBounds, cachedUserPickRead, dataCacheBigPickReads, perRequest, reviveDates } from "@/server/data/user-pick-caches";
+import { getViewerScope, pickReadTags, pickScopeSql, pickScopeWhere, scopeKeyPart } from "@/server/data/viewer-scope";
 import type { GameCardStreak } from "@/lib/game-card-record-line";
 import { easternDateRange } from "@/lib/dates";
 import { categoryRecordKey, leagueRecordKey, propMarketRecordKey } from "@/lib/record-keys";
@@ -366,16 +367,25 @@ export const FILTERED_PICK_SELECT = {
 // Read directly while dataCacheBigPickReads() is off (user-pick-caches.ts: the Data Cache costs more than the
 // egress it saves for an entry this size). When on: cached per user + filter set (tag picks:<userId>, 300 s). Every
 // filter is in the key, and the dates are Eastern day keys - never a timestamp - so two loads share one entry.
-type FilteredPickRow = Prisma.PickGetPayload<{ select: typeof FILTERED_PICK_SELECT }>;
+// userId is read only for a private client (viewer-scope.ts), whose ledger shows the source's rows read-only; every
+// other user's rows are all their own, so the column is not read for them.
+type FilteredPickRow = Prisma.PickGetPayload<{ select: typeof FILTERED_PICK_SELECT }> & { userId?: string };
+export const CLIENT_FILTERED_PICK_SELECT = { ...FILTERED_PICK_SELECT, userId: true } as const satisfies Prisma.PickSelect;
 export const FILTERED_PICK_DATE_FIELDS = ["gameTime", "gradedAt", "evCheckedAt"] as const satisfies readonly (keyof FilteredPickRow)[];
 
 export function pickFiltersKey(filters: PickFilters): string {
   return [filters.capperId ?? "", filters.sportId ?? "", filters.status ?? "", filters.startDateKey ?? "", filters.endDateKey ?? ""].join("|");
 }
 
+// A private client (viewer-scope.ts) gets their own picks plus the source's from their history start; everyone else
+// their own, exactly as before. Each row carries userId so the ledger can show the source's rows read-only.
 export async function getFilteredPicksForUser(userId: string, filters: PickFilters): Promise<FilteredPickRow[]> {
   if (!dataCacheBigPickReads()) return loadFilteredPicksForUser(userId, filters);
-  const rows = await cachedUserPickRead(userId, cacheKeys.picksList(userId, pickFiltersKey(filters)), () => loadFilteredPicksForUser(userId, filters));
+  const scope = await getViewerScope(userId);
+  const rows = await cachedUserPickRead(userId, cacheKeys.picksList(userId, pickFiltersKey(filters)) + scopeKeyPart(scope),
+    () => loadFilteredPicksForUser(userId, filters),
+    pickReadTags(scope)
+  );
   return reviveDates(rows, FILTERED_PICK_DATE_FIELDS);
 }
 
@@ -384,16 +394,21 @@ export async function loadFilteredPicksForUser(userId: string, filters: PickFilt
     filters.startDateKey && filters.endDateKey
       ? easternDateRange(filters.startDateKey, filters.endDateKey)
       : undefined;
+  const scope = await getViewerScope(userId);
 
   return prisma.pick.findMany({
     where: {
-      userId,
-      ...(filters.capperId ? { capperId: filters.capperId } : {}),
-      ...(filters.sportId ? { sportId: filters.sportId } : {}),
-      ...(filters.status ? { status: filters.status } : {}),
-      ...(dateRange ? { gameTime: { gte: dateRange.start, lt: dateRange.end } } : {}),
+      AND: [
+        pickScopeWhere(scope),
+        {
+          ...(filters.capperId ? { capperId: filters.capperId } : {}),
+          ...(filters.sportId ? { sportId: filters.sportId } : {}),
+          ...(filters.status ? { status: filters.status } : {}),
+          ...(dateRange ? { gameTime: { gte: dateRange.start, lt: dateRange.end } } : {}),
+        },
+      ],
     },
-    select: FILTERED_PICK_SELECT,
+    select: scope.shared ? CLIENT_FILTERED_PICK_SELECT : FILTERED_PICK_SELECT,
     orderBy: { gameTime: "desc" },
   });
 }
@@ -601,9 +616,10 @@ const BOARD_PICK_ORDER: Prisma.PickOrderByWithRelationInput[] = [{ gameTime: "as
 type BoardWindowRawRow = Prisma.PickGetPayload<{ select: typeof BOARD_PICK_SELECT }>;
 export const BOARD_WINDOW_DATE_FIELDS = ["datePosted", "gameTime", "evCheckedAt"] as const satisfies readonly (keyof BoardWindowRawRow)[];
 
-export function loadBoardWindowRows(userId: string, sportId: string, fromMs: number, toMs: number): Promise<BoardWindowRawRow[]> {
+export async function loadBoardWindowRows(userId: string, sportId: string, fromMs: number, toMs: number): Promise<BoardWindowRawRow[]> {
+  const scope = await getViewerScope(userId);
   return prisma.pick.findMany({
-    where: { userId, sportId, gameTime: { gte: new Date(fromMs), lte: new Date(toMs) } },
+    where: { AND: [pickScopeWhere(scope), { sportId, gameTime: { gte: new Date(fromMs), lte: new Date(toMs) } }] },
     select: BOARD_PICK_SELECT,
     orderBy: BOARD_PICK_ORDER,
   });
@@ -611,8 +627,10 @@ export function loadBoardWindowRows(userId: string, sportId: string, fromMs: num
 
 const readBoardWindowRows = perRequest(async (userId: string, sportId: string, bucketFromMs: number, bucketToMs: number): Promise<BoardWindowRawRow[]> => {
   if (!dataCacheBigPickReads()) return loadBoardWindowRows(userId, sportId, bucketFromMs, bucketToMs);
-  const rows = await cachedUserPickRead(userId, cacheKeys.boardWindow(userId, sportId, bucketFromMs, bucketToMs), () =>
-    loadBoardWindowRows(userId, sportId, bucketFromMs, bucketToMs)
+  const scope = await getViewerScope(userId);
+  const rows = await cachedUserPickRead(userId, cacheKeys.boardWindow(userId, sportId, bucketFromMs, bucketToMs) + scopeKeyPart(scope),
+    () => loadBoardWindowRows(userId, sportId, bucketFromMs, bucketToMs),
+    pickReadTags(scope)
   );
   return reviveDates(rows, BOARD_WINDOW_DATE_FIELDS);
 });
@@ -727,8 +745,9 @@ export async function cardHasTeamNamedPick(
   const sportId = await getSportIdByNameInsensitive(sportName);
   if (!sportId) return false;
   const t = game.commenceTime.getTime();
+  const scope = await getViewerScope(userId);
   const rows = await prisma.pick.findMany({
-    where: { userId, sportId, gameTime: { gte: new Date(t - MAX_GAME_TIME_DRIFT_MS), lte: new Date(t + MAX_GAME_TIME_DRIFT_MS) } },
+    where: { AND: [pickScopeWhere(scope), { sportId, gameTime: { gte: new Date(t - MAX_GAME_TIME_DRIFT_MS), lte: new Date(t + MAX_GAME_TIME_DRIFT_MS) } }] },
     select: { homeTeam: true, awayTeam: true },
   });
   const sportKey = SPORT_LABEL_TO_KEY[sportName];
@@ -960,8 +979,10 @@ export async function getCapperRecordBundle(userId: string, req: CapperRecordBun
     propReqByKey.set(e.capperId + "|" + propMarket, { capperId: e.capperId, propMarket });
   }
 
+  const scope = await getViewerScope(userId);
   const sql = await queryCapperRecordBundle({
     userId,
+    ...(scope.shared ? { ownerSql: pickScopeSql(scope) } : {}),
     capperIds,
     cardReq,
     catReq,

@@ -321,6 +321,7 @@ export default async function PicksPage({
         consensus: hints.get(lp.id) ?? null,
         consensusHref: hints.has(lp.id) ? (gameHrefs.get(gameKey(lp)) ?? null) : null,
         mlpLegs,
+        viewerId: user.id,
       })
     ),
   }));

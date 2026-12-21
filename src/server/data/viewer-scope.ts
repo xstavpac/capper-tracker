@@ -19,7 +19,6 @@
 // "userId", so they use the same (userId, ...) indexes. For a client it reads about the rows their copies used to
 // read, so a page's database work is unchanged; what goes away is the copy rows themselves and the 1 + N writes per
 // import, grade and +EV check.
-import "server-only";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { cacheKeys } from "@/lib/cache-keys";
@@ -83,7 +82,14 @@ async function getCachedSourceUserId(): Promise<string | null> {
 }
 
 async function loadScope(viewerId: string): Promise<ViewerScope> {
-  const directory = await getPrivateClientDirectory();
+  let directory: PrivateClientEntry[];
+  try {
+    directory = await getPrivateClientDirectory();
+  } catch (err) {
+    // Fails closed: without the directory nobody reads anyone else's picks.
+    console.error("[viewer-scope] private-client directory unreadable; own rows only", err);
+    return ownScope(viewerId);
+  }
   // Most users are not private clients: answer from the directory alone, with no other read.
   if (!directory.some((c) => c.userId === viewerId)) return ownScope(viewerId);
   const [flags, sourceUserId] = await Promise.all([
@@ -91,6 +97,24 @@ async function loadScope(viewerId: string): Promise<ViewerScope> {
     getCachedSourceUserId(),
   ]);
   return resolveViewerScope({ viewerId, directory, flags, sourceUserId, now: new Date() });
+}
+
+// Every private client whose pages read the source live right now, for the crons that write per-user rows (the
+// live-snapshots cron) and so must include a client who has no picks of their own. Same rule as getViewerScope.
+export async function listLiveReadClients(now: Date = new Date()): Promise<(SharedSource & { viewerId: string })[]> {
+  const directory = await getPrivateClientDirectory();
+  const linked = directory.filter((c) => c.userId);
+  if (linked.length === 0) return [];
+  const [flags, sourceUserId] = await Promise.all([
+    cachedByTag(cacheKeys.featureFlags(), FEATURE_FLAGS_CACHE_TTL_SECONDS, loadFeatureFlagSnapshot),
+    getCachedSourceUserId(),
+  ]);
+  const out: (SharedSource & { viewerId: string })[] = [];
+  for (const c of linked) {
+    const s = resolveViewerScope({ viewerId: c.userId!, directory, flags, sourceUserId, now });
+    if (s.shared) out.push({ viewerId: s.viewerId, ...s.shared });
+  }
+  return out;
 }
 
 // Per request: every reader on a page shares one answer.
@@ -105,11 +129,12 @@ function col(alias: string, name: string): Prisma.Sql {
   return Prisma.raw(`${alias}."${name}"`);
 }
 
-// The WHERE condition for "the picks this viewer sees", in place of `p."userId" = ${userId}`. Parenthesized, so it
-// can be ANDed with anything. Own-only scopes produce exactly the old condition.
+// The WHERE condition for "the picks this viewer sees", in place of `p."userId" = ${userId}`. Own-only scopes produce
+// exactly the old condition, byte for byte (the statement-pinning tests and pg_stat_statements see no change); a
+// client's is parenthesized. Either can be ANDed with anything.
 export function pickScopeSql(scope: ViewerScope, alias = "p"): Prisma.Sql {
   const userId = col(alias, "userId");
-  if (!scope.shared) return Prisma.sql`(${userId} = ${scope.viewerId})`;
+  if (!scope.shared) return Prisma.sql`${userId} = ${scope.viewerId}`;
   const copy = col(alias, "isRecipientCopy");
   const gameTime = col(alias, "gameTime");
   return Prisma.sql`((${userId} = ${scope.viewerId} AND NOT ${copy}) OR (${userId} = ${scope.shared.sourceUserId} AND ${gameTime} >= ${scope.shared.from} AND NOT ${copy}))`;
@@ -133,7 +158,7 @@ export function pickScopeWhere(scope: ViewerScope): Prisma.PickWhereInput {
 // (userId, capperId, gameTime ...) and stops at the first row.
 export function capperScopeSql(scope: ViewerScope, alias = "c"): Prisma.Sql {
   const userId = col(alias, "userId");
-  if (!scope.shared) return Prisma.sql`(${userId} = ${scope.viewerId})`;
+  if (!scope.shared) return Prisma.sql`${userId} = ${scope.viewerId}`;
   const id = col(alias, "id");
   const isTest = col(alias, "isTest");
   const src = scope.shared.sourceUserId;
@@ -158,6 +183,36 @@ export function capperScopeWhere(scope: ViewerScope): Prisma.CapperWhereInput {
   };
 }
 
+// "This capper belongs to someone whose rows the viewer reads", for a capper list that is already narrowed by its join
+// to scoped picks (pickScopeSql) and only needs names: cheaper than capperScopeSql's EXISTS.
+export function capperOwnerSql(scope: ViewerScope, alias = "c"): Prisma.Sql {
+  const userId = col(alias, "userId");
+  if (!scope.shared) return Prisma.sql`${userId} = ${scope.viewerId}`;
+  return Prisma.sql`(${userId} IN (${scope.viewerId}, ${scope.shared.sourceUserId}))`;
+}
+
+// The suffix on a client's OWN capper whose name matches one of the source's, so the two records read apart.
+export const OWN_CAPPER_SUFFIX = " (mine)";
+
+// The name to show for a capper row, in SQL: the stored name, except a client's own capper that shares its name with
+// a source capper gets OWN_CAPPER_SUFFIX. The check is one probe of cappers_user_lower_name_key (userId, lower(btrim(
+// name))). Own-only scopes return the plain column.
+export function capperNameSql(scope: ViewerScope, alias = "c"): Prisma.Sql {
+  const name = col(alias, "name");
+  if (!scope.shared) return name;
+  const userId = col(alias, "userId");
+  return Prisma.sql`(CASE WHEN ${userId} = ${scope.viewerId} AND EXISTS (
+    SELECT 1 FROM cappers scope_c WHERE scope_c."userId" = ${scope.shared.sourceUserId} AND lower(btrim(scope_c.name)) = lower(btrim(${name}))
+  ) THEN ${name} || ${OWN_CAPPER_SUFFIX} ELSE ${name} END)`;
+}
+
+// The same label for rows already loaded (a roster read through Prisma): returns NEW rows, never mutates.
+export function labelCapperNames<T extends { userId: string; name: string }>(scope: ViewerScope, rows: readonly T[]): T[] {
+  if (!scope.shared) return [...rows];
+  const sourceNames = new Set(rows.filter((r) => r.userId === scope.shared!.sourceUserId).map((r) => r.name.trim().toLowerCase()));
+  return rows.map((r) => (r.userId === scope.viewerId && sourceNames.has(r.name.trim().toLowerCase()) ? { ...r, name: r.name + OWN_CAPPER_SUFFIX } : r));
+}
+
 // A row the viewer can read but not change (the source's pick or capper on a client's page).
 export function isSharedRow(scope: ViewerScope, rowUserId: string): boolean {
   return rowUserId !== scope.viewerId;
@@ -173,6 +228,11 @@ export function isSharedRow(scope: ViewerScope, rowUserId: string): boolean {
 export function scopeTags(scope: ViewerScope, ...tagFns: ((userId: string) => string)[]): string[] {
   const ids = scope.shared ? [scope.viewerId, scope.shared.sourceUserId] : [scope.viewerId];
   return tagFns.flatMap((fn) => ids.map((id) => fn(id)));
+}
+
+// The two tags of a per-user pick read (user-pick-caches.ts), under this scope.
+export function pickReadTags(scope: ViewerScope): string[] {
+  return scopeTags(scope, cacheKeys.picksTag, cacheKeys.dashboard);
 }
 
 // A cache key part that changes when the scope does (flag flipped, window moved), so a client's entry built under one

@@ -67,7 +67,8 @@ for (const f of ["src/server/data/grading.ts", "src/server/data/page-grading.ts"
 {
   const rows = read("src/server/data/live-pulse-rows.ts");
   const body = functionBody(rows, "getLivePulseRows") ?? "";
-  check("A: getLivePulseRows is tagged livePulseTag(userId, dayKey)", /\[\s*cacheKeys\.livePulseTag\(userId,\s*dayKey\)\s*\]/.test(body), body);
+  // Through viewer-scope.ts scopeTags: the user's own livePulseTag(userId, dayKey), plus the source's for a private client.
+  check("A: getLivePulseRows is tagged livePulseTag(<viewer>, dayKey)", /scopeTags\(scope,\s*\(id\) => cacheKeys\.livePulseTag\(id,\s*dayKey\)\)/.test(body), body);
   check("A: getLivePulseRows is NOT tagged with the dashboard tag (busted by every grading pass)", !/cacheKeys\.dashboard\(/.test(body));
 }
 // Manual grade / cancel: updatePickStatusAction busts on any real status change, and for every copy it carried to.

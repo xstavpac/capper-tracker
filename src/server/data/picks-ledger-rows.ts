@@ -106,9 +106,14 @@ export function toLedgerRow(
     consensusHref: string | null;
     // loadMlpLegs' result; an MLP row without it shows no leg list.
     mlpLegs?: Map<string, MlpLedgerLeg[]>;
+    // The signed-in user: a row of anyone else's (the source's pick on a private client's ledger, viewer-scope.ts) is
+    // read-only - no grade or delete menu. Omitted: every row is the user's own.
+    viewerId?: string;
   }
 ): LedgerRow {
-  if (lp.source.betType === "MLP") return toMlpLedgerRow(lp, ctx);
+  // userId is read only for a private client (picks.ts CLIENT_FILTERED_PICK_SELECT); absent = the viewer's own row.
+  const readOnly = ctx.viewerId !== undefined && lp.source.userId !== undefined && lp.source.userId !== ctx.viewerId;
+  if (lp.source.betType === "MLP") return { ...toMlpLedgerRow(lp, ctx), ...(readOnly ? { readOnly } : {}) };
   const p = lp.source;
   const rec = ctx.capperRecords.get(p.capperId);
   const score = ctx.finalScores.get(p.id);
@@ -121,6 +126,7 @@ export function toLedgerRow(
         : null;
   return {
     id: p.id,
+    ...(readOnly ? { readOnly } : {}),
     sportName: p.sport.name,
     gameTimeIso: p.gameTime.toISOString(),
     label: buildPickLabel(lp),

@@ -49,6 +49,7 @@ import type { SettleSpec } from "@/lib/settle";
 import { getLiveScoresForSport, LIVE_SPORTS, toClientScores, type ScoreGame } from "@/server/data/odds";
 import { WIN_UNITS } from "@/server/data/capper-list-aggregates";
 import { liveSettleSpec } from "@/server/data/grading";
+import { listLiveReadClients, type SharedSource } from "@/server/data/viewer-scope";
 
 // live_snapshots.source (lib/live-points.ts).
 export const LIVE_SOURCE = SNAPSHOT_SOURCE.live;
@@ -286,6 +287,9 @@ export type WriteParams = {
   heldSportIds: string[];
   keys: BetKeyColumns[];
   codes: KeyCode[];
+  // Private clients reading the source live (viewer-scope.ts): each gets a row from their own non-copy picks plus the
+  // source's, whenever the source or they have a relevant pick. Omitted or empty: today's query, unchanged.
+  clients?: (SharedSource & { viewerId: string })[];
 };
 
 export async function writeSnapshots(w: WriteParams): Promise<WriteResult> {
@@ -295,6 +299,25 @@ export async function writeSnapshots(w: WriteParams): Promise<WriteResult> {
   const slateStart = utc(w.slateStart);
   const slateEnd = utc(w.slateEnd);
   const col = <K extends keyof BetKeyColumns>(k: K) => w.keys.map((x) => x[k]);
+  const clients = w.clients ?? [];
+  // With live-read clients: lc maps each client to the source and window; a client is a candidate whenever the source
+  // is, and their slate picks are their own non-copies plus the source's. Without any: the original join, untouched.
+  const lcCte = clients.length
+    ? Prisma.sql`lc(vid, src, from_ts) AS (
+        SELECT * FROM unnest(${clients.map((c) => c.viewerId)}::text[], ${clients.map((c) => c.sourceUserId)}::text[],
+          ${clients.map((c) => c.from.toISOString())}::timestamptz[]) AS x(vid, src, from_ts)
+      ),`
+    : Prisma.empty;
+  const clientCand = clients.length
+    ? Prisma.sql`UNION SELECT lc.vid AS "userId" FROM lc WHERE lc.src IN (SELECT "userId" FROM cand0)`
+    : Prisma.empty;
+  const pickJoin = clients.length
+    ? Prisma.sql`LEFT JOIN lc ON lc.vid = c."userId"
+      JOIN picks p ON (
+          (p."userId" = c."userId" AND (lc.vid IS NULL OR NOT p."isRecipientCopy"))
+          OR (lc.vid IS NOT NULL AND p."userId" = lc.src AND NOT p."isRecipientCopy" AND p."gameTime" >= (lc.from_ts AT TIME ZONE 'UTC')))
+        AND p."gameTime" >= ${slateStart} AND p."gameTime" < ${slateEnd} AND p.status <> 'CANCELLED'`
+    : Prisma.sql`JOIN picks p ON p."userId" = c."userId" AND p."gameTime" >= ${slateStart} AND p."gameTime" < ${slateEnd} AND p.status <> 'CANCELLED'`;
   const [r] = await prisma.$queryRaw<{ users: number; liveRows: number; finalRows: number }[]>`
     WITH o AS (
       SELECT ${PARAM_KEY} AS k, x.code
@@ -303,7 +326,8 @@ export async function writeSnapshots(w: WriteParams): Promise<WriteResult> {
         ${col("pickedSide")}::text[], ${col("betDetail")}::text[], ${w.codes}::text[])
         AS x(sid, h, a, ms, n, b, per, l, side, d, code)
     ),
-    cand AS (
+    ${lcCte}
+    cand0 AS (
       SELECT p."userId" FROM picks p
       WHERE p."sportId" = ANY(${w.liveSportIds}::text[]) AND p.status = 'PENDING' AND p."betType" <> 'MLP'
         AND p."gameTime" >= ${liveLo} AND p."gameTime" <= ${now}
@@ -312,8 +336,9 @@ export async function writeSnapshots(w: WriteParams): Promise<WriteResult> {
       WHERE p."sportId" = ANY(${w.gradedSportIds}::text[]) AND p.status IN ('WIN', 'LOSS', 'PUSH')
         AND p."gameTime" >= ${slateStart} AND p."gameTime" < ${slateEnd} AND p."gradedAt" > ${gradedSince}
     ),
+    cand AS (SELECT "userId" FROM cand0 ${clientCand}),
     sp AS (
-      SELECT p."userId", s.name AS sport, p.units, p.odds,
+      SELECT c."userId", s.name AS sport, p.units, p.odds,
         (p."gameTime" <= ${now} AND p."betType" <> 'MLP' AND s.name = ANY(${FEED_SPORT_NAMES}::text[])) AS started,
         (p.status = 'PENDING' AND p."betType" <> 'MLP' AND p."gameTime" >= ${liveLo} AND p."gameTime" <= ${now}
           AND (p."sportId" = ANY(${w.heldSportIds}::text[]) OR COALESCE(o.code = 'H', false))) AS held,
@@ -323,7 +348,7 @@ export async function writeSnapshots(w: WriteParams): Promise<WriteResult> {
           ELSE COALESCE(o.code, CASE WHEN p."gameTime" > ${now} THEN 'P' ELSE 'X' END)
         END AS code
       FROM cand c
-      JOIN picks p ON p."userId" = c."userId" AND p."gameTime" >= ${slateStart} AND p."gameTime" < ${slateEnd} AND p.status <> 'CANCELLED'
+      ${pickJoin}
       JOIN sports s ON s.id = p."sportId"
       LEFT JOIN o ON p.status = 'PENDING' AND o.k = ${PICK_KEY}
     ),
@@ -516,6 +541,7 @@ export async function runLiveSnapshots(now: Date, deps: LiveSnapshotDeps = defau
       heldSportIds,
       keys,
       codes,
+      clients: await listLiveReadClients(now),
     });
     summary.users = r.users;
     summary.liveRows = r.liveRows;

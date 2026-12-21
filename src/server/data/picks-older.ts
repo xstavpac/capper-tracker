@@ -18,11 +18,12 @@ import {
   type OlderPicksCursor,
   type OlderPicksQuery,
 } from "@/lib/older-picks";
-import { FILTERED_PICK_SELECT, withCapperAndSportNames } from "@/server/data/picks";
+import { FILTERED_PICK_SELECT, CLIENT_FILTERED_PICK_SELECT, withCapperAndSportNames } from "@/server/data/picks";
 import { getCapperAllTimeRecords, getFeedStatusesForPicks, getFinalScoresForPicks } from "@/server/data/picks-summary";
 import { loadMlpLegs, toLedgerPick, toLedgerRow, type LedgerSourcePick } from "@/server/data/picks-ledger-rows";
 import type { LedgerRow } from "@/components/picks/pick-ledger";
 import type { PickStatus } from "@prisma/client";
+import { getViewerScope, pickScopeWhere } from "@/server/data/viewer-scope";
 
 const PROP_MARKETS = new Set<string>(Object.values(PropMarket));
 const FULL_GAME_KEYS: Record<string, "SPREAD" | "MONEYLINE" | "TOTAL"> = { SPREAD: "SPREAD", MONEYLINE: "MONEYLINE", TOTAL: "TOTAL" };
@@ -53,8 +54,10 @@ export function olderPicksCutoff(before: string, now: Date): Date {
 // One page's WHERE. The redundant `gameTime <= cursor` lets Postgres start the
 // (userId, gameTime) index scan at the cursor instead of at the cutoff (without
 // it, page N walks and discards every row of pages 1..N-1).
-export function olderPicksWhere(userId: string, q: OlderPicksQuery, cutoff: Date, cursor: OlderPicksCursor | null): Prisma.PickWhereInput {
+// `owner`: whose picks (viewer-scope.ts pickScopeWhere for a private client); omitted, the user's own.
+export function olderPicksWhere(userId: string, q: OlderPicksQuery, cutoff: Date, cursor: OlderPicksCursor | null, owner?: Prisma.PickWhereInput): Prisma.PickWhereInput {
   const and: Prisma.PickWhereInput[] = [{ gameTime: { lt: cutoff } }];
+  if (owner) and.push(owner);
   if (cursor) {
     const t = new Date(cursor.gameTime);
     and.push({ gameTime: { lte: t } }, { OR: [{ gameTime: { lt: t } }, { gameTime: t, id: { lt: cursor.id } }] });
@@ -62,7 +65,7 @@ export function olderPicksWhere(userId: string, q: OlderPicksQuery, cutoff: Date
   const bet = q.betType ? betTypeWhere(q.betType) : null;
   if (bet) and.push(bet);
   return {
-    userId,
+    ...(owner ? {} : { userId }),
     ...(q.capperId ? { capperId: q.capperId } : {}),
     ...(q.sportId ? { sportId: q.sportId } : {}),
     ...(q.status ? { status: q.status as PickStatus } : {}),
@@ -77,10 +80,11 @@ export type OlderPicksPage = {
   pagesRead: number;
 };
 
-function readPage(userId: string, q: OlderPicksQuery, cutoff: Date, cursor: OlderPicksCursor | null) {
+async function readPage(userId: string, q: OlderPicksQuery, cutoff: Date, cursor: OlderPicksCursor | null) {
+  const scope = await getViewerScope(userId);
   return prisma.pick.findMany({
-    where: olderPicksWhere(userId, q, cutoff, cursor),
-    select: FILTERED_PICK_SELECT,
+    where: olderPicksWhere(userId, q, cutoff, cursor, scope.shared ? pickScopeWhere(scope) : undefined),
+    select: scope.shared ? CLIENT_FILTERED_PICK_SELECT : FILTERED_PICK_SELECT,
     orderBy: [{ gameTime: "desc" }, { id: "desc" }],
     take: OLDER_PICKS_PAGE_SIZE + 1,
   });
@@ -151,7 +155,7 @@ export async function buildOlderLedgerRows(
     now
   );
   const rows = named.map((p) =>
-    toLedgerRow(toLedgerPick(p, { now, finalScores, feedStatuses }), { capperRecords, finalScores, feedStatuses, consensus: null, consensusHref: null, mlpLegs })
+    toLedgerRow(toLedgerPick(p, { now, finalScores, feedStatuses }), { capperRecords, finalScores, feedStatuses, consensus: null, consensusHref: null, mlpLegs, viewerId: userId })
   );
   return {
     rows,

@@ -2,6 +2,7 @@ import { revalidateTag } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { cacheKeys } from "@/lib/cache-keys";
 import { cachedByTag } from "@/server/data/cached";
+import { capperScopeWhere, getViewerScope, labelCapperNames, ownScope, scopeKeyPart, scopeTags, type ViewerScope } from "@/server/data/viewer-scope";
 
 // The user's capper roster: every capper, favorites first, then by name. One
 // accessor for every page that needs the list (/picks, /charts, /picks/import,
@@ -24,17 +25,50 @@ import { cachedByTag } from "@/server/data/cached";
 export type CapperRosterEntry = { id: string; name: string; colorTag: string | null; isFavorite: boolean };
 
 export const CAPPER_ROSTER_REVALIDATE_SECONDS = 86_400;
+// A private client's roster also lists the source's cappers that have a pick in the client's window. A source capper
+// that gets its first pick in the window without any capper write would wait for the TTL, so a client's TTL is short.
+export const CLIENT_CAPPER_ROSTER_REVALIDATE_SECONDS = 3_600;
 
-export function loadCapperRoster(userId: string): Promise<CapperRosterEntry[]> {
-  return prisma.capper.findMany({
-    where: { userId },
-    select: { id: true, name: true, colorTag: true, isFavorite: true },
+export async function loadCapperRoster(userId: string, scope?: ViewerScope): Promise<CapperRosterEntry[]> {
+  const s = scope ?? (await getViewerScope(userId));
+  if (!s.shared) {
+    return prisma.capper.findMany({
+      where: { userId },
+      select: { id: true, name: true, colorTag: true, isFavorite: true },
+      orderBy: [{ isFavorite: "desc" }, { name: "asc" }],
+    });
+  }
+  const rows = await prisma.capper.findMany({
+    where: capperScopeWhere(s),
+    select: { id: true, userId: true, name: true, colorTag: true, isFavorite: true },
     orderBy: [{ isFavorite: "desc" }, { name: "asc" }],
   });
+  // The source's own favorite marks are not a client's: a client's source cappers are never "favorite" here.
+  return labelCapperNames(s, rows).map((r) => ({
+    id: r.id,
+    name: r.name,
+    colorTag: r.colorTag,
+    isFavorite: r.userId === s.viewerId ? r.isFavorite : false,
+  }));
 }
 
-export function getCapperRoster(userId: string): Promise<CapperRosterEntry[]> {
-  return cachedByTag(cacheKeys.cappersRoster(userId), CAPPER_ROSTER_REVALIDATE_SECONDS, () => loadCapperRoster(userId));
+export async function getCapperRoster(userId: string): Promise<CapperRosterEntry[]> {
+  const scope = await getViewerScope(userId);
+  if (!scope.shared) return cachedByTag(cacheKeys.cappersRoster(userId), CAPPER_ROSTER_REVALIDATE_SECONDS, () => loadCapperRoster(userId, scope));
+  return cachedByTag(
+    cacheKeys.cappersRoster(userId) + scopeKeyPart(scope),
+    CLIENT_CAPPER_ROSTER_REVALIDATE_SECONDS,
+    () => loadCapperRoster(userId, scope),
+    scopeTags(scope, cacheKeys.cappersRoster)
+  );
+}
+
+// The user's OWN cappers only, for pages that create picks (the manual pick form on /picks/import): a private client
+// adds picks only under their own cappers, never the source's.
+export function getOwnCapperRoster(userId: string): Promise<CapperRosterEntry[]> {
+  return cachedByTag(cacheKeys.cappersRoster(userId) + ":own", CAPPER_ROSTER_REVALIDATE_SECONDS, () => loadCapperRoster(userId, ownScope(userId)), [
+    cacheKeys.cappersRoster(userId),
+  ]);
 }
 
 // Call from every code path that creates, renames, favorites, merges or deletes

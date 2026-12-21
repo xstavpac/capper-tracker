@@ -110,7 +110,9 @@ async function main() {
       queries.length = 0;
       await PicksPage({ searchParams });
       await drainQueryLog(logged, queries);
-      const statements = sorted(queries.map(shape));
+      // The private-client directory (viewer-scope.ts) is one shared Data Cache entry in a deployed request; outside Next
+      // it reaches the database on every read, so it is left out of the pinned statements.
+      const statements = sorted(queries.filter((q) => !/"private_clients"/.test(q)).map(shape));
       captured.push(statements);
 
       if (process.env.CAPTURE) continue;
