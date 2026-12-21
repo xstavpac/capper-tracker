@@ -11,6 +11,9 @@ import { addDaysToDateKey, easternDateKey } from "@/lib/dates";
 
 // The account whose picks every Private Client sees.
 export const PRIVATE_CLIENT_SOURCE_EMAIL = "xstavpac@gmail.com";
+// The switch for live reads (server/data/viewer-scope.ts): a private client with this feature flag on (globally or by
+// a per-user override) reads the source's picks directly and gets no copies. Off until a feature_flags row turns it on.
+export const PRIVATE_CLIENT_LIVE_READS_FLAG_KEY = "private_client_live_reads";
 
 export const PRIVATE_CLIENT_TRIAL_DAYS = 14;
 // A new client starts with this many days of the source's picks copied in, then their record grows with them.

@@ -9,6 +9,8 @@ import { prisma } from "@/lib/prisma";
 import { cachedByTag } from "@/server/data/cached";
 import { easternDayStart } from "@/lib/dates";
 import { copySourceHistoryToClient, type HistoryCopyResult } from "@/server/data/private-client-history";
+import { cacheKeys } from "@/lib/cache-keys";
+import { FEATURE_FLAGS_CACHE_TTL_SECONDS, isEnabledInSnapshot, loadFeatureFlagSnapshot } from "@/server/data/feature-flags";
 import {
   clientAccess,
   copyGapFrom,
@@ -20,6 +22,7 @@ import {
   isPlausibleEmail,
   normalizeClientEmail,
   parseHistoryFromKey,
+  PRIVATE_CLIENT_LIVE_READS_FLAG_KEY,
   PRIVATE_CLIENT_SOURCE_EMAIL,
   trialAccessUntil,
   type PrivateClientStatusValue,
@@ -199,7 +202,8 @@ export async function setPrivateClientHistoryFrom(id: string, rawKey: string, no
   const before = await readClient(id);
   if (!before) return { ok: false, error: "Client not found." };
   const done = await updateById(id, { historyFrom: dateKeyToDbDate(key) });
-  if (done.ok && before.setupAt && before.userId && key < before.historyFromKey) {
+  // Live reads (viewer-scope.ts): the window moves with the date itself, so there is nothing to copy.
+  if (done.ok && before.setupAt && before.userId && key < before.historyFromKey && !(await liveReadsOnFor(before.userId))) {
     const sourceUserId = await getSourceUserId();
     if (sourceUserId) await copySourceHistoryToClient({ sourceUserId, targetUserId: before.userId, from: easternDayStart(key), now });
   }
@@ -233,6 +237,13 @@ export async function getSourceUserId(): Promise<string | null> {
   return u?.id ?? null;
 }
 
+// Live reads (viewer-scope.ts) on for this account: their pages read the source's picks directly, so setup and a
+// resume copy nothing and they are not made a pick recipient. The flag snapshot is a shared cached entry.
+export async function liveReadsOnFor(userId: string): Promise<boolean> {
+  const flags = await cachedByTag(cacheKeys.featureFlags(), FEATURE_FLAGS_CACHE_TTL_SECONDS, loadFeatureFlagSnapshot);
+  return isEnabledInSnapshot(flags, PRIVATE_CLIENT_LIVE_READS_FLAG_KEY, userId);
+}
+
 export type SetupResult = { ok: true; setUp: boolean; copied?: HistoryCopyResult } | { ok: false; error: string };
 
 // Setup, once per client: link their account, make them an ACTIVE pick recipient of the source account (the existing
@@ -250,6 +261,12 @@ export async function setupPrivateClient(id: string, now: Date = new Date()): Pr
   if (user.id === sourceUserId) return { ok: false, error: "That's the source account itself." };
 
   await prisma.privateClient.updateMany({ where: { id, OR: [{ userId: null }, { userId: user.id }] }, data: { userId: user.id } });
+  if (await liveReadsOnFor(user.id)) {
+    // No recipient row, no copies: linking the account is all live reads need.
+    await prisma.privateClient.updateMany({ where: { id, setupAt: null }, data: { setupAt: now } });
+    bustDirectory();
+    return { ok: true, setUp: true };
+  }
   try {
     await prisma.pickRecipient.upsert({
       where: { sourceUserId_recipientUserId: { sourceUserId, recipientUserId: user.id } },
@@ -286,6 +303,7 @@ export async function fillGapIfCopyingResumed(before: GapRow, after: GapRow, now
   const stoppedAt = copyingStoppedAt(before, now);
   if (!stoppedAt) return null;
   if (clientAccess(after, now) !== "active") return null;
+  if (await liveReadsOnFor(before.userId)) return null; // live reads: nothing was missed, there is nothing to copy
   const sourceUserId = await getSourceUserId();
   if (!sourceUserId) return null;
   return copySourceHistoryToClient({ sourceUserId, targetUserId: before.userId, from: copyGapFrom(stoppedAt, now), now });

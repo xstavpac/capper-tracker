@@ -50,6 +50,7 @@ import {
   type PickInsertData,
 } from "@/server/data/subscriptions";
 import { recordImportSkippedLines, type SkippedLineEntry } from "@/server/data/import-skipped-lines";
+import { getViewerScope } from "@/server/data/viewer-scope";
 
 // A pick queued for insert. The catalog import names its capper and sport
 // (found or created inside the transaction); the manual form already holds
@@ -208,7 +209,7 @@ export async function insertPicksDeduped(
               pickedSide: identity.pickedSide,
             }
           : null;
-      return { row, index, capperKey, identity, candidate };
+      return { row, index, capperKey, identity, candidate, sportId };
     });
 
     const where = existingPicksWhere(
@@ -217,6 +218,43 @@ export async function insertPicksDeduped(
       MAX_GAME_TIME_DRIFT_MS
     );
     const existingPicks = where ? await readExistingPicks(tx, where) : [];
+
+    // A private client reading the source live (viewer-scope.ts): a pick the source already gave them - the same bet
+    // from the source's capper of the same name, in the client's window - is a duplicate too. Matched by capper NAME,
+    // since the client's capper and the source's are different rows. Two small reads, only for such a client.
+    const sharedCandidates = new Map<number, DbDupCandidate>();
+    let sharedPicks: ExistingPickRow[] = [];
+    const scope = recipientCopy ? null : await getViewerScope(userId);
+    if (scope?.shared) {
+      const src = scope.shared.sourceUserId;
+      const sourceCappers = await readCappersByNormalizedNames(tx, src, rows.map((r) => r.capperName));
+      const sourceIdByName = new Map<string, string>();
+      for (const c of sourceCappers) {
+        const key = normalizeName(c.name);
+        if (key !== "" && !sourceIdByName.has(key)) sourceIdByName.set(key, c.id);
+      }
+      for (const p of prepared) {
+        const srcCapperId = sourceIdByName.get(normalizeName(p.row.capperName));
+        if (!srcCapperId || !p.sportId || !isComparableBet(p.identity)) continue;
+        sharedCandidates.set(p.index, {
+          capperId: srcCapperId,
+          sportId: p.sportId,
+          sportName: p.row.sportName,
+          homeTeam: p.identity.homeTeam,
+          awayTeam: p.identity.awayTeam,
+          gameTimeMs: p.identity.gameTimeMs,
+          period: p.identity.period,
+          dedupKey: p.identity.category,
+          sportKey: p.identity.sportKey,
+          betType: p.row.betType,
+          pickedSide: p.identity.pickedSide,
+        });
+      }
+      const sourceWhere = existingPicksWhere(src, Array.from(sharedCandidates.values()), MAX_GAME_TIME_DRIFT_MS);
+      if (sourceWhere) {
+        sharedPicks = await readExistingPicks(tx, { AND: [sourceWhere, { isRecipientCopy: false, gameTime: { gte: scope.shared.from } }] });
+      }
+    }
 
     // In input order, "first one wins": a logged pick is checked first, then
     // the earlier rows of this request - every one of them, whether it was
@@ -228,7 +266,10 @@ export async function insertPicksDeduped(
     for (const p of prepared) {
       const label = p.row.betDetail || p.row.betType;
       let hit: DuplicateHit | null = null;
-      const logged = p.candidate ? findDbDuplicate(existingPicks, p.candidate, MAX_GAME_TIME_DRIFT_MS) : null;
+      const shared = sharedCandidates.get(p.index);
+      const logged =
+        (p.candidate ? findDbDuplicate(existingPicks, p.candidate, MAX_GAME_TIME_DRIFT_MS) : null) ??
+        (shared ? findDbDuplicate(sharedPicks, shared, MAX_GAME_TIME_DRIFT_MS) : null);
       if (logged) {
         hit = {
           index: p.index,

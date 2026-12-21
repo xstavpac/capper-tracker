@@ -23,14 +23,14 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { cacheKeys } from "@/lib/cache-keys";
 import { easternDayStart } from "@/lib/dates";
-import { clientAccess, normalizeClientEmail, PRIVATE_CLIENT_SOURCE_EMAIL } from "@/lib/private-client";
+import { clientAccess, normalizeClientEmail, PRIVATE_CLIENT_LIVE_READS_FLAG_KEY, PRIVATE_CLIENT_SOURCE_EMAIL } from "@/lib/private-client";
 import { cachedByTag } from "@/server/data/cached";
 import { perRequest } from "@/server/data/user-pick-caches";
 import { FEATURE_FLAGS_CACHE_TTL_SECONDS, isEnabledInSnapshot, loadFeatureFlagSnapshot, type FeatureFlagSnapshot } from "@/server/data/feature-flags";
 import { getPrivateClientDirectory, type PrivateClientEntry } from "@/server/data/private-clients";
 
 // Off until a feature_flags row turns it on (globally, or per client with a user override). A missing row fails closed.
-export const PRIVATE_CLIENT_LIVE_READS_FLAG_KEY = "private_client_live_reads";
+export { PRIVATE_CLIENT_LIVE_READS_FLAG_KEY };
 
 export type SharedSource = {
   sourceUserId: string;

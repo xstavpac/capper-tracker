@@ -67,6 +67,8 @@ stub("./import-feed-teams", { getImportFeedTeams: async () => [] });
 stub("./nfl-roster-cache", { ...(require("./nfl-roster-cache") as Record<string, unknown>), getCachedNflRosterFullNames: async () => [] });
 // A delivery that fails for ONE chosen recipient (failure isolation case). Everyone else uses the real insert.
 const failDelivery = { userId: null as string | null };
+// Before pick-dedup loads: its imports (viewer-scope -> private-clients -> ...) reach modules that bind revalidateTag.
+stub("next/cache", { revalidatePath: () => {}, revalidateTag: () => {}, unstable_cache: <T>(fn: T) => fn });
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const realDedup = require("./pick-dedup") as Record<string, unknown>;
 stub("./pick-dedup", {
@@ -76,7 +78,6 @@ stub("./pick-dedup", {
     return (realDedup.insertPicksDeduped as (...a: unknown[]) => Promise<unknown>)(userId, rows, options);
   },
 });
-stub("next/cache", { revalidatePath: () => {}, revalidateTag: () => {}, unstable_cache: <T>(fn: T) => fn });
 
 function isLocal(url: string | undefined): boolean {
   try {
