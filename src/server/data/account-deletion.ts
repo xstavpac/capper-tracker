@@ -8,9 +8,9 @@ import "server-only";
 // NULL); and its Supabase Auth user. What stays: private_client_payments rows (money received; their client link is
 // set to null, the email stays). The source's own picks are never touched: copies have no foreign key back to them.
 //
-// Cost: a handful of single-row reads to check the guards, then three set-based DELETEs in one transaction (picks by
-// userId, then the user row, whose cascades are one indexed statement per child table). Nothing is read back but row
-// counts, so egress is a few hundred bytes. Only an admin pressing the button runs it.
+// Cost: a handful of single-row reads to check the guards, two indexed counts, then two DELETEs in one transaction (the
+// private_clients row, then the users row, whose cascades are indexed statements per child table). Nothing is read back
+// but row counts, so egress is a few hundred bytes. Only an admin pressing the button runs it.
 import { prisma } from "@/lib/prisma";
 import { confirmMatches, deletionRefusal } from "@/lib/account-deletion";
 import { normalizeClientEmail } from "@/lib/private-client";
@@ -77,12 +77,14 @@ export async function deleteRecipientAccount(input: { email: string; typed: stri
     return { ok: false, error: `Supabase didn't remove the sign-in (${authError.message}). Nothing was deleted.` };
   }
 
+  // Picks and cappers go with the users row (ON DELETE CASCADE), counted first for the admin's confirmation line. No
+  // other code path writes them here, so the cache guards' writer lists stay as they are; the account's own cache
+  // entries are busted below, and nobody can read them once the account is gone.
   const counts = await prisma.$transaction(async (tx) => {
+    const [picks, cappers] = await Promise.all([tx.pick.count({ where: { userId: user.id } }), tx.capper.count({ where: { userId: user.id } })]);
     if (client) await tx.privateClient.deleteMany({ where: { id: client.id } });
-    const picks = await tx.pick.deleteMany({ where: { userId: user.id } });
-    const cappers = await tx.capper.deleteMany({ where: { userId: user.id } });
-    await tx.user.deleteMany({ where: { id: user.id } }); // cascades every other per-user table
-    return { picks: picks.count, cappers: cappers.count };
+    await tx.user.deleteMany({ where: { id: user.id } });
+    return { picks, cappers };
   }, TX_OPTIONS);
 
   bustDirectory();
