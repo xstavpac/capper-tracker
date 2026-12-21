@@ -268,11 +268,7 @@ async function main() {
   const og = allOg.filter((p) => p.gameId !== leg1.gameId);
   const sameGameShown = allOg.filter((p) => p.gameId === leg1.gameId);
   check("Other games: the gate only, no below-gate group", !allOg.some((p) => p.pickId.endsWith("low")) && modal()!.querySelector("[data-below-gate-heading]") === null);
-  check(
-    "Other games: the leg's own game only under 'Same game', first",
-    sameGameShown.length === 0 || (Boolean(modal()!.querySelector('[data-swap-section="same-game"]')) && allOg.slice(0, sameGameShown.length).every((p) => p.gameId === leg1.gameId)),
-    allOg.map((p) => p.pickId).join(",")
-  );
+  check("Other games: never the leg's own game, and no 'Same game' section", sameGameShown.length === 0 && modal()!.querySelector("[data-swap-section]") === null, allOg.map((p) => p.pickId).join(","));
   check("Other games: never another game in the parlay, several per game", og.length > 0 && og.every((p) => ["G3", "G4"].includes(p.gameId)) && new Set(og.map((p) => p.gameId)).size < og.length, og.map((p) => p.pickId).join(","));
   check(
     "Other games: league chips (All + MLB) with counts, and the note",

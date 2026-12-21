@@ -127,11 +127,10 @@ function main() {
   check("Primary keeps the build's ranking after the current pick", ids(o.PRIMARY).slice(1).join() === ids(legAlternatives(snap, base, p.legs, 0, NOW).thisGame.filter((l) => tabOf(o, l.pick.pickId)[0] === "PRIMARY")).join());
 
   // ---- Other games ----------------------------------------------------------------
-  const og = ids(o.OTHER_GAMES.filter((r) => !r.sameGameSection));
-  check("Other games: its Same game rows come first", o.OTHER_GAMES.findIndex((r) => !r.sameGameSection) >= o.OTHER_GAMES.filter((r) => r.sameGameSection).length);
+  const og = ids(o.OTHER_GAMES);
   check("Other games: every eligible pick, several per game (no one-per-game cut)", sorted(og) === sorted(["lalml", "bosover", "nyrml", "nhlover", "chiml", "chiml2"]), og.join(","));
-  check("Other games: never a game in the parlay (G4); the leg's own game only in Same game", o.OTHER_GAMES.every((r) => r.gameId !== "G4" && (r.gameId !== "G0" || r.sameGameSection === true)));
-  check("Other games: best first (score order)", o.OTHER_GAMES.filter((r) => !r.sameGameSection).every((r, i, a) => i === 0 || (a[i - 1].score ?? 0) >= (r.score ?? 0)));
+  check("Other games: never a game in the parlay (G4), never the leg's own game (G0)", o.OTHER_GAMES.every((r) => r.gameId !== "G4" && r.gameId !== "G0"));
+  check("Other games: best first (score order)", o.OTHER_GAMES.every((r, i, a) => i === 0 || (a[i - 1].score ?? 0) >= (r.score ?? 0)));
   check("Other games: below-gate picks left out", !og.includes("nbalow"));
 
   // ---- Counts equal rows ------------------------------------------------------------
@@ -150,7 +149,7 @@ function main() {
   check("same game: the Over leg itself is not offered", !soAll.some((r) => r.pick.pickId === "over"));
   check("same game: every offer passes the same-game rules against the Over leg", soAll.filter((r) => r.gameId === "G0").every((r) => sameGameConflict(asC(r.pick), asC(byId.get("over")!)) === null));
   const one = legSwapOptions(snap, { ...base, maxLegsPerGame: 1 }, sgp.legs, 0, NOW);
-  check("max legs per game 1 with another leg on the game: Primary is only the current, the other same-game tabs empty", one.PRIMARY.length === 1 && one.HEDGE.length === 0 && one.PARTIAL.length === 0 && one.OTHER_GAMES.every((r) => !r.sameGameSection));
+  check("max legs per game 1 with another leg on the game: Primary is only the current, the other same-game tabs empty", one.PRIMARY.length === 1 && one.HEDGE.length === 0 && one.PARTIAL.length === 0 && one.OTHER_GAMES.every((r) => r.gameId !== "G0"));
   check("max legs per game: the swapped leg doesn't count against its own game", o.HEDGE.length > 0 && legSwapOptions(snap, { ...base, maxLegsPerGame: 1 }, p.legs, 0, NOW).HEDGE.length > 0);
 
   // ---- applyLegSwap ------------------------------------------------------------------

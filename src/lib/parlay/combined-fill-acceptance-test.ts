@@ -209,8 +209,8 @@ async function rotation() {
   const legIndex = shown.legs.findIndex((l) => l.source === "SLIP");
   const out = shown.legs[legIndex].pick.pickId;
   const options = session.swapOptions(shown, legIndex, settings);
-  // Other games' rows past its "Same game" section (the leg's own game's leftovers, listed first).
-  const otherRows = options.OTHER_GAMES.filter((o) => !o.sameGameSection);
+  // Other games' rows (never the leg's own game).
+  const otherRows = options.OTHER_GAMES;
   const firstOther = otherRows[0];
   check("swap on a manual leg: your unused picks are offered first", [firstOther?.source, SLIP.some((p) => p.pickId === firstOther?.pick.pickId)], ["SLIP", true]);
   const firstGenerated = otherRows.findIndex((o) => o.source === "GENERATED");

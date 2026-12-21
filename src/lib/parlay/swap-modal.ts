@@ -12,8 +12,8 @@ export const SWAP_TAB_LABELS: Record<SwapTabKey, string> = { PRIMARY: "Primary",
 export const SWAP_TAB_HELP: Record<SwapTabKey, string> = {
   PRIMARY: "The same bet — other lines and cappers",
   HEDGE: "Same game — wins every way this leg loses",
-  PARTIAL: "Same game — wins in some of the ways this leg loses, plus player props on this game",
-  OTHER_GAMES: "Other picks on this game (not props), then games not in your parlay",
+  PARTIAL: "Same game — wins in some of the ways this leg loses, plus everything else on this game",
+  OTHER_GAMES: "Games not in your parlay",
 };
 export const SWAP_EMPTY: Record<SwapTabKey, string> = {
   PRIMARY: "No Primary picks for this game",
@@ -22,9 +22,6 @@ export const SWAP_EMPTY: Record<SwapTabKey, string> = {
   OTHER_GAMES: "No qualifying picks on games outside your parlay.",
 };
 export const OTHER_GAMES_NOTE = "Not in your parlay · clears your win-rate bar";
-// Other games' two sections.
-export const SAME_GAME_SECTION = "Same game";
-export const OTHER_GAMES_SECTION = "Other games";
 // The Hedge tab's book row: never a capper pick. It sits in its own section at the bottom of the Hedge tab, after
 // "Clears your gate" and "Below your gate", collapsed until tapped open (it is not a vetted pick, so choosing it takes
 // a deliberate tap), and never counted in the tab's count. A row with a price can be swapped in (a MARKET leg), one
