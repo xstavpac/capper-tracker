@@ -209,15 +209,16 @@ expect(
     "Live snapshots write (writeSnapshots)",
   ].sort()
 );
-// The statement the dashboard sends TODAY (one `scan` CTE feeding totals and the weekly posted counts), built by the real
-// code: the fixture above is the shape prod ran before 2026-12-14, so this keeps the new shape labelled too.
+// The statement the dashboard sends TODAY, built by the real code: the fixture above is the shape prod ran before
+// 2026-12-14, so this keeps the current shape labelled too. From 2026-12-21 its totals, tiles and weekly cards read the
+// daily scoreboard (capper_day_records) instead of the one `scan` of every pick that fed them from 2026-12-14.
 {
   const sent = buildDashboardBundleQuery("someone", new Date("2026-12-14T21:00:00Z")).text;
   const matching = STATEMENT_LABELS.filter((l) => l.matches(describeStatement(sent))).map((l) => l.label);
   expect("the dashboard bundle as built now: labelled, one fingerprint", [labelFor(describeStatement(sent)), matching], ["Dashboard summary bundle", ["Dashboard summary bundle"]]);
   const stored = asPgStatStatements(sent);
   expect("... and as pg_stat_statements stores it", labelFor(describeStatement(stored)), "Dashboard summary bundle");
-  expect("... the new shape reads the picks table for its totals once (one `scan`, no join to the window CTE in it)", [/\bscan AS \(/.test(sent), /FROM picks p JOIN w ON[^)]*\) WHERE p\."userId" = \$\d+ HAVING/.test(sent.replace(/\s+/g, " "))], [true, false]);
+  expect("... the current shape reads its totals from the scoreboard (no `scan` of every pick)", [/\bscan AS \(/.test(sent), /\), totals AS \(\s*SELECT u\.cid AS "capperId"[\s\S]*?FROM capper_day_records c/.test(sent)], [false, true]);
 }
 expect("label names are unique",new Set(STATEMENT_LABELS.map((l) => l.label)).size, STATEMENT_LABELS.length);
 expect("every label names its code path", STATEMENT_LABELS.filter((l) => !l.source.trim()).map((l) => l.label), []);

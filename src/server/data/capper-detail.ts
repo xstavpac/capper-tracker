@@ -21,12 +21,16 @@
 // No cache (Q8/Q9): `now` is taken per request and used for the SQL windows AND the JS window
 // filters. capper-detail-legacy.ts is the frozen JS path this replaces;
 // capper-detail-acceptance-test.ts and scripts/t2-harness/capper-detail-parity.ts hold the two equal.
+//
+// totals, sportTotals, tiles and stakes read the daily scoreboard (scoreboard-fragments.ts: whole Eastern days from
+// capper_day_records, the window edges from picks); every other part still reads the capper's picks.
 import "server-only";
 import { evBadgeData, type EvBadgeData } from "@/lib/ev-badge";
 import type { EvBadgeJson } from "@/server/data/page-aggregate-fragments";
 import type { PickStatus } from "@prisma/client";
 import { Prisma } from "@prisma/client";
-import { windowTotalsSelect, zeroOddsWinUnitsWon, type WindowTotals } from "@/server/data/capper-list-aggregates";
+import { zeroOddsWinUnitsWon, type WindowTotals } from "@/server/data/capper-list-aggregates";
+import { scoreboardCategoryTilesSelect, scoreboardWindowTotalsSelect } from "@/server/data/scoreboard-fragments";
 import { startOfEasternDay } from "@/lib/dates";
 import { MAX_STAKE_UNITS } from "@/lib/stake";
 import { cacheKeys } from "@/lib/cache-keys";
@@ -43,7 +47,6 @@ import {
   capperRecentPicksFromRows,
   capperRecentPicksSelect,
   categoryTileRowsFromBundle,
-  categoryTilesSelect,
   decidedSeriesSelect,
   narrowSeriesFromRows,
   queryPageBundle,
@@ -154,12 +157,12 @@ export function buildCapperDetailBundleQuery(
   return buildPageBundleQuery({
     windows: { windows: windowsForCapperDetail(params), now },
     parts: [
-      { name: "totals", select: onlyWindow(windowTotalsSelect({ userId, capperIds: [capperId] }), params.window) },
+      { name: "totals", select: onlyWindow(scoreboardWindowTotalsSelect({ userId, capperIds: [capperId] }), params.window) },
       {
         name: "sportTotals",
-        select: onlyWindow(windowTotalsSelect({ userId, capperIds: [capperId], groupBySport: true }), params.categoryWindow),
+        select: onlyWindow(scoreboardWindowTotalsSelect({ userId, capperIds: [capperId], groupBySport: true }), params.categoryWindow),
       },
-      { name: "tiles", select: categoryTilesSelect({ ...scope, groupBySport: true, withUnits: true }) },
+      { name: "tiles", select: scoreboardCategoryTilesSelect({ ...scope, groupBySport: true, withUnits: true }) },
       { name: "firstKeys", select: sportFirstKeysSelect(scope) },
       recent ?? { name: "recent", select: capperRecentPicksSelect(scope), orderBy: CAPPER_RECENT_ORDER_BY },
       { name: "series", select: decidedSeriesSelect(scope), orderBy: DECIDED_SERIES_ORDER_BY },
@@ -507,7 +510,7 @@ function queryCapperPageBundle(userId: string, capperId: string, params: CapperP
   // has used), totalled in Postgres. A sport scope leaves MLPs out, as the sport's own record does.
   const stakes: BundlePart = {
     name: "stakes",
-    select: onlyWindow(windowTotalsSelect({ userId, capperIds: [capperId], sportName: params.sport, groupByStake: true }), params.window),
+    select: onlyWindow(scoreboardWindowTotalsSelect({ userId, capperIds: [capperId], sportName: params.sport, groupByStake: true }), params.window),
   };
   const query = buildCapperDetailBundleQuery(userId, capperId, { window: params.window, categoryWindow: params.window }, now, recent, [stakes]);
   return queryPageBundle(query);

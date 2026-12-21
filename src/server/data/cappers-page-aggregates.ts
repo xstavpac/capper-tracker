@@ -10,7 +10,7 @@
 // across users (favorites are per-user).
 //
 // Numbers use the same derivations as the old page: window totals come from
-// windowTotalsSelect (the fragment queryWindowTotals wraps), streaks from currentStreaksSelect,
+// scoreboardWindowTotalsSelect (the daily scoreboard, scoreboard-fragments.ts; same rows as windowTotalsSelect), streaks from currentStreaksSelect,
 // specialist tags from specialistCandidatesSelect + specialistTagsFromCandidateRows, and records
 // are turned into RecordStats by the same statsFromRows/recordStatsFromTotals. ROI/units used as
 // SORT keys are rounded in SQL with round2HalfUpSql (JS round2 semantics) so the order matches
@@ -36,7 +36,6 @@ import {
   WIN_UNITS,
   currentStreaksSelect,
   specialistCandidatesSelect,
-  windowTotalsSelect,
   windowsCte,
   IN_WINDOW,
   type SpecialistCandidateRow,
@@ -44,6 +43,7 @@ import {
   type WindowTotals,
 } from "@/server/data/capper-list-aggregates";
 import { round2HalfUpSql } from "@/server/data/page-aggregate-fragments";
+import { scoreboardWindowTotalsSelect } from "@/server/data/scoreboard-fragments";
 import { statsFromRows, specialistTagsFromCandidateRows } from "@/server/data/pick-aggregates-cappers-adapter";
 import type { FavoriteCappersSummary, LeaderboardEntry } from "@/server/data/cappers";
 import { PAGE_SIZE, type CappersSortKey, type SortDir } from "@/lib/cappers-page-params";
@@ -503,11 +503,11 @@ export function buildCappersPageQuery(q: CappersPageQuery): Prisma.Sql {
   const add = (name: string, sql: Prisma.Sql) => ctes.push([name, sql]);
 
   add("roster", Prisma.sql`SELECT id, name, "colorTag", "isFavorite", "createdAt" FROM cappers WHERE "userId" = ${q.userId} AND NOT "isTest"`);
-  add("ut", windowTotalsSelect({ userId: q.userId }));
+  add("ut", scoreboardWindowTotalsSelect({ userId: q.userId }));
   add("ut_r", Prisma.sql`SELECT * FROM ut WHERE "capperId" IN (SELECT id FROM roster)`);
   if (q.league) {
     add("lroster", Prisma.sql`SELECT DISTINCT p."capperId" AS cid FROM picks p WHERE p."userId" = ${q.userId} AND p."sportId" IN (SELECT id FROM sports WHERE name = ${q.league}) AND p."betType" <> 'MLP'`);
-    add("lt", windowTotalsSelect({ userId: q.userId, sportName: q.league }));
+    add("lt", scoreboardWindowTotalsSelect({ userId: q.userId, sportName: q.league }));
   }
   ctes.push(...entryCtes("e", q.league ? "lt" : "ut", !!q.league, q.window));
   // The unscoped roster for Top cappers: with no league it is the same CTE.
@@ -690,7 +690,7 @@ export function buildCappersPageQuery(q: CappersPageQuery): Prisma.Sql {
         (SELECT COALESCE(sum("unitsRisked"), 0) FROM ut_r)::float8 AS "unitsRisked"
     `
   );
-  if (q.fav) add("fs", windowTotalsSelect({ userId: q.userId, favoritesOnly: true, pooled: true }));
+  if (q.fav) add("fs", scoreboardWindowTotalsSelect({ userId: q.userId, favoritesOnly: true, pooled: true }));
 
   const outputs = ["ov", "pg", "top", "st", "stt", "sp", "sl", "tsl", "ma", "win", "consistent", ...(q.fav ? ["fs"] : [])];
   return Prisma.sql`
