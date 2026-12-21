@@ -72,11 +72,11 @@ export function capperPanelsCacheKey(userId: string): string {
   return `capper-panels:v5:${userId}`;
 }
 
-// Reads only Pick rows (plus the roster), so it shares getDashboardSummary's
-// invalidation tag and TTL: every pick mutation already calls
-// revalidateTag(cacheKeys.dashboard(userId)) (docs/cache-invalidation-contract.md).
+// Reads only Pick rows (plus the roster), so it shares getDashboardSummary's tag and TTL: statsPages(userId), cleared
+// by the user's own edits; background changes are picked up by the TTL's background rebuild (cacheKeys.statsPages,
+// docs/cache-invalidation-contract.md).
 export async function getCapperPanels(userId: string): Promise<CapperPanels> {
-  return cachedByTag(capperPanelsCacheKey(userId), DASHBOARD_REPORTS_CACHE_TTL_SECONDS, () => computeCapperPanels(userId), [cacheKeys.dashboard(userId)]);
+  return cachedByTag(capperPanelsCacheKey(userId), DASHBOARD_REPORTS_CACHE_TTL_SECONDS, () => computeCapperPanels(userId), [cacheKeys.statsPages(userId)]);
 }
 
 // The one statement. Exported so tests and measurements run exactly what production runs.

@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { requireUser } from "@/server/auth";
 import { createPick, DuplicatePickError, updatePickStatus, deletePick, getCapperLeagueRecords, type CapperLeagueRecords } from "@/server/data/picks";
 import type { PickCategoryKey } from "@/server/data/stats";
-import { revalidateUserPickCaches } from "@/server/data/pick-cache-invalidation";
+import { revalidateUserPickCaches, revalidateUserStatsPages } from "@/server/data/pick-cache-invalidation";
 import { revalidateLivePulse, statusChangeAltersPulse } from "@/server/data/live-pulse-invalidation";
 import type { BetType, PickStatus, Period } from "@prisma/client";
 import { isInvalidOdds } from "@/lib/pick-validation";
@@ -18,6 +18,7 @@ import type { LedgerRow } from "@/components/picks/pick-ledger";
 // entries. Also clears the per-user pick reads (board window, /picks; tag picks:<userId>).
 function revalidatePickStats(userId: string) {
   revalidateUserPickCaches(userId);
+  revalidateUserStatsPages(userId);
 }
 
 // duplicate: the server refused the pick as already logged - the form offers

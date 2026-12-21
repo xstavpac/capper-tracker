@@ -8,7 +8,7 @@
 //      every flag state x user, and the snapshot loader is ONE findMany.
 //   2. The cache keys carry every input that changes a result (a key that
 //      ignored a filter would serve one filter's page for another).
-//   3. Each cached read is tagged with the user's dashboard tag, uncacheable
+//   3. Each cached read is tagged with the user's dashboard tag (the /cappers and capper bundles: its stats-pages tag), uncacheable
 //      inputs (search text, a pinned `now`) bypass the cache, and the layout
 //      uses the snapshot while the gated routes keep the direct check.
 //   4. Every action that creates, renames, merges, deletes or favorites a
@@ -152,12 +152,12 @@ async function main() {
   {
     const cappersPage = src("src/server/data/cappers-page-aggregates.ts");
     const loader = cappersPage.slice(cappersPage.indexOf("async function loadCappersPageBundle"), cappersPage.indexOf("export async function getCappersPageData"));
-    expect("/cappers bundle is tagged with the user's dashboard tag", /cacheKeys\.dashboard\(q\.userId\)/.test(loader), true);
+    expect("/cappers bundle is tagged with the user's stats-pages tag (stats-pages-invalidation-acceptance-test.ts)", /cacheKeys\.statsPages\(q\.userId\)/.test(loader), true);
     expect("/cappers bundle: a search or a pinned now is not cached", /if \(q\.q !== "" \|\| q\.now\) return run\(\);/.test(loader), true);
 
     const detail = src("src/server/data/capper-detail.ts");
     const fn = detail.slice(detail.indexOf("export async function getCapperPageData"), detail.indexOf("function queryCapperPageBundle"));
-    expect("capper bundle is tagged with the user's dashboard tag", /cacheKeys\.dashboard\(userId\)/.test(fn), true);
+    expect("capper bundle is tagged with the user's stats-pages tag (stats-pages-invalidation-acceptance-test.ts)", /cacheKeys\.statsPages\(userId\)/.test(fn), true);
     expect("capper bundle: a pinned now is not cached", /const \{ bundle, nowMs \} = now\s*\?\s*await load\(\)/.test(fn), true);
     expect("capper bundle is mapped with the instant it was built for", /capperPageFromBundle\(bundle, params, new Date\(nowMs\)\)/.test(fn), true);
 

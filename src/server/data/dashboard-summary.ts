@@ -40,9 +40,10 @@ const DAY_MS = 86400000;
 
 /** Dashboard summary - fully derived; callers never re-process a pick array. */
 // Its own key ("v2": the summary gained `trends`, and an entry cached by the previous deploy
-// must not be read as the new shape), still invalidated by the shared dashboard tag.
+// must not be read as the new shape). Tagged statsPages(userId): only the user's own edits clear it; after a
+// background change the TTL serves the last numbers and rebuilds in the background (cacheKeys.statsPages).
 export async function getDashboardSummary(userId: string) {
-  return cachedByTag(`dashboard-summary:v2:${userId}`, DASHBOARD_REPORTS_CACHE_TTL_SECONDS, () => computeDashboardSummary(userId), [cacheKeys.dashboard(userId)]);
+  return cachedByTag(`dashboard-summary:v2:${userId}`, DASHBOARD_REPORTS_CACHE_TTL_SECONDS, () => computeDashboardSummary(userId), [cacheKeys.statsPages(userId)]);
 }
 
 // The one statement. Exported so the measurement script runs exactly what production runs.

@@ -29,6 +29,26 @@ along with the `/reports` page. Any new surface that is invalidated by exactly
 the same mutations can join the `dashboard` tag as `getCapperPanels` does;
 one with different invalidation triggers needs its own tag.)
 
+## Stats pages (Dec 21 2026)
+
+The slow per-user stats statements - the dashboard summary (`getDashboardSummary`), the dashboard capper panels
+(`getCapperPanels`), the /cappers bundle (`loadCappersPageBundle`) and the capper detail bundle (`getCapperPageData`) -
+are tagged `cacheKeys.statsPages(userId)`, **not** `cacheKeys.dashboard(userId)`. On the free Supabase server each of
+these takes 1-4 s when its rows have been pushed out of memory, and the dashboard tag is busted by every grading pass,
+every Telegram batch and every import (100+ times a day), so nearly every page load after a change waited on them.
+
+- **The user's own edits** clear them: `revalidateUserStatsPages(userId)`, called from `revalidatePickStats` in
+  `server/actions/picks.ts` (P1, P3, P7) and `server/actions/cappers.ts` (P4, P5, P5b, P6), and from
+  `updateLegStatusAction` (a hand-set MLP leg). The next load recomputes and shows the change.
+- **Background changes** (P8 grading, page-view grading, P2 and every other import path, recipient copies, review
+  approvals, the private-client history copy) do **not** clear them. Their 60 s TTL does the work: past it,
+  `unstable_cache` serves the last numbers at once and rebuilds in the background (`waitUntil`), so the page never
+  waits, and the numbers catch up within about a minute (one load behind at most).
+- Everything else under the dashboard tag (the per-user pick reads, the /live category panel) is unchanged and still
+  cleared by every write, so /picks and the Live tab stay current.
+
+`stats-pages-invalidation-acceptance-test.ts` holds both sides.
+
 ## The rule
 
 `revalidatePath` does **not** reliably evict `unstable_cache` entries. Every

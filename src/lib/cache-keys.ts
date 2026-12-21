@@ -5,6 +5,13 @@
 // (odds, liveScores - see ttl-memo.ts).
 export const cacheKeys = {
   dashboard: (userId: string) => `dashboard:${userId}`,
+  // The slow stats pages' entries (dashboard summary + capper panels, /cappers bundle, capper detail bundle). TAGGED
+  // with this instead of dashboard(userId), and busted only by the user's own edits (a pick added, graded by hand or
+  // deleted; a capper created, renamed, favorited, merged or deleted - revalidateUserStatsPages). Background changes
+  // (grading, Telegram and Catalog imports, recipient copies) leave them alone: their 60 s TTL then serves the last
+  // numbers at once and rebuilds in the background (unstable_cache's stale-while-revalidate), so a page never waits
+  // on those statements after a background change. See docs/cache-invalidation-contract.md, "Stats pages".
+  statsPages: (userId: string) => `stats-pages:${userId}`,
   // Per-user reads that are invalidated by exactly the mutations the dashboard
   // is (any change to the user's picks or cappers), so they carry their own key
   // and the dashboard(userId) TAG - see docs/cache-invalidation-contract.md.

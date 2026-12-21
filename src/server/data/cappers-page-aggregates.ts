@@ -745,8 +745,10 @@ export function cappersPageCacheParams(q: CappersPageQuery): string {
 }
 
 // The one statement, cached per (user, filters) in the shared Data Cache and
-// tagged with the user's dashboard tag - which every mutation of that user's
-// picks or cappers already revalidates (docs/cache-invalidation-contract.md).
+// tagged statsPages(userId): the user's own pick and capper edits clear it; a
+// background change (grading, imports, copies) is picked up by the TTL, which
+// serves the last numbers and rebuilds in the background (cacheKeys.statsPages,
+// docs/cache-invalidation-contract.md).
 // What is cached is the statement's own jsonb result, not CappersPageData: the
 // cache stores JSON, and the mapped result holds Maps.
 //
@@ -760,7 +762,7 @@ async function loadCappersPageBundle(q: CappersPageQuery): Promise<Record<string
   };
   if (q.q !== "" || q.now) return run();
   return cachedByTag(cacheKeys.cappersPage(q.userId, cappersPageCacheParams(q)), CAPPER_PAGES_CACHE_TTL_SECONDS, run, [
-    cacheKeys.dashboard(q.userId),
+    cacheKeys.statsPages(q.userId),
   ]);
 }
 

@@ -485,7 +485,8 @@ export async function getCapperPageData(userId: string, capperId: string, params
   const { bundle, nowMs } = now
     ? await load()
     : await cachedByTag(cacheKeys.capperPage(userId, capperId, capperPageCacheParams(params)), CAPPER_PAGE_CACHE_TTL_SECONDS, load, [
-        cacheKeys.dashboard(userId),
+        // The user's own edits clear it; background changes are picked up by the TTL's background rebuild.
+        cacheKeys.statsPages(userId),
       ]);
   return capperPageFromBundle(bundle, params, new Date(nowMs));
 }
