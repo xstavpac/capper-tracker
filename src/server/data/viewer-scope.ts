@@ -19,7 +19,6 @@
 // "userId", so they use the same (userId, ...) indexes. For a client it reads about the rows their copies used to
 // read, so a page's database work is unchanged; what goes away is the copy rows themselves and the 1 + N writes per
 // import, grade and +EV check.
-import "server-only";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { cacheKeys } from "@/lib/cache-keys";
