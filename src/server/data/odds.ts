@@ -2595,6 +2595,9 @@ export async function getNflPlayerTdStats(eventId: string): Promise<NflPlayerTdS
 // ever saw getLiveScoresForSport's yesterday..tomorrow feed): that silently
 // dropped ~every pick in an advance-posted weekend slate.
 const MAX_RESOLVE_DATE_DRIFT_DAYS = 7;
+// How far ahead a line that names its day may reach (resolveTokenDayGameFromFeeds): bowl and holiday games are posted
+// more than a week out. The far-future hold still asks about any game past its sport's limit.
+const NAMED_DAY_MAX_DRIFT_DAYS = 21;
 
 function withinResolveWindow(commenceTime: string, referenceTime: Date): boolean {
   return withinDateDriftDays(new Date(commenceTime), referenceTime, MAX_RESOLVE_DATE_DRIFT_DAYS);
@@ -2930,7 +2933,13 @@ export function resolveTokenDayGameFromFeeds(
 ): ScheduleCandidateResult {
   const target = day.namedDay ?? day.requestDay;
   const dayOf = (g: { commenceTime: string }) => easternDateKey(new Date(g.commenceTime));
-  const inWindow = (g: { commenceTime: string }) => withinResolveWindow(g.commenceTime, referenceTime);
+  // A game on the day the line names (within its tolerance) counts past the usual week, up to NAMED_DAY_MAX_DRIFT_DAYS:
+  // a bowl game posted eight days out ("(vs Duke Blue Devils 12/28)" on Dec 20, 2026) was outside the window and refused.
+  const namedNear = (g: { commenceTime: string }) =>
+    day.namedDay !== null &&
+    withinDateDriftDays(new Date(dayOf(g) + "T17:00:00Z"), new Date(day.namedDay + "T17:00:00Z"), day.namedDayTolerance ?? 0) &&
+    withinDateDriftDays(new Date(g.commenceTime), referenceTime, NAMED_DAY_MAX_DRIFT_DAYS);
+  const inWindow = (g: { commenceTime: string }) => withinResolveWindow(g.commenceTime, referenceTime) || namedNear(g);
   // pickBestScheduleCandidate's same-slate-day step compares against its reference time: the request time on the
   // request day, otherwise midday of the named day (every candidate passed in is already on that day).
   const dayReference = target === day.requestDay ? referenceTime : new Date(Date.parse(target + "T17:00:00Z"));

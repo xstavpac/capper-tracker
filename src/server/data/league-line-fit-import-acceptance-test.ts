@@ -443,6 +443,54 @@ async function main() {
     "NCAAF"
   );
 
+  // ---- an opponent that is not in a game with the team (2026-12-20) ----
+  // SENSEI Sam, received 16:40:22Z: "New York Giants ML (vs Dallas Cowboys)" and "Dallas Cowboys +6.5 (vs New York
+  // Giants)" - two picks on one card, each read as the other's opponent. That day: Browns @ Giants 18:00Z, Cowboys @ Rams
+  // 21:25Z. Refused: no Giants-Cowboys game. The team the bet names now keeps its own game that day.
+  board = [
+    game(NFL, "Cleveland Browns", "New York Giants", "2026-12-20T18:00:00Z", { homeSpread: -3, total: 41.5 }),
+    game(NFL, "Dallas Cowboys", "Los Angeles Rams", "2026-12-20T21:25:00Z", { homeSpread: -6.5, total: 47.5 }),
+    game(NFL, "Dallas Cowboys", "New York Giants", "2027-01-03T18:00:00Z"),
+  ];
+  const opp = async (receivedAt: string, it: ReturnType<typeof item>) => {
+    nowMs = Date.parse(receivedAt);
+    const r = await resolveGameAndOdds(it, getOdds, { retryOnMiss: false });
+    return { sport: r.league.sportName, game: r.matched ? r.awayTeam + " @ " + r.homeTeam : null, side: r.pickedSide };
+  };
+  expect(
+    "SENSEI Sam Giants ML (vs Dallas Cowboys) -> Browns @ Giants, Giants' side",
+    await opp("2026-12-20T16:40:22Z", item({ sportName: "NFL", betType: "MONEYLINE", description: "New York Giants ML", raw: "New York Giants ML (vs Dallas Cowboys)", teamNicknames: ["giants", "cowboys"] })),
+    { sport: "NFL", game: "Cleveland Browns @ New York Giants", side: "HOME" }
+  );
+  expect(
+    "SENSEI Sam Cowboys +6.5 (vs New York Giants) -> Cowboys @ Rams, Cowboys' side",
+    await opp("2026-12-20T16:40:22Z", item({ sportName: "NFL", betType: "SPREAD", description: "Dallas Cowboys +6.5", raw: "Dallas Cowboys +6.5 (vs New York Giants)", teamNicknames: ["cowboys", "giants"] })),
+    { sport: "NFL", game: "Dallas Cowboys @ Los Angeles Rams", side: "AWAY" }
+  );
+  // The team's game must be that day: a two-team line whose team plays only later is still refused (here the real
+  // Giants-Cowboys game two weeks out is outside the window, and no Eagles game exists).
+  board = [game(NFL, "Dallas Cowboys", "Los Angeles Rams", "2026-12-22T01:00:00Z")];
+  expect(
+    "Cowboys +6.5 (vs Philadelphia Eagles), Cowboys' game is the next day -> refused",
+    (await opp("2026-12-20T16:40:22Z", item({ sportName: "NFL", betType: "SPREAD", description: "Dallas Cowboys +6.5", raw: "Dallas Cowboys +6.5 (vs Philadelphia Eagles)", teamNicknames: ["cowboys", "eagles"] }))).game,
+    null
+  );
+
+  // ---- a named date past the week (2026-12-20) ----
+  // Eric Cohen, received 16:08:27Z: "ncaaf Arizona Wildcats -4.5 (vs Duke Blue Devils 12/28)". The Odds API lists Duke @
+  // Arizona 2026-12-28T22:00Z, eight days out - past the 7-day window, so refused. A named day reaches up to 21 days.
+  board = [game(NCAAF, "Duke Blue Devils", "Arizona Wildcats", "2026-12-28T22:00:00Z", { homeSpread: -4.5, total: 52.5 })];
+  expect(
+    "Eric Cohen ncaaf Arizona -4.5 (vs Duke 12/28) -> Duke @ Arizona",
+    await opp("2026-12-20T16:08:27Z", item({ sportName: "NCAAF", betType: "SPREAD", description: "Arizona Wildcats -4.5", raw: "ncaaf Arizona Wildcats -4.5 (vs Duke Blue Devils 12/28)", teamNicknames: ["duke", "arizona"] })),
+    { sport: "NCAAF", game: "Duke Blue Devils @ Arizona Wildcats", side: "HOME" }
+  );
+  expect(
+    "the same line with no date -> still outside the week, refused",
+    (await opp("2026-12-20T16:08:27Z", item({ sportName: "NCAAF", betType: "SPREAD", description: "Arizona Wildcats -4.5", raw: "ncaaf Arizona Wildcats -4.5 (vs Duke Blue Devils)", teamNicknames: ["duke", "arizona"] }))).game,
+    null
+  );
+
   // ---- NFL / NBA shared city ----
   board = [
     game(NFL, "Philadelphia Eagles", "Dallas Cowboys", "2026-12-06T21:25:00Z", { homeSpread: 3.5, total: 46.5 }),

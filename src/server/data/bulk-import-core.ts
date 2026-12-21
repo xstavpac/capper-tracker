@@ -221,19 +221,33 @@ export const UNMATCHED_RETRY_DELAY_MS = 1000;
 const SERIES_SPORT_KEYS = new Set(["baseball_mlb", "baseball_kbo", "baseball_npb", "icehockey_nhl"]);
 
 // day: the day rule (odds.ts resolveTokenDayGameFromFeeds) - the one game-matching rule for every entry path.
-function lookupGame(
+async function lookupGame(
   liveSportKey: string,
   nicknames: string[],
   gameNumber: 1 | 2 | null,
   getOdds: OddsLoader,
   day: TokenDayMatch,
-  referenceTime: Date
+  referenceTime: Date,
+  description?: string
 ): Promise<ScheduleCandidateResult> {
   if (nicknames.length >= 2) {
     // Both teams named: a named day one off still finds their game (a card's date, 2026-12-19 Porter PICKS: "12/20" on
     // Dec 19 games). Not in the series sports, where the same two teams play on back-to-back days.
     const twoTeamDay = day.namedDay && !SERIES_SPORT_KEYS.has(liveSportKey) ? { ...day, namedDayTolerance: 1 } : day;
-    return resolveGameForTeams(liveSportKey, nicknames[0], nicknames[1], { gameNumber, getOdds, day: twoTeamDay, referenceTime });
+    const both = await resolveGameForTeams(liveSportKey, nicknames[0], nicknames[1], { gameNumber, getOdds, day: twoTeamDay, referenceTime });
+    if (both.game || !description) return both;
+    // No game between the two: the opponent may be the reader's mistake (2026-12-20 SENSEI Sam: "New York Giants ML (vs
+    // Dallas Cowboys)" and "Dallas Cowboys +6.5 (vs New York Giants)", two picks on one card read as each other's
+    // opponent). The team the bet text names stands, on its game that day only - never a later one.
+    const lead = leadNickname(description, nicknames);
+    if (!lead) return both;
+    const own = await resolveGameForNickname(liveSportKey, lead, { gameNumber, getOdds, day: twoTeamDay, referenceTime });
+    const target = twoTeamDay.namedDay ?? twoTeamDay.requestDay;
+    const tolerance = twoTeamDay.namedDay ? (twoTeamDay.namedDayTolerance ?? 0) : 0;
+    const onDay = own.game && Math.abs(Date.parse(easternDateKey(new Date(own.game.commenceTime))) - Date.parse(target)) <= tolerance * 86400000;
+    if (!onDay) return both;
+    console.log("[lookupGame] opponent not in a game with the team; matched the team's own game", JSON.stringify({ description, nicknames, lead, game: own.game?.id }));
+    return own;
   }
   if (nicknames.length === 1) return resolveGameForNickname(liveSportKey, nicknames[0], { gameNumber, getOdds, day, referenceTime });
   return Promise.resolve({ game: null, doubleheaderBothLegsFinal: false });
@@ -361,7 +375,7 @@ export async function checkPickLeague(item: ResolvableItem, getOdds: OddsLoader,
     legs.map(async (leg): Promise<LeagueCandidate> => {
       const sportKey = sportKeyFor(leg.sport);
       if (!sportKey || !RESOLVABLE_SPORT_KEYS.includes(sportKey)) return { sport: leg.sport, hasGame: false, fit: "unknown" };
-      const { game } = await lookupGame(sportKey, leg.nicknames, item.gameNumber, getOdds, dayMatch, at).catch(() => ({ game: null }));
+      const { game } = await lookupGame(sportKey, leg.nicknames, item.gameNumber, getOdds, dayMatch, at, item.description).catch(() => ({ game: null }));
       if (!game || (leg.windowed && easternDateKey(new Date(game.commenceTime)) > lastPairedDay)) return { sport: leg.sport, hasGame: false, fit: "unknown" };
       const posted = await postedLinesFor(sportKey, game, leg.nicknames, bet, getOdds).catch(() => null);
       return {
@@ -527,12 +541,12 @@ async function resolveInLeague(
     const dayMatch: TokenDayMatch = { requestDay, namedDay: namedPickDay(item.raw ?? item.description, requestDay) };
     let lookup: ScheduleCandidateResult = forceGame
       ? { game: forceGame, doubleheaderBothLegsFinal: false }
-      : await lookupGame(liveSportKey, nicknames, item.gameNumber, getOdds, dayMatch, importedAt);
+      : await lookupGame(liveSportKey, nicknames, item.gameNumber, getOdds, dayMatch, importedAt, item.description);
     // One retry before giving up - covers a transient miss/blip against the
     // live schedule source rather than treating it as a genuine non-match.
     if (!lookup.game && retryOnMiss && !forceGame) {
       await new Promise((resolve) => setTimeout(resolve, UNMATCHED_RETRY_DELAY_MS));
-      lookup = await lookupGame(liveSportKey, nicknames, item.gameNumber, getOdds, dayMatch, importedAt);
+      lookup = await lookupGame(liveSportKey, nicknames, item.gameNumber, getOdds, dayMatch, importedAt, item.description);
     }
     let game = lookup.game;
     doubleheaderBothLegsFinal = lookup.doubleheaderBothLegsFinal;
