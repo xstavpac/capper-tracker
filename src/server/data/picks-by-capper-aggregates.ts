@@ -97,6 +97,8 @@ export type CapperRecordBundleParams = {
   asOf: Date; // propRec counts games before this only
   last20Window: number; // LEAGUE_RECORD_LAST_N
   includePricing?: boolean;
+  // Whose picks (viewer-scope.ts pickScopeSql over alias p, for a private client). Omitted: p."userId" = userId.
+  ownerSql?: Prisma.Sql;
 };
 
 // The query itself, factored out so a caller can wrap it in EXPLAIN (see
@@ -152,7 +154,7 @@ export function buildBundleQuery(params: CapperRecordBundleParams): Prisma.Sql {
                p."propMarket"::text AS "propMarket"${basePricing}
         FROM picks p
         JOIN sports s ON s.id = p."sportId"
-        WHERE p."userId" = ${params.userId}
+        WHERE ${params.ownerSql ?? Prisma.sql`p."userId" = ${params.userId}`}
           -- = ANY(array), not IN (SELECT cid FROM ids) over a VALUES CTE - the
           -- subquery form measurably changed the plan (EXPLAIN, design doc Q7):
           -- Postgres pushed it down as a semi-join applied AFTER the sports

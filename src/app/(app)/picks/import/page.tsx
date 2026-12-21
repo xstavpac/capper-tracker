@@ -1,5 +1,5 @@
 import { requireUser } from "@/server/auth";
-import { getCappersForUser } from "@/server/data/cappers";
+import { getOwnCapperRoster } from "@/server/data/capper-roster";
 import { getSportsWithLeagues, getPickPlanStatus } from "@/server/data/picks";
 import { getCapperNameDecisions } from "@/server/data/capper-name-decisions";
 import { getPendingReviewCards } from "@/server/data/ingest-review-queue";
@@ -21,7 +21,7 @@ export const maxDuration = 60;
 export default async function BulkImportPage() {
   const user = await requireUser();
   const [cappers, sports, planStatus, reviewCards, nameDecisions, screenshotReadsLeft] = await Promise.all([
-    getCappersForUser(user.id),
+    getOwnCapperRoster(user.id),
     getSportsWithLeagues(),
     getPickPlanStatus(user.id),
     getPendingReviewCards(user.id),

@@ -12,6 +12,7 @@ import { liveGameHref, type PickGame } from "@/lib/pick-game-link";
 import { sideGroupKey } from "@/lib/pick-display";
 import { cacheKeys } from "@/lib/cache-keys";
 import { cachedUserPickRead } from "@/server/data/user-pick-caches";
+import { capperNameSql, capperOwnerSql, getViewerScope, pickReadTags, pickScopeSql, scopeKeyPart } from "@/server/data/viewer-scope";
 
 // gameTime is a timestamp WITHOUT time zone holding UTC. A bare Date parameter is sent as timestamptz
 // and converted in the session's zone, so each bound is written as UTC text instead (as
@@ -37,16 +38,21 @@ export type GlanceCapper = { capperId: string; name: string; sports: string[]; w
 //
 // Cached per user + day range (user-pick-caches.ts, tag picks:<userId>, 300 s). Plain JSON: nothing to revive. The
 // tag is also busted by capper writes - the names and isTest come from the cappers table.
-export function getDayWinnersAndLosers(userId: string, startDateKey: string, endDateKey: string): Promise<{ winners: GlanceCapper[]; losers: GlanceCapper[] }> {
-  return cachedUserPickRead(userId, cacheKeys.picksGlance(userId, startDateKey, endDateKey), () => loadDayWinnersAndLosers(userId, startDateKey, endDateKey));
+export async function getDayWinnersAndLosers(userId: string, startDateKey: string, endDateKey: string): Promise<{ winners: GlanceCapper[]; losers: GlanceCapper[] }> {
+  const scope = await getViewerScope(userId);
+  return cachedUserPickRead(userId, cacheKeys.picksGlance(userId, startDateKey, endDateKey) + scopeKeyPart(scope),
+    () => loadDayWinnersAndLosers(userId, startDateKey, endDateKey),
+    pickReadTags(scope)
+  );
 }
 
 export async function loadDayWinnersAndLosers(userId: string, startDateKey: string, endDateKey: string): Promise<{ winners: GlanceCapper[]; losers: GlanceCapper[] }> {
   const { start, end } = easternDateRange(startDateKey, endDateKey);
   const byName = Prisma.sql`lower(n.name) COLLATE "C", n.name COLLATE "C", n.cid COLLATE "C"`;
   const cols = Prisma.sql`n.cid AS "capperId", n.name, n.sports, n.wins, n.losses, n.pushes, n.net AS "netUnits"`;
+  const scope = await getViewerScope(userId);
   const rows = await prisma.$queryRaw<(GlanceCapper & { side: "w" | "l"; rk: number })[]>(Prisma.sql`
-    WITH roster AS (SELECT id, name FROM cappers WHERE "userId" = ${userId} AND NOT "isTest"),
+    WITH roster AS (${scope.shared ? Prisma.sql`SELECT c.id, ${capperNameSql(scope)} AS name FROM cappers c WHERE ${capperOwnerSql(scope)} AND NOT c."isTest"` : Prisma.sql`SELECT id, name FROM cappers WHERE "userId" = ${userId} AND NOT "isTest"`}),
     a AS (
       SELECT p."capperId" AS cid,
         (count(*) FILTER (WHERE p.status = 'WIN'))::int AS wins,
@@ -58,7 +64,7 @@ export async function loadDayWinnersAndLosers(userId: string, startDateKey: stri
         array_agg(DISTINCT s.name ORDER BY s.name) AS sports
       FROM picks p
       JOIN sports s ON s.id = p."sportId"
-      WHERE p."userId" = ${userId} AND p.status IN ('WIN', 'LOSS', 'PUSH')
+      WHERE ${pickScopeSql(scope)} AND p.status IN ('WIN', 'LOSS', 'PUSH')
         AND p."gameTime" >= ${ts(start)} AND p."gameTime" < ${ts(end)}
       GROUP BY p."capperId"
     ),
@@ -119,20 +125,23 @@ END`;
 // Cached per user + day range (user-pick-caches.ts, tag picks:<userId>, 300 s) as [key, count] pairs - the Data Cache
 // holds JSON - and a NEW Map is built on every call. The keys are already strings (sideGroupKey), so nothing to revive.
 export async function getDayConsensus(userId: string, startDateKey: string, endDateKey: string): Promise<Map<string, number>> {
-  const pairs = await cachedUserPickRead(userId, cacheKeys.picksConsensus(userId, startDateKey, endDateKey), async () =>
-    Array.from((await loadDayConsensus(userId, startDateKey, endDateKey)).entries())
+  const scope = await getViewerScope(userId);
+  const pairs = await cachedUserPickRead(userId, cacheKeys.picksConsensus(userId, startDateKey, endDateKey) + scopeKeyPart(scope),
+    async () => Array.from((await loadDayConsensus(userId, startDateKey, endDateKey)).entries()),
+    pickReadTags(scope)
   );
   return new Map(pairs);
 }
 
 export async function loadDayConsensus(userId: string, startDateKey: string, endDateKey: string): Promise<Map<string, number>> {
   const { start, end } = easternDateRange(startDateKey, endDateKey);
+  const scope = await getViewerScope(userId);
   const rows = await prisma.$queryRaw<{ homeTeam: string; awayTeam: string; gameTime: Date; bt: string; period: string; side: string; n: number }[]>(Prisma.sql`
     SELECT b."homeTeam", b."awayTeam", b."gameTime", b.bt, b.period, b.side, count(DISTINCT b."capperId")::int AS n
     FROM (
       SELECT p."capperId", p."homeTeam", p."awayTeam", p."gameTime", p."betType"::text AS bt, p.period::text AS period, ${SIDE_SQL} AS side
       FROM picks p
-      WHERE p."userId" = ${userId} AND p."gameTime" >= ${ts(start)} AND p."gameTime" < ${ts(end)}
+      WHERE ${pickScopeSql(scope)} AND p."gameTime" >= ${ts(start)} AND p."gameTime" < ${ts(end)}
     ) b
     WHERE b.side IS NOT NULL
     GROUP BY b."homeTeam", b."awayTeam", b."gameTime", b.bt, b.period, b.side
@@ -153,13 +162,14 @@ export async function loadDayConsensus(userId: string, startDateKey: string, end
 // line), then the rest of the key so equal rows never swap.
 export async function getMostBacked(userId: string, startDateKey: string, endDateKey: string, now: Date = new Date()): Promise<{ rows: MostBackedRow[]; upcoming: number }> {
   const { start, end } = easternDateRange(startDateKey, endDateKey);
+  const scope = await getViewerScope(userId);
   const rows = await prisma.$queryRaw<(Omit<MostBackedRow, "cappers" | "sportName"> & { upcoming: number; rk: number | null; sport: string; n: number })[]>(Prisma.sql`
     WITH base AS (
       SELECT p."capperId", p."homeTeam", p."awayTeam", p."gameTime", p."betType"::text AS bt, p.period::text AS period, p.line, s.name AS sport,
         (p.status = 'PENDING') AS pending, ${SIDE_SQL} AS side
       FROM picks p
       JOIN sports s ON s.id = p."sportId"
-      WHERE p."userId" = ${userId}
+      WHERE ${pickScopeSql(scope)}
         AND p."gameTime" >= ${ts(start)} AND p."gameTime" < ${ts(end)} AND p."gameTime" > ${ts(now)}
     ),
     g AS (

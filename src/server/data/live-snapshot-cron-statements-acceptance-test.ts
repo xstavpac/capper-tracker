@@ -60,7 +60,9 @@ async function counted<T>(fn: () => Promise<T>): Promise<{ value: T; statements:
   queries.length = 0;
   const value = await fn();
   await drain();
-  return { value, statements: queries.splice(0) };
+  // The private-client directory read (viewer-scope.ts listLiveReadClients) is one shared Data Cache entry in a deployed
+  // run, read from the database only on a cold cache; outside Next it reaches the database every time, so it is left out.
+  return { value, statements: queries.splice(0).filter((q) => !/FROM "public"\."private_clients"/.test(q)) };
 }
 
 async function main() {

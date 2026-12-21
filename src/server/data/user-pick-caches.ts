@@ -30,9 +30,11 @@ export function dataCacheBigPickReads(): boolean {
   return process.env.DATA_CACHE_BIG_PICK_READS === "1";
 }
 
-export function cachedUserPickRead<T>(userId: string, key: string, fn: () => Promise<T>): Promise<T> {
+// `tags`: a private client's entries (viewer-scope.ts scopeTags) also carry the source account's two tags, so the
+// source's busts clear them. Omitted: the user's own two tags, as before.
+export function cachedUserPickRead<T>(userId: string, key: string, fn: () => Promise<T>, tags?: string[]): Promise<T> {
   if (!userId || !key.includes(`:${userId}`)) throw new Error("A per-user pick cache key must hold its userId: " + key);
-  return cachedByTag(key, USER_PICK_CACHE_TTL_SECONDS, fn, userPickReadTags(userId));
+  return cachedByTag(key, USER_PICK_CACHE_TTL_SECONDS, fn, tags ?? userPickReadTags(userId));
 }
 
 // The tags every per-user pick entry carries. Exported for the tests.

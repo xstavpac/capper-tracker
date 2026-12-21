@@ -64,11 +64,11 @@ const own = ownScope("U1");
 const client: ViewerScope = { viewerId: "CLIENT", shared: { sourceUserId: "SRC", from: new Date("2026-11-21T05:00:00.000Z") } };
 {
   const o = pickScopeSql(own);
-  check("own-only pick condition is the old one", o.text === `(p."userId" = $1)` && o.values[0] === "U1", o.text);
+  check("own-only pick condition is the old one", o.text === `p."userId" = $1` && o.values[0] === "U1", o.text);
   const c = pickScopeSql(client, "pk");
   check("client pick condition: own non-copies OR source since the window", c.text.includes(`pk."userId" = $1 AND NOT pk."isRecipientCopy"`) && c.text.includes(`pk."userId" = $2 AND pk."gameTime" >= $3 AND NOT pk."isRecipientCopy"`), c.text);
   check("client pick condition binds viewer, source and the window start", c.values[0] === "CLIENT" && c.values[1] === "SRC" && (c.values[2] as Date).getTime() === client.shared!.from.getTime());
-  check("own-only capper condition is the old one", capperScopeSql(own).text === `(c."userId" = $1)`);
+  check("own-only capper condition is the old one", capperScopeSql(own).text === `c."userId" = $1`);
   const cc = capperScopeSql(client);
   check("client capper condition: own OR source non-test capper with a pick in the window", cc.text.includes(`c."userId" = $1 OR (c."userId" = $2 AND NOT c."isTest" AND EXISTS`) && cc.text.includes(`scope_p."capperId" = c."id"`), cc.text);
   let threw = false;

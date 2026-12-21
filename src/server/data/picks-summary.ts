@@ -14,6 +14,7 @@ import { mergedTimeWindows } from "@/lib/older-picks";
 import { recordStatsFromTotals, unitsWonOnBet, type RecordTotals } from "@/server/data/stats";
 import { cacheKeys } from "@/lib/cache-keys";
 import { cachedUserPickRead, idSetDigest } from "@/server/data/user-pick-caches";
+import { getViewerScope, pickReadTags, pickScopeSql, pickScopeWhere, scopeKeyPart } from "@/server/data/viewer-scope";
 
 export type PicksSummaryFilters = {
   capperId?: string;
@@ -51,13 +52,15 @@ function toSummary(t: RecordTotals): PicksSummary {
 // (WIN_UNITS + recordStatsFromTotals).
 // Cached per user + filter set (user-pick-caches.ts, tag picks:<userId>, 300 s): every filter in the key, dates as
 // Eastern day keys. A plain object of numbers: nothing to revive.
-export function getPicksSummary(userId: string, f: PicksSummaryFilters): Promise<PicksSummary> {
+export async function getPicksSummary(userId: string, f: PicksSummaryFilters): Promise<PicksSummary> {
   const params = [f.capperId ?? "", f.sportId ?? "", f.status ?? "", f.startDateKey, f.endDateKey].join("|");
-  return cachedUserPickRead(userId, cacheKeys.picksSummary(userId, params), () => loadPicksSummary(userId, f));
+  const scope = await getViewerScope(userId);
+  return cachedUserPickRead(userId, cacheKeys.picksSummary(userId, params) + scopeKeyPart(scope), () => loadPicksSummary(userId, f), pickReadTags(scope));
 }
 
 export async function loadPicksSummary(userId: string, f: PicksSummaryFilters): Promise<PicksSummary> {
   const { start, end } = easternDateRange(f.startDateKey, f.endDateKey);
+  const scope = await getViewerScope(userId);
   const rows = await prisma.$queryRaw<
     {
       wins: number;
@@ -76,7 +79,7 @@ export async function loadPicksSummary(userId: string, f: PicksSummaryFilters): 
       COALESCE(sum(p.units) FILTER (WHERE p.status = 'LOSS'), 0)::float8 AS "unitsLost",
       COALESCE(sum(p.units) FILTER (WHERE p.status IN ('WIN', 'LOSS', 'PUSH')), 0)::float8 AS "unitsRisked"
     FROM picks p
-    WHERE p."userId" = ${userId}
+    WHERE ${pickScopeSql(scope)}
       AND p."gameTime" >= ${start} AND p."gameTime" < ${end}
       ${f.capperId ? Prisma.sql`AND p."capperId" = ${f.capperId}` : Prisma.empty}
       ${f.sportId ? Prisma.sql`AND p."sportId" = ${f.sportId}` : Prisma.empty}
@@ -120,8 +123,10 @@ export async function getCapperAllTimeRecords(
   capperIds: string[]
 ): Promise<Map<string, { wins: number; losses: number }>> {
   if (capperIds.length === 0) return new Map();
-  const pairs = await cachedUserPickRead(userId, cacheKeys.capperAllTimeRecords(userId, idSetDigest(capperIds)), async () =>
-    Array.from((await loadCapperAllTimeRecords(userId, capperIds)).entries())
+  const scope = await getViewerScope(userId);
+  const pairs = await cachedUserPickRead(userId, cacheKeys.capperAllTimeRecords(userId, idSetDigest(capperIds)) + scopeKeyPart(scope),
+    async () => Array.from((await loadCapperAllTimeRecords(userId, capperIds)).entries()),
+    pickReadTags(scope)
   );
   return new Map(pairs.map(([id, rec]) => [id, { ...rec }]));
 }
@@ -132,9 +137,10 @@ export async function loadCapperAllTimeRecords(
 ): Promise<Map<string, { wins: number; losses: number }>> {
   const out = new Map<string, { wins: number; losses: number }>();
   if (capperIds.length === 0) return out;
+  const scope = await getViewerScope(userId);
   const rows = await prisma.pick.groupBy({
     by: ["capperId", "status"],
-    where: { userId, capperId: { in: capperIds }, status: { in: ["WIN", "LOSS"] } },
+    where: { AND: [pickScopeWhere(scope), { capperId: { in: capperIds }, status: { in: ["WIN", "LOSS"] } }] },
     _count: { _all: true },
   });
   for (const r of rows) {
