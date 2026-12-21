@@ -1,7 +1,7 @@
 // The daily scoreboard (capper_day_records, docs/capper-day-records.md): the database keeps it up to date by itself
 // (two triggers on picks). This file holds the one recount of it from the picks - the same per-pick values as the
-// trigger function capper_day_records_apply - and the drift check built on it. Nothing on a page reads the scoreboard
-// yet; the nightly check and the side-by-side comparison use this.
+// trigger function capper_day_records_apply - the drift check built on it, and the nightly check-and-repair
+// (/api/cron/scoreboard-check).
 import "server-only";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -65,11 +65,18 @@ export function scoreboardRecountSelect(scope: { userId?: string } = {}): Prisma
 // row whose counters are all 0 is the same as no row. Returns at most `limit` keys and the total count; numbers only
 // (no pick data), so it is cheap to send.
 export async function findScoreboardDrift(scope: { userId?: string; limit?: number } = {}): Promise<{ count: number; keys: Record<string, unknown>[] }> {
+  return driftFromRows(await prisma.$queryRaw<DriftRow[]>(scoreboardDriftSelect(scope)));
+}
+
+type DriftRow = { count: number; keys: Record<string, unknown>[] | null };
+const driftFromRows = (rows: DriftRow[]) => ({ count: rows[0]?.count ?? 0, keys: rows[0]?.keys ?? [] });
+
+function scoreboardDriftSelect(scope: { userId?: string; limit?: number }): Prisma.Sql {
   const keyCols = q(SCOREBOARD_KEY);
   const counters = q(SCOREBOARD_COUNTERS);
   const zero = Prisma.raw(SCOREBOARD_COUNTERS.map((c) => `"${c}" = 0`).join(" AND "));
   const userFilter = scope.userId ? Prisma.sql`WHERE "userId" = ${scope.userId}` : Prisma.empty;
-  const rows = await prisma.$queryRaw<{ count: number; keys: Record<string, unknown>[] | null }[]>`
+  return Prisma.sql`
     WITH e AS (${scoreboardRecountSelect({ userId: scope.userId })}),
     a AS (SELECT ${keyCols}, ${counters} FROM capper_day_records ${userFilter}),
     a_nz AS (SELECT * FROM a WHERE NOT (${zero})),
@@ -81,5 +88,55 @@ export async function findScoreboardDrift(scope: { userId?: string; limit?: numb
     SELECT (SELECT count(*) FROM (SELECT DISTINCT ${keyCols} FROM d) k)::int AS count,
            (SELECT jsonb_agg(to_jsonb(k)) FROM (SELECT DISTINCT ${keyCols} FROM d LIMIT ${scope.limit ?? 20}) k) AS keys
   `;
-  return { count: rows[0]?.count ?? 0, keys: rows[0]?.keys ?? [] };
+}
+
+export type ScoreboardCheckResult = {
+  ok: boolean; // false when any drift was found (repaired or not): something wrote picks without the triggers
+  driftKeys: number;
+  sampleKeys: Record<string, unknown>[];
+  rowsRepaired: number; // rows inserted or updated to match the recount
+  rowsDeleted: number; // stored rows the recount has no row for (extras and all-zero rows)
+  zeroRowsRemoved: number; // all-zero rows cleared when there was no drift
+};
+
+// The nightly check (/api/cron/scoreboard-check). First a read-only drift check, no lock. Most nights it finds none,
+// and the run only clears all-zero rows (a pick that moved to another day, or was deleted, leaves its old row at 0).
+// That DELETE needs no lock: a trigger that adds to such a row meanwhile makes it non-zero, and Postgres re-checks the
+// row before deleting it.
+// When there is drift, the repair runs in one transaction holding a SHARE lock on picks, so no pick write lands between
+// the recount and the fix (writers wait a few seconds, at 3:30 am Eastern): every stored row is set to the recount,
+// rows the recount lacks are deleted. Reads only numbers; nothing of a pick leaves the database.
+// When season archiving comes (docs/capper-day-records.md), archived days have no picks left to recount, so this must
+// then skip them, or it would delete their rows.
+export async function checkAndRepairScoreboard(): Promise<ScoreboardCheckResult> {
+  // Batch transactions (one round trip each, as db-health.ts runs its SET LOCAL), not interactive ones.
+  const [, driftRows] = await prisma.$transaction([
+    prisma.$executeRaw`SET LOCAL work_mem = '64MB'`,
+    prisma.$queryRaw<DriftRow[]>(scoreboardDriftSelect({})),
+  ]);
+  const drift = driftFromRows(driftRows);
+  const zero = Prisma.raw(SCOREBOARD_COUNTERS.map((c) => `"${c}" = 0`).join(" AND "));
+
+  if (drift.count === 0) {
+    const zeroRowsRemoved = await prisma.$executeRaw`DELETE FROM capper_day_records WHERE ${zero}`;
+    return { ok: true, driftKeys: 0, sampleKeys: [], rowsRepaired: 0, rowsDeleted: 0, zeroRowsRemoved };
+  }
+
+  const keyCols = q(SCOREBOARD_KEY);
+  const counters = q(SCOREBOARD_COUNTERS);
+  const keyMatch = Prisma.raw(SCOREBOARD_KEY.map((k) => `c."${k}" = e."${k}"`).join(" AND "));
+  const setAll = Prisma.raw(SCOREBOARD_COUNTERS.map((c) => `"${c}" = EXCLUDED."${c}"`).join(", "));
+  const differs = Prisma.raw(`(${SCOREBOARD_COUNTERS.map((c) => `c."${c}"`).join(", ")}) IS DISTINCT FROM (${SCOREBOARD_COUNTERS.map((c) => `EXCLUDED."${c}"`).join(", ")})`);
+  const results = await prisma.$transaction([
+    prisma.$executeRaw`SET LOCAL lock_timeout = '10s'`,
+    prisma.$executeRaw`SET LOCAL work_mem = '64MB'`,
+    prisma.$executeRaw`LOCK TABLE picks IN SHARE MODE`,
+    prisma.$executeRaw`CREATE TEMP TABLE scoreboard_recount ON COMMIT DROP AS ${scoreboardRecountSelect()}`,
+    prisma.$executeRaw`DELETE FROM capper_day_records c WHERE NOT EXISTS (SELECT 1 FROM scoreboard_recount e WHERE ${keyMatch})`,
+    prisma.$executeRaw`
+      INSERT INTO capper_day_records AS c (${keyCols}, ${counters})
+      SELECT ${keyCols}, ${counters} FROM scoreboard_recount
+      ON CONFLICT (${keyCols}) DO UPDATE SET ${setAll} WHERE ${differs}`,
+  ]);
+  return { ok: false, driftKeys: drift.count, sampleKeys: drift.keys.slice(0, 5), rowsRepaired: results[5], rowsDeleted: results[4], zeroRowsRemoved: 0 };
 }

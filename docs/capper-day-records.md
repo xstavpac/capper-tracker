@@ -44,8 +44,14 @@ and any SQL run by hand.
 - `picks_scoreboard_update`: `AFTER UPDATE OF` the 15 columns the scoreboard reads, and only `WHEN` one of them actually
   changed (gradedAt only from null to set or back). EV checks, uniqueKey restamps and label updates never fire it.
 
-A `TRUNCATE picks` or a session that disables triggers would bypass it; the nightly check (later PR) recounts from
-`picks` with `findScoreboardDrift` (`server/data/capper-day-records.ts`) and fixes any key that differs.
+A `TRUNCATE picks` or a session that disables triggers would bypass it. The nightly check (`/api/cron/scoreboard-check`,
+08:30 UTC = 3:30 am Eastern, `checkAndRepairScoreboard` in `server/data/capper-day-records.ts`) recounts from `picks`
+with `findScoreboardDrift`, read-only and without a lock (about 6 s and 12k pages on prod, numbers only). Most nights it
+finds nothing and only deletes all-zero rows. When it finds drift it repairs it in one transaction holding a SHARE lock
+on `picks` (pick writes wait a few seconds): every row set to the recount, rows the recount lacks deleted. A run that
+found drift is logged as a WARNING in the ops console's Crons tab even though it repaired it, because drift means some
+write reached `picks` without the triggers. When season archiving lands, archived days have no picks to recount, so the
+check must skip them first or it would delete their rows.
 
 ## Columns
 
@@ -59,7 +65,7 @@ Units are `NUMERIC(18,9)`: adding a pick and taking it back out returns a row ex
 float8 in pick order, so a scoreboard total can differ from it in the 9th decimal place; displayed values round to 2.
 
 No foreign keys on purpose: a capper / account delete cascades to `picks`, whose delete trigger writes here. Rows whose
-counters all reach 0 stay until the nightly check removes them; readers sum, so they add nothing.
+counters all reach 0 stay until the nightly check deletes them; readers sum, so they add nothing.
 
 ## Cost (prod, 2026-12-21)
 

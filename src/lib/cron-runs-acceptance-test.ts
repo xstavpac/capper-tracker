@@ -69,7 +69,7 @@ const T = (iso: string) => new Date(iso);
   expect("grade-picks list exactly at 10:07 -> 10:07", previousFireTime("7,22,37,52 * * * *", T("2026-10-19T10:07:00Z")).toISOString(), "2026-10-19T10:07:00.000Z");
   expect("grade-picks list at 10:30 -> 10:22 (never on :00 / :30)", previousFireTime("7,22,37,52 * * * *", T("2026-10-19T10:30:00Z")).toISOString(), "2026-10-19T10:22:00.000Z");
   expect("an uneven minute list reads hourly", describeSchedule("5,20,50 * * * *"), "hourly at :05, :20, :50");
-  expect("describeSchedule", CRON_JOBS.map((j) => describeSchedule(j.schedule)), ["every 15 min at :07, :22, :37, :52", "daily 06:55 UTC", "daily 05:05 UTC", "every 4h at :00", "daily 16:30 UTC", "daily 10:45 UTC", "daily 08:15 UTC", "daily 09:40 UTC"]);
+  expect("describeSchedule", CRON_JOBS.map((j) => describeSchedule(j.schedule)), ["every 15 min at :07, :22, :37, :52", "daily 06:55 UTC", "daily 05:05 UTC", "every 4h at :00", "daily 16:30 UTC", "daily 10:45 UTC", "daily 08:15 UTC", "daily 08:30 UTC", "daily 09:40 UTC"]);
   let threw = false;
   try {
     previousFireTime("0 0 1 * *", new Date());
@@ -132,6 +132,10 @@ const T = (iso: string) => new Date(iso);
   const nhl = outcomeFromResponse("nhl-goal-scorer-odds", 200, { ok: true, status: "no_games_to_fetch", eventsFetched: 0, eventsSkippedCreditGate: 0, eventsFailed: 0 });
   expect("nhl-goal-scorer-odds: a skip is OK, its own status kept as `result`", [nhl.status, nhl.summary?.result], ["OK", "no_games_to_fetch"]);
   expect("nhl-goal-scorer-odds threw (500, status error): ERROR", outcomeFromResponse("nhl-goal-scorer-odds", 500, { ok: false, status: "error", error: "db down" }).status, "ERROR");
+  const sbClean = outcomeFromResponse("scoreboard-check", 200, { ok: true, driftKeys: 0, rowsRepaired: 0, rowsDeleted: 0, zeroRowsRemoved: 12 });
+  expect("scoreboard-check clean: OK, zero rows cleared counted", [sbClean.status, sbClean.rowsTouched], ["OK", 12]);
+  const sbDrift = outcomeFromResponse("scoreboard-check", 200, { ok: false, driftKeys: 3, rowsRepaired: 2, rowsDeleted: 2, zeroRowsRemoved: 0 });
+  expect("scoreboard-check found drift: WARNING even though repaired", [sbDrift.status, sbDrift.rowsTouched, sbDrift.summary?.driftKeys], ["WARNING", 4, 3]);
 
   const rr = outcomeFromResponse("refresh-rosters", 200, { ms: 900, leagues: [{ league: "NFL", status: "committed", rowsWritten: 6 }, { league: "MLB", status: "aborted", rowsWritten: 0, reason: "too many removals" }, { league: "NHL", status: "skipped-offseason" }] });
   expect("refresh-rosters: an aborted league is a WARNING", [rr.status, rr.rowsTouched, rr.summary?.failedOrAborted], ["WARNING", 6, "MLB"]);
