@@ -3,7 +3,7 @@
 // list keeps today's pending picks not yet started whose exposure key is on no open parlay. Also the gate clamp.
 // Pure - no DB. Run with:
 //   node --require ./scripts/server-only-stub.cjs --import tsx src/lib/parlay/eligible-unused-acceptance-test.ts
-import { buildGeneratedParlay, qualifiedPicks, type GeneratorSettings, type GeneratorSnapshot } from "@/lib/parlay/generator";
+import { buildGeneratedParlay, eligiblePicks, qualifiedPicks, type GeneratorSettings, type GeneratorSnapshot } from "@/lib/parlay/generator";
 import { eligibleUnused } from "@/lib/parlay/eligible-unused";
 import { clampMinWinPct, GATE_DEFAULT, GATE_MAX, GATE_MIN } from "@/lib/parlay/gate";
 import type { GeneratorPick } from "@/lib/parlay/auto-generate";
@@ -88,6 +88,15 @@ check("an item: pick, game, capper, the generator's record line", r.items[0] && 
 check("no open parlays: the Over is eligible again", eligibleUnused(q55, [], 55, NOW).items.map((i) => i.pickId), ["g0-home", "g0-over", "g1-home"]);
 const graded = q55.map((q) => (q.pick.pickId === "g1-home" ? { ...q, pick: { ...q.pick, status: "WIN" } as GeneratorPick } : q));
 check("a graded pick is out", eligibleUnused(graded, [], 55, NOW).items.map((i) => i.pickId), ["g0-home", "g0-over"]);
+
+// ---- eligiblePicks: the Parlay Summary's "Eligible picks" under the card's current settings ----------
+const eids = (ps: GeneratorPick[]) => ps.map((p) => p.pickId).sort();
+check("eligible at 55%: today's clearing picks, the started game included (live games off), tomorrow out, price floor applied", eids(eligiblePicks(snapshot, settings, NOW)), ["g0-home", "g0-over", "g1-home", "g2-started"]);
+check("eligible follows the Minimum capper win rate (65%)", eids(eligiblePicks(snapshot, { ...settings, minWinPct: 65 }, NOW)), ["g0-home", "g2-started"]);
+check("eligible follows Bet Types (moneylines only: the Over is out)", eids(eligiblePicks(snapshot, { ...settings, include: ["MONEYLINE"] }, NOW)), ["g0-home", "g1-home", "g2-started"]);
+check("eligible ignores the Favorites star (a build-time filter)", eids(eligiblePicks(snapshot, { ...settings, favoritesOnly: true }, NOW)), ["g0-home", "g0-over", "g1-home", "g2-started"]);
+const overSnap: GeneratorSnapshot = { ...snapshot, games: snapshot.games.map((g) => (g.gameId === "G2" ? { ...g, gameStatus: "final" as const } : g)) };
+check("a game that is over is not counted", eids(eligiblePicks(overSnap, settings, NOW)).includes("g2-started"), false);
 
 // ---- the gate from the client, clamped ---------------------------------------------------------
 check("clamp: in range kept, out of range clamped, not a number is the default", [clampMinWinPct(60), clampMinWinPct(120), clampMinWinPct(-5), clampMinWinPct(55.4), clampMinWinPct("60"), clampMinWinPct(NaN)], [60, GATE_MAX, GATE_MIN, 55, GATE_DEFAULT, GATE_DEFAULT]);

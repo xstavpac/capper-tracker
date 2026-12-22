@@ -390,6 +390,13 @@ export function GeneratorCard({ leagues, hasFavorites = true, onSummary }: { lea
   const slipFilter = useMemo(() => filterSlipPicks(fillFrom === "BEST_AVAILABLE" ? [] : pool, include), [fillFrom, pool, include]);
   const skippedNote = skippedByFilterNote(slipFilter.skipped.length, slipFilter.categories);
   const built = parlay && builtFor === key ? parlay : null;
+  // The Parlay Summary's eligible picks: today's picks that clear the current settings, from the held snapshot
+  // (generator.ts eligiblePicks) - recomputed when a setting changes, never a request.
+  const eligible = useMemo(
+    () => (built ? session.current.eligiblePicks(settings) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the session is a ref; the built parlay and the settings decide it
+    [built, settingsKey]
+  );
   // Recomputed from the current settings: a parlay built under other settings (Fill from, Bet types, ...) says nothing
   // about what these can supply, so until the rebuild lands the ceiling is the cap, never a stale capacity.
   const capacity = built && builtCapKey === capKey ? built.capacity : MAX_PARLAY_LEGS;
@@ -758,6 +765,7 @@ export function GeneratorCard({ leagues, hasFavorites = true, onSummary }: { lea
             // Your picks stay; only Live's slip mode ends.
             slip.exitSlipMode();
           }}
+          eligiblePicks={eligible}
           ticketMode={traceModeOf(inputs, settings)}
           // Swap one leg by hand: on the session's snapshot, never a request.
           legSwap={{

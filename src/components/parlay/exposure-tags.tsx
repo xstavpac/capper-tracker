@@ -4,10 +4,11 @@
 // ("Pistons 4/9"), Hedged n/N, Partial coverage n/N (both open My Parlays on that game's Hedges entry, where the lines
 // and middles are spelled out), Heavy on one side, New. Plus the legs header's Legend and the generator's summary
 // paragraph. Information only.
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useMyParlays } from "@/components/parlay/my-parlays-context";
-import { sameSideInParlay, type ExposureBet } from "@/lib/parlay/exposure";
-import { BADGE_LEGEND, BAR_RESULT_TEXT, BAR_ROWS_SHOWN, LEGEND_ORDER, LEGEND_SAMPLE, exposureBars, heavyIfSent, parlaySummary, saveFooterText, summaryText, tagViews, viewsForTab, type BarTone, type KeyResult, type SummarySentence, type TagKind, type TagView, type TodayParlays } from "@/lib/parlay/exposure-ui";
+import { sameSideInParlay, type BoardBet, type ExposureBet } from "@/lib/parlay/exposure";
+import { LegLogoChip } from "@/components/parlay/leg-logo";
+import { BADGE_LEGEND, BAR_ROWS_SHOWN, LEGEND_ORDER, LEGEND_SAMPLE, MOST_USED_SHOWN, SUMMARY_MIN_PARLAYS, eligibleUse, heatFill, heavyIfSent, saveFooterText, tagViews, usedLegs, viewsForTab, type TagKind, type TagView, type UsedLeg } from "@/lib/parlay/exposure-ui";
 
 // The badges' colors: the one place they are set (no theme tokens exist for chips). Light values are the spec's;
 // dark follows the site's dark: pattern for chips (a translucent tint, a light text).
@@ -180,118 +181,155 @@ export function BadgeLegend() {
 }
 
 // ---------------------------------------------------------------------------
-// The generator's summary over the legs list: only with 2+ of today's parlays (sent this betting day, or still open);
-// recomputed from the provider's today / open exposure (refreshed on every save and delete) and the card's legs (a
-// swap changes them). Expand opens a bar per leg on 2+ of today's parlays, right here - a second way into My Parlays
-// beside the banner button. Nothing is read to open it: the bars come from the tickets the page already holds.
+// The generator's Parlay Summary, over the legs list: three tiles (Parlays today, Still open, Eligible picks used),
+// "Most used today" - the three legs on the most of today's parlays as chips with the leg tiles' own logos - and
+// Expand, which opens a bar per leg on 2+ of today's parlays, coloured green to red by how many it is on. Today's
+// parlays: sent this betting day, or still open (exposure-ui.ts todaysTickets). Everything comes from the tickets
+// the page already holds and the generator's snapshot: no request, nothing polled.
 // ---------------------------------------------------------------------------
-const BAR_FILL: Record<BarTone, string> = {
-  HEAVY: "bg-[#dc2626] dark:bg-red-500",
-  WATCH: "bg-[#ea580c] dark:bg-orange-500",
-  OTHER: "bg-[#93b4f5] dark:bg-[#5b7fd6]",
-};
-const RESULT_TONE: Record<KeyResult, string> = {
-  LOSS: "bg-red-50 text-red-700 dark:bg-red-500/15 dark:text-red-300",
-  WIN: "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300",
-  PUSH: "bg-[#eef0f5] text-[#475066] dark:bg-white/10 dark:text-white/75",
-};
+const TILE = "flex items-center justify-between gap-2 rounded-[14px] bg-[#eef4fd] px-3 py-2 sm:px-3.5 sm:py-2.5 dark:bg-white/[0.06]";
+const TILE_ICON = "hidden h-[42px] w-[42px] flex-none place-items-center rounded-xl sm:grid";
+const SUMMARY_ICONS = {
+  parlays: ["M12 3l9 5-9 5-9-5 9-5z", "M3 13l9 5 9-5"],
+  open: ["M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z", "M12 7v5l3 2"],
+  eligible: ["M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z", "M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10z", "M12 10.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z"],
+  flame: ["M12 3c1 4 5 5 5 10a5 5 0 0 1-10 0c0-3 2-4 2-6 1 1 2 2 2 3 0-3 1-5 1-7z"],
+} as const;
 
-function SummaryText({ sentences }: { sentences: SummarySentence[] }) {
+function SummaryIcon({ paths, className }: { paths: readonly string[]; className: string }) {
   return (
-    <p className="mt-1 text-[14.5px] leading-[1.6] text-[#2a3550] dark:text-white/80">
-      {sentences.map((s, i) => (
-        <span key={i}>
-          {i > 0 && " "}
-          {s.map((p, j) =>
-            p.bold ? (
-              <strong key={j} className="font-bold text-[#0b1530] dark:text-white">
-                {p.text}
-              </strong>
-            ) : (
-              <span key={j}>{p.text}</span>
-            )
-          )}
-        </span>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={className}>
+      {paths.map((d) => (
+        <path key={d} d={d} />
       ))}
-    </p>
+    </svg>
   );
 }
 
-export function ExposureBars({ today, onOpenPanel, id }: { today: TodayParlays; onOpenPanel: () => void; id?: string }) {
-  const [all, setAll] = useState(false);
-  const { bars, teamLines } = exposureBars(today);
-  const shown = all ? bars : bars.slice(0, BAR_ROWS_SHOWN);
+function SummaryTile({ value, of, label, icon, tone }: { value: string; of?: string; label: string; icon: readonly string[]; tone: "blue" | "green" }) {
   return (
-    <div id={id} data-exposure-bars className="mt-3 border-t border-[#e3e9f5] pt-3 dark:border-border">
-      <p className="text-[13px] font-bold text-[#2a3550] dark:text-white/85">Most riding on, counting today&apos;s parlays</p>
-      <p className="mt-0.5 text-[12px] text-[#5b6680] dark:text-white/60">Red: on more than half of today&apos;s parlays. Orange: on 40% to half.</p>
-      {bars.length === 0 ? (
-        <p className="mt-2 text-[13px] text-[#5b6680] dark:text-white/60">No leg is on more than one of today&apos;s parlays.</p>
+    <div className={TILE}>
+      <div className="min-w-0">
+        <strong className="block text-[20px] font-extrabold leading-[1.05] tabular-nums text-[#0b1735] sm:text-[26px] dark:text-white">
+          {value}
+          {of && <small className="text-[13px] font-bold text-[#5d6b86] sm:text-[15px] dark:text-white/60">{of}</small>}
+        </strong>
+        <span className="text-[12px] leading-tight text-[#5d6b86] sm:text-[13px] dark:text-white/65">{label}</span>
+      </div>
+      <span className={TILE_ICON + (tone === "blue" ? " bg-[#dbe8fd] text-[#2563EB] dark:bg-[#2563EB]/20 dark:text-[#8fb0ff]" : " bg-[#dcf3e4] text-[#15803d] dark:bg-emerald-500/15 dark:text-emerald-300")}>
+        <SummaryIcon paths={icon} className="h-[26px] w-[26px]" />
+      </span>
+    </div>
+  );
+}
+
+const COUNT_TONE = {
+  heavy: "bg-[#fdecec] text-[#dc2626] dark:bg-red-500/15 dark:text-red-300",
+  watch: "bg-[#fff4e0] text-[#d97706] dark:bg-amber-500/15 dark:text-amber-300",
+};
+
+export function ExposureBars({ legs, onOpenPanel, id }: { legs: UsedLeg[]; onOpenPanel: () => void; id?: string }) {
+  const [all, setAll] = useState(false);
+  const shown = all ? legs : legs.slice(0, BAR_ROWS_SHOWN);
+  return (
+    <div id={id} data-exposure-bars className="mt-3.5 border-t border-[#e2e9f4] pt-4 dark:border-border">
+      <p className="mb-2.5 text-[12px] font-bold uppercase tracking-[0.08em] text-[#5d6b86] dark:text-white/60">Every leg on 2 or more parlays</p>
+      {legs.length === 0 ? (
+        <p className="text-[13px] text-[#5d6b86] dark:text-white/60">No leg is on more than one of today&apos;s parlays.</p>
       ) : (
-        <ul className="mt-2.5 space-y-2.5">
+        <ul>
           {shown.map((r) => (
-            <li key={r.key} data-bar-tone={r.tone} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 sm:grid-cols-[14rem_minmax(0,1fr)_8.5rem]">
-              <span className="truncate text-[13.5px] font-semibold text-[#0b1530] dark:text-white" title={r.label}>
+            <li key={r.key} data-bar-row className="grid grid-cols-[minmax(0,1fr)_4em] items-center gap-x-3.5 gap-y-1 py-[7px] sm:grid-cols-[minmax(0,16em)_minmax(0,1fr)_4em]">
+              <span className="truncate text-[15px] font-semibold text-[#0b1735] dark:text-white" title={r.label}>
                 {r.label}
               </span>
-              <span className="flex items-center justify-end gap-1.5 text-[12.5px] text-[#334155] dark:text-white/75 sm:order-3">
-                <span>{r.text}</span>
-                {r.result && <span className={"rounded-full px-2 py-px text-[11px] font-semibold " + RESULT_TONE[r.result]}>{BAR_RESULT_TEXT[r.result]}</span>}
+              <span aria-hidden="true" className="col-span-2 row-start-2 h-2.5 overflow-hidden rounded-md bg-[#e4eaf3] sm:col-span-1 sm:col-start-2 sm:row-start-1 dark:bg-white/10">
+                <span className="block h-full rounded-md" style={{ width: Math.round((r.count / r.of) * 100) + "%", background: heatFill(r.count, r.of) }} />
               </span>
-              <span aria-hidden="true" className="col-span-2 h-2.5 overflow-hidden rounded-full bg-[#e2e8f0] dark:bg-white/10 sm:order-2 sm:col-span-1">
-                <span className={"block h-2.5 rounded-full " + BAR_FILL[r.tone]} style={{ width: r.pct + "%" }} />
+              <span className="text-right text-[14px] tabular-nums text-[#5d6b86] sm:col-start-3 sm:row-start-1 dark:text-white/65">
+                {r.count} of {r.of}
               </span>
             </li>
           ))}
         </ul>
       )}
-      {bars.length > BAR_ROWS_SHOWN && (
-        <button type="button" onClick={() => setAll((v) => !v)} className="mt-2 min-h-[44px] text-[13px] font-semibold text-[#2563EB] hover:underline dark:text-[#8fb0ff] sm:min-h-0">
-          {all ? "Show fewer" : `Show all ${bars.length} legs`}
+      <div className="mt-3 flex flex-wrap gap-x-[22px] gap-y-1">
+        {legs.length > BAR_ROWS_SHOWN && (
+          <button type="button" onClick={() => setAll((v) => !v)} className="min-h-[44px] text-[14px] font-semibold text-[#2563EB] hover:underline sm:min-h-0 dark:text-[#8fb0ff]">
+            {all ? "Show fewer" : `Show all ${legs.length} legs`}
+          </button>
+        )}
+        <button type="button" data-open-my-parlays onClick={onOpenPanel} className="min-h-[44px] text-[14px] font-semibold text-[#2563EB] hover:underline sm:min-h-0 dark:text-[#8fb0ff]">
+          Open My Parlays
         </button>
-      )}
-      {teamLines.length > 0 && (
-        <ul className="mt-2.5 space-y-1 text-[13px] text-[#2a3550] dark:text-white/80">
-          {teamLines.map((l) => (
-            <li key={l}>{l}</li>
-          ))}
-        </ul>
-      )}
-      <button type="button" data-open-my-parlays onClick={onOpenPanel} className="mt-2 min-h-[44px] text-[14px] font-bold text-[#2563EB] hover:underline dark:text-[#8fb0ff]">
-        Open full My Parlays
-      </button>
+      </div>
     </div>
   );
 }
 
-export function ParlaySummary({ legs, className = "" }: { legs: { bet: ExposureBet; label: string }[]; className?: string }) {
+// `eligible`: the card's eligible picks under its current settings (generator.ts eligiblePicks); null: not known.
+export function ParlaySummary({ eligible = null, className = "" }: { eligible?: readonly BoardBet[] | null; className?: string }) {
   const my = useMyParlays();
   const [expanded, setExpanded] = useState(false);
   const barsId = useId();
-  if (!my.enabled) return null;
-  const sentences = parlaySummary(my.today, my.exposure, legs);
-  if (!sentences) return null;
+  const today = my.today;
+  const legs = useMemo(() => usedLegs(today), [today]);
+  const use = useMemo(() => eligibleUse(today, eligible), [today, eligible]);
+  if (!my.enabled || today.total < SUMMARY_MIN_PARLAYS) return null;
+  const top = legs.slice(0, MOST_USED_SHOWN);
+  const label =
+    `Parlay summary: ${today.total} parlay${today.total === 1 ? "" : "s"} today, ${today.open} still open` +
+    (use ? `, ${use.used} of ${use.eligible} eligible picks used` : "") +
+    (top.length ? `. Most used today: ${top.map((l) => `${l.label}, ${l.count} of ${l.of}`).join("; ")}.` : ".");
   return (
     <section
       data-parlay-summary
-      aria-label={"Parlay summary: " + summaryText(sentences)}
-      className={className + " rounded-2xl border border-l-4 border-[#e3e9f5] border-l-[#2563EB] bg-white px-5 py-3.5 dark:border-border dark:border-l-[#2563EB] dark:bg-card"}
+      aria-label={label}
+      className={className + " rounded-[18px] border border-l-4 border-[#e2e9f4] border-l-[#2563EB] bg-gradient-to-b from-white to-[#f7faff] px-4 py-4 shadow-[0_8px_24px_rgba(37,99,235,0.07)] sm:px-[18px] dark:border-border dark:border-l-[#2563EB] dark:from-card dark:to-card"}
     >
-      <div className="flex items-center gap-3">
-        <p className="flex-1 text-[11px] font-bold uppercase tracking-[0.06em] text-[#2563EB] dark:text-[#8fb0ff]">Parlay summary</p>
+      <div className="mb-3 flex items-center gap-2.5">
+        <span aria-hidden="true" className="flex h-[22px] items-end gap-[3px]">
+          {[9, 15, 21].map((h) => (
+            <i key={h} className="block w-1.5 rounded-sm bg-gradient-to-b from-[#60a5fa] to-[#2563EB]" style={{ height: h }} />
+          ))}
+        </span>
+        <h2 className="text-[18px] font-extrabold text-[#0b1735] sm:text-[20px] dark:text-white">Parlay Summary</h2>
+      </div>
+      <div className="mb-3.5 grid grid-cols-3 gap-1.5 sm:gap-2.5">
+        <SummaryTile value={String(today.total)} label="Parlays today" icon={SUMMARY_ICONS.parlays} tone="blue" />
+        <SummaryTile value={String(today.open)} label="Still open" icon={SUMMARY_ICONS.open} tone="blue" />
+        <SummaryTile value={use ? String(use.used) : "–"} of={use ? "/" + use.eligible : undefined} label="Eligible picks used" icon={SUMMARY_ICONS.eligible} tone="green" />
+      </div>
+      <div className="mb-2 flex items-center gap-1.5 text-[15px]">
+        <SummaryIcon paths={SUMMARY_ICONS.flame} className="h-5 w-5 text-[#dc2626] dark:text-red-400" />
+        <b className="text-[#0b1735] dark:text-white">Most used today</b>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        {top.length === 0 && <span className="text-[13px] text-[#5d6b86] dark:text-white/60">No leg is on more than one of today&apos;s parlays yet.</span>}
+        {top.map((l) => (
+          <span key={l.key} data-used-chip className="flex max-w-full items-center gap-2 rounded-full border border-[#e2e9f4] bg-white py-1 pl-1 pr-1.5 text-[14px] font-bold text-[#0b1735] shadow-[0_1px_3px_rgba(11,26,69,0.05)] dark:border-border dark:bg-card dark:text-white">
+            <LegLogoChip pick={l.logo} />
+            <span className="truncate">{l.label}</span>
+            <span className={"ml-1 flex-none rounded-full px-2.5 py-0.5 text-[13px] font-bold " + (l.heavy ? COUNT_TONE.heavy : COUNT_TONE.watch)}>
+              {l.count} of {l.of}
+            </span>
+          </span>
+        ))}
         <button
           type="button"
           data-summary-expand
           aria-expanded={expanded}
           aria-controls={barsId}
           onClick={() => setExpanded((v) => !v)}
-          className="min-h-[44px] rounded-full bg-[#2563EB] px-4 text-[13px] font-bold text-white hover:opacity-90 sm:min-h-[32px]"
+          className="flex min-h-[36px] items-center gap-2 rounded-full bg-[#2563EB] px-3.5 text-[14px] font-semibold text-white hover:opacity-90 focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-[#93c5fd]"
         >
           {expanded ? "Collapse" : "Expand"}
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={3} aria-hidden="true" className={"h-3 w-3 transition-transform motion-reduce:transition-none " + (expanded ? "rotate-180" : "")}>
+            <path d="M6 9l6 6 6-6" />
+          </svg>
         </button>
       </div>
-      <SummaryText sentences={sentences} />
-      {expanded && <ExposureBars id={barsId} today={my.today} onOpenPanel={() => my.setPanelOpen(true)} />}
+      {expanded && <ExposureBars id={barsId} legs={legs} onOpenPanel={() => my.setPanelOpen(true)} />}
     </section>
   );
 }

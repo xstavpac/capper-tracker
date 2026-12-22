@@ -1011,11 +1011,14 @@ export function GeneratorResult({
   ticketMode,
   legSwap,
   onResetAll,
+  eligiblePicks = null,
 }: {
   // Null only while a build is analyzing and the engine hasn't answered yet.
   parlay: GeneratedParlay | null;
   // The pick-by-pick build (use-build-reveal.ts); null: the parlay as built, all at once.
   reveal: Reveal | null;
+  // The Parlay Summary's eligible picks under the card's current settings (generator.ts eligiblePicks); null: unknown.
+  eligiblePicks?: readonly ExpanderPick[] | null;
   // Total legs, for the counter until the engine says how many it found.
   requestedLegs: number;
   // The Favorites only star was on for this build: a small pill after the title.
@@ -1287,8 +1290,8 @@ export function GeneratorResult({
 
       {done && <HeavyIfSentNotice className="mt-2.5" legs={keptLegs.map((l) => ({ bet: boardBet(l.pick), label: l.pick.betDetail }))} />}
 
-      {/* The summary: only with 2+ open parlays (ParlaySummary decides), directly over the legs header. */}
-      {done && <ParlaySummary className="mt-3.5 block" legs={shownLegs.map((l) => ({ bet: boardBet(l.pick), label: l.pick.betDetail }))} />}
+      {/* The summary: today's parlays (ParlaySummary decides whether it shows), directly over the legs header. */}
+      {done && <ParlaySummary className="mt-3.5 block" eligible={eligiblePicks} />}
 
       {/* relative: the Legend's panel drops below this row. */}
       <div className="relative mt-3.5 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">

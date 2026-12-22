@@ -42,9 +42,11 @@
 //
 // Client-safe: no React, no server imports at runtime - the action is passed
 // in, so a test can count what it does.
+import type { GeneratorPick } from "@/lib/parlay/auto-generate";
 import {
   applyLegSwap,
   buildGeneratedParlay,
+  eligiblePicks,
   emptySwapOptions,
   generateVariation,
   historyGameKeysOf,
@@ -233,6 +235,12 @@ export function createGeneratorSession(deps: { generate: GenerateCall; now?: () 
         takeRotation(parlay, inputs);
       }
       return { parlay, fetched };
+    },
+
+    // The Parlay Summary's eligible picks under these settings (generator.ts eligiblePicks), on the held snapshot:
+    // no request. null with no snapshot.
+    eligiblePicks(settings: GeneratorSettings): GeneratorPick[] | null {
+      return snapshot ? eligiblePicks(snapshot, settings, now()) : null;
     },
 
     // Leg `legIndex`'s Swap modal: Primary / Hedge / Partial coverage / Other games. Empty with no snapshot.

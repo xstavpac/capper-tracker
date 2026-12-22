@@ -152,6 +152,7 @@ import { MAX_LEGS_PER_GAME, MAX_PARLAY_LEGS } from "@/lib/parlay/leg-cap";
 import { legSetKey } from "@/lib/parlay/parlay-set";
 import { isGameOver, type GameClock } from "@/lib/parlay/game-over";
 import { isStarted, poolEligible } from "@/lib/parlay/game-progress";
+import { easternDateKey } from "@/lib/dates";
 import { keepsLiveGame, LIVE_TARGET_NOTE, normalizeIncludeLive } from "@/lib/parlay/include-live";
 import { filterSlipPicks, skippedByFilterNote, skippedPickNote } from "@/lib/parlay/pick-filters";
 import type { LivePricing } from "@/lib/parlay/live-price";
@@ -675,6 +676,26 @@ export function qualifiedPicks(snapshot: GeneratorSnapshot, minWinPct: number, n
     ...(c.propMarket ? { propMarket: c.propMarket } : {}),
     combinedWinPct: c.score,
   }));
+}
+
+// The Parlay Summary's "Eligible picks" (exposure-ui.ts eligibleUse): every pick on today's games (ET day; a started
+// game counts whatever its date) in the snapshot the card holds, that clears the card's current settings - Minimum
+// capper win rate, Bet Types, and the leagues the snapshot was loaded for - through qualifyPick with the build's own
+// gate, score model and price floor. Two differences from a build: a started game still in the pool counts with
+// "Include live games" off, and the Favorites star is not applied. A game past its sport's progress cutoff, or over,
+// is not in the snapshot, so its picks are not counted. Nothing that builds, ranks or swaps reads this.
+export function eligiblePicks(snapshot: GeneratorSnapshot, settings: GeneratorSettings, now: Date): GeneratorPick[] {
+  const gate = effectiveGate(settings);
+  const scoreOf = scorerFor(snapshot, gate, settings.scoreModel);
+  const ctx: QualifyContext = { include: toIncludeSelection(settings.include), favoritesOnly: false, snapshot, gate, scoreOf, priceFloor: settings.scoreModel !== "EDGE", includeLive: true, now };
+  const today = easternDateKey(now);
+  const out: GeneratorPick[] = [];
+  for (const game of snapshot.games) {
+    if (isGameOver(game, now)) continue;
+    if (!isStarted(game, now) && easternDateKey(new Date(game.gameTime)) !== today) continue;
+    for (const pick of game.picks) if (qualifyPick(pick, game, ctx).ok) out.push(pick);
+  }
+  return out;
 }
 
 // Picks in the snapshot carrying a live price (slip picks included), for the run trace.

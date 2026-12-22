@@ -17,16 +17,26 @@ import { collegeLogoUrls, legLogos, type LegLogoPick, type LegTeamMark } from "@
 const SLOT = "relative h-10 w-10 shrink-0 self-start sm:h-[52px] sm:w-[52px]";
 const CIRCLE = "flex items-center justify-center overflow-hidden rounded-full";
 const LOGO_FACE = "border border-[#E3E6EE] bg-white shadow-[0_1px_3px_rgba(15,20,32,0.10)] dark:border-white/15";
-const BOX = { BIG: "h-10 w-10 sm:h-[52px] sm:w-[52px]", SMALL: "h-6 w-6 ring-2 ring-white sm:h-8 sm:w-8 dark:ring-card" };
+// CHIP / CHIP_PAIR: the Parlay Summary's "Most used today" chips (LegLogoChip) - one 28px circle, or two 20px.
+type MarkSize = "BIG" | "SMALL" | "CHIP" | "CHIP_PAIR";
+const BOX: Record<MarkSize, string> = {
+  BIG: "h-10 w-10 sm:h-[52px] sm:w-[52px]",
+  SMALL: "h-6 w-6 ring-2 ring-white sm:h-8 sm:w-8 dark:ring-card",
+  CHIP: "h-7 w-7",
+  CHIP_PAIR: "h-5 w-5 ring-2 ring-white dark:ring-card",
+};
 // The logo's padding inside its white circle (object-fit: contain).
-const PAD = { BIG: "p-1.5 sm:p-2", SMALL: "p-[3px] sm:p-1" };
+const PAD: Record<MarkSize, string> = { BIG: "p-1.5 sm:p-2", SMALL: "p-[3px] sm:p-1", CHIP: "p-[3px]", CHIP_PAIR: "p-[2px]" };
+const PX: Record<MarkSize, number> = { BIG: 52, SMALL: 32, CHIP: 28, CHIP_PAIR: 20 };
 
-function abbrText(abbr: string, size: "BIG" | "SMALL"): string {
+function abbrText(abbr: string, size: MarkSize): string {
+  if (size === "CHIP_PAIR") return "text-[6px]";
+  if (size === "CHIP") return abbr.length > 3 ? "text-[7px]" : "text-[9px]";
   if (size === "SMALL") return abbr.length > 3 ? "text-[7px] sm:text-[8px]" : "text-[8px] sm:text-[10px]";
   return abbr.length > 3 ? "text-[10px] sm:text-[12px]" : "text-[12px] sm:text-[14px]";
 }
 
-function Mark({ mark, size }: { mark: LegTeamMark; size: "BIG" | "SMALL" }) {
+function Mark({ mark, size }: { mark: LegTeamMark; size: MarkSize }) {
   // College: ESPN's abbreviation and logo from the team list the page's team names already loaded ("" fetches
   // nothing). The logo only for an exact, same-league name match (collegeLogoUrls); otherwise the circle.
   const college = useResolvedTeam(mark.collegeSportKey ?? "", mark.collegeSportKey ? mark.team : "");
@@ -46,7 +56,7 @@ function Mark({ mark, size }: { mark: LegTeamMark; size: "BIG" | "SMALL" }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per URL shown
   }, [key, i]);
 
-  const px = size === "BIG" ? 52 : 32;
+  const px = PX[size];
   if (i < urls.length) {
     return (
       <span data-leg-logo="logo" data-team={mark.team} className={CIRCLE + " " + LOGO_FACE + " " + BOX[size] + " " + PAD[size]}>
@@ -99,6 +109,25 @@ export function LegLogo({ n, pick }: { n: number; pick: LegLogoPick }) {
       >
         {n}
       </span>
+    </span>
+  );
+}
+
+// The Parlay Summary's chip logo: the same marks as a leg tile (one team, or both for a total), 28px, no rank badge.
+export function LegLogoChip({ pick }: { pick: LegLogoPick }) {
+  const logos = legLogos(pick);
+  return (
+    <span data-leg-logos={logos.kind} className="flex h-7 shrink-0 items-center">
+      {logos.kind === "ONE" ? (
+        <Mark mark={logos.mark} size="CHIP" />
+      ) : (
+        <>
+          <Mark mark={logos.away} size="CHIP_PAIR" />
+          <span className="-ml-1.5">
+            <Mark mark={logos.home} size="CHIP_PAIR" />
+          </span>
+        </>
+      )}
     </span>
   );
 }
