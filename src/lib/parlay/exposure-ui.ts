@@ -1,8 +1,9 @@
 // What My Parlays' tags, notice, header and the generator's summary say (the words), from exposure.ts's numbers.
 // Pure, client-safe. Information only: nothing here filters or reorders a leg. The badges' colors live in
 // components/parlay/exposure-tags.tsx (BADGE_TONE).
-import { betKeyOfBet, computeExposure, exposureKeyOf, isHeavy, isWatch, labelList, legTags, ticketLegBet, ticketList, type Exposure, type ExposureBet, type LegTags } from "@/lib/parlay/exposure";
-import { hybridTicketLeg, legStatusOf, type HybridMarket, type LegStatus, type StatusSource, type Ticket, type TicketState } from "@/lib/parlay/my-parlays";
+import { betKeyOfBet, boardBet, computeExposure, exposureKeyOf, isHeavy, labelList, sideOfBet, ticketList, type BoardBet, type Exposure, type ExposureBet, type LegTags } from "@/lib/parlay/exposure";
+import { hybridTicketLeg, type HybridMarket, type LegStatus, type Ticket, type TicketState } from "@/lib/parlay/my-parlays";
+import type { LegLogoPick } from "@/lib/parlay/leg-logos";
 import { easternDefaultDayKey } from "@/lib/dates";
 import { combineOdds, formatAmericanOdds } from "@/lib/parlay/combine-odds";
 
@@ -54,7 +55,7 @@ export function viewsForTab(views: TagView[], tab?: "HEDGED" | "PARTIAL"): TagVi
 }
 
 // ---------------------------------------------------------------------------
-// Today's parlays: what the generator's summary and its bar chart count. Every parlay sent on the current betting
+// Today's parlays: what the generator's Parlay Summary counts. Every parlay sent on the current betting
 // day (ET, rolling over at 4 AM like /picks' default day) plus every parlay still open from an earlier day - so a
 // parlay that already lost keeps counting for the rest of the day, and the leverage it carried never drops out.
 // Worked out from the tickets the page already holds (open and settled ones, settled kept 24 h): no extra read.
@@ -67,127 +68,89 @@ export function todaysTickets(tickets: readonly Ticket[], open: readonly Ticket[
   return tickets.filter((t) => openIds.has(t.id) || easternDefaultDayKey(new Date(t.sentAt), TODAY_ROLLOVER_HOUR) === day);
 }
 
-// A leg's result across today's parlays: WIN / LOSS / PUSH once every leg with its key agrees on one; null while
-// any is pending or not graded, or two lines of it went different ways.
-export type KeyResult = "WIN" | "LOSS" | "PUSH";
-
 export type TodayParlays = {
   // computeExposure over today's parlays: its openTickets is today's count, every count in it is of today's parlays.
   exposure: Exposure;
   total: number;
   open: number;
-  results: Record<string, KeyResult | null>;
 };
 
-export function todayParlays(tickets: readonly Ticket[], open: readonly Ticket[], src: StatusSource, now: Date): TodayParlays {
+export function todayParlays(tickets: readonly Ticket[], open: readonly Ticket[], now: Date): TodayParlays {
   const today = todaysTickets(tickets, open, now);
   const openIds = new Set(open.map((t) => t.id));
-  const seen: Record<string, LegStatus | "MIXED"> = {};
-  for (const t of today) {
-    for (const l of t.legs) {
-      const key = exposureKeyOf(betKeyOfBet(ticketLegBet(l)));
-      const raw = legStatusOf(l, src);
-      const s: LegStatus = raw === "CANCELLED" ? "PUSH" : raw;
-      seen[key] = seen[key] === undefined || seen[key] === s ? s : "MIXED";
-    }
-  }
-  const results: Record<string, KeyResult | null> = {};
-  for (const [key, s] of Object.entries(seen)) results[key] = s === "WIN" || s === "LOSS" || s === "PUSH" ? s : null;
-  return { exposure: computeExposure(today), total: today.length, open: today.filter((t) => openIds.has(t.id)).length, results };
+  return { exposure: computeExposure(today), total: today.length, open: today.filter((t) => openIds.has(t.id)).length };
 }
 
-export const EMPTY_TODAY: TodayParlays = { exposure: computeExposure([]), total: 0, open: 0, results: {} };
+export const EMPTY_TODAY: TodayParlays = { exposure: computeExposure([]), total: 0, open: 0 };
 
 // ---------------------------------------------------------------------------
-// The generator's summary paragraph, over the legs list. Rule-written (no AI). Every count is of today's parlays and
-// uses the one counting rule (perKeyCounts: line-agnostic keys) and its thresholds: Heavy = on more than half of
-// them, Watch = 40% to half (both 2+ parlays). Every heavy leg is named, never only the top one. The hedge sentence
-// is about the card's legs against the OPEN parlays (a settled parlay can't hedge anything any more).
+// The Parlay Summary on the generator: three tiles (Parlays today, Still open, Eligible picks used), the three most
+// used legs as chips, and Expand into a bar per leg on 2+ of today's parlays. Every count is of today's parlays and
+// uses the one counting rule (perKeyCounts: line-agnostic keys), ordered by `ranked`.
 // ---------------------------------------------------------------------------
-// Shown only with this many of today's parlays or more.
-export const SUMMARY_MIN_PARLAYS = 2;
-
-export type SummaryPart = { text: string; bold?: true };
-export type SummarySentence = SummaryPart[];
-
-const t = (text: string): SummaryPart => ({ text });
-const b = (text: string): SummaryPart => ({ text, bold: true });
-const legsWord = (n: number) => `${n} leg${n === 1 ? "" : "s"}`;
-
-// "A", "A and B", "A, B and C" as summary parts, each name bold.
-function boldList(names: readonly string[]): SummaryPart[] {
-  const out: SummaryPart[] = [];
-  names.forEach((n, i) => {
-    if (i > 0) out.push(t(i === names.length - 1 ? " and " : ", "));
-    out.push(b(n));
-  });
-  return out;
-}
-
-// `legs`: the parlay on the card (its bets and names, as shown). `open`: the open parlays' exposure (the hedge
-// sentence). null under SUMMARY_MIN_PARLAYS of today's parlays.
-export function parlaySummary(today: TodayParlays, open: Exposure, legs: readonly { bet: ExposureBet; label: string }[]): SummarySentence[] | null {
-  const N = today.total;
-  if (N < SUMMARY_MIN_PARLAYS) return null;
-  const still = today.open === N ? [t(" today, all still open.")] : today.open === 0 ? [t(" today, none still open.")] : [t(" today, "), b(String(today.open)), t(" still open.")];
-  const out: SummarySentence[] = [[t("You have "), b(parlays(N)), ...still]];
-
-  // 2. Every heavy leg, most parlays first (`ranked`), then how many more are worth watching.
-  const ranked = today.exposure.ranked;
-  const heavy = ranked.filter((k) => isHeavy(k.count, N));
-  const watch = ranked.filter((k) => isWatch(k.count, N));
-  if (heavy.length > 0) out.push([t("Heavy on "), ...boldList(heavy.map((k) => `${k.label} (${k.count} of ${N})`)), t(".")]);
-  if (watch.length > 0) out.push(heavy.length > 0 ? [b(`${watch.length} more`), t(" to watch.")] : [b(legsWord(watch.length)), t(" to watch.")]);
-
-  // 3. The card's legs with a Hedged badge, and with a Partial coverage badge (the badges' own counts: open parlays).
-  const tagged = legs.map((l) => ({ l, tags: legTags(open, l.bet), side: legTags(today.exposure, l.bet).side }));
-  const H = tagged.filter((x) => x.tags.hedgedOn > 0).length;
-  const P = tagged.filter((x) => x.tags.partialOn > 0).length;
-  if (H > 0 && P > 0) out.push([b(legsWord(H)), t(` ${H === 1 ? "is" : "are"} hedged and `), b(String(P)), t(` ${P === 1 ? "has" : "have"} partial coverage.`)]);
-  else if (H > 0) out.push([b(legsWord(H)), t(` ${H === 1 ? "is" : "are"} hedged.`)]);
-  else if (P > 0) out.push([b(legsWord(P)), t(` ${P === 1 ? "has" : "have"} partial coverage.`)]);
-
-  // 4. Every card leg on a side (a team in any market, or one total's Over / Under) that is Heavy or Watch across
-  // today's parlays, with no hedge of either kind: the heaviest first.
-  const bare = tagged
-    .filter((x) => x.side && x.side.kind !== "PROP" && (isHeavy(x.side.count, N) || isWatch(x.side.count, N)) && x.tags.hedgedOn === 0 && x.tags.partialOn === 0)
-    .sort((x, y) => y.side!.count - x.side!.count);
-  const names = Array.from(new Set(bare.map((x) => x.l.label)));
-  if (names.length > 0) out.push([t("Heavy with no hedge: "), ...boldList(names), t(".")]);
-  return out;
-}
-
-// ---------------------------------------------------------------------------
-// The summary's Expand: one bar per leg on 2+ of today's parlays, most parlays first (`ranked`), sized by its share
-// of today's parlays. Heavy and Watch are the summary's own thresholds. Team lines (one team's ML + spread together)
-// from the engine's summaryLines, under the bars.
-// ---------------------------------------------------------------------------
-export type BarTone = "HEAVY" | "WATCH" | "OTHER";
-export type ExposureBar = { key: string; label: string; count: number; of: number; pct: number; tone: BarTone; text: string; result: KeyResult | null };
-export const BAR_RESULT_TEXT: Record<KeyResult, string> = { WIN: "Won", LOSS: "Lost", PUSH: "Push" };
-// Shown before "Show all".
+// Shown with at least this many of today's parlays.
+export const SUMMARY_MIN_PARLAYS = 1;
+// Chips under "Most used today", and bars shown before "Show all".
+export const MOST_USED_SHOWN = 3;
 export const BAR_ROWS_SHOWN = 10;
 
-export function exposureBars(today: TodayParlays): { bars: ExposureBar[]; teamLines: string[] } {
-  const N = today.total;
-  const bars = today.exposure.ranked
-    .filter((k) => k.count >= 2)
-    .map((k) => ({
-      key: k.key,
-      label: k.label,
-      count: k.count,
-      of: N,
-      pct: N > 0 ? Math.round((k.count / N) * 100) : 0,
-      tone: (isHeavy(k.count, N) ? "HEAVY" : isWatch(k.count, N) ? "WATCH" : "OTHER") as BarTone,
-      text: `${k.count} of ${N}`,
-      result: today.results[k.key] ?? null,
-    }));
-  const teamLines = today.exposure.summaryLines.filter((l) => l.kind === "TEAM").map((l) => l.text);
-  return { bars, teamLines };
+// Which logo(s) a leg's chip shows - the leg tiles' own rule (leg-logos.ts): a team's side, both teams for a total.
+export function logoPickOf(b: ExposureBet): LegLogoPick {
+  const base = { leagueName: b.leagueName, homeTeam: b.homeTeam, awayTeam: b.awayTeam };
+  const side = sideOfBet(b);
+  if (side?.kind === "TOTAL" || (!side && b.betType === "TOTAL")) return { ...base, teamGroup: "TOTALS" };
+  if (side?.kind === "TEAM") return { ...base, teamGroup: side.name === b.homeTeam ? "HOME" : side.name === b.awayTeam ? "AWAY" : "OTHER" };
+  return { ...base, teamGroup: "OTHER" };
 }
 
-// The paragraph as plain text (tests, a screen reader's label).
-export const summaryText = (s: readonly SummarySentence[]) => s.map((x) => x.map((p) => p.text).join("")).join(" ");
+export type UsedLeg = { key: string; label: string; count: number; of: number; heavy: boolean; logo: LegLogoPick };
+
+// Every leg on 2+ of today's parlays, most parlays first: the bars. The first MOST_USED_SHOWN are the chips.
+export function usedLegs(today: TodayParlays): UsedLeg[] {
+  const N = today.total;
+  const betOf = new Map<string, ExposureBet>();
+  for (const e of today.exposure.entries) if (!betOf.has(e.key)) betOf.set(e.key, e.bet);
+  return today.exposure.ranked
+    .filter((k) => k.count >= 2)
+    .map((k) => ({ key: k.key, label: k.label, count: k.count, of: N, heavy: isHeavy(k.count, N), logo: logoPickOf(betOf.get(k.key)!) }));
+}
+
+// "X/Y Eligible picks used": Y = distinct legs (exposure keys) among the eligible picks (generator.ts eligiblePicks:
+// today's picks that clear the card's current settings); X = how many of those are on at least one of today's
+// parlays. Counted by leg, so two cappers' copies of one bet are one. null when the card holds no eligible list.
+export function eligibleUse(today: TodayParlays, eligible: readonly BoardBet[] | null): { used: number; eligible: number } | null {
+  if (!eligible) return null;
+  const keys = new Set(eligible.map((p) => exposureKeyOf(betKeyOfBet(boardBet(p)))));
+  let used = 0;
+  for (const k of keys) if (today.exposure.perKeyCounts[k]) used++;
+  return { used, eligible: keys.size };
+}
+
+// The bars' colour: green to yellow to red, redder the more of today's parlays a leg is on. 2 parlays is 0, all of
+// them is 1 (with 2 parlays, a leg on both is 1).
+export function heatRatio(count: number, of: number): number {
+  if (of <= 2) return count >= of ? 1 : 0;
+  return Math.max(0, Math.min(1, (count - 2) / (of - 2)));
+}
+
+type Rgb = readonly [number, number, number];
+const LIGHT: Rgb = [0xbb, 0xf7, 0xd0];
+const GREEN: Rgb = [0x22, 0xc5, 0x5e];
+const YELLOW: Rgb = [0xfa, 0xcc, 0x15];
+const RED: Rgb = [0xdc, 0x26, 0x26];
+const hex = (c: readonly number[]) => "#" + c.map((v) => Math.round(v).toString(16).padStart(2, "0")).join("");
+const mix = (a: Rgb, b: Rgb, p: number) => hex(a.map((v, i) => v + (b[i] - v) * p));
+
+// The bar's fill: light green at its start, green for most of a light leg's length, then yellow and red as it gets
+// heavier - the bar's end is green (2 parlays) through yellow to red (all of them).
+export function heatFill(count: number, of: number): string {
+  const r = heatRatio(count, of);
+  const end = r < 0.5 ? mix(GREEN, YELLOW, r * 2) : mix(YELLOW, RED, r * 2 - 1);
+  const stops = [`${hex(LIGHT)} 0%`, `${hex(GREEN)} ${Math.round(100 - 85 * r)}%`];
+  if (r > 0.4) stops.push(`${hex(YELLOW)} ${Math.round(100 - 45 * r)}%`);
+  stops.push(`${end} 100%`);
+  return `linear-gradient(90deg, ${stops.join(", ")})`;
+}
 
 // The notice over a parlay about to be sent: only when sending it would put a leg on MORE than half the open tickets
 // (counting this one), and that leg is already on at least one. The leg that would be on the most is named.

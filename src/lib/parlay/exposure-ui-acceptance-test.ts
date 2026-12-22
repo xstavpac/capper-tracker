@@ -6,7 +6,7 @@ import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { computeExposure, boardBet, betKeyOfBet, legTags, type ExposureBet } from "@/lib/parlay/exposure";
 import { mostRidingOn, MAX_BAR_LEGS, heavyIfSent, heavyOn, heavyOverlap, slotSegments, hybridBet, saveFooterText, tagViews, ticketPriceText, ticketStateText } from "@/lib/parlay/exposure-ui";
-import { BADGE_LEGEND, BAR_RESULT_TEXT, BAR_ROWS_SHOWN, LEGEND_ORDER, LEGEND_SAMPLE, SUMMARY_MIN_PARLAYS, TODAY_ROLLOVER_HOUR, exposureBars, parlaySummary, summaryText, todayParlays, todaysTickets } from "@/lib/parlay/exposure-ui";
+import { BADGE_LEGEND, BAR_ROWS_SHOWN, LEGEND_ORDER, LEGEND_SAMPLE, MOST_USED_SHOWN, SUMMARY_MIN_PARLAYS, TODAY_ROLLOVER_HOUR, eligibleUse, heatFill, heatRatio, logoPickOf, todayParlays, todaysTickets, usedLegs } from "@/lib/parlay/exposure-ui";
 import { hybridTicketLeg, type Ticket, type TicketLeg } from "@/lib/parlay/my-parlays";
 import { BadgeLegend, ExposureBars, ExposureTags, HeavyIfSentNotice, ParlaySummary, SaveFooter } from "@/components/parlay/exposure-tags";
 import { MyParlaysContext, EMPTY_MY_PARLAYS } from "@/components/parlay/my-parlays-context";
@@ -83,107 +83,62 @@ check("legend rows, in order", LEGEND_ORDER.map((k) => [LEGEND_SAMPLE[k], BADGE_
   ["New", "You haven't used this pick yet"],
 ]);
 
-// --- the summary paragraph: today's parlays, every heavy leg ---
+// --- the Parlay Summary: today's parlays, most used legs, eligible picks used, the bars' colour ---
 const NBA = (id: string, away: string, home: string, at: string) => ({ eventId: id, leagueName: "NBA", homeTeam: home, awayTeam: away, gameTime: `2099-01-01T${at}:00.000Z` });
 const CEL = NBA("bos-nyk", "Boston Celtics", "New York Knicks", "00:00");
 const DET = NBA("chi-det", "Chicago Bulls", "Detroit Pistons", "00:30");
-const LAL = NBA("lal-den", "Los Angeles Lakers", "Denver Nuggets", "02:00");
-const MIA = NBA("mia-orl", "Miami Heat", "Orlando Magic", "01:00");
-const TEN = { eventId: "ten-hou", leagueName: "NFL", homeTeam: "Houston Texans", awayTeam: "Tennessee Titans", gameTime: "2099-01-02T18:00:00.000Z" };
 const on = (g: typeof CEL, betType: string, detail: string, line: number | null = null): TicketLeg => ({ ...leg(betType, detail, line), ...g });
+// Every ticket open (so every ticket is today's).
 const asBet = (l: TicketLeg): ExposureBet => ({ ...l });
-const card = (ls: TicketLeg[]) => ls.map((l) => ({ bet: asBet(l), label: l.betDetail! }));
-// Every ticket open (so every ticket is today's), no grades.
-const allOpen = (tickets: Ticket[]) => todayParlays(tickets, tickets, { pickStatuses: {} }, new Date("2099-01-01T12:00:00.000Z"));
-const summaryOf = (tickets: Ticket[], ls: TicketLeg[]) => {
-  const s = parlaySummary(allOpen(tickets), computeExposure(tickets), card(ls));
-  return s && summaryText(s);
-};
+const allOpen = (tickets: Ticket[]) => todayParlays(tickets, tickets, new Date("2099-01-01T12:00:00.000Z"));
 {
-  // 9 parlays. Celtics ML on 6 (heavy), Pistons ML and Titans +4.5 on 4 each (watch: 44%).
-  const tickets = Array.from({ length: 9 }, (_, i) => {
-    const n = i + 1;
-    const ls: TicketLeg[] = [];
-    if (n <= 6) ls.push(on(CEL, "MONEYLINE", "Celtics ML"));
-    if (n <= 4) ls.push(on(DET, "MONEYLINE", "Pistons ML"));
-    if (n >= 5 && n <= 8) ls.push(on(TEN, "SPREAD", "Titans +4.5", 4.5));
-    if (n === 9) ls.push(on(DET, "MONEYLINE", "Bulls ML"), on(LAL, "SPREAD", "Nuggets -3.5", -3.5), on(LAL, "TOTAL", "Under 220.5", 220.5), on(MIA, "MONEYLINE", "Magic ML"));
-    return ticket(n, ls);
-  });
-  const legs = [on(CEL, "MONEYLINE", "Celtics ML"), on(TEN, "SPREAD", "Titans +4.5", 4.5), on(DET, "MONEYLINE", "Pistons ML"), on(LAL, "MONEYLINE", "Lakers ML"), on(LAL, "TOTAL", "Over 220.5", 220.5), on(MIA, "MONEYLINE", "Heat ML")];
-  check("9 parlays: the heavy leg named, the watch legs counted, hedges, every unhedged heavy-or-watch card leg", summaryOf(tickets, legs), "You have 9 parlays today, all still open. Heavy on Celtics ML (6 of 9). 2 more to watch. 3 legs are hedged and 1 has partial coverage. Heavy with no hedge: Celtics ML and Titans +4.5.");
-  const e = computeExposure(tickets);
-  check("its bold parts", parlaySummary(allOpen(tickets), e, card(legs))!.flat().filter((p) => p.bold).map((p) => p.text), ["9 parlays", "Celtics ML (6 of 9)", "2 more", "3 legs", "1", "Celtics ML", "Titans +4.5"]);
-  check("Heavy with no hedge names every one, never 'and N more'", summaryOf(tickets, [legs[0], legs[1], on(CEL, "SPREAD", "Celtics -6.5", -6.5)])!.split(". ").pop(), "Heavy with no hedge: Celtics ML, Celtics -6.5 and Titans +4.5.");
-}
-{
-  // The prod case: Stanford +1.5 on 3 of 3, Alabama ML on 2 of 3 - Alabama was never named before.
-  const STAN = { eventId: "stan", leagueName: "NCAAF", homeTeam: "Stanford Cardinal", awayTeam: "Cal Golden Bears", gameTime: "2099-01-01T20:00:00.000Z" };
+  const STAN = { eventId: "stan", leagueName: "NCAAF", homeTeam: "Stanford Cardinal", awayTeam: "California Golden Bears", gameTime: "2099-01-01T20:00:00.000Z" };
   const BAMA = { eventId: "bama", leagueName: "NCAAB", homeTeam: "Iowa Hawkeyes", awayTeam: "Alabama Crimson Tide", gameTime: "2099-01-01T19:00:00.000Z" };
   const st = () => on(STAN, "SPREAD", "Stanford +1.5", 1.5);
   const al = () => on(BAMA, "MONEYLINE", "Alabama Crimson Tide ML");
-  const three = [ticket(1, [st(), al()]), ticket(2, [st(), al()]), ticket(3, [st(), on(CEL, "MONEYLINE", "Celtics ML")])];
-  check("every heavy leg is named: Stanford and Alabama", summaryOf(three, [st()]), "You have 3 parlays today, all still open. Heavy on Stanford +1.5 (3 of 3) and Alabama Crimson Tide ML (2 of 3). Heavy with no hedge: Stanford +1.5.");
-  const four = [...three, ticket(4, [al(), on(DET, "MONEYLINE", "Pistons ML")])];
-  check("a tie on parlays: the earlier game first (ranked)", summaryOf(four, [])!.split(". ")[1], "Heavy on Alabama Crimson Tide ML (3 of 4) and Stanford +1.5 (3 of 4).");
+  const un = () => on(DET, "TOTAL", "Bulls @ Pistons Under 235.5", 235.5);
 
   // Today's parlays: sent this betting day (ET, 4 AM rollover) or still open. 2:30 AM ET on Dec 22 is still Dec 21.
   const now = new Date("2026-12-22T08:00:00.000Z"); // 3:00 AM ET Dec 22: betting day Dec 21
   const sent = (n: number, at: string, legs: TicketLeg[]): Ticket => ({ ...ticket(n, legs), sentAt: at });
-  const lostAl = () => ({ ...al(), pickId: "p-al" });
-  const pending = () => ({ ...st(), pickId: "p-st" });
-  const old = sent(1, "2026-12-20T17:00:00.000Z", [pending(), lostAl()]); // yesterday, settled: out
-  const carried = sent(2, "2026-12-20T23:54:00.000Z", [pending()]); // yesterday, still open: in
-  const day = [3, 4, 5, 6].map((n) => sent(n, `2026-12-21T1${n}:00:00.000Z`, [pending(), lostAl()])); // today, lost: in
-  const late = sent(7, "2026-12-22T07:30:00.000Z", [pending(), on(CEL, "MONEYLINE", "Celtics ML")]); // 2:30 AM ET: in
+  const old = sent(1, "2026-12-20T17:00:00.000Z", [st(), al()]); // yesterday, settled: out
+  const carried = sent(2, "2026-12-20T23:54:00.000Z", [st()]); // yesterday, still open: in
+  const day = [3, 4, 5, 6].map((n) => sent(n, `2026-12-21T1${n}:00:00.000Z`, [st(), al(), ...(n <= 4 ? [un()] : [])])); // today (lost ones too): in
+  const late = sent(7, "2026-12-22T07:30:00.000Z", [st(), on(CEL, "MONEYLINE", "Celtics ML")]); // 2:30 AM ET: in
   const tickets = [old, carried, ...day, late];
   const open = [carried, late];
   check("today's tickets: today's (lost ones too), a late-night one, and an older one still open", todaysTickets(tickets, open, now).map((t) => t.number), [2, 3, 4, 5, 6, 7]);
   check("the rollover hour is 4 AM ET", TODAY_ROLLOVER_HOUR, 4);
-  const src = { pickStatuses: { "p-al": "LOSS", "p-st": "PENDING" } };
-  const today = todayParlays(tickets, open, src, now);
-  check("counts: 6 today, 2 open", [today.total, today.open], [6, 2]);
-  const sum = parlaySummary(today, computeExposure(open), [])!;
-  check("lost parlays keep counting", summaryText(sum), "You have 6 parlays today, 2 still open. Heavy on Stanford +1.5 (6 of 6) and Alabama Crimson Tide ML (4 of 6).");
-  const { bars } = exposureBars(today);
-  check("bars: legs on 2+ of today's parlays, sized by share, toned, with a decided result", bars.map((r) => [r.label, r.text, r.pct, r.tone, r.result]), [
-    ["Stanford +1.5", "6 of 6", 100, "HEAVY", null],
-    ["Alabama Crimson Tide ML", "4 of 6", 67, "HEAVY", "LOSS"],
+  const today = todayParlays(tickets, open, now);
+  check("tiles: 6 parlays today, 2 still open", [today.total, today.open], [6, 2]);
+  const used = usedLegs(today);
+  check("used legs: on 2+ of today's parlays, most first, heavy over half", used.map((l) => [l.label, l.count, l.of, l.heavy]), [
+    ["Stanford +1.5", 6, 6, true],
+    ["Alabama Crimson Tide ML", 4, 6, true],
+    ["Bulls @ Pistons Under 235.5", 2, 6, false],
   ]);
-  check("a result shows once every line agrees; mixed is none", [BAR_RESULT_TEXT.LOSS, BAR_RESULT_TEXT.WIN, BAR_RESULT_TEXT.PUSH], ["Lost", "Won", "Push"]);
-  const mixed = todayParlays([sent(1, "2026-12-21T15:00:00.000Z", [{ ...al(), pickId: "a" }]), sent(2, "2026-12-21T16:00:00.000Z", [{ ...al(), pickId: "b" }])], [], { pickStatuses: { a: "LOSS", b: "WIN" } }, now);
-  check("two legs of one key, one lost and one won: no result", Object.values(mixed.results), [null]);
-  const none = parlaySummary(todayParlays(day, [], src, now), computeExposure([]), [])!;
-  check("every parlay settled: none still open", summaryText(none).split(". ")[0], "You have 4 parlays today, none still open");
-}
-{
-  const ml = (g: typeof CEL, d: string) => on(g, "MONEYLINE", d);
-  check("under 2 of today's parlays: no summary", [parlaySummary(allOpen([]), computeExposure([]), []), parlaySummary(allOpen([ticket(1, [ml(CEL, "Celtics ML")])]), computeExposure([]), [])], [null, null]);
-  check("SUMMARY_MIN_PARLAYS is 2", SUMMARY_MIN_PARLAYS, 2);
-  check("2 parlays, nothing on both: one sentence", summaryOf([ticket(1, [ml(CEL, "Celtics ML")]), ticket(2, [ml(DET, "Pistons ML")])], []), "You have 2 parlays today, all still open.");
-  const five = (legsFor: (n: number) => TicketLeg[]) => [1, 2, 3, 4, 5].map((n) => ticket(n, legsFor(n)));
-  check("watch only (2 of 5 each): counted, not named", summaryOf(five((n) => (n <= 2 ? [ml(CEL, "Celtics ML")] : n <= 4 ? [ml(DET, "Pistons ML")] : [ml(MIA, "Heat ML")])), []), "You have 5 parlays today, all still open. 2 legs to watch.");
-  check("one total at different lines is one leg, named at every line", summaryOf(five((n) => (n <= 3 ? [on(CEL, "TOTAL", "Over 215.5", 215.5 + (n === 3 ? 1 : 0))] : [ml(DET, "Pistons ML")])), []), "You have 5 parlays today, all still open. Heavy on Over 215.5 / 216.5 (3 of 5). 1 more to watch.");
-  check("a prop on most parlays is a heavy leg too", summaryOf(five((n) => (n <= 4 ? [on(CEL, "PLAYER_PROP", "Jayson Tatum over 26.5 points", 26.5)] : [ml(DET, "Pistons ML")])), []), "You have 5 parlays today, all still open. Heavy on Jayson Tatum over 26.5 points (4 of 5).");
-  // Hedge sentence wording: Bulls ML on #1, #2 (hedges Pistons ML); Nuggets -3.5 on #3 (partial against Lakers ML).
-  const hedgeTickets = [ticket(1, [ml(DET, "Bulls ML"), on(MIA, "MONEYLINE", "Magic ML")]), ticket(2, [ml(DET, "Bulls ML")]), ticket(3, [on(LAL, "SPREAD", "Nuggets -3.5", -3.5), on(CEL, "SPREAD", "Knicks -2.5", -2.5)])];
-  const third = (ls: TicketLeg[]) => summaryOf(hedgeTickets, ls)!.replace(/^You have 3 parlays today, all still open\. Heavy on Bulls ML \(2 of 3\)\.\s?/, "");
-  check("1 hedged only: singular", third([ml(DET, "Pistons ML")]), "1 leg is hedged.");
-  check("2 hedged only: plural", third([ml(DET, "Pistons ML"), ml(MIA, "Heat ML")]), "2 legs are hedged.");
-  check("1 partial only", third([ml(LAL, "Lakers ML")]), "1 leg has partial coverage.");
-  check("2 partial only", third([ml(LAL, "Lakers ML"), ml(CEL, "Celtics ML")]), "2 legs have partial coverage.");
-  check("1 and 1", third([ml(DET, "Pistons ML"), ml(LAL, "Lakers ML")]), "1 leg is hedged and 1 has partial coverage.");
-  check("2 and 2", third([ml(DET, "Pistons ML"), ml(MIA, "Heat ML"), ml(LAL, "Lakers ML"), ml(CEL, "Celtics ML")]), "2 legs are hedged and 2 have partial coverage.");
-  check("1 and 1: bold parts", parlaySummary(allOpen(hedgeTickets), computeExposure(hedgeTickets), card([ml(DET, "Pistons ML"), ml(LAL, "Lakers ML")]))!.flat().filter((p) => p.bold).map((p) => p.text), ["3 parlays", "Bulls ML (2 of 3)", "1 leg", "1"]);
-  check("nothing hedged: no hedge sentence", third([on(TEN, "MONEYLINE", "Titans ML")]), "");
-  // Hedges are against OPEN parlays only: a settled parlay's Bulls ML hedges nothing.
-  const settledHedge = parlaySummary(allOpen(hedgeTickets), computeExposure([hedgeTickets[2]]), card([ml(DET, "Pistons ML")]))!;
-  check("a hedge on a settled parlay doesn't count", summaryText(settledHedge).includes("hedged"), false);
-  // Team lines go under the bars: Celtics ML on #1, #2 and Celtics -4.5 on #3 -> Celtics (ML + spread) on 3 of 4.
-  const team = [ticket(1, [ml(CEL, "Celtics ML")]), ticket(2, [ml(CEL, "Celtics ML")]), ticket(3, [on(CEL, "SPREAD", "Celtics -4.5", -4.5)]), ticket(4, [ml(DET, "Pistons ML")])];
-  const tb = exposureBars(allOpen(team));
-  check("bars: only legs on 2+ parlays; the Team line under them", [tb.bars.map((r) => [r.label, r.tone]), tb.teamLines], [[["Celtics ML", "WATCH"]], ["Boston Celtics (ML + spread) is on 3 of 4 parlays."]]);
-  check("BAR_ROWS_SHOWN is 10", BAR_ROWS_SHOWN, 10);
+  check("chip logos follow the leg tiles: the side's team, both teams for a total", used.map((l) => l.logo.teamGroup), ["HOME", "AWAY", "TOTALS"]);
+  check("a prop shows the league mark", logoPickOf(asBet(on(CEL, "PLAYER_PROP", "Jayson Tatum over 26.5 points", 26.5))).teamGroup, "OTHER");
+  check("MOST_USED_SHOWN 3, BAR_ROWS_SHOWN 10, shown from 1 parlay", [MOST_USED_SHOWN, BAR_ROWS_SHOWN, SUMMARY_MIN_PARLAYS], [3, 10, 1]);
+
+  // Eligible picks used: distinct legs among the eligible picks that are on today's parlays.
+  const pick = (gameId: string, home: string, away: string, betType: string, detail: string, line: number | null) =>
+    ({ gameId, leagueName: "NCAAF", homeTeam: home, awayTeam: away, gameTime: STAN.gameTime, betType, period: "FULL_GAME", rawBetDetail: detail, line });
+  const eligible = [
+    pick("stan", STAN.homeTeam, STAN.awayTeam, "SPREAD", "Stanford +1.5", 1.5),
+    pick("stan", STAN.homeTeam, STAN.awayTeam, "SPREAD", "Stanford +2.5", 2.5), // another capper, another line: the same leg
+    { ...pick("bama", BAMA.homeTeam, BAMA.awayTeam, "MONEYLINE", "Alabama Crimson Tide ML", null), leagueName: "NCAAB", gameTime: BAMA.gameTime },
+    pick("stan", STAN.homeTeam, STAN.awayTeam, "TOTAL", "Over 44.5", 44.5), // not used
+  ];
+  check("eligible: 2 of 3 legs used (two lines of Stanford are one leg)", eligibleUse(today, eligible), { used: 2, eligible: 3 });
+  check("eligible unknown: null", eligibleUse(today, null), null);
+  check("nothing eligible: 0 of 0", eligibleUse(today, []), { used: 0, eligible: 0 });
+
+  // The bars' colour.
+  check("heat: 2 of 7 is 0, 7 of 7 is 1, halfway is 0.5; with 2 parlays both is 1", [heatRatio(2, 7), heatRatio(7, 7), heatRatio(4.5, 7), heatRatio(2, 2)], [0, 1, 0.5, 1]);
+  check("a light leg is green, with no yellow", heatFill(2, 7), "linear-gradient(90deg, #bbf7d0 0%, #22c55e 100%, #22c55e 100%)");
+  check("a leg on every parlay ends red, through yellow", heatFill(7, 7), "linear-gradient(90deg, #bbf7d0 0%, #22c55e 15%, #facc15 55%, #dc2626 100%)");
+  check("a leg midway ends yellow", heatFill(4.5, 7).endsWith("#facc15 100%)"), true);
 }
 
 // --- the notice: more than half of the tickets after sending ---
@@ -284,7 +239,7 @@ const slotsSum = (e: ReturnType<typeof computeExposure>) => slotSegments(e).redu
 
 // --- without a provider the components render nothing (the generator's tests mount them bare) ---
 check("ExposureTags bare", renderToStaticMarkup(React.createElement(ExposureTags, { bet: cand("MONEYLINE", "Bears ML") })), "");
-check("ParlaySummary bare", renderToStaticMarkup(React.createElement(ParlaySummary, { legs: [] })), "");
+check("ParlaySummary bare", renderToStaticMarkup(React.createElement(ParlaySummary, {})), "");
 check("BadgeLegend bare", renderToStaticMarkup(React.createElement(BadgeLegend)), "");
 check("HeavyIfSentNotice bare", renderToStaticMarkup(React.createElement(HeavyIfSentNotice, { legs: [] })), "");
 check("SaveFooter bare", renderToStaticMarkup(React.createElement(SaveFooter)), "");
@@ -308,11 +263,15 @@ check("SaveFooter bare", renderToStaticMarkup(React.createElement(SaveFooter)), 
   check("Heavy on one side renders with a same-side sibling, in purple", [withSibling.includes("Heavy on one side"), withSibling.includes("border-[#cfbdf5] bg-[#efe8fd] text-[#6d3fd1]")], [true, true]);
   const fresh = inCtx(React.createElement(ExposureTags, { bet: cand("TOTAL", "Over 44.5", 44.5) }));
   check("New renders pink", fresh.includes("bg-[#fde7f2] text-[#b4236b]") && fresh.includes(">New<"), true);
-  const sum = inCtx(React.createElement(ParlaySummary, { legs: [{ bet: cand("MONEYLINE", "Bears ML"), label: "Bears ML" }] }));
-  check("the summary renders with 3 parlays: label, bold count", [sum.includes("data-parlay-summary"), sum.includes("Parlay summary"), /<strong[^>]*>3 parlays<\/strong>/.test(sum), sum.replace(/<[^>]+>/g, "").includes("You have 3 parlays today, all still open. Heavy on Bears ML (2 of 3). 1 leg has partial coverage.")], [true, true, true, true]);
-  check("the summary's Expand starts closed: no bars until pressed", [sum.includes("data-summary-expand"), sum.includes('aria-expanded="false"'), sum.includes(">Expand</button>"), sum.includes("data-exposure-bars")], [true, true, true, false]);
-  const barsHtml = renderToStaticMarkup(React.createElement(ExposureBars, { today: allOpen(tickets), onOpenPanel: () => undefined }));
-  check("the bars render a row per leg on 2+ parlays, the legend line and Open full My Parlays", [barsHtml.includes("Bears ML"), barsHtml.includes("2 of 3"), barsHtml.includes('data-bar-tone="HEAVY"'), barsHtml.includes("width:67%"), barsHtml.includes("Red: on more than half"), barsHtml.includes(">Open full My Parlays</button>")], [true, true, true, true, true, true]);
+  const eligible = [boardBet({ gameId: G.eventId, leagueName: "NFL", homeTeam: G.homeTeam, awayTeam: G.awayTeam, gameTime: G.gameTime, betType: "MONEYLINE", period: "FULL_GAME", rawBetDetail: "Bears ML", line: null })].map((b) => ({ gameId: b.eventId, leagueName: b.leagueName, homeTeam: b.homeTeam, awayTeam: b.awayTeam, gameTime: b.gameTime, betType: b.betType, period: b.period, rawBetDetail: b.betDetail, line: b.line }));
+  const sum = inCtx(React.createElement(ParlaySummary, { eligible }));
+  const text = sum.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+  check("the summary renders: title, the three tiles", [sum.includes("data-parlay-summary"), text.includes("Parlay Summary"), text.includes("3 Parlays today"), text.includes("3 Still open"), text.includes("1 /1 Eligible picks used")], [true, true, true, true, true]);
+  check("Most used today: Bears ML on 2 of 3, a heavy (red) count, one chip; no headline sentence", [text.includes("Most used today"), (sum.match(/data-used-chip/g) ?? []).length, text.includes("Bears ML 2 of 3"), sum.includes("text-[#dc2626]"), text.includes("You have")], [true, 1, true, true, false]);
+  check("the summary's Expand starts closed: no bars until pressed", [sum.includes("data-summary-expand"), sum.includes('aria-expanded="false"'), text.includes("Expand"), sum.includes("data-exposure-bars")], [true, true, true, false]);
+  check("no eligible list: the tile shows a dash", inCtx(React.createElement(ParlaySummary, {})).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").includes("– Eligible picks used"), true);
+  const barsHtml = renderToStaticMarkup(React.createElement(ExposureBars, { legs: usedLegs(allOpen(tickets)), onOpenPanel: () => undefined }));
+  check("the bars: a row per leg on 2+ parlays with its count and gradient, Open My Parlays; no tags or legend", [barsHtml.includes("Bears ML"), barsHtml.includes("2 of 3"), barsHtml.includes("width:67%"), barsHtml.includes("linear-gradient"), barsHtml.includes(">Open My Parlays</button>"), /Lost|Won|Red:/.test(barsHtml)], [true, true, true, true, true, false]);
   check("the Legend button renders closed (opens only on a click or tap)", [inCtx(React.createElement(BadgeLegend)).includes(">Legend</button>"), inCtx(React.createElement(BadgeLegend)).includes("data-badge-legend-panel")], [true, false]);
   check("notice renders", inCtx(React.createElement(HeavyIfSentNotice, { legs: [{ bet: cand("MONEYLINE", "Bears ML"), label: "Bears ML" }] })).includes("would be on 3 of 4 parlays"), true);
   check("footer renders the next number", inCtx(React.createElement(SaveFooter)).includes("parlay #4"), true);
