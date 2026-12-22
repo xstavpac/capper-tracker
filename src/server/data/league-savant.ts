@@ -26,6 +26,7 @@
 //   sv_leagues the leagues the card offers, with their window.
 import { Prisma } from "@prisma/client";
 import { scoreboardSavantGroupsSelect } from "@/server/data/scoreboard-fragments";
+import { asScope, type ViewerScope } from "@/server/data/viewer-scope";
 import { round2 } from "@/server/data/stats";
 import { APP_TIME_ZONE, startOfEasternDay } from "@/lib/dates";
 import {
@@ -55,7 +56,9 @@ const easternMidnight = (day: Prisma.Sql) => Prisma.sql`(${day}::timestamp AT TI
 const isoSeconds = (d: Date) => d.toISOString().slice(0, 19) + "Z";
 
 // Reads the `roster` CTE (capper-panels.ts), so test cappers are left out here as everywhere.
-export function savantCtes(userId: string, now: Date, feeds: readonly SavantFeed[]): [string, Prisma.Sql][] {
+export function savantCtes(who: string | ViewerScope, now: Date, feeds: readonly SavantFeed[]): [string, Prisma.Sql][] {
+  const viewer = asScope(who);
+  const userId = viewer.viewerId;
   const ts = (d: Date) => Prisma.sql`${d.toISOString()}::timestamp`;
   const today = startOfEasternDay(now);
   const todayDay = easternDay(ts(now));
@@ -122,7 +125,7 @@ export function savantCtes(userId: string, now: Date, feeds: readonly SavantFeed
     ],
     // Decided-pick totals per league and roster capper, from the daily scoreboard (scoreboard-fragments.ts) plus the
     // league's and the trend's first part days from picks. An MLP is in no league's record.
-    ["sv_g", scoreboardSavantGroupsSelect({ userId, lookback: new Date(now.getTime() - SAVANT_FEED_LOOKBACK_DAYS * DAY_MS), trend: new Date(now.getTime() - SAVANT_TREND_DAYS * DAY_MS) })],
+    ["sv_g", scoreboardSavantGroupsSelect({ userId, viewer, lookback: new Date(now.getTime() - SAVANT_FEED_LOOKBACK_DAYS * DAY_MS), trend: new Date(now.getTime() - SAVANT_TREND_DAYS * DAY_MS) })],
     [
       "savant",
       Prisma.sql`

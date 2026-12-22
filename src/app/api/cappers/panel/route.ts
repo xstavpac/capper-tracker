@@ -1,5 +1,6 @@
 import { requireUser } from "@/server/auth";
 import { getPanelRows, panelWindowHasGraded } from "@/server/data/cappers-page-aggregates";
+import { getViewerScope, scopeKeyPart } from "@/server/data/viewer-scope";
 import { PANEL_KEYS, PANEL_WINDOWS, type PanelKey, type PanelWindow } from "@/lib/cappers-panels";
 import { cachedByTag } from "@/server/data/cached";
 import { cacheKeys } from "@/lib/cache-keys";
@@ -37,13 +38,16 @@ export async function GET(request: Request) {
   if (!limit.ok) return rateLimitResponse(limit.retryAfterSeconds);
 
   const userId = user.id;
-  const rows = await cachedByTag(cacheKeys.cappersPanel(userId, panel!, window!), PANEL_REVALIDATE_SECONDS, () =>
-    getPanelRows({ userId, panel: panel as PanelKey, window: window as PanelWindow })
+  // A private client under live reads also reads the source's picks (viewer-scope.ts); its entries get their own key.
+  const viewer = await getViewerScope(userId);
+  const sk = scopeKeyPart(viewer);
+  const rows = await cachedByTag(cacheKeys.cappersPanel(userId, panel!, window! + sk), PANEL_REVALIDATE_SECONDS, () =>
+    getPanelRows({ userId, viewer, panel: panel as PanelKey, window: window as PanelWindow })
   );
   const graded =
     rows.length === 0 && ((window === "yesterday" && panel !== "active") || (window === "today" && panel === "winners"))
-      ? await cachedByTag(cacheKeys.cappersPanel(userId, panel!, window + ":graded"), PANEL_REVALIDATE_SECONDS, () =>
-          panelWindowHasGraded({ userId, panel: panel as PanelKey, window: window as PanelWindow })
+      ? await cachedByTag(cacheKeys.cappersPanel(userId, panel!, window + ":graded" + sk), PANEL_REVALIDATE_SECONDS, () =>
+          panelWindowHasGraded({ userId, viewer, panel: panel as PanelKey, window: window as PanelWindow })
         )
       : undefined;
   return Response.json({ rows, graded }, { headers: { "cache-control": "private, no-store" } });

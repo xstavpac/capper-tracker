@@ -38,6 +38,7 @@ import {
   zeroOddsWinUnitsWon,
 } from "@/server/data/capper-list-aggregates";
 import { UNITS_CHART_MAX_POINTS, downsampleUnitsChart } from "@/server/data/units-chart-downsample";
+import { capperNameSql, capperScopeSql, pickScopeSql, scopeOf, type ViewerScope } from "@/server/data/viewer-scope";
 import { betTypeLabel, chipSetsBySport, DEFAULT_CHIP_SET, round2, type ScorecardWindow, type SeriesPick, type UnitsChartPoint } from "@/server/data/stats";
 
 // ---------------------------------------------------------------------------
@@ -139,6 +140,7 @@ export function tileSetFilter(): Prisma.Sql {
 // sums as well (the capper page; a WIN at odds = 0 adds nothing, as WIN_UNITS is NULL there).
 export function categoryTilesSelect(scope: {
   userId: string;
+  viewer?: ViewerScope;
   capperId?: string;
   groupBySport?: boolean;
   chipSet?: string[];
@@ -171,7 +173,7 @@ export function categoryTilesSelect(scope: {
     FROM picks p
     JOIN w ON ${IN_WINDOW}
     ${sportJoin}
-    WHERE p."userId" = ${scope.userId} ${capper}
+    WHERE ${pickScopeSql(scopeOf(scope))} ${capper}
       AND p.status IN ('WIN', 'LOSS', 'PUSH')
       AND p.category IS NOT NULL
       ${chips}
@@ -208,12 +210,12 @@ export type SportFirstKeyRow = { sport: string; firstKey: string };
 // desc with a stable sort, so ties keep first-appearance order over `picks` - i.e. this
 // key. A separate fragment (not a column of the tile rows) because the tile rows are
 // decided-only and window-filtered while first appearance is not (design doc §3.b).
-export function sportFirstKeysSelect(scope: { userId: string; capperId: string }): Prisma.Sql {
+export function sportFirstKeysSelect(scope: { userId: string; viewer?: ViewerScope; capperId: string }): Prisma.Sql {
   return Prisma.sql`
     SELECT s.name AS "sport", min(${CHRONO_KEY}) AS "firstKey"
     FROM picks p
     JOIN sports s ON s.id = p."sportId"
-    WHERE p."userId" = ${scope.userId} AND p."capperId" = ${scope.capperId} AND p."betType" <> 'MLP' -- an MLP is in no league tab
+    WHERE ${pickScopeSql(scopeOf(scope))} AND p."capperId" = ${scope.capperId} AND p."betType" <> 'MLP' -- an MLP is in no league tab
     GROUP BY s.name
   `;
 }
@@ -251,7 +253,7 @@ export type UnitsSeriesRow = {
 // substitutes JS's poison from the first flagged row on). If ANY row in scope is flagged the
 // SQL downsample is skipped and the full series comes back, for JS downsampleUnitsChart.
 // Unreachable while odds = 0 rows number zero (both creators reject them); Q6 decided no CHECK.
-export function unitsSeriesSelect(scope: { userId: string; capperId?: string }): Prisma.Sql {
+export function unitsSeriesSelect(scope: { userId: string; viewer?: ViewerScope; capperId?: string }): Prisma.Sql {
   const capper = scope.capperId ? Prisma.sql`AND p."capperId" = ${scope.capperId}` : Prisma.empty;
   return Prisma.sql`
     -- s is read once (by c), so it is inlined; only c, which three CTEs read, is materialized.
@@ -266,7 +268,7 @@ export function unitsSeriesSelect(scope: { userId: string; capperId?: string }):
                              THEN (CASE WHEN p.units > 0 THEN 1 WHEN p.units < 0 THEN 2 ELSE 4 END)
                              ELSE 0 END) OVER o, 0)::int AS flags
       FROM picks p
-      WHERE p."userId" = ${scope.userId} ${capper} AND p.status IN ('WIN', 'LOSS', 'PUSH')
+      WHERE ${pickScopeSql(scopeOf(scope))} ${capper} AND p.status IN ('WIN', 'LOSS', 'PUSH')
       WINDOW o AS (ORDER BY ${ORDER} ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)
     ),
     c AS MATERIALIZED (
@@ -348,7 +350,7 @@ function unitsSeriesRowsFromBundle(rows: unknown[]): UnitsSeriesRow[] {
 export { unitsSeriesRowsFromBundle };
 
 // Standalone execution (tests, the parity harness). Pages will use the bundle instead.
-export async function queryUnitsSeries(scope: { userId: string; capperId?: string }): Promise<UnitsSeriesRow[]> {
+export async function queryUnitsSeries(scope: { userId: string; viewer?: ViewerScope; capperId?: string }): Promise<UnitsSeriesRow[]> {
   const rows = await prisma.$queryRaw<UnitsSeriesRow[]>(unitsSeriesSelect(scope));
   return rows.map((r) => ({ idx: Number(r.idx), t: Number(r.t), run: r.run, flags: Number(r.flags) }));
 }
@@ -375,15 +377,15 @@ export type DashboardRecentRow = {
 
 // Newest `limit` picks (any status), no relations besides the capper's name: exactly the
 // columns formatPickLabel plus the dashboard row read.
-export function dashboardRecentPicksSelect(scope: { userId: string; limit?: number }): Prisma.Sql {
+export function dashboardRecentPicksSelect(scope: { userId: string; viewer?: ViewerScope; limit?: number }): Prisma.Sql {
   return Prisma.sql`
     SELECT row_number() OVER (ORDER BY ${ORDER_DESC})::int AS "rn",
            p.id AS "id", p."awayTeam" AS "awayTeam", p."homeTeam" AS "homeTeam",
            p."betDetail" AS "betDetail", p."betType"::text AS "betType", p.line AS "line",
-           p.status::text AS "status", p.units AS "units", c.name AS "capperName"
+           p.status::text AS "status", p.units AS "units", ${scopeOf(scope).shared ? capperNameSql(scopeOf(scope), "c") : Prisma.sql`c.name`} AS "capperName"
     FROM picks p
     JOIN cappers c ON c.id = p."capperId"
-    WHERE p."userId" = ${scope.userId}
+    WHERE ${pickScopeSql(scopeOf(scope))}
     ORDER BY ${ORDER_DESC}
     LIMIT ${scope.limit ?? DASHBOARD_RECENT_PICKS}::int
   `;
@@ -436,6 +438,7 @@ const EV_BADGE_SQL = Prisma.sql`CASE WHEN p."evStatus" IN ('positive', 'confirme
 // the overall newest `overall` (the no-tab fallback); JS picks the right list. All statuses.
 export function capperRecentPicksSelect(scope: {
   userId: string;
+  viewer?: ViewerScope;
   capperId: string;
   perSport?: number;
   overall?: number;
@@ -454,7 +457,7 @@ export function capperRecentPicksSelect(scope: {
              ${EV_BADGE_SQL}
       FROM picks p
       JOIN sports s ON s.id = p."sportId"
-      WHERE p."userId" = ${scope.userId} AND p."capperId" = ${scope.capperId}
+      WHERE ${pickScopeSql(scopeOf(scope))} AND p."capperId" = ${scope.capperId}
     ) r
     WHERE r."rs" <= ${perSport}::int OR r."ra" <= ${overall}::int
   `;
@@ -486,6 +489,7 @@ export type CapperRecentListRow = Omit<CapperRecentRow, "rs" | "ra">;
 // instants (capperRecentPicksRange), not the `w` CTE: the list's window has no gradedAt gate.
 export function capperRecentListSelect(scope: {
   userId: string;
+  viewer?: ViewerScope;
   capperId: string;
   sport?: string;
   range: { start: Date; end: Date } | null;
@@ -505,7 +509,7 @@ export function capperRecentListSelect(scope: {
            ${EV_BADGE_SQL}
     FROM picks p
     JOIN sports s ON s.id = p."sportId"
-    WHERE p."userId" = ${scope.userId} AND p."capperId" = ${scope.capperId} ${sport} ${range}
+    WHERE ${pickScopeSql(scopeOf(scope))} AND p."capperId" = ${scope.capperId} ${sport} ${range}
     ORDER BY ${ORDER_DESC}
     LIMIT ${scope.limit}::int
   `;
@@ -530,12 +534,12 @@ export type PendingCounts = { pending: number; stale: number };
 
 // `staleCutoff` is bound from the same `now` the caller uses (now - 24 h): stale is
 // PENDING with gameTime strictly before it, as computeDashboardSummary filters.
-export function pendingCountsSelect(scope: { userId: string; staleCutoff: Date }): Prisma.Sql {
+export function pendingCountsSelect(scope: { userId: string; viewer?: ViewerScope; staleCutoff: Date }): Prisma.Sql {
   return Prisma.sql`
     SELECT count(*)::int AS "pending",
            (count(*) FILTER (WHERE p."gameTime" < ${scope.staleCutoff.toISOString()}::timestamp))::int AS "stale"
     FROM picks p
-    WHERE p."userId" = ${scope.userId} AND p.status = 'PENDING'
+    WHERE ${pickScopeSql(scopeOf(scope))} AND p.status = 'PENDING'
   `;
 }
 
@@ -557,7 +561,7 @@ const WEEK_SECONDS = 7 * 86400;
 // `weekEdges` are the weeks' boundaries (length weeks + 1, oldest first): "posted<i>" counts the picks of any status
 // whose datePosted is in [edges[i], edges[i + 1]) - the rows weeklyTrendSelect's own 'posted' read produces. datePosted
 // has no index, and this scan reads every pick's heap tuple anyway.
-export function dashboardScanSelect(scope: { userId: string; weekEdges: Date[] }): Prisma.Sql {
+export function dashboardScanSelect(scope: { userId: string; viewer?: ViewerScope; weekEdges: Date[] }): Prisma.Sql {
   const posted = Prisma.join(
     scope.weekEdges.slice(0, -1).map(
       (e, i) =>
@@ -576,7 +580,7 @@ export function dashboardScanSelect(scope: { userId: string; weekEdges: Date[] }
       COALESCE(bit_or(CASE WHEN p.units > 0 THEN 1 WHEN p.units < 0 THEN 2 ELSE 4 END) FILTER (WHERE p.status = 'WIN' AND p.odds = 0), 0)::int AS "zeroOddsWinFlags",
       ${posted}
     FROM picks p
-    WHERE p."userId" = ${scope.userId}
+    WHERE ${pickScopeSql(scopeOf(scope))}
     HAVING count(*) > 0
   `;
 }
@@ -598,7 +602,7 @@ export function dashboardTotalsFromScanSelect(scan: string): Prisma.Sql {
 // `postedFrom` names a CTE built by dashboardScanSelect (same `start`, `now`): the 'posted' rows then come from the
 // per-week counts that scan already took while reading every pick, instead of a second read of the user's picks
 // (datePosted has no index). Same rows either way: a week appears only if it holds a pick.
-export function weeklyTrendSelect(scope: { userId: string; start: Date; now: Date; postedFrom?: { cte: string; weeks: number } }): Prisma.Sql {
+export function weeklyTrendSelect(scope: { userId: string; viewer?: ViewerScope; start: Date; now: Date; postedFrom?: { cte: string; weeks: number } }): Prisma.Sql {
   const t0 = Prisma.sql`${scope.start.toISOString()}::timestamp`;
   const t1 = Prisma.sql`${scope.now.toISOString()}::timestamp`;
   const week = (col: string) => Prisma.sql`floor(extract(epoch FROM p.${Prisma.raw(col)} - ${t0}) / ${WEEK_SECONDS}::int)::int`;
@@ -617,7 +621,7 @@ export function weeklyTrendSelect(scope: { userId: string; start: Date; now: Dat
     FROM (
       SELECT ${week('"datePosted"')} AS wk
       FROM picks p
-      WHERE p."userId" = ${scope.userId} AND p."datePosted" >= ${t0} AND p."datePosted" < ${t1}
+      WHERE ${pickScopeSql(scopeOf(scope))} AND p."datePosted" >= ${t0} AND p."datePosted" < ${t1}
     ) x
     GROUP BY x.wk`;
   return Prisma.sql`
@@ -631,7 +635,7 @@ export function weeklyTrendSelect(scope: { userId: string; start: Date; now: Dat
     FROM (
       SELECT ${week('"gameTime"')} AS wk, p.status::text AS st, p.units, p.odds, ${WIN_UNITS} AS win_units
       FROM picks p
-      WHERE p."userId" = ${scope.userId} AND p.status IN ('WIN', 'LOSS', 'PUSH') AND p."gameTime" >= ${t0} AND p."gameTime" < ${t1}
+      WHERE ${pickScopeSql(scopeOf(scope))} AND p.status IN ('WIN', 'LOSS', 'PUSH') AND p."gameTime" >= ${t0} AND p."gameTime" < ${t1}
     ) x
     GROUP BY x.wk
   `;
@@ -640,15 +644,15 @@ export function weeklyTrendSelect(scope: { userId: string; start: Date; now: Dat
 // The roster as /cappers counts it (test cappers left out): its size now, how many were added
 // since `monthAgo`, and its size at each of `weekEnds` (the CURRENT roster by date added -
 // deleted / merged cappers leave no history). Always exactly one row.
-export function rosterTrendSelect(scope: { userId: string; weekEnds: Date[]; monthAgo: Date }): Prisma.Sql {
+export function rosterTrendSelect(scope: { userId: string; viewer?: ViewerScope; weekEnds: Date[]; monthAgo: Date }): Prisma.Sql {
   const ends = Prisma.join(scope.weekEnds.map((d, i) => Prisma.sql`(${i}::int, ${d.toISOString()}::timestamp)`));
   return Prisma.sql`
     SELECT count(*)::int AS "count",
            (count(*) FILTER (WHERE c."createdAt" >= ${scope.monthAgo.toISOString()}::timestamp))::int AS "newMonth",
-           (SELECT jsonb_agg((SELECT count(*) FROM cappers r WHERE r."userId" = ${scope.userId} AND NOT r."isTest" AND r."createdAt" < e.t)::int ORDER BY e.k)
+           (SELECT jsonb_agg((SELECT count(*) FROM cappers r WHERE ${capperScopeSql(scopeOf(scope), "r")} AND NOT r."isTest" AND r."createdAt" < e.t)::int ORDER BY e.k)
             FROM (VALUES ${ends}) e(k, t)) AS "tracked"
     FROM cappers c
-    WHERE c."userId" = ${scope.userId} AND NOT c."isTest"
+    WHERE ${capperScopeSql(scopeOf(scope), "c")} AND NOT c."isTest"
   `;
 }
 
@@ -714,7 +718,7 @@ export type NarrowSeriesPick = SeriesPick & { sport: { name: string } };
 // timestamp(3)); PENDING/CANCELLED are excluded because no consumer reads them (recents
 // and the "any status" counts come from other blocks). No betDetail, teams, notes,
 // category etc. - nothing a series consumer never touches.
-export function decidedSeriesSelect(scope: { userId: string; capperId: string }): Prisma.Sql {
+export function decidedSeriesSelect(scope: { userId: string; viewer?: ViewerScope; capperId: string }): Prisma.Sql {
   return Prisma.sql`
     SELECT p.id AS "id",
            round(extract(epoch FROM p."createdAt") * 1000)::bigint AS "createdAt",
@@ -725,7 +729,7 @@ export function decidedSeriesSelect(scope: { userId: string; capperId: string })
            CASE WHEN p."betType" = 'MLP' THEN '' ELSE s.name END AS "sport"
     FROM picks p
     JOIN sports s ON s.id = p."sportId"
-    WHERE p."userId" = ${scope.userId} AND p."capperId" = ${scope.capperId}
+    WHERE ${pickScopeSql(scopeOf(scope))} AND p."capperId" = ${scope.capperId}
       AND p.status IN ('WIN', 'LOSS', 'PUSH')
     ORDER BY ${ORDER}
   `;
@@ -750,14 +754,14 @@ export type CapperPickMeta = { count: number; pending: number; trackedSinceMs: n
 // Design doc §4.2: tracked-since / last-pick / pick count over ALL of the capper's picks (every
 // status - the decided series cannot supply these). One row always (an aggregate with no GROUP BY);
 // count = associatedPickCount, pending = its PENDING picks, min/max are datePosted as epoch ms (NULL when the capper has no picks).
-export function capperPickMetaSelect(scope: { userId: string; capperId: string }): Prisma.Sql {
+export function capperPickMetaSelect(scope: { userId: string; viewer?: ViewerScope; capperId: string }): Prisma.Sql {
   return Prisma.sql`
     SELECT count(*)::int AS "count",
            (count(*) FILTER (WHERE p.status = 'PENDING'))::int AS "pending",
            round(extract(epoch FROM min(p."datePosted")) * 1000)::bigint AS "trackedSince",
            round(extract(epoch FROM max(p."datePosted")) * 1000)::bigint AS "lastPick"
     FROM picks p
-    WHERE p."userId" = ${scope.userId} AND p."capperId" = ${scope.capperId}
+    WHERE ${pickScopeSql(scopeOf(scope))} AND p."capperId" = ${scope.capperId}
   `;
 }
 
@@ -771,6 +775,6 @@ export function capperPickMetaFromBundle(rows: unknown[]): CapperPickMeta {
   };
 }
 
-export async function queryDecidedSeries(scope: { userId: string; capperId: string }): Promise<NarrowSeriesPick[]> {
+export async function queryDecidedSeries(scope: { userId: string; viewer?: ViewerScope; capperId: string }): Promise<NarrowSeriesPick[]> {
   return narrowSeriesFromRows(await prisma.$queryRaw<NarrowSeriesRow[]>(decidedSeriesSelect(scope)));
 }

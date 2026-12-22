@@ -40,6 +40,7 @@ import {
 import { getCappersForUser } from "@/server/data/cappers";
 import { cachedByTag } from "@/server/data/cached";
 import { cacheKeys } from "@/lib/cache-keys";
+import { getViewerScope, scopeKeyPart, scopeTags } from "@/server/data/viewer-scope";
 
 // SportCategoryPanelData / CategoryLeaderboardEntry come from stats.ts, not
 // from sport-category-panel-legacy.ts - that file is a parity-test/T2-harness-
@@ -122,13 +123,15 @@ export function specialistTagsFromCandidateRows(rows: SpecialistCandidateRow[]):
 // DB Monitor 2026-11-24: ~100 calls/day at ~40 ms each, the top statement by CPU.
 const CATEGORY_PANEL_CACHE_SECONDS = 600;
 
+// A private client under live reads (viewer-scope.ts) also reads the source's picks: own key, the source's tag too.
 export async function getSportCategoryPanelData(userId: string, sportName: string): Promise<SportCategoryPanelData> {
+  const viewer = await getViewerScope(userId);
   const [rows, roster] = await Promise.all([
     cachedByTag(
-      cacheKeys.sportCategoryPanel(userId, sportName),
+      cacheKeys.sportCategoryPanel(userId, sportName) + scopeKeyPart(viewer),
       CATEGORY_PANEL_CACHE_SECONDS,
-      () => queryCategoryPanel({ userId, sportName, chipSet: chipSetForLeague(sportName), minPicks: CATEGORY_LEADERBOARD_MIN_PICKS, limit: CATEGORY_LEADERBOARD_LIMIT }),
-      [cacheKeys.dashboard(userId)]
+      () => queryCategoryPanel({ userId, viewer, sportName, chipSet: chipSetForLeague(sportName), minPicks: CATEGORY_LEADERBOARD_MIN_PICKS, limit: CATEGORY_LEADERBOARD_LIMIT }),
+      viewer.shared ? scopeTags(viewer, cacheKeys.dashboard) : [cacheKeys.dashboard(userId)]
     ),
     getCappersForUser(userId),
   ]);

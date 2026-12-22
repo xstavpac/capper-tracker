@@ -22,7 +22,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { cacheKeys } from "@/lib/cache-keys";
-import { easternDayStart } from "@/lib/dates";
+import { easternDateKey, easternDayStart } from "@/lib/dates";
 import { clientAccess, normalizeClientEmail, PRIVATE_CLIENT_LIVE_READS_FLAG_KEY, PRIVATE_CLIENT_SOURCE_EMAIL } from "@/lib/private-client";
 import { cachedByTag } from "@/server/data/cached";
 import { perRequest } from "@/server/data/user-pick-caches";
@@ -140,6 +140,25 @@ export function pickScopeSql(scope: ViewerScope, alias = "p"): Prisma.Sql {
   return Prisma.sql`((${userId} = ${scope.viewerId} AND NOT ${copy}) OR (${userId} = ${scope.shared.sourceUserId} AND ${gameTime} >= ${scope.shared.from} AND NOT ${copy}))`;
 }
 
+// The scope of a fragment that takes `{ userId, viewer? }`: the viewer's scope when the caller passed one, otherwise
+// the user's own rows (every caller that predates live reads, and every member).
+export function scopeOf(s: { userId: string; viewer?: ViewerScope }): ViewerScope {
+  return s.viewer ?? ownScope(s.userId);
+}
+
+// The WHERE condition on the daily scoreboard (capper_day_records, one row per user x capper x Eastern day x ...) for
+// the same rows pickScopeSql reads, in place of `c."userId" = ${userId}`. A client's window starts on an Eastern
+// midnight (the start of historyFrom), so "the source's picks with gameTime >= from" is exactly "the source's
+// scoreboard rows with day >= historyFrom". The client's own rows are every row of theirs: the scoreboard cannot tell
+// their delivered copies from their own picks, which is why the copies are deleted before the switch goes on
+// (the cleanup step). Own-only scopes produce the old condition byte for byte.
+export function scoreboardScopeSql(scope: ViewerScope, alias = "c"): Prisma.Sql {
+  const userId = col(alias, "userId");
+  if (!scope.shared) return Prisma.sql`${userId} = ${scope.viewerId}`;
+  const day = col(alias, "day");
+  return Prisma.sql`(${userId} = ${scope.viewerId} OR (${userId} = ${scope.shared.sourceUserId} AND ${day} >= ${easternDateKey(scope.shared.from)}::date))`;
+}
+
 // The same rule as a Prisma filter. AND it with the rest of a query's filter (`{ AND: [pickScopeWhere(s), rest] }`)
 // rather than spreading it, so it can never collide with an OR of the caller's own.
 export function pickScopeWhere(scope: ViewerScope): Prisma.PickWhereInput {
@@ -189,6 +208,28 @@ export function capperOwnerSql(scope: ViewerScope, alias = "c"): Prisma.Sql {
   const userId = col(alias, "userId");
   if (!scope.shared) return Prisma.sql`${userId} = ${scope.viewerId}`;
   return Prisma.sql`(${userId} IN (${scope.viewerId}, ${scope.shared.sourceUserId}))`;
+}
+
+// For fragments that take a bare user id or a scope: a bare id is that user's own rows.
+export function asScope(who: string | ViewerScope): ViewerScope {
+  return typeof who === "string" ? ownScope(who) : who;
+}
+
+// The `roster` CTE the /cappers page and the /dashboard panels share: the viewer's non-test cappers with id, name,
+// colorTag, isFavorite (and createdAt). Own-only scopes produce the old text byte for byte. A client's roster adds the
+// source's cappers that have picks in their window (capperScopeSql), with the "(mine)" label on a clashing own name;
+// the source's colour tags and favorites are the source's own choices, so the client sees none of them (null / false).
+export function rosterCteSql(scope: ViewerScope, opts: { createdAt?: boolean } = {}): Prisma.Sql {
+  const createdAt = opts.createdAt ? Prisma.sql`, "createdAt"` : Prisma.empty;
+  if (!scope.shared) {
+    return opts.createdAt
+      ? Prisma.sql`SELECT id, name, "colorTag", "isFavorite", "createdAt" FROM cappers WHERE "userId" = ${scope.viewerId} AND NOT "isTest"`
+      : Prisma.sql`SELECT id, name, "colorTag", "isFavorite" FROM cappers WHERE "userId" = ${scope.viewerId} AND NOT "isTest"`;
+  }
+  const own = Prisma.sql`cappers."userId" = ${scope.viewerId}`;
+  return Prisma.sql`SELECT id, ${capperNameSql(scope, "cappers")} AS name,
+      (CASE WHEN ${own} THEN "colorTag" END) AS "colorTag", (${own} AND "isFavorite") AS "isFavorite"${createdAt}
+    FROM cappers WHERE ${capperScopeSql(scope, "cappers")} AND NOT "isTest"`;
 }
 
 // The suffix on a client's OWN capper whose name matches one of the source's, so the two records read apart.

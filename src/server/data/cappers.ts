@@ -8,6 +8,7 @@ import { normalizeName, duplicateNameDistance } from "@/lib/fuzzy-match";
 import { cacheKeys } from "@/lib/cache-keys";
 import { cachedByTag } from "@/server/data/cached";
 import { getCapperRoster } from "@/server/data/capper-roster";
+import { capperScopeWhere, isSharedRow, OWN_CAPPER_SUFFIX, type ViewerScope } from "@/server/data/viewer-scope";
 import {
   computeStats,
   computeSpecialistTag,
@@ -37,6 +38,26 @@ export async function getCapperById(userId: string, capperId: string) {
   return prisma.capper.findFirst({
     where: { id: capperId, userId },
   });
+}
+
+// The capper a page shows to `viewer`: their own (any field), or - for a private client under live reads - one of the
+// source's cappers that has picks in their window (viewer-scope.ts). A source capper comes back READ-ONLY in spirit:
+// its notes and colour tag are the source's own and are cleared, and `shared` tells the page to offer no edit, merge
+// or favorite. A clashing own name carries the "(mine)" label. Members get exactly getCapperById's row.
+export async function getViewableCapper(viewer: ViewerScope, capperId: string) {
+  if (!viewer.shared) {
+    const own = await getCapperById(viewer.viewerId, capperId);
+    return own ? { ...own, shared: false } : null;
+  }
+  const row = await prisma.capper.findFirst({ where: { AND: [{ id: capperId }, capperScopeWhere(viewer)] } });
+  if (!row) return null;
+  const shared = isSharedRow(viewer, row.userId);
+  if (shared) return { ...row, notes: null, colorTag: null, isFavorite: false, shared: true };
+  const clash = await prisma.capper.findFirst({
+    where: { userId: viewer.shared.sourceUserId, name: { equals: row.name.trim(), mode: "insensitive" } },
+    select: { id: true },
+  });
+  return { ...row, name: clash ? row.name + OWN_CAPPER_SUFFIX : row.name, shared: false };
 }
 
 export async function getPlanStatus(userId: string) {

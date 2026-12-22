@@ -29,6 +29,7 @@ import "server-only";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { SCORECARD_WINDOWS, scorecardWindowRange, type ScorecardWindow } from "@/server/data/stats";
+import { pickScopeSql, scopeOf, type ViewerScope } from "@/server/data/viewer-scope";
 
 export type WindowTotals = {
   // null on the pooled (favorites-collective) variant, which has no per-capper grouping.
@@ -87,6 +88,8 @@ export type CategoryPanelRow = {
 
 export type WindowScope = {
   userId: string;
+  // Whose rows to read (viewer-scope.ts); omitted = the user's own, exactly as before.
+  viewer?: ViewerScope;
   sportName?: string;
   // Restrict to these cappers (the favorites-collective query).
   capperIds?: string[];
@@ -188,7 +191,7 @@ export function windowTotalsSelect(scope: WindowScope): Prisma.Sql {
     FROM picks p
     JOIN w ON ${IN_WINDOW}
     ${sportJoin}
-    WHERE p."userId" = ${scope.userId} ${scopePredicates(scope)} ${scope.groupBySport ? Prisma.sql`AND p."betType" <> 'MLP'` : Prisma.empty}
+    WHERE ${pickScopeSql(scopeOf(scope))} ${scopePredicates(scope)} ${scope.groupBySport ? Prisma.sql`AND p."betType" <> 'MLP'` : Prisma.empty}
     GROUP BY ${Prisma.join(groupCols)}
   `;
 }
@@ -245,7 +248,7 @@ export function currentStreaksSelect(scope: Omit<WindowScope, "pooled" | "capper
         row_number() OVER (PARTITION BY p."capperId", w.win ORDER BY ${ORDER_DESC}) AS rn
       FROM picks p
       JOIN w ON ${IN_WINDOW}
-      WHERE p."userId" = ${scope.userId} AND p.status IN ('WIN', 'LOSS') ${scopePredicates(scope)} ${only}
+      WHERE ${pickScopeSql(scopeOf(scope))} AND p.status IN ('WIN', 'LOSS') ${scopePredicates(scope)} ${only}
     )
     SELECT
       d.cid AS "capperId",
@@ -271,6 +274,7 @@ const KEY = Prisma.sql`(lpad(round(extract(epoch FROM p."createdAt") * 1000)::bi
 // Pick.category.
 export async function querySpecialistCandidates(scope: {
   userId: string;
+  viewer?: ViewerScope;
   sportName?: string;
   minShare: number;
   minSample: number;
@@ -282,6 +286,7 @@ export async function querySpecialistCandidates(scope: {
 // a `cid` column to restrict to - the page's displayed rows rather than the whole roster.
 export function specialistCandidatesSelect(scope: {
   userId: string;
+  viewer?: ViewerScope;
   sportName?: string;
   minShare: number;
   minSample: number;
@@ -299,7 +304,7 @@ export function specialistCandidatesSelect(scope: {
         (count(*) FILTER (WHERE p.status = 'PUSH'))::int AS pu,
         min(${KEY}) AS k
       FROM picks p
-      WHERE p."userId" = ${scope.userId} AND p.status IN ('WIN', 'LOSS', 'PUSH') AND p."betType" <> 'MLP' ${sport} ${only}
+      WHERE ${pickScopeSql(scopeOf(scope))} AND p.status IN ('WIN', 'LOSS', 'PUSH') AND p."betType" <> 'MLP' ${sport} ${only}
       GROUP BY p."capperId", p.category
     ),
     t AS (
@@ -325,6 +330,7 @@ export function specialistCandidatesSelect(scope: {
 // row carrying its pooled totals. Reads the stored Pick.category.
 export async function queryCategoryPanel(scope: {
   userId: string;
+  viewer?: ViewerScope;
   sportName: string;
   // The sport's chip set (chipSetForLeague): only its tiles' categories are aggregated
   // and returned - a category the panel would drop in JS never leaves the database.
@@ -342,7 +348,7 @@ export async function queryCategoryPanel(scope: {
         (count(*) FILTER (WHERE p.status = 'PUSH'))::int AS pu,
         min(${KEY}) AS k
       FROM picks p
-      WHERE p."userId" = ${scope.userId} AND p.category = ANY(${[...scope.chipSet]}::text[])
+      WHERE ${pickScopeSql(scopeOf(scope))} AND p.category = ANY(${[...scope.chipSet]}::text[])
         AND p."sportId" IN (SELECT id FROM sports WHERE name = ${scope.sportName})
       GROUP BY p."capperId", p.category
     ),

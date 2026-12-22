@@ -17,6 +17,7 @@ import { DEFAULT_PANEL_WINDOW, LAST20_PANEL_COUNT, type FallingEntry, type Strea
 import type { LeagueSavant } from "@/lib/league-savant";
 import { cachedByTag } from "@/server/data/cached";
 import { cacheKeys } from "@/lib/cache-keys";
+import { getViewerScope, ownScope, pickScopeSql, rosterCteSql, scopeKeyPart, scopeTags, type ViewerScope } from "@/server/data/viewer-scope";
 
 // Best / Worst last 20 only: cappers with no picks logged (datePosted) in this window drop off, and
 // reappear the moment they log a new one. (Hot Hand / Coldest have their own "This week" eligibility;
@@ -76,23 +77,31 @@ export function capperPanelsCacheKey(userId: string): string {
 // Reads only Pick rows (plus the roster), so it shares getDashboardSummary's tag and TTL: statsPages(userId), cleared
 // by the user's own edits; background changes are picked up by the TTL's background rebuild (cacheKeys.statsPages,
 // docs/cache-invalidation-contract.md).
+// A private client under live reads (viewer-scope.ts) gets its own key and the source's tag as well.
 export async function getCapperPanels(userId: string): Promise<CapperPanels> {
-  return cachedByTag(capperPanelsCacheKey(userId), DASHBOARD_REPORTS_CACHE_TTL_SECONDS, () => computeCapperPanels(userId), [cacheKeys.statsPages(userId)]);
+  const viewer = await getViewerScope(userId);
+  return cachedByTag(
+    capperPanelsCacheKey(userId) + scopeKeyPart(viewer),
+    DASHBOARD_REPORTS_CACHE_TTL_SECONDS,
+    () => computeCapperPanels(userId, new Date(), LIVE_SPORTS, viewer),
+    viewer.shared ? scopeTags(viewer, cacheKeys.statsPages) : [cacheKeys.statsPages(userId)]
+  );
 }
 
 // The one statement. Exported so tests and measurements run exactly what production runs.
 // `feeds`: the leagues the game feed knows, by feed key; a parameter only so tests can name their own.
-export function buildCapperPanelsQuery(userId: string, now: Date, feeds: readonly SavantFeed[] = LIVE_SPORTS): Prisma.Sql {
+export function buildCapperPanelsQuery(userId: string, now: Date, feeds: readonly SavantFeed[] = LIVE_SPORTS, viewer?: ViewerScope): Prisma.Sql {
+  const v = viewer ?? ownScope(userId);
   const weekRange = panelRange(DEFAULT_PANEL_WINDOW, now);
   const activityCutoff = new Date(now.getTime() - ACTIVITY_WINDOW_DAYS * 86400000);
   const ctes: [string, Prisma.Sql][] = [
-    ["roster", Prisma.sql`SELECT id, name, "colorTag", "isFavorite" FROM cappers WHERE "userId" = ${userId} AND NOT "isTest"`],
-    ["hot", panelSql("hottest", userId, weekRange)],
-    ["cold", panelSql("coldest", userId, weekRange)],
-    formLookupCte(userId),
+    ["roster", rosterCteSql(v)],
+    ["hot", panelSql("hottest", v, weekRange)],
+    ["cold", panelSql("coldest", v, weekRange)],
+    formLookupCte(v),
     fallingCte(),
     // The cappers with a pick posted in the last ACTIVITY_WINDOW_DAYS (daily scoreboard plus that first day from picks).
-    ["l20_active", scoreboardPostedSinceCappersSelect({ userId, since: activityCutoff })],
+    ["l20_active", scoreboardPostedSinceCappersSelect({ userId, viewer: v, since: activityCutoff })],
     // Each active roster capper's newest RECENT_FORM_WINDOW graded picks (WIN / LOSS / PUSH), most
     // recently graded first, as W / L / P counts. One small row per capper with enough of them.
     [
@@ -107,7 +116,7 @@ export function buildCapperPanelsQuery(userId: string, now: Date, feeds: readonl
           FROM (
             SELECT p.status::text AS st
             FROM picks p
-            WHERE p."userId" = ${userId} AND p."capperId" = r.id AND p.status IN ('WIN', 'LOSS', 'PUSH')
+            WHERE ${pickScopeSql(v)} AND p."capperId" = r.id AND p.status IN ('WIN', 'LOSS', 'PUSH')
             ORDER BY ${ORDER_GRADED_DESC}
             LIMIT ${RECENT_FORM_WINDOW}
           ) q
@@ -116,7 +125,7 @@ export function buildCapperPanelsQuery(userId: string, now: Date, feeds: readonl
           AND r.id IN (SELECT "capperId" FROM l20_active)
       `,
     ],
-    ...savantCtes(userId, now, feeds),
+    ...savantCtes(v, now, feeds),
   ];
   const outputs = ["hot", "cold", "falling", "l20", ...SAVANT_OUTPUTS];
   return Prisma.sql`
@@ -132,8 +141,8 @@ export function buildCapperPanelsQuery(userId: string, now: Date, feeds: readonl
 }
 
 // `now` and `feeds` are parameters only so tests can pin them; production passes neither.
-export async function computeCapperPanels(userId: string, now: Date = new Date(), feeds: readonly SavantFeed[] = LIVE_SPORTS): Promise<CapperPanels> {
-  const rows = await prisma.$queryRaw<{ out: Record<string, any[]> }[]>(buildCapperPanelsQuery(userId, now, feeds));
+export async function computeCapperPanels(userId: string, now: Date = new Date(), feeds: readonly SavantFeed[] = LIVE_SPORTS, viewer?: ViewerScope): Promise<CapperPanels> {
+  const rows = await prisma.$queryRaw<{ out: Record<string, any[]> }[]>(buildCapperPanelsQuery(userId, now, feeds, viewer));
   const out = rows[0]?.out ?? {};
 
   const pool: BestLast20Entry[] = (out.l20 ?? []).map((r) => {
