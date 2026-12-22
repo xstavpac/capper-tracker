@@ -5,7 +5,7 @@ import { RESOLVABLE_SPORT_KEYS, LIVE_SPORTS, scoreFeedFetches } from "@/server/d
 import { trackScoreSync, withFeedSyncs } from "@/server/data/feed-syncs";
 import { revalidateLivePulseAfterGrading } from "@/server/data/live-pulse-invalidation";
 import { runCronLogged } from "@/server/data/cron-runs";
-import { cleanupSettledParlays, stampSettledParlays } from "@/server/data/sent-parlay-settle";
+import { cleanupSettledParlays, resolveSentParlayStatuses, stampSettledParlays } from "@/server/data/sent-parlay-settle";
 
 export const dynamic = "force-dynamic";
 // Pro plan default (15s) isn't enough headroom for a sport with a large
@@ -127,13 +127,15 @@ async function run(): Promise<Response> {
   // deliberately not included: that cached surface reads only Pick rows
   // (parlay stats are a separate uncached query).
 
-  // My Parlays (sent-parlay-settle.ts): stamp settledAt on the parlays this run's grades (or the clock) settled, then,
+  // My Parlays (sent-parlay-settle.ts): stamp settledAt on the parlays this run's grades (or the clock) settled, write
+  // the status of those their legs decided, then,
   // in the 6 AM CT hour, delete the ones settled more than 24 h ago. Never allowed to fail the grading run.
   const sentParlays = await timed(async () => {
     try {
       const settled = await stampSettledParlays(new Date());
+      const statuses = await resolveSentParlayStatuses(new Date());
       const deleted = await cleanupSettledParlays(new Date());
-      return { settled, deleted };
+      return { settled, statuses, deleted };
     } catch (err) {
       console.error("[sent-parlays] settle / cleanup failed:", err);
       return { error: err instanceof Error ? err.message : String(err) };

@@ -33,7 +33,7 @@ const H = 3600_000;
 async function main() {
   const url = process.env.DATABASE_URL ?? "";
   if (!/localhost|127\.0\.0\.1/.test(url)) throw new Error("DATABASE_URL must point at a local database");
-  const { stampSettledParlays, cleanupSettledParlays, deleteSettledBefore } = await import("./sent-parlay-settle");
+  const { stampSettledParlays, cleanupSettledParlays, deleteSettledBefore, resolveSentParlayStatuses } = await import("./sent-parlay-settle");
   const { clearSentParlays, saveSentParlay } = await import("./my-parlays");
 
   const userIds: string[] = [];
@@ -59,7 +59,7 @@ async function main() {
         data: { userId: A.id, capperId: A.capperId, sportId, homeTeam: "Chicago Bears", awayTeam: "Green Bay Packers", betType: "MONEYLINE", betDetail: "Bears ML", odds: -110, units: 1, gameTime, status },
         select: { id: true },
       });
-    type LegSpec = { gameTime: Date; pickId?: string; lineAdjusted?: boolean; status?: "PENDING" | "WIN" | "LOSS" | "PUSH" };
+    type LegSpec = { gameTime: Date; pickId?: string; lineAdjusted?: boolean; status?: "PENDING" | "WIN" | "LOSS" | "PUSH" | "CANCELLED" };
     let number = 100;
     const mkParlay = (userId: string, legs: LegSpec[], settledAt: Date | null = null) =>
       prisma.sentParlay.create({
@@ -146,6 +146,20 @@ async function main() {
     await stampSettledParlays(at(1000));
     const again = await prisma.sentParlay.findUnique({ where: { id: fx.lossEarly.id }, select: { settledAt: true } });
     expect("a second run keeps the first stamp", again?.settledAt?.toISOString(), now.toISOString());
+
+    // --- status: written once the legs decide the parlay (resolveParlayStatus), PENDING otherwise ---
+    const pPush = await mkPick("WIN", recent);
+    await prisma.pick.update({ where: { id: pPush.id }, data: { status: "PUSH" } });
+    const allPushed = await mkParlay(A.id, [{ gameTime: recent, pickId: pPush.id }, { gameTime: recent, status: "CANCELLED" }]);
+    await resolveSentParlayStatuses(now);
+    const st = await prisma.sentParlay.findMany({ where: { id: { in: [...Object.values(fx).map((r) => r.id), allPushed.id] } }, select: { id: true, status: true, gradedAt: true } });
+    const statusOf = (id: string) => st.find((r) => r.id === id)?.status;
+    expect("status: a LOSS leg -> LOSS even with a leg pending", statusOf(fx.lossEarly.id), "LOSS");
+    expect("status: every leg won -> WIN", statusOf(fx.allWon.id), "WIN");
+    expect("status: a Hybrid leg graded WIN -> WIN", statusOf(fx.hybridWon.id), "WIN");
+    expect("status: every leg push / void -> PUSH", statusOf(allPushed.id), "PUSH");
+    expect("status: open, adjusted-open and clock-settled with legs not graded stay PENDING", [statusOf(fx.open.id), statusOf(fx.adjustedOpen.id), statusOf(fx.byTime.id)], ["PENDING", "PENDING", "PENDING"]);
+    expect("status: gradedAt stamped with the status", st.find((r) => r.id === fx.lossEarly.id)?.gradedAt?.toISOString(), now.toISOString());
 
     // --- cleanup ---
     expect("cleanup outside the 6 AM CT hour does nothing", await cleanupSettledParlays(new Date("2026-12-02T18:00:00Z")), null);

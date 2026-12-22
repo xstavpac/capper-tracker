@@ -356,6 +356,10 @@ const hedgeLines = (e: ReturnType<typeof computeExposure>) =>
     labelAtLine(betOf(over(135.5, true))),
     labelAtLine(betOf(over(136.5, false))),
   ], ["Minnesota +7.5", "Akron -13.5", "Ball State over 135.5", "Ball State over 136.5"]);
+  check("labelAtLine: a whole line written '+9.0' sent at +9.5 reads '+9.5' (never '+9.5.0')", [
+    labelAtLine(betOf(leg({ betType: "SPREAD", betDetail: "Missouri State +9.0", line: 9.5, lineAdjusted: true }, { ...BS, eventId: "mo-st", homeTeam: "Wichita State Shockers", awayTeam: "Missouri State Bears" }))),
+    labelAtLine(betOf(leg({ betType: "SPREAD", betDetail: "Akron -12", line: -12.5, lineAdjusted: true }, BS))),
+  ], ["Missouri State +9.5", "Akron -12.5"]);
   check("ticketList", [ticketList([4]), ticketList([4, 2]), ticketList([3, 1, 2])], ["#4", "#2 and #4", "#1, #2 and #3"]);
 }
 

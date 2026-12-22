@@ -106,7 +106,8 @@ export function labelAtLine(b: Pick<ExposureBet, "betType" | "period" | "betDeta
   if (d.status !== "OK" || d.line === null || d.line === b.line) return b.betDetail;
   // The text's number with its sign, if it has one ("+8.5", "-3", "136.5").
   const abs = String(Math.abs(d.line)).replace(".", "\\.");
-  const at = new RegExp(`[+-]?${abs}(?![0-9])`);
+  // A whole line can be written with a trailing ".0" ("+9.0"): taken with it, so "+9.0" sent at +9.5 reads "+9.5", never "+9.5.0".
+  const at = new RegExp(`[+-]?${abs}(?:\\.0+)?(?![0-9])`);
   if (!at.test(b.betDetail)) return b.betDetail;
   return b.betDetail.replace(at, (m) => (/^[+-]/.test(m) || b.betType === "SPREAD" ? lineText(b.betType, b.line!) : String(b.line)));
 }

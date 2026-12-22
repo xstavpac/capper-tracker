@@ -7,6 +7,7 @@
 import { createContext, useContext } from "react";
 import { computeExposure, type Exposure, type ExposureBet, type LegTags } from "@/lib/parlay/exposure";
 import type { Ticket } from "@/lib/parlay/my-parlays";
+import { EMPTY_TODAY, type TodayParlays } from "@/lib/parlay/exposure-ui";
 
 // Also the StatusSource ticketState reads (pick statuses by pick id, own-graded legs' statuses by leg id).
 export type MyParlaysData = { tickets: Ticket[]; maxNumber: number; pickStatuses: Record<string, string>; ownStatuses: Record<string, string> };
@@ -17,6 +18,8 @@ export type MyParlaysValue = {
   now: Date;
   open: Ticket[];
   exposure: Exposure;
+  // Today's parlays (sent this betting day, or still open): what the generator's summary and its bars count.
+  today: TodayParlays;
   nextNumber: number;
   tagsFor: (bet: ExposureBet, ownTicketId?: string) => LegTags;
   refresh: () => Promise<void>;
@@ -42,6 +45,7 @@ export const MyParlaysContext = createContext<MyParlaysValue>({
   now: new Date(0),
   open: [],
   exposure: computeExposure([]),
+  today: EMPTY_TODAY,
   nextNumber: 1,
   tagsFor: () => NO_TAGS,
   refresh: async () => undefined,
