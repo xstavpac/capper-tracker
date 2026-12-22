@@ -228,9 +228,12 @@ const COUNT_TONE = {
   watch: "bg-[#fff4e0] text-[#d97706] dark:bg-amber-500/15 dark:text-amber-300",
 };
 
-export function ExposureBars({ legs, onOpenPanel, id }: { legs: UsedLeg[]; onOpenPanel: () => void; id?: string }) {
+// `marked`: the pre-send notice's legs (key -> the parlays it would be on, of `markedOf`), shown with that count;
+// with any marked, every row shows.
+export function ExposureBars({ legs, onOpenPanel, id, marked = null, markedOf = 0 }: { legs: UsedLeg[]; onOpenPanel: () => void; id?: string; marked?: ReadonlyMap<string, number> | null; markedOf?: number }) {
   const [all, setAll] = useState(false);
-  const shown = all ? legs : legs.slice(0, BAR_ROWS_SHOWN);
+  const showAll = all || (marked !== null && marked.size > 0);
+  const shown = showAll ? legs : legs.slice(0, BAR_ROWS_SHOWN);
   return (
     <div id={id} data-exposure-bars className="mt-3.5 border-t border-[#e2e9f4] pt-4 dark:border-border">
       <p className="mb-2.5 text-[12px] font-bold uppercase tracking-[0.08em] text-[#5d6b86] dark:text-white/60">Every leg on 2 or more parlays</p>
@@ -238,8 +241,15 @@ export function ExposureBars({ legs, onOpenPanel, id }: { legs: UsedLeg[]; onOpe
         <p className="text-[13px] text-[#5d6b86] dark:text-white/60">No leg is on more than one of today&apos;s parlays.</p>
       ) : (
         <ul>
-          {shown.map((r) => (
-            <li key={r.key} data-bar-row className="grid grid-cols-[minmax(0,1fr)_4em] items-center gap-x-3.5 gap-y-1 py-[7px] sm:grid-cols-[minmax(0,16em)_minmax(0,1fr)_4em]">
+          {shown.map((r) => {
+            const after = marked?.get(r.key);
+            return (
+            <li
+              key={r.key}
+              data-bar-row
+              {...(after !== undefined ? { "data-bar-marked": "" } : {})}
+              className={"grid grid-cols-[minmax(0,1fr)_4em] items-center gap-x-3.5 gap-y-1 py-[7px] sm:grid-cols-[minmax(0,16em)_minmax(0,1fr)_4em]" + (after !== undefined ? " -mx-2 rounded-lg bg-orange-50 px-2 ring-1 ring-orange-200 dark:bg-orange-500/10 dark:ring-orange-500/30" : "")}
+            >
               <span className="truncate text-[15px] font-semibold text-[#0b1735] dark:text-white" title={r.label}>
                 {r.label}
               </span>
@@ -249,12 +259,18 @@ export function ExposureBars({ legs, onOpenPanel, id }: { legs: UsedLeg[]; onOpe
               <span className="text-right text-[14px] tabular-nums text-[#5d6b86] sm:col-start-3 sm:row-start-1 dark:text-white/65">
                 {r.count} of {r.of}
               </span>
+              {after !== undefined && (
+                <span className="col-span-2 text-[12.5px] font-semibold text-orange-800 sm:col-span-3 dark:text-orange-300">
+                  If you send this parlay: {after} of {markedOf}
+                </span>
+              )}
             </li>
-          ))}
+            );
+          })}
         </ul>
       )}
       <div className="mt-3 flex flex-wrap gap-x-[22px] gap-y-1">
-        {legs.length > BAR_ROWS_SHOWN && (
+        {legs.length > BAR_ROWS_SHOWN && !(marked && marked.size > 0) && (
           <button type="button" onClick={() => setAll((v) => !v)} className="min-h-[44px] text-[14px] font-semibold text-[#2563EB] hover:underline sm:min-h-0 dark:text-[#8fb0ff]">
             {all ? "Show fewer" : `Show all ${legs.length} legs`}
           </button>
@@ -272,8 +288,18 @@ export function ParlaySummary({ eligible = null, className = "" }: { eligible?: 
   const my = useMyParlays();
   const [expanded, setExpanded] = useState(false);
   const barsId = useId();
+  const sectionRef = useRef<HTMLElement>(null);
   const today = my.today;
-  const legs = useMemo(() => usedLegs(today), [today]);
+  const focus = my.summaryFocus;
+  const marked = useMemo(() => (focus ? new Map(focus.legs.map((l) => [l.key, l.after])) : null), [focus]);
+  const legs = useMemo(() => usedLegs(today, marked ? new Set(marked.keys()) : undefined), [today, marked]);
+  // The pre-send notice was tapped: open the bars on its legs and bring the summary into view.
+  useEffect(() => {
+    if (!focus) return;
+    setExpanded(true);
+    const reduce = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    sectionRef.current?.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
+  }, [focus]);
   const use = useMemo(() => eligibleUse(today, eligible), [today, eligible]);
   if (!my.enabled || today.total < SUMMARY_MIN_PARLAYS) return null;
   const top = legs.slice(0, MOST_USED_SHOWN);
@@ -283,6 +309,7 @@ export function ParlaySummary({ eligible = null, className = "" }: { eligible?: 
     (top.length ? `. Most used today: ${top.map((l) => `${l.label}, ${l.count} of ${l.of}`).join("; ")}.` : ".");
   return (
     <section
+      ref={sectionRef}
       data-parlay-summary
       aria-label={label}
       className={className + " rounded-[18px] border border-l-4 border-[#e2e9f4] border-l-[#2563EB] bg-gradient-to-b from-white to-[#f7faff] px-4 py-4 shadow-[0_8px_24px_rgba(37,99,235,0.07)] sm:px-[18px] dark:border-border dark:border-l-[#2563EB] dark:from-card dark:to-card"}
@@ -320,7 +347,10 @@ export function ParlaySummary({ eligible = null, className = "" }: { eligible?: 
           data-summary-expand
           aria-expanded={expanded}
           aria-controls={barsId}
-          onClick={() => setExpanded((v) => !v)}
+          onClick={() => {
+            if (expanded && focus) my.focusSummary(null);
+            setExpanded((v) => !v);
+          }}
           className="flex min-h-[36px] items-center gap-2 rounded-full bg-[#2563EB] px-3.5 text-[14px] font-semibold text-white hover:opacity-90 focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-[#93c5fd]"
         >
           {expanded ? "Collapse" : "Expand"}
@@ -329,21 +359,48 @@ export function ParlaySummary({ eligible = null, className = "" }: { eligible?: 
           </svg>
         </button>
       </div>
-      {expanded && <ExposureBars id={barsId} legs={legs} onOpenPanel={() => my.setPanelOpen(true)} />}
+      {expanded && <ExposureBars id={barsId} legs={legs} marked={marked} markedOf={focus?.of ?? 0} onOpenPanel={() => my.setPanelOpen(true)} />}
     </section>
   );
 }
 
-// Over a parlay about to be sent: only when it would put a leg on more than half the open tickets.
-export function HeavyIfSentNotice({ legs, className = "" }: { legs: { bet: ExposureBet; label: string }[]; className?: string }) {
+// Over a parlay about to be sent: only when it would put legs on more than half of today's parlays - how many legs,
+// never one named. `tappable` (the Standard generator, where the Parlay Summary sits under it): a tap opens the
+// summary's bars with those legs marked.
+const NOTICE = "rounded-[12px] border border-orange-200 bg-orange-50 px-3.5 py-2 text-[13px] font-semibold text-orange-800 dark:border-orange-500/30 dark:bg-orange-500/10 dark:text-orange-300";
+
+export function HeavyIfSentNotice({ legs, className = "", tappable = false }: { legs: { bet: ExposureBet; label: string }[]; className?: string; tappable?: boolean }) {
   const my = useMyParlays();
-  if (!my.enabled) return null;
-  const text = heavyIfSent(my.exposure, legs);
-  if (!text) return null;
+  const notice = my.enabled ? heavyIfSent(my.today.exposure, legs) : null;
+  const signature = notice ? notice.of + ":" + notice.legs.map((l) => l.key + "=" + l.after).join(",") : "";
+  const { summaryFocus, focusSummary } = my;
+  // The card's legs changed (a swap, a removal): marks from an earlier tap no longer describe it.
+  useEffect(() => {
+    if (!summaryFocus) return;
+    const was = summaryFocus.of + ":" + summaryFocus.legs.map((l) => l.key + "=" + l.after).join(",");
+    if (was !== signature) focusSummary(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- on the notice's legs changing only
+  }, [signature]);
+  if (!notice) return null;
+  if (!tappable) {
+    return (
+      <p role="status" data-heavy-if-sent className={className + " " + NOTICE}>
+        {notice.text}
+      </p>
+    );
+  }
   return (
-    <p role="status" data-heavy-if-sent className={className + " rounded-[12px] border border-orange-200 bg-orange-50 px-3.5 py-2 text-[13px] font-semibold text-orange-800 dark:border-orange-500/30 dark:bg-orange-500/10 dark:text-orange-300"}>
-      {text}
-    </p>
+    <div role="status" className={className}>
+      <button
+        type="button"
+        data-heavy-if-sent
+        onClick={() => focusSummary({ legs: notice.legs, of: notice.of, at: Date.now() })}
+        className={NOTICE + " flex min-h-[44px] w-full items-center justify-between gap-3 text-left hover:bg-orange-100 sm:min-h-0 dark:hover:bg-orange-500/15"}
+      >
+        <span>{notice.text}</span>
+        <span className="flex-none text-[12.5px] underline underline-offset-2">See which</span>
+      </button>
+    </div>
   );
 }
 

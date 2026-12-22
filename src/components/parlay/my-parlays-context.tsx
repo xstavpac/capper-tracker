@@ -32,9 +32,15 @@ export type MyParlaysValue = {
   // on the parlays holding the other side). Cleared when the panel closes.
   hedgeFocus: HedgeFocus | null;
   openHedges: (focus: HedgeFocus) => void;
+  summaryFocus: SummaryFocus | null;
+  focusSummary: (focus: SummaryFocus | null) => void;
 };
 
 export type HedgeFocus = { gameId: string; ticketIds: string[] };
+
+// The pre-send notice's tap: open the Parlay Summary's bars with these legs marked (each with the parlays it would
+// be on if the card were sent, of `of`). `at` tells one tap from the next.
+export type SummaryFocus = { legs: { key: string; after: number }[]; of: number; at: number };
 
 export const EMPTY_MY_PARLAYS: MyParlaysData = { tickets: [], maxNumber: 0, pickStatuses: {}, ownStatuses: {} };
 const NO_TAGS: LegTags = { count: 0, ticketNumbers: [], others: 0, side: null, hedgedOn: 0, hedgeTicketIds: [], partialOn: 0, partialTicketIds: [], oppositionKinds: [], hedgeGameId: null, isNew: false };
@@ -55,6 +61,8 @@ export const MyParlaysContext = createContext<MyParlaysValue>({
   setPanelOpen: () => undefined,
   hedgeFocus: null,
   openHedges: () => undefined,
+  summaryFocus: null,
+  focusSummary: () => undefined,
 });
 
 export const useMyParlays = () => useContext(MyParlaysContext);

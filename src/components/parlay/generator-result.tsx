@@ -1288,7 +1288,7 @@ export function GeneratorResult({
         </div>
       )}
 
-      {done && <HeavyIfSentNotice className="mt-2.5" legs={keptLegs.map((l) => ({ bet: boardBet(l.pick), label: l.pick.betDetail }))} />}
+      {done && <HeavyIfSentNotice className="mt-2.5" tappable legs={keptLegs.map((l) => ({ bet: boardBet(l.pick), label: l.pick.betDetail }))} />}
 
       {/* The summary: today's parlays (ParlaySummary decides whether it shows), directly over the legs header. */}
       {done && <ParlaySummary className="mt-3.5 block" eligible={eligiblePicks} />}

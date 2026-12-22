@@ -141,16 +141,31 @@ const allOpen = (tickets: Ticket[]) => todayParlays(tickets, tickets, new Date("
   check("a leg midway ends yellow", heatFill(4.5, 7).endsWith("#facc15 100%)"), true);
 }
 
-// --- the notice: more than half of the tickets after sending ---
+// --- the notice: more than half of the parlays after sending, counted, never one leg named ---
 {
+  const txt = (r: ReturnType<typeof heavyIfSent>) => r && r.text;
   const six = [1, 2, 3, 4, 5, 6].map((n) => ticket(n, n === 6 ? [leg("TOTAL", "Over 44.5", 44.5)] : [leg("MONEYLINE", "Bears ML")]));
   const e = computeExposure(six);
-  check("Bears ML on 5 of 6: sending makes 6 of 7", heavyIfSent(e, [{ bet: cand("MONEYLINE", "Bears ML"), label: "Bears ML" }, { bet: cand("TOTAL", "Under 41.5", 41.5), label: "Under 41.5" }]), "If you send this, Bears ML would be on 6 of 7 parlays.");
+  check("one leg: counted, not named", txt(heavyIfSent(e, [{ bet: cand("MONEYLINE", "Bears ML"), label: "Bears ML" }, { bet: cand("TOTAL", "Under 41.5", 41.5), label: "Under 41.5" }])), "If you send this, 1 leg would be on 6 of 7 parlays.");
   const two = computeExposure([ticket(1, [leg("MONEYLINE", "Bears ML")]), ticket(2, [leg("TOTAL", "Over 44.5", 44.5)]), ticket(3, [leg("TOTAL", "Over 41.5", 41.5)]), ticket(4, [leg("TOTAL", "Under 50.5", 50.5)])]);
   check("1 of 4 -> 2 of 5: not more than half, no notice", heavyIfSent(two, [{ bet: cand("MONEYLINE", "Bears ML"), label: "Bears ML" }]), null);
   check("no parlays yet: no notice on the first parlay", heavyIfSent(computeExposure([]), [{ bet: cand("MONEYLINE", "Bears ML"), label: "Bears ML" }]), null);
-  check("1 of 1 -> 2 of 2: notice", heavyIfSent(computeExposure([ticket(1, [leg("MONEYLINE", "Bears ML")])]), [{ bet: cand("MONEYLINE", "Bears ML"), label: "Bears ML" }]), "If you send this, Bears ML would be on 2 of 2 parlays.");
-  check("Bears -2.5 counts toward Bears spread at -3.5 (same exposure key)", heavyIfSent(computeExposure([ticket(1, [leg("SPREAD", "Bears -3.5", -3.5)])]), [{ bet: cand("SPREAD", "Bears -2.5", -2.5), label: "Bears -2.5" }]), "If you send this, Bears -2.5 would be on 2 of 2 parlays.");
+  check("1 of 1 -> 2 of 2: notice", txt(heavyIfSent(computeExposure([ticket(1, [leg("MONEYLINE", "Bears ML")])]), [{ bet: cand("MONEYLINE", "Bears ML"), label: "Bears ML" }])), "If you send this, 1 leg would be on 2 of 2 parlays.");
+  // The screenshot's case: the card holds a leg at +1, the parlays at +1.5 - one leg (the one counting rule).
+  const r = heavyIfSent(computeExposure([ticket(1, [leg("SPREAD", "Bears -3.5", -3.5)])]), [{ bet: cand("SPREAD", "Bears -2.5", -2.5), label: "Bears -2.5" }]);
+  check("Bears -2.5 counts toward Bears -3.5 already sent (same leg, another line)", [txt(r), r?.legs.length], ["If you send this, 1 leg would be on 2 of 2 parlays.", 1]);
+  // 5 legs each on 3 of 4: "5 legs would be on 4 of 5".
+  const names = ["Bears ML", "Over 44.5", "Packers +3.5", "Under 50.5", "Bears -1.5"];
+  const legsOf = () => [leg("MONEYLINE", "Bears ML"), leg("TOTAL", "Over 44.5", 44.5), leg("SPREAD", "Packers +3.5", 3.5), leg("TOTAL", "Under 50.5", 50.5), leg("SPREAD", "Bears -1.5", -1.5)];
+  const four = computeExposure([1, 2, 3].map((n) => ticket(n, legsOf())).concat([ticket(4, [leg("MONEYLINE", "Packers ML")])]));
+  const cardLegs = legsOf().map((l) => ({ bet: { ...l } as ExposureBet, label: l.betDetail! }));
+  const five = heavyIfSent(four, cardLegs)!;
+  check("five legs at the same count: '5 legs would be on 4 of 5 parlays'", five.text, "If you send this, 5 legs would be on 4 of 5 parlays.");
+  check("the notice's legs: every key and its count after sending (what a tap marks)", [five.of, five.legs.length, five.legs.every((l) => l.after === 4)], [5, 5, true]);
+  check("never a leg's name in it", names.some((n) => five.text.includes(n)), false);
+  const uneven = computeExposure([ticket(1, legsOf()), ticket(2, legsOf()), ticket(3, legsOf().slice(0, 1)), ticket(4, [leg("MONEYLINE", "Packers ML")])]);
+  const mixed = heavyIfSent(uneven, cardLegs.slice(0, 2));
+  check("legs at different counts: more than half, up to the most", mixed && [mixed.text, mixed.legs.map((l) => l.after)], ["If you send this, 2 legs would be on more than half of 5 parlays, up to 4 of 5.", [4, 3]]);
 }
 
 // --- header ---
@@ -252,7 +267,7 @@ check("SaveFooter bare", renderToStaticMarkup(React.createElement(SaveFooter)), 
   const exposure = computeExposure(tickets);
   const value = {
     enabled: true, data: { ...EMPTY_MY_PARLAYS, tickets, maxNumber: 3 }, now: new Date(0), open: tickets, exposure, today: allOpen(tickets), nextNumber: 4,
-    tagsFor: (b: ExposureBet, own?: string) => legTags(exposure, b, own), refresh: async () => undefined, remove: async () => false, clearAll: async () => false, panelOpen: false, setPanelOpen: () => undefined, hedgeFocus: null, openHedges: () => undefined,
+    tagsFor: (b: ExposureBet, own?: string) => legTags(exposure, b, own), refresh: async () => undefined, remove: async () => false, clearAll: async () => false, panelOpen: false, setPanelOpen: () => undefined, hedgeFocus: null, openHedges: () => undefined, summaryFocus: null, focusSummary: () => undefined,
   };
   const inCtx = (el: React.ReactElement) => renderToStaticMarkup(React.createElement(MyParlaysContext.Provider, { value }, el));
   const html = inCtx(React.createElement(ExposureTags, { bet: cand("MONEYLINE", "Bears ML") }));
@@ -273,7 +288,13 @@ check("SaveFooter bare", renderToStaticMarkup(React.createElement(SaveFooter)), 
   const barsHtml = renderToStaticMarkup(React.createElement(ExposureBars, { legs: usedLegs(allOpen(tickets)), onOpenPanel: () => undefined }));
   check("the bars: a row per leg on 2+ parlays with its count and gradient, Open My Parlays; no tags or legend", [barsHtml.includes("Bears ML"), barsHtml.includes("2 of 3"), barsHtml.includes("width:67%"), barsHtml.includes("linear-gradient"), barsHtml.includes(">Open My Parlays</button>"), /Lost|Won|Red:/.test(barsHtml)], [true, true, true, true, true, false]);
   check("the Legend button renders closed (opens only on a click or tap)", [inCtx(React.createElement(BadgeLegend)).includes(">Legend</button>"), inCtx(React.createElement(BadgeLegend)).includes("data-badge-legend-panel")], [true, false]);
-  check("notice renders", inCtx(React.createElement(HeavyIfSentNotice, { legs: [{ bet: cand("MONEYLINE", "Bears ML"), label: "Bears ML" }] })).includes("would be on 3 of 4 parlays"), true);
+  const plain = inCtx(React.createElement(HeavyIfSentNotice, { legs: [{ bet: cand("MONEYLINE", "Bears ML"), label: "Bears ML" }] }));
+  check("notice renders a count, plain text without tappable", [plain.includes("1 leg would be on 3 of 4 parlays"), plain.includes("<button")], [true, false]);
+  const tap = inCtx(React.createElement(HeavyIfSentNotice, { legs: [{ bet: cand("MONEYLINE", "Bears ML"), label: "Bears ML" }], tappable: true }));
+  check("tappable notice: a button with See which", [tap.includes("<button"), tap.includes("See which"), tap.includes("data-heavy-if-sent")], [true, true, true]);
+  const bearsKey = usedLegs(allOpen(tickets))[0].key;
+  const markedHtml = renderToStaticMarkup(React.createElement(ExposureBars, { legs: usedLegs(allOpen(tickets)), marked: new Map([[bearsKey, 3]]), markedOf: 4, onOpenPanel: () => undefined }));
+  check("a marked bar: highlighted, with its count if sent", [markedHtml.includes("data-bar-marked"), markedHtml.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").includes("If you send this parlay: 3 of 4")], [true, true]);
   check("footer renders the next number", inCtx(React.createElement(SaveFooter)).includes("parlay #4"), true);
 }
 

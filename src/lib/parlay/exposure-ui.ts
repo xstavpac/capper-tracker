@@ -106,12 +106,13 @@ export function logoPickOf(b: ExposureBet): LegLogoPick {
 export type UsedLeg = { key: string; label: string; count: number; of: number; heavy: boolean; logo: LegLogoPick };
 
 // Every leg on 2+ of today's parlays, most parlays first: the bars. The first MOST_USED_SHOWN are the chips.
-export function usedLegs(today: TodayParlays): UsedLeg[] {
+// `alsoKeys`: legs to keep though on only one parlay (the pre-send notice's marked legs).
+export function usedLegs(today: TodayParlays, alsoKeys?: ReadonlySet<string>): UsedLeg[] {
   const N = today.total;
   const betOf = new Map<string, ExposureBet>();
   for (const e of today.exposure.entries) if (!betOf.has(e.key)) betOf.set(e.key, e.bet);
   return today.exposure.ranked
-    .filter((k) => k.count >= 2)
+    .filter((k) => k.count >= 2 || alsoKeys?.has(k.key))
     .map((k) => ({ key: k.key, label: k.label, count: k.count, of: N, heavy: isHeavy(k.count, N), logo: logoPickOf(betOf.get(k.key)!) }));
 }
 
@@ -152,11 +153,16 @@ export function heatFill(count: number, of: number): string {
   return `linear-gradient(90deg, ${stops.join(", ")})`;
 }
 
-// The notice over a parlay about to be sent: only when sending it would put a leg on MORE than half the open tickets
-// (counting this one), and that leg is already on at least one. The leg that would be on the most is named.
-export function heavyIfSent(exposure: Exposure, legs: readonly { bet: ExposureBet; label: string }[]): string | null {
-  const after = exposure.openTickets + 1;
-  let best: { label: string; count: number } | null = null;
+// The notice over a parlay about to be sent: when sending it would put one or more legs on MORE than half of the
+// parlays (counting this one), each already on at least one. `exposure`: today's parlays (todayParlays), the counts
+// the Parlay Summary shows. Counted, never one leg named: "If you send this, 5 legs would be on 4 of 5 parlays."
+// A card leg at another line of a leg already on a parlay (Western Carolina +1 against +1.5) is that leg (the one
+// counting rule). `legs`: each leg's key and the parlays it would be on, most first - what a tap marks.
+export type HeavyIfSent = { text: string; of: number; legs: { key: string; after: number }[] };
+
+export function heavyIfSent(exposure: Exposure, legs: readonly { bet: ExposureBet; label: string }[]): HeavyIfSent | null {
+  const of = exposure.openTickets + 1;
+  const out: { key: string; after: number }[] = [];
   const seen = new Set<string>();
   for (const l of legs) {
     const key = exposureKeyOf(betKeyOfBet(l.bet));
@@ -164,10 +170,17 @@ export function heavyIfSent(exposure: Exposure, legs: readonly { bet: ExposureBe
     seen.add(key);
     const now = exposure.perKeyCounts[key]?.count ?? 0;
     if (now === 0) continue;
-    const count = now + 1;
-    if (count * 2 > after && (!best || count > best.count)) best = { label: l.label, count };
+    if ((now + 1) * 2 > of) out.push({ key, after: now + 1 });
   }
-  return best ? `If you send this, ${best.label} would be on ${best.count} of ${after} parlays.` : null;
+  if (out.length === 0) return null;
+  out.sort((x, y) => y.after - x.after);
+  const n = out.length;
+  const who = n === 1 ? "1 leg" : `${n} legs`;
+  const top = out[0].after;
+  const text = out.every((l) => l.after === top)
+    ? `If you send this, ${who} would be on ${top} of ${of} parlays.`
+    : `If you send this, ${who} would be on more than half of ${of} parlays, up to ${top} of ${of}.`;
+  return { text, of, legs: out };
 }
 
 // The header's "Heavy on <leg>": a leg on more than half of the open tickets (and on 2+). The one on the most; a tie
