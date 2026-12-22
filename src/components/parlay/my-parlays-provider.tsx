@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { MyParlaysContext, type HedgeFocus, type MyParlaysData, type MyParlaysValue } from "@/components/parlay/my-parlays-context";
 import { computeExposure, legTags, openTicketsOf, type ExposureBet } from "@/lib/parlay/exposure";
+import { todayParlays } from "@/lib/parlay/exposure-ui";
 import { clearMyParlaysAction, deleteSentParlayAction, getMyParlaysAction } from "@/server/actions/my-parlays";
 
 // Open / Settled turns on the clock (every leg's game 6 h past), so the clock moves on its own - no fetch.
@@ -65,11 +66,12 @@ export function MyParlaysProvider({ initial, children }: { initial: MyParlaysDat
 
   const open = useMemo(() => openTicketsOf(data.tickets, data, now), [data, now]);
   const exposure = useMemo(() => computeExposure(open), [open]);
+  const today = useMemo(() => todayParlays(data.tickets, open, data, now), [data, open, now]);
   const tagsFor = useCallback((bet: ExposureBet, ownTicketId?: string) => legTags(exposure, bet, ownTicketId), [exposure]);
 
   const value = useMemo<MyParlaysValue>(
-    () => ({ enabled: true, data, now, open, exposure, nextNumber: data.maxNumber + 1, tagsFor, refresh, remove, clearAll, panelOpen, setPanelOpen, hedgeFocus, openHedges }),
-    [data, now, open, exposure, tagsFor, refresh, remove, clearAll, panelOpen, setPanelOpen, hedgeFocus, openHedges]
+    () => ({ enabled: true, data, now, open, exposure, today, nextNumber: data.maxNumber + 1, tagsFor, refresh, remove, clearAll, panelOpen, setPanelOpen, hedgeFocus, openHedges }),
+    [data, now, open, exposure, today, tagsFor, refresh, remove, clearAll, panelOpen, setPanelOpen, hedgeFocus, openHedges]
   );
   return <MyParlaysContext.Provider value={value}>{children}</MyParlaysContext.Provider>;
 }

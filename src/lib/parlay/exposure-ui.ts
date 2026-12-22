@@ -1,8 +1,9 @@
 // What My Parlays' tags, notice, header and the generator's summary say (the words), from exposure.ts's numbers.
 // Pure, client-safe. Information only: nothing here filters or reorders a leg. The badges' colors live in
 // components/parlay/exposure-tags.tsx (BADGE_TONE).
-import { betKeyOfBet, exposureKeyOf, labelList, legTags, ticketList, type Exposure, type ExposureBet, type LegTags } from "@/lib/parlay/exposure";
-import { hybridTicketLeg, type HybridMarket, type LegStatus, type TicketState } from "@/lib/parlay/my-parlays";
+import { betKeyOfBet, computeExposure, exposureKeyOf, isHeavy, isWatch, labelList, legTags, ticketLegBet, ticketList, type Exposure, type ExposureBet, type LegTags } from "@/lib/parlay/exposure";
+import { hybridTicketLeg, legStatusOf, type HybridMarket, type LegStatus, type StatusSource, type Ticket, type TicketState } from "@/lib/parlay/my-parlays";
+import { easternDefaultDayKey } from "@/lib/dates";
 import { combineOdds, formatAmericanOdds } from "@/lib/parlay/combine-odds";
 
 // One badge each, in this order on a tile: the side count, Hedged, Partial coverage, Heavy on one side; New last.
@@ -53,14 +54,58 @@ export function viewsForTab(views: TagView[], tab?: "HEDGED" | "PARTIAL"): TagVi
 }
 
 // ---------------------------------------------------------------------------
-// The generator's summary paragraph, over the legs list. Rule-written (no AI), from the same counts as the badges.
+// Today's parlays: what the generator's summary and its bar chart count. Every parlay sent on the current betting
+// day (ET, rolling over at 4 AM like /picks' default day) plus every parlay still open from an earlier day - so a
+// parlay that already lost keeps counting for the rest of the day, and the leverage it carried never drops out.
+// Worked out from the tickets the page already holds (open and settled ones, settled kept 24 h): no extra read.
 // ---------------------------------------------------------------------------
-// A heavy side: on at least 40% of the parlays AND on at least 3 of them.
-export const HEAVY_SIDE_SHARE = 0.4;
-export const HEAVY_SIDE_MIN_PARLAYS = 3;
-// Shown only with this many open parlays or more.
+export const TODAY_ROLLOVER_HOUR = 4;
+
+export function todaysTickets(tickets: readonly Ticket[], open: readonly Ticket[], now: Date): Ticket[] {
+  const day = easternDefaultDayKey(now, TODAY_ROLLOVER_HOUR);
+  const openIds = new Set(open.map((t) => t.id));
+  return tickets.filter((t) => openIds.has(t.id) || easternDefaultDayKey(new Date(t.sentAt), TODAY_ROLLOVER_HOUR) === day);
+}
+
+// A leg's result across today's parlays: WIN / LOSS / PUSH once every leg with its key agrees on one; null while
+// any is pending or not graded, or two lines of it went different ways.
+export type KeyResult = "WIN" | "LOSS" | "PUSH";
+
+export type TodayParlays = {
+  // computeExposure over today's parlays: its openTickets is today's count, every count in it is of today's parlays.
+  exposure: Exposure;
+  total: number;
+  open: number;
+  results: Record<string, KeyResult | null>;
+};
+
+export function todayParlays(tickets: readonly Ticket[], open: readonly Ticket[], src: StatusSource, now: Date): TodayParlays {
+  const today = todaysTickets(tickets, open, now);
+  const openIds = new Set(open.map((t) => t.id));
+  const seen: Record<string, LegStatus | "MIXED"> = {};
+  for (const t of today) {
+    for (const l of t.legs) {
+      const key = exposureKeyOf(betKeyOfBet(ticketLegBet(l)));
+      const raw = legStatusOf(l, src);
+      const s: LegStatus = raw === "CANCELLED" ? "PUSH" : raw;
+      seen[key] = seen[key] === undefined || seen[key] === s ? s : "MIXED";
+    }
+  }
+  const results: Record<string, KeyResult | null> = {};
+  for (const [key, s] of Object.entries(seen)) results[key] = s === "WIN" || s === "LOSS" || s === "PUSH" ? s : null;
+  return { exposure: computeExposure(today), total: today.length, open: today.filter((t) => openIds.has(t.id)).length, results };
+}
+
+export const EMPTY_TODAY: TodayParlays = { exposure: computeExposure([]), total: 0, open: 0, results: {} };
+
+// ---------------------------------------------------------------------------
+// The generator's summary paragraph, over the legs list. Rule-written (no AI). Every count is of today's parlays and
+// uses the one counting rule (perKeyCounts: line-agnostic keys) and its thresholds: Heavy = on more than half of
+// them, Watch = 40% to half (both 2+ parlays). Every heavy leg is named, never only the top one. The hedge sentence
+// is about the card's legs against the OPEN parlays (a settled parlay can't hedge anything any more).
+// ---------------------------------------------------------------------------
+// Shown only with this many of today's parlays or more.
 export const SUMMARY_MIN_PARLAYS = 2;
-export const isHeavySide = (count: number, of: number) => count >= HEAVY_SIDE_MIN_PARLAYS && count >= HEAVY_SIDE_SHARE * of;
 
 export type SummaryPart = { text: string; bold?: true };
 export type SummarySentence = SummaryPart[];
@@ -69,44 +114,76 @@ const t = (text: string): SummaryPart => ({ text });
 const b = (text: string): SummaryPart => ({ text, bold: true });
 const legsWord = (n: number) => `${n} leg${n === 1 ? "" : "s"}`;
 
-// `legs`: the parlay on the card (its bets and names, as shown). null under SUMMARY_MIN_PARLAYS open parlays.
-export function parlaySummary(exposure: Exposure, legs: readonly { bet: ExposureBet; label: string }[]): SummarySentence[] | null {
-  const N = exposure.openTickets;
+// "A", "A and B", "A, B and C" as summary parts, each name bold.
+function boldList(names: readonly string[]): SummaryPart[] {
+  const out: SummaryPart[] = [];
+  names.forEach((n, i) => {
+    if (i > 0) out.push(t(i === names.length - 1 ? " and " : ", "));
+    out.push(b(n));
+  });
+  return out;
+}
+
+// `legs`: the parlay on the card (its bets and names, as shown). `open`: the open parlays' exposure (the hedge
+// sentence). null under SUMMARY_MIN_PARLAYS of today's parlays.
+export function parlaySummary(today: TodayParlays, open: Exposure, legs: readonly { bet: ExposureBet; label: string }[]): SummarySentence[] | null {
+  const N = today.total;
   if (N < SUMMARY_MIN_PARLAYS) return null;
-  const out: SummarySentence[] = [[t("You have "), b(parlays(N)), t(".")]];
+  const still = today.open === N ? [t(" today, all still open.")] : today.open === 0 ? [t(" today, none still open.")] : [t(" today, "), b(String(today.open)), t(" still open.")];
+  const out: SummarySentence[] = [[t("You have "), b(parlays(N)), ...still]];
 
-  // 2. The two heaviest sides (teams and totals, never props): by parlays, then the earlier game, then the name.
-  const heavy = Object.values(exposure.sideCounts)
-    .filter((s) => s.kind !== "PROP" && isHeavySide(s.count, N))
-    .sort((x, y) => y.count - x.count || (x.firstGame < y.firstGame ? -1 : x.firstGame > y.firstGame ? 1 : 0) || x.name.localeCompare(y.name));
-  if (heavy.length > 0) {
-    const s: SummarySentence = [t("You're heaviest on the "), b(`${heavy[0].name} (${heavy[0].count} of ${N})`)];
-    if (heavy[1]) s.push(t(" and the "), b(`${heavy[1].name} (${heavy[1].count} of ${N})`));
-    s.push(t("."));
-    out.push(s);
-  }
+  // 2. Every heavy leg, most parlays first (`ranked`), then how many more are worth watching.
+  const ranked = today.exposure.ranked;
+  const heavy = ranked.filter((k) => isHeavy(k.count, N));
+  const watch = ranked.filter((k) => isWatch(k.count, N));
+  if (heavy.length > 0) out.push([t("Heavy on "), ...boldList(heavy.map((k) => `${k.label} (${k.count} of ${N})`)), t(".")]);
+  if (watch.length > 0) out.push(heavy.length > 0 ? [b(`${watch.length} more`), t(" to watch.")] : [b(legsWord(watch.length)), t(" to watch.")]);
 
-  // 3. The card's legs with a Hedged badge, and with a Partial coverage badge (the badges' own counts).
-  const tagged = legs.map((l) => ({ l, tags: legTags(exposure, l.bet) }));
+  // 3. The card's legs with a Hedged badge, and with a Partial coverage badge (the badges' own counts: open parlays).
+  const tagged = legs.map((l) => ({ l, tags: legTags(open, l.bet), side: legTags(today.exposure, l.bet).side }));
   const H = tagged.filter((x) => x.tags.hedgedOn > 0).length;
   const P = tagged.filter((x) => x.tags.partialOn > 0).length;
   if (H > 0 && P > 0) out.push([b(legsWord(H)), t(` ${H === 1 ? "is" : "are"} hedged and `), b(String(P)), t(` ${P === 1 ? "has" : "have"} partial coverage.`)]);
   else if (H > 0) out.push([b(legsWord(H)), t(` ${H === 1 ? "is" : "are"} hedged.`)]);
   else if (P > 0) out.push([b(legsWord(P)), t(` ${P === 1 ? "has" : "have"} partial coverage.`)]);
 
-  // 4. The card's legs on a heavy side with no hedge of either kind: the heaviest first, at most two named.
+  // 4. Every card leg on a side (a team in any market, or one total's Over / Under) that is Heavy or Watch across
+  // today's parlays, with no hedge of either kind: the heaviest first.
   const bare = tagged
-    .filter((x) => x.tags.side && x.tags.side.kind !== "PROP" && isHeavySide(x.tags.side.count, N) && x.tags.hedgedOn === 0 && x.tags.partialOn === 0)
-    .sort((x, y) => y.tags.side!.count - x.tags.side!.count);
+    .filter((x) => x.side && x.side.kind !== "PROP" && (isHeavy(x.side.count, N) || isWatch(x.side.count, N)) && x.tags.hedgedOn === 0 && x.tags.partialOn === 0)
+    .sort((x, y) => y.side!.count - x.side!.count);
   const names = Array.from(new Set(bare.map((x) => x.l.label)));
-  if (names.length > 0) {
-    const s: SummarySentence = [t("Heavy with no hedge: "), b(names[0])];
-    if (names.length === 2) s.push(t(" and "), b(names[1]));
-    if (names.length > 2) s.push(t(", "), b(names[1]), t(` and ${names.length - 2} more`));
-    s.push(t("."));
-    out.push(s);
-  }
+  if (names.length > 0) out.push([t("Heavy with no hedge: "), ...boldList(names), t(".")]);
   return out;
+}
+
+// ---------------------------------------------------------------------------
+// The summary's Expand: one bar per leg on 2+ of today's parlays, most parlays first (`ranked`), sized by its share
+// of today's parlays. Heavy and Watch are the summary's own thresholds. Team lines (one team's ML + spread together)
+// from the engine's summaryLines, under the bars.
+// ---------------------------------------------------------------------------
+export type BarTone = "HEAVY" | "WATCH" | "OTHER";
+export type ExposureBar = { key: string; label: string; count: number; of: number; pct: number; tone: BarTone; text: string; result: KeyResult | null };
+export const BAR_RESULT_TEXT: Record<KeyResult, string> = { WIN: "Won", LOSS: "Lost", PUSH: "Push" };
+// Shown before "Show all".
+export const BAR_ROWS_SHOWN = 10;
+
+export function exposureBars(today: TodayParlays): { bars: ExposureBar[]; teamLines: string[] } {
+  const N = today.total;
+  const bars = today.exposure.ranked
+    .filter((k) => k.count >= 2)
+    .map((k) => ({
+      key: k.key,
+      label: k.label,
+      count: k.count,
+      of: N,
+      pct: N > 0 ? Math.round((k.count / N) * 100) : 0,
+      tone: (isHeavy(k.count, N) ? "HEAVY" : isWatch(k.count, N) ? "WATCH" : "OTHER") as BarTone,
+      text: `${k.count} of ${N}`,
+      result: today.results[k.key] ?? null,
+    }));
+  const teamLines = today.exposure.summaryLines.filter((l) => l.kind === "TEAM").map((l) => l.text);
+  return { bars, teamLines };
 }
 
 // The paragraph as plain text (tests, a screen reader's label).

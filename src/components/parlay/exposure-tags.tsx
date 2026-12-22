@@ -4,10 +4,10 @@
 // ("Pistons 4/9"), Hedged n/N, Partial coverage n/N (both open My Parlays on that game's Hedges entry, where the lines
 // and middles are spelled out), Heavy on one side, New. Plus the legs header's Legend and the generator's summary
 // paragraph. Information only.
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useMyParlays } from "@/components/parlay/my-parlays-context";
 import { sameSideInParlay, type ExposureBet } from "@/lib/parlay/exposure";
-import { BADGE_LEGEND, LEGEND_ORDER, LEGEND_SAMPLE, heavyIfSent, parlaySummary, saveFooterText, summaryText, tagViews, viewsForTab, type TagKind, type TagView } from "@/lib/parlay/exposure-ui";
+import { BADGE_LEGEND, BAR_RESULT_TEXT, BAR_ROWS_SHOWN, LEGEND_ORDER, LEGEND_SAMPLE, exposureBars, heavyIfSent, parlaySummary, saveFooterText, summaryText, tagViews, viewsForTab, type BarTone, type KeyResult, type SummarySentence, type TagKind, type TagView, type TodayParlays } from "@/lib/parlay/exposure-ui";
 
 // The badges' colors: the one place they are set (no theme tokens exist for chips). Light values are the spec's;
 // dark follows the site's dark: pattern for chips (a translucent tint, a light text).
@@ -180,13 +180,96 @@ export function BadgeLegend() {
 }
 
 // ---------------------------------------------------------------------------
-// The generator's summary over the legs list: only with 2+ open parlays; recomputed from the provider's exposure
-// (refreshed on every save and delete) and the card's legs (a swap changes them).
+// The generator's summary over the legs list: only with 2+ of today's parlays (sent this betting day, or still open);
+// recomputed from the provider's today / open exposure (refreshed on every save and delete) and the card's legs (a
+// swap changes them). Expand opens a bar per leg on 2+ of today's parlays, right here - a second way into My Parlays
+// beside the banner button. Nothing is read to open it: the bars come from the tickets the page already holds.
 // ---------------------------------------------------------------------------
+const BAR_FILL: Record<BarTone, string> = {
+  HEAVY: "bg-[#dc2626] dark:bg-red-500",
+  WATCH: "bg-[#ea580c] dark:bg-orange-500",
+  OTHER: "bg-[#93b4f5] dark:bg-[#5b7fd6]",
+};
+const RESULT_TONE: Record<KeyResult, string> = {
+  LOSS: "bg-red-50 text-red-700 dark:bg-red-500/15 dark:text-red-300",
+  WIN: "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300",
+  PUSH: "bg-[#eef0f5] text-[#475066] dark:bg-white/10 dark:text-white/75",
+};
+
+function SummaryText({ sentences }: { sentences: SummarySentence[] }) {
+  return (
+    <p className="mt-1 text-[14.5px] leading-[1.6] text-[#2a3550] dark:text-white/80">
+      {sentences.map((s, i) => (
+        <span key={i}>
+          {i > 0 && " "}
+          {s.map((p, j) =>
+            p.bold ? (
+              <strong key={j} className="font-bold text-[#0b1530] dark:text-white">
+                {p.text}
+              </strong>
+            ) : (
+              <span key={j}>{p.text}</span>
+            )
+          )}
+        </span>
+      ))}
+    </p>
+  );
+}
+
+export function ExposureBars({ today, onOpenPanel, id }: { today: TodayParlays; onOpenPanel: () => void; id?: string }) {
+  const [all, setAll] = useState(false);
+  const { bars, teamLines } = exposureBars(today);
+  const shown = all ? bars : bars.slice(0, BAR_ROWS_SHOWN);
+  return (
+    <div id={id} data-exposure-bars className="mt-3 border-t border-[#e3e9f5] pt-3 dark:border-border">
+      <p className="text-[13px] font-bold text-[#2a3550] dark:text-white/85">Most riding on, counting today&apos;s parlays</p>
+      <p className="mt-0.5 text-[12px] text-[#5b6680] dark:text-white/60">Red: on more than half of today&apos;s parlays. Orange: on 40% to half.</p>
+      {bars.length === 0 ? (
+        <p className="mt-2 text-[13px] text-[#5b6680] dark:text-white/60">No leg is on more than one of today&apos;s parlays.</p>
+      ) : (
+        <ul className="mt-2.5 space-y-2.5">
+          {shown.map((r) => (
+            <li key={r.key} data-bar-tone={r.tone} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 sm:grid-cols-[14rem_minmax(0,1fr)_8.5rem]">
+              <span className="truncate text-[13.5px] font-semibold text-[#0b1530] dark:text-white" title={r.label}>
+                {r.label}
+              </span>
+              <span className="flex items-center justify-end gap-1.5 text-[12.5px] text-[#334155] dark:text-white/75 sm:order-3">
+                <span>{r.text}</span>
+                {r.result && <span className={"rounded-full px-2 py-px text-[11px] font-semibold " + RESULT_TONE[r.result]}>{BAR_RESULT_TEXT[r.result]}</span>}
+              </span>
+              <span aria-hidden="true" className="col-span-2 h-2.5 overflow-hidden rounded-full bg-[#e2e8f0] dark:bg-white/10 sm:order-2 sm:col-span-1">
+                <span className={"block h-2.5 rounded-full " + BAR_FILL[r.tone]} style={{ width: r.pct + "%" }} />
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {bars.length > BAR_ROWS_SHOWN && (
+        <button type="button" onClick={() => setAll((v) => !v)} className="mt-2 min-h-[44px] text-[13px] font-semibold text-[#2563EB] hover:underline dark:text-[#8fb0ff] sm:min-h-0">
+          {all ? "Show fewer" : `Show all ${bars.length} legs`}
+        </button>
+      )}
+      {teamLines.length > 0 && (
+        <ul className="mt-2.5 space-y-1 text-[13px] text-[#2a3550] dark:text-white/80">
+          {teamLines.map((l) => (
+            <li key={l}>{l}</li>
+          ))}
+        </ul>
+      )}
+      <button type="button" data-open-my-parlays onClick={onOpenPanel} className="mt-2 min-h-[44px] text-[14px] font-bold text-[#2563EB] hover:underline dark:text-[#8fb0ff]">
+        Open full My Parlays
+      </button>
+    </div>
+  );
+}
+
 export function ParlaySummary({ legs, className = "" }: { legs: { bet: ExposureBet; label: string }[]; className?: string }) {
   const my = useMyParlays();
+  const [expanded, setExpanded] = useState(false);
+  const barsId = useId();
   if (!my.enabled) return null;
-  const sentences = parlaySummary(my.exposure, legs);
+  const sentences = parlaySummary(my.today, my.exposure, legs);
   if (!sentences) return null;
   return (
     <section
@@ -194,23 +277,21 @@ export function ParlaySummary({ legs, className = "" }: { legs: { bet: ExposureB
       aria-label={"Parlay summary: " + summaryText(sentences)}
       className={className + " rounded-2xl border border-l-4 border-[#e3e9f5] border-l-[#2563EB] bg-white px-5 py-3.5 dark:border-border dark:border-l-[#2563EB] dark:bg-card"}
     >
-      <p className="text-[11px] font-bold uppercase tracking-[0.06em] text-[#2563EB] dark:text-[#8fb0ff]">Parlay summary</p>
-      <p className="mt-1 text-[14.5px] leading-[1.6] text-[#2a3550] dark:text-white/80">
-        {sentences.map((s, i) => (
-          <span key={i}>
-            {i > 0 && " "}
-            {s.map((p, j) =>
-              p.bold ? (
-                <strong key={j} className="font-bold text-[#0b1530] dark:text-white">
-                  {p.text}
-                </strong>
-              ) : (
-                <span key={j}>{p.text}</span>
-              )
-            )}
-          </span>
-        ))}
-      </p>
+      <div className="flex items-center gap-3">
+        <p className="flex-1 text-[11px] font-bold uppercase tracking-[0.06em] text-[#2563EB] dark:text-[#8fb0ff]">Parlay summary</p>
+        <button
+          type="button"
+          data-summary-expand
+          aria-expanded={expanded}
+          aria-controls={barsId}
+          onClick={() => setExpanded((v) => !v)}
+          className="min-h-[44px] rounded-full bg-[#2563EB] px-4 text-[13px] font-bold text-white hover:opacity-90 sm:min-h-[32px]"
+        >
+          {expanded ? "Collapse" : "Expand"}
+        </button>
+      </div>
+      <SummaryText sentences={sentences} />
+      {expanded && <ExposureBars id={barsId} today={my.today} onOpenPanel={() => my.setPanelOpen(true)} />}
     </section>
   );
 }
