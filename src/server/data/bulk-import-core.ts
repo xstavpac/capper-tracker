@@ -47,8 +47,9 @@ import { normalizeNbaNPlus, parseNbaProp } from "@/lib/nba-prop";
 import { threeWayWording } from "@/lib/nhl-three-way";
 import { isInvalidOdds } from "@/lib/pick-validation";
 import { isFarFutureGame, farFutureWarning } from "@/lib/far-future-game";
-import { TEAM_NICKNAME_CANONICAL, stripTeamNamesFromPlayerName, isMaxStake } from "@/lib/parse-catalog";
-import { sideForNickname } from "@/lib/team-name-match";
+import { TEAM_NICKNAME_CANONICAL, stripTeamNamesFromPlayerName, isMaxStake, findTeamNicknames, feedTeamNicknames } from "@/lib/parse-catalog";
+import { sideForNickname, teamNamesMatch } from "@/lib/team-name-match";
+import { NCAAB_LISTED_TEAMS } from "@/lib/college-teams";
 import { normalizeName } from "@/lib/fuzzy-match";
 import { pickCategory } from "@/server/data/stats";
 import { MAX_GAME_TIME_DRIFT_MS } from "@/server/data/grading";
@@ -203,7 +204,14 @@ export function declareImportItems(getOdds: OddsLoader, items: Pick<ResolvableIt
 
 // Of a two-team line's nicknames, the one its bet text names (the parenthetical opponent has been cut from it), or null
 // when the text names both or neither. Whole words, so "iowa" is not found inside "iowa state".
-export function leadNickname(description: string, nicknames: string[]): string | null {
+//
+// The nicknames are canonical (TEAM_NICKNAME_CANONICAL), so a college team is its full feed name ("penn state nittany
+// lions", "pennsylvania quakers"), which the bet text rarely spells out: "Penn State ML (vs Saint Joseph's)" and "Penn
+// Quakers ML (vs American Eagles 12/22)" named neither, so the pick kept no side, was left at the -110 default and got
+// no Fav/Dog category (2026-12-22). When the plain text test finds no team and sportName is given, the bet text is read
+// again with the parser's own team lists (teamsNamedIn), the same ones that found the two teams in the first place,
+// and a nickname counts as named when one of those readings is that team. Still exactly one or nothing.
+export function leadNickname(description: string, nicknames: string[], sportName?: string): string | null {
   const text = " " + description.toLowerCase().replace(/[^a-z0-9&']+/g, " ") + " ";
   const named = nicknames.filter((n) => {
     const key = " " + n.toLowerCase().replace(/[^a-z0-9&']+/g, " ").trim() + " ";
@@ -211,7 +219,28 @@ export function leadNickname(description: string, nicknames: string[]): string |
     // A shorter name found only inside the other nickname's match does not count.
     return !nicknames.some((o) => o !== n && o.length > n.length && o.toLowerCase().includes(n.toLowerCase()) && text.includes(" " + o.toLowerCase() + " "));
   });
-  return named.length === 1 ? named[0] : null;
+  if (named.length === 1) return named[0];
+  if (named.length > 1 || !sportName) return null;
+  const sportKey = LIVE_SPORTS.find((s) => s.label.toUpperCase() === sportName.toUpperCase())?.key;
+  const readings = teamsNamedIn(description, sportName);
+  const viaLists = nicknames.filter((n) => readings.some((r) => teamNamesMatch(r, n, sportKey)));
+  return viaLists.length === 1 ? viaLists[0] : null;
+}
+
+// The teams a piece of bet text names, read with parseCatalog's static team lists and canonicalized the way
+// canonicalNicknames does: the league's own phrases, and for a college league the school keys (NCAAF_SCHOOLS) and the
+// Division I list (college-teams.ts, every spelling a capper types: "Penn", "Penn Quakers", "American"). Pure and
+// static - no feed, no network, no database. The NCAAF feed's FCS-only teams are not here; those lines keep the
+// plain text test.
+export function teamsNamedIn(text: string, sportName: string): string[] {
+  const sport = sportName.toUpperCase();
+  const college = sport === "NCAAB" || sport === "NCAAF";
+  const found = [
+    ...findTeamNicknames(text, sport),
+    ...(college && sport !== "NCAAF" ? findTeamNicknames(text, "NCAAF") : []),
+    ...(college ? feedTeamNicknames(text, NCAAB_LISTED_TEAMS) ?? [] : []),
+  ];
+  return [...new Set(found.map((n) => TEAM_NICKNAME_CANONICAL[n] ?? n))];
 }
 
 // How long a line with no matching game waits before its one second look.
@@ -231,6 +260,7 @@ async function lookupGame(
   description?: string
 ): Promise<ScheduleCandidateResult> {
   if (nicknames.length >= 2) {
+    const sportLabel = LIVE_SPORTS.find((s) => s.key === liveSportKey)?.label;
     // Both teams named: a named day one off still finds their game (a card's date, 2026-12-19 Porter PICKS: "12/20" on
     // Dec 19 games). Not in the series sports, where the same two teams play on back-to-back days.
     const twoTeamDay = day.namedDay && !SERIES_SPORT_KEYS.has(liveSportKey) ? { ...day, namedDayTolerance: 1 } : day;
@@ -239,7 +269,7 @@ async function lookupGame(
     // No game between the two: the opponent may be the reader's mistake (2026-12-20 SENSEI Sam: "New York Giants ML (vs
     // Dallas Cowboys)" and "Dallas Cowboys +6.5 (vs New York Giants)", two picks on one card read as each other's
     // opponent). The team the bet text names stands, on its game that day only - never a later one.
-    const lead = leadNickname(description, nicknames);
+    const lead = leadNickname(description, nicknames, sportLabel);
     if (!lead) return both;
     const own = await resolveGameForNickname(liveSportKey, lead, { gameNumber, getOdds, day: twoTeamDay, referenceTime });
     const target = twoTeamDay.namedDay ?? twoTeamDay.requestDay;
@@ -614,7 +644,7 @@ async function resolveInLeague(
       ) {
         // The line names its opponent too ("Iowa Hawkeyes +4 (vs Tennessee Volunteers 12/19)", the Telegram reader's
         // form): the side is the one team the bet text itself names. Both or neither named: no side, as before.
-        const lead = leadNickname(item.description, nicknames);
+        const lead = leadNickname(item.description, nicknames, item.sportName);
         if (lead) pickedSide = sideForNickname(game, lead, liveSportKey);
       } else if (item.betType === "MONEYLINE" && liveSportKey === MMA_SPORT_KEY && nicknames.length === 2) {
         // A fighter's moneyline carries [fighter, opponent] (recover-unresolved-lines), the pair the fight is found by:
