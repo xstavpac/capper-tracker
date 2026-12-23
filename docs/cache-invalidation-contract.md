@@ -49,6 +49,19 @@ every Telegram batch and every import (100+ times a day), so nearly every page l
 
 `stats-pages-invalidation-acceptance-test.ts` holds both sides.
 
+## Imports and page paths (Dec 23 2026)
+
+No import path calls `revalidatePath("/dashboard")` or `revalidatePath("/cappers")`: not `importPicksForUser`
+(`bulk-import-core.ts`, which every catalog import and every bot / Telegram batch goes through), not `mlp-import.ts`,
+not `bulkImportParlaysAction` (`bulk-picks.ts`). In Next 14, `revalidatePath(p)` is `revalidateTag("_N_T_" + p)`,
+and every `unstable_cache` read made while rendering URL `p` carries that implicit tag as a soft tag. So one call
+turned every cached read on the next render of that page (the stats-page bundles above and the layout's reads) into
+a blocking rebuild: on Dec 22 each slow /dashboard load (3.4-4.1 s) came 4-19 minutes after an import, while capper
+detail pages (URL `/cappers/<id>`, untouched by `revalidatePath("/cappers")`) stayed near 0.1 s. Imports already clear
+what must be current (the dashboard tag, the roster, the pulse); the stats pages catch up through their TTL as above.
+The user's own edits in `picks.ts`, `cappers.ts` and `parlays.ts` keep their `revalidatePath` calls.
+`stats-pages-invalidation-acceptance-test.ts` (group E) holds this.
+
 ## The rule
 
 `revalidatePath` does **not** reliably evict `unstable_cache` entries. Every

@@ -174,8 +174,10 @@ export async function importMlpsForUser(userId: string, items: MlpImportItem[]):
   }
   revalidateTag(cacheKeys.dashboard(userId));
   if (result.cappersAdded > 0) revalidateCapperRoster(userId);
+  // No revalidatePath("/dashboard") or ("/cappers") here: in Next 14 that clears the implicit page tag, so EVERY
+  // cached read on the next /dashboard or /cappers render (stats pages, layout reads) becomes a blocking rebuild
+  // (~4 s on the free Supabase server). Those pages' stats catch up through their 60 s TTL instead
+  // (docs/cache-invalidation-contract.md, "Imports and page paths").
   revalidatePath("/picks");
-  revalidatePath("/dashboard");
-  revalidatePath("/cappers");
   return { success: true, imported: result.created.length, unmatched, duplicates, errors };
 }

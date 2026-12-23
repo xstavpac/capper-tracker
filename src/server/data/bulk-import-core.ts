@@ -1577,9 +1577,11 @@ export async function importPicksForUser(
   if (result.allowed && result.created.length > 0) revalidateLivePulse(user.id, result.insertedIndexes.map((i) => toInsert[i].gameTime));
   // The roster cache holds only capper id / name / colour / favourite, which an import changes only by adding a capper.
   if (result.allowed && result.cappersAdded > 0) revalidateCapperRoster(user.id);
+  // No revalidatePath("/dashboard") or ("/cappers") here: in Next 14 that clears the implicit page tag, so EVERY
+  // cached read on the next /dashboard or /cappers render (stats pages, layout reads) becomes a blocking rebuild
+  // (~4 s on the free Supabase server). Those pages' stats catch up through their 60 s TTL instead
+  // (docs/cache-invalidation-contract.md, "Imports and page paths").
   revalidatePath("/picks");
-  revalidatePath("/dashboard");
-  revalidatePath("/cappers");
 
   // One import_runs row for the ops console (best-effort, never throws).
   const fallbackPicks = result.allowed
