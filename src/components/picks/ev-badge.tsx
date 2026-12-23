@@ -14,6 +14,7 @@
 // The card's own highlight / border is untouched: the badge carries the EV signal by itself.
 import { useEffect, useId, useRef, useState } from "react";
 import { evBadgeView, type EvBadgeData } from "@/lib/ev-badge";
+import { LocalGameTime } from "@/components/local-game-time";
 
 const PILL =
   "inline-flex shrink-0 items-center gap-[3px] whitespace-nowrap rounded-full border px-1.5 align-middle text-[10px] font-semibold leading-[12px] tabular-nums";
@@ -49,11 +50,15 @@ function TrendingDown() {
   );
 }
 
-function checkedText(iso: string | null): string | null {
+// The "Checked" time goes through LocalGameTime: Eastern on the server and on the first client pass, the viewer's own
+// zone after mount, written by formatInZone. A plain toLocaleString here wrote the server's zone (UTC on Vercel) and
+// the browser's own date-time joiner ("Dec 22 at 5:57 PM" on iPhone Safari), so the text didn't match the server's
+// and React threw away the card (errors #425/#422 on /live, Dec 23).
+const CHECKED_OPTIONS: Intl.DateTimeFormatOptions = { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" };
+
+function checkedIso(iso: string | null): string | null {
   if (!iso) return null;
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return null;
-  return "Checked " + d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  return Number.isNaN(new Date(iso).getTime()) ? null : iso;
 }
 
 // iconOnlyBelow400: below 400px the badge is its icon alone (trending-up / check / a muted trending-down for flipped) and
@@ -81,7 +86,9 @@ export function EvBadge({ ev, className = "", iconOnlyBelow400 = false }: { ev: 
   }, [open]);
 
   if (!view) return null;
-  const lines = [view.fairText, view.sourceText, checkedText(ev?.checkedAt ?? null), view.movedText].filter((l): l is string => Boolean(l));
+  const checked = checkedIso(ev?.checkedAt ?? null);
+  const before = [view.fairText, view.sourceText].filter((l): l is string => Boolean(l));
+  const after = [view.movedText].filter((l): l is string => Boolean(l));
   // Hidden below 400px in icon-only mode.
   const wide = iconOnlyBelow400 ? "max-[399px]:hidden " : "";
 
@@ -130,7 +137,17 @@ export function EvBadge({ ev, className = "", iconOnlyBelow400 = false }: { ev: 
           // Below 500px the badge leaves the import number out: it is here instead.
           <span className="block min-[500px]:hidden">Was {view.struck} at import</span>
         )}
-        {lines.map((l) => (
+        {before.map((l) => (
+          <span key={l} className="block">
+            {l}
+          </span>
+        ))}
+        {checked && (
+          <span className="block">
+            Checked <LocalGameTime date={checked} options={CHECKED_OPTIONS} />
+          </span>
+        )}
+        {after.map((l) => (
           <span key={l} className="block">
             {l}
           </span>
