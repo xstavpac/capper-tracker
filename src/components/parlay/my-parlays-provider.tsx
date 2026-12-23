@@ -5,7 +5,7 @@
 //
 // Information only: the tags, notice and panel read this; nothing that builds a parlay does.
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { MyParlaysContext, type HedgeFocus, type MyParlaysData, type MyParlaysValue } from "@/components/parlay/my-parlays-context";
+import { MyParlaysContext, type HedgeFocus, type MyParlaysData, type MyParlaysValue, type SummaryFocus } from "@/components/parlay/my-parlays-context";
 import { computeExposure, legTags, openTicketsOf, type ExposureBet } from "@/lib/parlay/exposure";
 import { todayParlays } from "@/lib/parlay/exposure-ui";
 import { clearMyParlaysAction, deleteSentParlayAction, getMyParlaysAction } from "@/server/actions/my-parlays";
@@ -18,6 +18,7 @@ export function MyParlaysProvider({ initial, children }: { initial: MyParlaysDat
   const [now, setNow] = useState(() => new Date());
   const [panelOpen, setPanelOpenState] = useState(false);
   const [hedgeFocus, setHedgeFocus] = useState<HedgeFocus | null>(null);
+  const [summaryFocus, focusSummary] = useState<SummaryFocus | null>(null);
   const setPanelOpen = useCallback((o: boolean) => {
     setPanelOpenState(o);
     if (!o) setHedgeFocus(null);
@@ -70,8 +71,8 @@ export function MyParlaysProvider({ initial, children }: { initial: MyParlaysDat
   const tagsFor = useCallback((bet: ExposureBet, ownTicketId?: string) => legTags(exposure, bet, ownTicketId), [exposure]);
 
   const value = useMemo<MyParlaysValue>(
-    () => ({ enabled: true, data, now, open, exposure, today, nextNumber: data.maxNumber + 1, tagsFor, refresh, remove, clearAll, panelOpen, setPanelOpen, hedgeFocus, openHedges }),
-    [data, now, open, exposure, today, tagsFor, refresh, remove, clearAll, panelOpen, setPanelOpen, hedgeFocus, openHedges]
+    () => ({ enabled: true, data, now, open, exposure, today, nextNumber: data.maxNumber + 1, tagsFor, refresh, remove, clearAll, panelOpen, setPanelOpen, hedgeFocus, openHedges, summaryFocus, focusSummary }),
+    [data, now, open, exposure, today, tagsFor, refresh, remove, clearAll, panelOpen, setPanelOpen, hedgeFocus, openHedges, summaryFocus]
   );
   return <MyParlaysContext.Provider value={value}>{children}</MyParlaysContext.Provider>;
 }
