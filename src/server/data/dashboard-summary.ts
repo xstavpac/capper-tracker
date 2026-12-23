@@ -30,6 +30,7 @@ import {
 import { STAT_WEEKS } from "@/server/data/cappers-page-aggregates";
 import { zeroOddsWinUnitsWon, type WindowTotals } from "@/server/data/capper-list-aggregates";
 import { scoreboardCategoryTilesSelect, scoreboardWeeklyTrendSelect, scoreboardWindowTotalsSelect } from "@/server/data/scoreboard-fragments";
+import { getViewerScope, scopeKeyPart, scopeTags, type ViewerScope } from "@/server/data/viewer-scope";
 import { DASHBOARD_REPORTS_CACHE_TTL_SECONDS, DEFAULT_CHIP_SET, categoryBreakdownFromCounts, recordStatsFromTotals } from "@/server/data/stats";
 
 export const STALE_PENDING_HOURS = 24;
@@ -39,12 +40,20 @@ const DAY_MS = 86400000;
 // Its own key ("v2": the summary gained `trends`, and an entry cached by the previous deploy
 // must not be read as the new shape). Tagged statsPages(userId): only the user's own edits clear it; after a
 // background change the TTL serves the last numbers and rebuilds in the background (cacheKeys.statsPages).
+// A private client under live reads (viewer-scope.ts) gets its own key and the source's tag as well, so the source's
+// edits clear it too; every other user's key and tags are exactly as before.
 export async function getDashboardSummary(userId: string) {
-  return cachedByTag(`dashboard-summary:v2:${userId}`, DASHBOARD_REPORTS_CACHE_TTL_SECONDS, () => computeDashboardSummary(userId), [cacheKeys.statsPages(userId)]);
+  const viewer = await getViewerScope(userId);
+  return cachedByTag(
+    `dashboard-summary:v2:${userId}${scopeKeyPart(viewer)}`,
+    DASHBOARD_REPORTS_CACHE_TTL_SECONDS,
+    () => computeDashboardSummary(userId, new Date(), viewer),
+    viewer.shared ? scopeTags(viewer, cacheKeys.statsPages) : [cacheKeys.statsPages(userId)]
+  );
 }
 
 // The one statement. Exported so the measurement script runs exactly what production runs.
-export function buildDashboardBundleQuery(userId: string, now: Date) {
+export function buildDashboardBundleQuery(userId: string, now: Date, viewer?: ViewerScope) {
   const staleCutoff = new Date(now.getTime() - STALE_PENDING_HOURS * 3600000);
   // weekEdges[i]..weekEdges[i + 1] is trend week i (oldest first); the last edge is now. The
   // same rolling weeks as the /cappers stat cards.
@@ -54,20 +63,20 @@ export function buildDashboardBundleQuery(userId: string, now: Date) {
     parts: [
       // The all-time totals, the tiles and the weekly cards come from the daily scoreboard (scoreboard-fragments.ts):
       // the same rows the picks-scanning fragments returned, without reading every pick.
-      { name: "totals", select: scoreboardWindowTotalsSelect({ userId, pooled: true }) },
-      { name: "tiles", select: scoreboardCategoryTilesSelect({ userId, chipSet: DEFAULT_CHIP_SET }) },
-      { name: "series", select: unitsSeriesSelect({ userId }), orderBy: UNITS_SERIES_ORDER_BY },
-      { name: "recent", select: dashboardRecentPicksSelect({ userId }), orderBy: DASHBOARD_RECENT_ORDER_BY },
-      { name: "pending", select: pendingCountsSelect({ userId, staleCutoff }) },
-      { name: "weekly", select: scoreboardWeeklyTrendSelect({ userId, weekEdges }) },
-      { name: "roster", select: rosterTrendSelect({ userId, weekEnds: weekEdges.slice(1), monthAgo: new Date(now.getTime() - 30 * DAY_MS) }) },
+      { name: "totals", select: scoreboardWindowTotalsSelect({ userId, viewer, pooled: true }) },
+      { name: "tiles", select: scoreboardCategoryTilesSelect({ userId, viewer, chipSet: DEFAULT_CHIP_SET }) },
+      { name: "series", select: unitsSeriesSelect({ userId, viewer }), orderBy: UNITS_SERIES_ORDER_BY },
+      { name: "recent", select: dashboardRecentPicksSelect({ userId, viewer }), orderBy: DASHBOARD_RECENT_ORDER_BY },
+      { name: "pending", select: pendingCountsSelect({ userId, viewer, staleCutoff }) },
+      { name: "weekly", select: scoreboardWeeklyTrendSelect({ userId, viewer, weekEdges }) },
+      { name: "roster", select: rosterTrendSelect({ userId, viewer, weekEnds: weekEdges.slice(1), monthAgo: new Date(now.getTime() - 30 * DAY_MS) }) },
     ],
   });
 }
 
 // `now` is a parameter only so the parity harness can pin it; production passes nothing.
-export async function computeDashboardSummary(userId: string, now: Date = new Date()) {
-  const bundle = await queryPageBundle(buildDashboardBundleQuery(userId, now));
+export async function computeDashboardSummary(userId: string, now: Date = new Date(), viewer?: ViewerScope) {
+  const bundle = await queryPageBundle(buildDashboardBundleQuery(userId, now, viewer));
 
   // ALL has no window predicate, so the one pooled row's nPicks is every pick of any status
   // (== picks.length on the old path). No picks at all -> no row -> zeros.

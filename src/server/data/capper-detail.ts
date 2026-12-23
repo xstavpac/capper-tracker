@@ -31,6 +31,7 @@ import type { PickStatus } from "@prisma/client";
 import { Prisma } from "@prisma/client";
 import { zeroOddsWinUnitsWon, type WindowTotals } from "@/server/data/capper-list-aggregates";
 import { scoreboardCategoryTilesSelect, scoreboardWindowTotalsSelect } from "@/server/data/scoreboard-fragments";
+import { scopeKeyPart, scopeTags, type ViewerScope } from "@/server/data/viewer-scope";
 import { startOfEasternDay } from "@/lib/dates";
 import { MAX_STAKE_UNITS } from "@/lib/stake";
 import { cacheKeys } from "@/lib/cache-keys";
@@ -151,16 +152,17 @@ export function buildCapperDetailBundleQuery(
   params: CapperDetailParams,
   now: Date,
   recent?: BundlePart,
-  extra: BundlePart[] = []
+  extra: BundlePart[] = [],
+  viewer?: ViewerScope
 ) {
-  const scope = { userId, capperId };
+  const scope = { userId, viewer, capperId };
   return buildPageBundleQuery({
     windows: { windows: windowsForCapperDetail(params), now },
     parts: [
-      { name: "totals", select: onlyWindow(scoreboardWindowTotalsSelect({ userId, capperIds: [capperId] }), params.window) },
+      { name: "totals", select: onlyWindow(scoreboardWindowTotalsSelect({ userId, viewer, capperIds: [capperId] }), params.window) },
       {
         name: "sportTotals",
-        select: onlyWindow(scoreboardWindowTotalsSelect({ userId, capperIds: [capperId], groupBySport: true }), params.categoryWindow),
+        select: onlyWindow(scoreboardWindowTotalsSelect({ userId, viewer, capperIds: [capperId], groupBySport: true }), params.categoryWindow),
       },
       { name: "tiles", select: scoreboardCategoryTilesSelect({ ...scope, groupBySport: true, withUnits: true }) },
       { name: "firstKeys", select: sportFirstKeysSelect(scope) },
@@ -480,25 +482,31 @@ export function capperPageCacheParams(params: CapperPageParams): string {
   return JSON.stringify([params.sport ?? "", params.window, params.recentLimit]);
 }
 
-export async function getCapperPageData(userId: string, capperId: string, params: CapperPageParams, now?: Date): Promise<CapperPageView> {
+// `viewer`: a private client under live reads (viewer-scope.ts) also reads the source's picks, so a source capper's
+// page works for them, from their window; its entry gets its own key and the source's tag too.
+export async function getCapperPageData(userId: string, capperId: string, params: CapperPageParams, now?: Date, viewer?: ViewerScope): Promise<CapperPageView> {
   const load = async () => {
     const at = now ?? new Date();
-    return { bundle: await queryCapperPageBundle(userId, capperId, params, at), nowMs: at.getTime() };
+    return { bundle: await queryCapperPageBundle(userId, capperId, params, at, viewer), nowMs: at.getTime() };
   };
   const { bundle, nowMs } = now
     ? await load()
-    : await cachedByTag(cacheKeys.capperPage(userId, capperId, capperPageCacheParams(params)), CAPPER_PAGE_CACHE_TTL_SECONDS, load, [
+    : await cachedByTag(
+        cacheKeys.capperPage(userId, capperId, capperPageCacheParams(params) + (viewer ? scopeKeyPart(viewer) : "")),
+        CAPPER_PAGE_CACHE_TTL_SECONDS,
+        load,
         // The user's own edits clear it; background changes are picked up by the TTL's background rebuild.
-        cacheKeys.statsPages(userId),
-      ]);
+        viewer?.shared ? scopeTags(viewer, cacheKeys.statsPages) : [cacheKeys.statsPages(userId)]
+      );
   return capperPageFromBundle(bundle, params, new Date(nowMs));
 }
 
-function queryCapperPageBundle(userId: string, capperId: string, params: CapperPageParams, now: Date): Promise<Record<string, unknown[]>> {
+function queryCapperPageBundle(userId: string, capperId: string, params: CapperPageParams, now: Date, viewer?: ViewerScope): Promise<Record<string, unknown[]>> {
   const recent: BundlePart = {
     name: "recent",
     select: capperRecentListSelect({
       userId,
+      viewer,
       capperId,
       sport: params.sport,
       range: capperRecentPicksRange(params.window, now),
@@ -510,8 +518,8 @@ function queryCapperPageBundle(userId: string, capperId: string, params: CapperP
   // has used), totalled in Postgres. A sport scope leaves MLPs out, as the sport's own record does.
   const stakes: BundlePart = {
     name: "stakes",
-    select: onlyWindow(scoreboardWindowTotalsSelect({ userId, capperIds: [capperId], sportName: params.sport, groupByStake: true }), params.window),
+    select: onlyWindow(scoreboardWindowTotalsSelect({ userId, viewer, capperIds: [capperId], sportName: params.sport, groupByStake: true }), params.window),
   };
-  const query = buildCapperDetailBundleQuery(userId, capperId, { window: params.window, categoryWindow: params.window }, now, recent, [stakes]);
+  const query = buildCapperDetailBundleQuery(userId, capperId, { window: params.window, categoryWindow: params.window }, now, recent, [stakes], viewer);
   return queryPageBundle(query);
 }

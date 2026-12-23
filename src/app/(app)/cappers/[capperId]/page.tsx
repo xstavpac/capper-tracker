@@ -2,7 +2,8 @@ import { leagueLabel } from "@/lib/league-label";
 import { notFound, redirect } from "next/navigation";
 import Link from "next/link";
 import { requireUser } from "@/server/auth";
-import { getCapperById, getCappersWithPickCounts } from "@/server/data/cappers";
+import { getCappersWithPickCounts, getViewableCapper } from "@/server/data/cappers";
+import { getViewerScope } from "@/server/data/viewer-scope";
 import { CapperEditPanel } from "@/components/dashboard/capper-edit-panel";
 import { MergeDuplicateNotice } from "@/components/dashboard/merge-duplicate-notice";
 import { CAPPER_RECENT_PAGE_SIZE, clampRecentLimit, getCapperPageData, type StakeRecordView } from "@/server/data/capper-detail";
@@ -108,7 +109,9 @@ export default async function CapperDetailPage({
   searchParams: { sport?: string; window?: string; recent?: string };
 }) {
   const user = await requireUser();
-  const capper = await getCapperById(user.id, params.capperId);
+  // A private client under live reads can open the source's cappers too (read-only: no edit, merge or notes).
+  const viewer = await getViewerScope(user.id);
+  const capper = await getViewableCapper(viewer, params.capperId);
 
   if (!capper) {
     notFound();
@@ -124,8 +127,8 @@ export default async function CapperDetailPage({
   // momentum card are always all sports, all time. Nothing is cached - every tab re-renders this
   // server component.
   const [detail, allCappers] = await Promise.all([
-    getCapperPageData(user.id, params.capperId, { sport: searchParams.sport, window, recentLimit: recent }),
-    getCappersWithPickCounts(user.id),
+    getCapperPageData(user.id, params.capperId, { sport: searchParams.sport, window, recentLimit: recent }, undefined, viewer.shared ? viewer : undefined),
+    capper.shared ? Promise.resolve([]) : getCappersWithPickCounts(user.id),
   ]);
   const otherCappers = allCappers.filter((c) => c.id !== capper.id);
   const {
@@ -167,7 +170,7 @@ export default async function CapperDetailPage({
     // The typeface and backdrop of /cappers, /dashboard and /live; the content keeps its own narrower column.
     <ThemedPage>
       <div className="mx-auto max-w-[1120px] space-y-3.5">
-        <MergeDuplicateNotice capperId={capper.id} />
+        {!capper.shared && <MergeDuplicateNotice capperId={capper.id} />}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <nav aria-label="Breadcrumb" className="min-w-0 text-[13px] font-medium text-[#64748B] dark:text-muted-foreground">
             <Link href="/cappers" className="hover:underline">
@@ -176,12 +179,14 @@ export default async function CapperDetailPage({
             <span aria-hidden> / </span>
             <span className="text-[#0F172A] dark:text-foreground">{capper.name}</span>
           </nav>
-          <CapperEditPanel
-            capperId={capper.id}
-            currentName={capper.name}
-            otherCappers={otherCappers}
-            associatedPickCount={associatedPickCount}
-          />
+          {!capper.shared && (
+            <CapperEditPanel
+              capperId={capper.id}
+              currentName={capper.name}
+              otherCappers={otherCappers}
+              associatedPickCount={associatedPickCount}
+            />
+          )}
         </div>
 
         <CapperHero

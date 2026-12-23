@@ -15,6 +15,7 @@
 import "server-only";
 import { Prisma } from "@prisma/client";
 import { chipSetsBySport, DEFAULT_CHIP_SET } from "@/server/data/stats";
+import { pickScopeSql, scoreboardScopeSql, scopeOf, type ViewerScope } from "@/server/data/viewer-scope";
 
 const TZ = Prisma.raw(`'America/New_York'`);
 
@@ -80,6 +81,8 @@ export const PICK_RISK = Prisma.sql`(CASE WHEN p.status IN ('WIN','LOSS','PUSH')
 
 export type ScoreboardWindowScope = {
   userId: string;
+  // Whose rows to read (viewer-scope.ts); omitted = the user's own, exactly as before.
+  viewer?: ViewerScope;
   sportName?: string;
   capperIds?: string[];
   favoritesOnly?: boolean;
@@ -132,7 +135,7 @@ export function scoreboardWindowTotalsSelect(scope: ScoreboardWindowScope): Pris
       FROM capper_day_records c
       JOIN ${windowSplitSql()} ws ON ${SB_IN_WINDOW}
       ${sportJoinC}
-      WHERE c."userId" = ${scope.userId} ${scopePredicatesFor("c", scope)}
+      WHERE ${scoreboardScopeSql(scopeOf(scope))} ${scopePredicatesFor("c", scope)}
       UNION ALL
       SELECT ${keyP[0]}, ${keyP[1]}, ${keyP[2]}, ${keyP[3]},
         1, (p.status = 'WIN')::int, (p.status = 'LOSS')::int, (p.status = 'PUSH')::int,
@@ -141,7 +144,7 @@ export function scoreboardWindowTotalsSelect(scope: ScoreboardWindowScope): Pris
       FROM picks p
       JOIN ${windowSplitSql()} ws ON ${PICKS_IN_EDGES}
       ${sportJoinP}
-      WHERE p."userId" = ${scope.userId} ${scopePredicatesFor("p", scope)}
+      WHERE ${pickScopeSql(scopeOf(scope))} ${scopePredicatesFor("p", scope)}
       UNION ALL
       SELECT ${keyP[0]}, ${keyP[1]}, ${keyP[2]}, ${keyP[3]},
         0, -(p.status = 'WIN')::int, -(p.status = 'LOSS')::int, -(p.status = 'PUSH')::int,
@@ -149,7 +152,7 @@ export function scoreboardWindowTotalsSelect(scope: ScoreboardWindowScope): Pris
       FROM picks p
       JOIN ${windowSplitSql()} ws ON ${DECIDED_UNGRADED_ON_WHOLE_DAYS}
       ${sportJoinP}
-      WHERE p."userId" = ${scope.userId} AND p."gradedAt" IS NULL ${scopePredicatesFor("p", scope)}
+      WHERE ${pickScopeSql(scopeOf(scope))} AND p."gradedAt" IS NULL ${scopePredicatesFor("p", scope)}
     ) u
     GROUP BY u.cid, u.win, u.sport, u.stake
     HAVING sum(u.n) > 0
@@ -162,6 +165,7 @@ export function scoreboardWindowTotalsSelect(scope: ScoreboardWindowScope): Pris
 // sums (a WIN at odds 0 adds nothing).
 export function scoreboardCategoryTilesSelect(scope: {
   userId: string;
+  viewer?: ViewerScope;
   capperId?: string;
   groupBySport?: boolean;
   chipSet?: string[];
@@ -191,19 +195,19 @@ export function scoreboardCategoryTilesSelect(scope: {
       FROM capper_day_records c
       JOIN ${windowSplitSql()} ws ON ${SB_IN_WINDOW}
       ${sportJoin("c")}
-      WHERE c."userId" = ${scope.userId} ${capper("c")} AND c.category <> '' AND c.wins + c.losses + c.pushes > 0 ${chips("c")}
+      WHERE ${scoreboardScopeSql(scopeOf(scope))} ${capper("c")} AND c.category <> '' AND c.wins + c.losses + c.pushes > 0 ${chips("c")}
       UNION ALL
       SELECT ws.win, ${sportCol}, p.category, (p.status = 'WIN')::int, (p.status = 'LOSS')::int, (p.status = 'PUSH')::int, ${PICK_WON}, ${PICK_LOST}
       FROM picks p
       JOIN ${windowSplitSql()} ws ON ${PICKS_IN_EDGES}
       ${sportJoin("p")}
-      WHERE p."userId" = ${scope.userId} ${capper("p")} AND p.status IN ('WIN', 'LOSS', 'PUSH') AND p.category IS NOT NULL ${chips("p")}
+      WHERE ${pickScopeSql(scopeOf(scope))} ${capper("p")} AND p.status IN ('WIN', 'LOSS', 'PUSH') AND p.category IS NOT NULL ${chips("p")}
       UNION ALL
       SELECT ws.win, ${sportCol}, p.category, -(p.status = 'WIN')::int, -(p.status = 'LOSS')::int, -(p.status = 'PUSH')::int, -${PICK_WON}, -${PICK_LOST}
       FROM picks p
       JOIN ${windowSplitSql()} ws ON ${DECIDED_UNGRADED_ON_WHOLE_DAYS}
       ${sportJoin("p")}
-      WHERE p."userId" = ${scope.userId} AND p."gradedAt" IS NULL ${capper("p")} AND p.category IS NOT NULL ${chips("p")}
+      WHERE ${pickScopeSql(scopeOf(scope))} AND p."gradedAt" IS NULL ${capper("p")} AND p.category IS NOT NULL ${chips("p")}
     ) u
     GROUP BY u.win, u.sport, u.category
     HAVING sum(u.w) + sum(u.l) + sum(u.pu) > 0
@@ -214,7 +218,7 @@ export function scoreboardCategoryTilesSelect(scope: {
 // anything in it, per kind. 'posted' counts picks of any status by datePosted; 'graded' holds the record and money
 // totals of decided picks by gameTime. `weekEdges` are the weeks' bounds, oldest first (length weeks + 1), as
 // buildDashboardBundleQuery makes them; week i is [edges[i], edges[i + 1]).
-export function scoreboardWeeklyTrendSelect(scope: { userId: string; weekEdges: Date[] }): Prisma.Sql {
+export function scoreboardWeeklyTrendSelect(scope: { userId: string; viewer?: ViewerScope; weekEdges: Date[] }): Prisma.Sql {
   const weeks = Prisma.sql`(SELECT * FROM (VALUES ${Prisma.join(
     scope.weekEdges.slice(0, -1).map(
       (e, i) => Prisma.sql`(${String(i)}::text, ${e.toISOString()}::timestamp, ${scope.weekEdges[i + 1].toISOString()}::timestamp)`
@@ -231,19 +235,19 @@ export function scoreboardWeeklyTrendSelect(scope: { userId: string; weekEdges: 
     FROM (
       SELECT 'posted'::text AS kind, ws.win, c."postedPicks" AS n, 0 AS w, 0 AS l, 0 AS pu, 0::numeric AS won, 0::numeric AS lost, 0::numeric AS risk
       FROM capper_day_records c JOIN ${windowSplitSql(weeks)} ws ON ${wholeDays}
-      WHERE c."userId" = ${scope.userId} AND c."postedPicks" <> 0
+      WHERE ${scoreboardScopeSql(scopeOf(scope))} AND c."postedPicks" <> 0
       UNION ALL
       SELECT 'posted', ws.win, 1, 0, 0, 0, 0, 0, 0
       FROM picks p JOIN ${windowSplitSql(weeks)} ws ON ${postedEdges}
-      WHERE p."userId" = ${scope.userId}
+      WHERE ${pickScopeSql(scopeOf(scope))}
       UNION ALL
       SELECT 'graded', ws.win, c.wins + c.losses + c.pushes, c.wins, c.losses, c.pushes, c."unitsWon", c."unitsLost", c."unitsRisked"
       FROM capper_day_records c JOIN ${windowSplitSql(weeks)} ws ON ${wholeDays}
-      WHERE c."userId" = ${scope.userId} AND c.wins + c.losses + c.pushes > 0
+      WHERE ${scoreboardScopeSql(scopeOf(scope))} AND c.wins + c.losses + c.pushes > 0
       UNION ALL
       SELECT 'graded', ws.win, 1, (p.status = 'WIN')::int, (p.status = 'LOSS')::int, (p.status = 'PUSH')::int, ${PICK_WON}, ${PICK_LOST}, ${PICK_RISK}
       FROM picks p JOIN ${windowSplitSql(weeks)} ws ON ${gameEdges}
-      WHERE p."userId" = ${scope.userId} AND p.status IN ('WIN', 'LOSS', 'PUSH')
+      WHERE ${pickScopeSql(scopeOf(scope))} AND p.status IN ('WIN', 'LOSS', 'PUSH')
     ) u
     GROUP BY u.kind, u.win
     HAVING sum(u.n) > 0
@@ -258,7 +262,7 @@ export function scoreboardWeeklyTrendSelect(scope: { userId: string; weekEdges: 
 //   - the league's first part day [s, aE)          -> picks (u30 / n30 when gameTime >= trend)
 //   - the trend's part day [trend, tS) when it lies on a whole league day -> picks, u30 / n30 only (the day's
 //     scoreboard row already counted those picks in the season totals)
-export function scoreboardSavantGroupsSelect(scope: { userId: string; lookback: Date; trend: Date }): Prisma.Sql {
+export function scoreboardSavantGroupsSelect(scope: { userId: string; viewer?: ViewerScope; lookback: Date; trend: Date }): Prisma.Sql {
   const lookback = Prisma.sql`${scope.lookback.toISOString()}::timestamp`;
   const trend = Prisma.sql`${scope.trend.toISOString()}::timestamp`;
   const firstWholeDay = (t: Prisma.Sql) =>
@@ -277,7 +281,7 @@ export function scoreboardSavantGroupsSelect(scope: { userId: string; lookback: 
       ) x
     ) y`;
   const pickNet = Prisma.sql`(${PICK_WON} - ${PICK_LOST})`;
-  const decidedPicksOfLeague = Prisma.sql`p."userId" = ${scope.userId} AND p."sportId" = l.sid AND p.status IN ('WIN', 'LOSS', 'PUSH') AND p."betType" <> 'MLP'`;
+  const decidedPicksOfLeague = Prisma.sql`${pickScopeSql(scopeOf(scope))} AND p."sportId" = l.sid AND p.status IN ('WIN', 'LOSS', 'PUSH') AND p."betType" <> 'MLP'`;
   return Prisma.sql`
     WITH lw AS MATERIALIZED (${lw})
     SELECT u.league, u.cid,
@@ -290,7 +294,7 @@ export function scoreboardSavantGroupsSelect(scope: { userId: string; lookback: 
         (CASE WHEN c.day >= l.tday THEN c.wins + c.losses + c.pushes ELSE 0 END) AS n30
       FROM capper_day_records c
       JOIN lw l ON l.sid = c."sportId" AND c.day >= l.dfrom
-      WHERE c."userId" = ${scope.userId} AND c."betType" <> 'MLP' AND c."capperId" IN (SELECT id FROM roster)
+      WHERE ${scoreboardScopeSql(scopeOf(scope))} AND c."betType" <> 'MLP' AND c."capperId" IN (SELECT id FROM roster)
         AND c.wins + c.losses + c.pushes > 0
       UNION ALL
       SELECT l.league, e.cid, e.d, 1, e.net, (CASE WHEN e.gt >= ${trend} THEN e.net ELSE 0 END), (e.gt >= ${trend})::int
@@ -320,13 +324,13 @@ export function scoreboardSavantGroupsSelect(scope: { userId: string; lookback: 
 
 // The cappers with at least one pick posted (datePosted, any status) at or after `since`: the whole Eastern days
 // after since's own day from the scoreboard's posted counters, since's own day from picks (picks_user_posted_idx).
-export function scoreboardPostedSinceCappersSelect(scope: { userId: string; since: Date }): Prisma.Sql {
+export function scoreboardPostedSinceCappersSelect(scope: { userId: string; viewer?: ViewerScope; since: Date }): Prisma.Sql {
   const since = Prisma.sql`${scope.since.toISOString()}::timestamp`;
   return Prisma.sql`
     SELECT c."capperId" FROM capper_day_records c
-    WHERE c."userId" = ${scope.userId} AND c.day > ${eastern(since)}::date AND c."postedPicks" > 0
+    WHERE ${scoreboardScopeSql(scopeOf(scope))} AND c.day > ${eastern(since)}::date AND c."postedPicks" > 0
     UNION
     SELECT p."capperId" FROM picks p
-    WHERE p."userId" = ${scope.userId} AND p."datePosted" >= ${since} AND p."datePosted" < ${dayStart(Prisma.sql`${eastern(since)}::date + 1`)}
+    WHERE ${pickScopeSql(scopeOf(scope))} AND p."datePosted" >= ${since} AND p."datePosted" < ${dayStart(Prisma.sql`${eastern(since)}::date + 1`)}
   `;
 }

@@ -170,7 +170,7 @@ async function main() {
     expect(
       "/live category panel rows: keyed per user AND sport, tagged with the user's dashboard tag, names from the roster's own cache",
       [
-        /cachedByTag\(\s*cacheKeys\.sportCategoryPanel\(userId, sportName\),\s*CATEGORY_PANEL_CACHE_SECONDS,\s*\(\) => queryCategoryPanel\(/.test(panel),
+        /cachedByTag\(\s*cacheKeys\.sportCategoryPanel\(userId, sportName\)( \+ scopeKeyPart\(viewer\))?,\s*CATEGORY_PANEL_CACHE_SECONDS,\s*\(\) => queryCategoryPanel\(/.test(panel),
         /\[cacheKeys\.dashboard\(userId\)\]/.test(panel),
         /getCappersForUser\(userId\)/.test(panel),
       ],

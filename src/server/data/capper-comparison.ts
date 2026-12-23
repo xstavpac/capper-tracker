@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { getCapperById } from "@/server/data/cappers";
+import { getViewableCapper } from "@/server/data/cappers";
+import { getViewerScope, pickScopeWhere, type ViewerScope } from "@/server/data/viewer-scope";
 import {
   computeStats,
   computeUnitsChartByPickNumber,
@@ -44,9 +45,10 @@ const COMPARISON_PICK_SELECT = {
 export type ComparisonPick = Prisma.PickGetPayload<{ select: typeof COMPARISON_PICK_SELECT }>;
 
 // userId + capperId, gameTime asc (the scope and order of the old getPicksForCapper), no relations.
-function getComparisonPicks(userId: string, capperId: string): Promise<ComparisonPick[]> {
+// A private client under live reads (viewer-scope.ts) can compare the source's cappers too, from their window.
+function getComparisonPicks(viewer: ViewerScope, capperId: string): Promise<ComparisonPick[]> {
   return prisma.pick.findMany({
-    where: { userId, capperId },
+    where: viewer.shared ? { AND: [pickScopeWhere(viewer), { capperId }] } : { userId: viewer.viewerId, capperId },
     select: COMPARISON_PICK_SELECT,
     orderBy: { gameTime: "asc" },
   });
@@ -150,11 +152,11 @@ export type CapperComparisonProfile = {
   betCount: number; // decided (win+loss) picks after filtering - what "sample size" means for this comparison
 };
 
-async function buildProfile(userId: string, capperId: string, filters: ComparisonFilters): Promise<CapperComparisonProfile> {
-  const capper = await getCapperById(userId, capperId);
+async function buildProfile(viewer: ViewerScope, capperId: string, filters: ComparisonFilters): Promise<CapperComparisonProfile> {
+  const capper = await getViewableCapper(viewer, capperId);
   if (!capper) throw new Error("Capper not found.");
 
-  const allPicks = await getComparisonPicks(userId, capperId);
+  const allPicks = await getComparisonPicks(viewer, capperId);
   const filtered = applyComparisonFilters(allPicks, filters);
 
   return {
@@ -179,6 +181,7 @@ export async function getCapperComparison(
   capperBId: string,
   filters: ComparisonFilters
 ): Promise<{ a: CapperComparisonProfile; b: CapperComparisonProfile }> {
-  const [a, b] = await Promise.all([buildProfile(userId, capperAId, filters), buildProfile(userId, capperBId, filters)]);
+  const viewer = await getViewerScope(userId);
+  const [a, b] = await Promise.all([buildProfile(viewer, capperAId, filters), buildProfile(viewer, capperBId, filters)]);
   return { a, b };
 }

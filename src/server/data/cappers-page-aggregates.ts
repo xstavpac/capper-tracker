@@ -44,6 +44,7 @@ import {
 } from "@/server/data/capper-list-aggregates";
 import { round2HalfUpSql } from "@/server/data/page-aggregate-fragments";
 import { scoreboardWindowTotalsSelect } from "@/server/data/scoreboard-fragments";
+import { asScope, pickScopeSql, rosterCteSql, scopeKeyPart, scopeOf, scopeTags, type ViewerScope } from "@/server/data/viewer-scope";
 import { statsFromRows, specialistTagsFromCandidateRows } from "@/server/data/pick-aggregates-cappers-adapter";
 import type { FavoriteCappersSummary, LeaderboardEntry } from "@/server/data/cappers";
 import { PAGE_SIZE, type CappersSortKey, type SortDir } from "@/lib/cappers-page-params";
@@ -136,6 +137,8 @@ export type OverviewStats = {
 
 export type CappersPageQuery = {
   userId: string;
+  // Whose rows to read (viewer-scope.ts: a private client under live reads also reads the source's); omitted = own.
+  viewer?: ViewerScope;
   window: ScorecardWindow;
   league?: string;
   min: number;
@@ -254,13 +257,14 @@ const TIE_BREAK = Prisma.sql`(net_r = 'NaN'::float8), net_r DESC, lower(name) CO
 //              row carries the window's wins / losses / pushes, so the sample is on screen.
 //   hottest / coldest - current WIN / LOSS streak (see streakPanelSql).
 // A closed range (Yesterday) also stops at its end: picks posted since are not in it.
-export function panelSql(panel: PanelKey, userId: string, range: PanelRange): Prisma.Sql {
-  if (panel === "hottest" || panel === "coldest") return streakPanelSql(panel === "hottest" ? "WIN" : "LOSS", userId, range);
+export function panelSql(panel: PanelKey, who: string | ViewerScope, range: PanelRange): Prisma.Sql {
+  if (panel === "hottest" || panel === "coldest") return streakPanelSql(panel === "hottest" ? "WIN" : "LOSS", who, range);
+  const owner = pickScopeSql(asScope(who));
   const postedBefore = range.closed ? Prisma.sql`AND p."datePosted" < ${ts(range.end)}` : Prisma.empty;
   if (panel === "active") {
     return Prisma.sql`
       SELECT r.id AS "capperId", r.name, r."colorTag", m.n AS "pickCount", (sum(m.n) OVER ())::int AS "totalPicks"
-      FROM (SELECT p."capperId" AS cid, count(*)::int AS n FROM picks p WHERE p."userId" = ${userId} AND p."datePosted" >= ${ts(range.start)} ${postedBefore} GROUP BY p."capperId") m
+      FROM (SELECT p."capperId" AS cid, count(*)::int AS n FROM picks p WHERE ${owner} AND p."datePosted" >= ${ts(range.start)} ${postedBefore} GROUP BY p."capperId") m
       JOIN roster r ON r.id = m.cid
       ORDER BY m.n DESC, r."isFavorite" DESC, r.name, r.id
       LIMIT ${MOST_ACTIVE_COUNT}
@@ -285,7 +289,7 @@ export function panelSql(panel: PanelKey, userId: string, range: PanelRange): Pr
             COALESCE(sum(p.units) FILTER (WHERE p.status = 'LOSS'), 0)::float8 AS "unitsLost",
             COALESCE(bit_or(CASE WHEN p.units > 0 THEN 1 WHEN p.units < 0 THEN 2 ELSE 4 END) FILTER (WHERE p.status = 'WIN' AND p.odds = 0), 0)::int AS "zeroOddsWinFlags"
           FROM picks p
-          WHERE p."userId" = ${userId} AND p."datePosted" >= ${ts(range.start)} ${postedBefore}
+          WHERE ${owner} AND p."datePosted" >= ${ts(range.start)} ${postedBefore}
           GROUP BY p."capperId"
         ) a
       ) g
@@ -307,7 +311,8 @@ export function panelSql(panel: PanelKey, userId: string, range: PanelRange): Pr
 // lost; odds-0 picks contribute nothing), then name. Coldest returns its units negated.
 // A closed range (Yesterday) reads the streak as it stood when the window ended: games since then
 // neither extend nor break it.
-function streakPanelSql(kind: "WIN" | "LOSS", userId: string, range: PanelRange): Prisma.Sql {
+function streakPanelSql(kind: "WIN" | "LOSS", who: string | ViewerScope, range: PanelRange): Prisma.Sql {
+  const owner = pickScopeSql(asScope(who));
   const asOf = range.closed ? Prisma.sql`AND p."gameTime" < ${ts(range.end)}` : Prisma.empty;
   const units = kind === "WIN" ? WIN_UNITS : Prisma.sql`p.units`;
   const lostUnits = kind === "LOSS" ? Prisma.sql`, -${round2HalfUpSql(Prisma.sql`s.u`)} AS units` : Prisma.empty;
@@ -315,7 +320,7 @@ function streakPanelSql(kind: "WIN" | "LOSS", userId: string, range: PanelRange)
     WITH el AS (
       SELECT DISTINCT p."capperId" AS cid
       FROM picks p
-      WHERE p."userId" = ${userId} AND p.status IN ('WIN', 'LOSS', 'PUSH') AND p."gradedAt" IS NOT NULL
+      WHERE ${owner} AND p.status IN ('WIN', 'LOSS', 'PUSH') AND p."gradedAt" IS NOT NULL
         AND p."gameTime" >= ${ts(range.start)} AND p."gameTime" < ${ts(range.end)}
     ),
     d AS (
@@ -325,7 +330,7 @@ function streakPanelSql(kind: "WIN" | "LOSS", userId: string, range: PanelRange)
       CROSS JOIN LATERAL (
         SELECT p.status::text AS st, p.units, p.odds, p."gameTime", p."createdAt", p.id
         FROM picks p
-        WHERE p."userId" = ${userId} AND p."capperId" = el.cid AND p.status IN ('WIN', 'LOSS') ${asOf}
+        WHERE ${owner} AND p."capperId" = el.cid AND p.status IN ('WIN', 'LOSS') ${asOf}
         ORDER BY ${ORDER_DESC}
         LIMIT ${STREAK_LOOKBACK}
       ) q
@@ -373,7 +378,8 @@ function streakPanelSql(kind: "WIN" | "LOSS", userId: string, range: PanelRange)
 // Scores are numeric (exact) and rounded to 9 places so equal fractions tie instead of differing by
 // float noise. Consistent rows carry sd (that standard deviation), which the confidence score is
 // derived from (consistencyScore).
-export function formLookupCte(userId: string): [string, Prisma.Sql] {
+export function formLookupCte(who: string | ViewerScope): [string, Prisma.Sql] {
+  const owner = pickScopeSql(asScope(who));
   return [
     "dl",
     Prisma.sql`
@@ -383,7 +389,7 @@ export function formLookupCte(userId: string): [string, Prisma.Sql] {
       CROSS JOIN LATERAL (
         SELECT (p.status = 'WIN') AS win, p."gameTime", p."createdAt", p.id
         FROM picks p
-        WHERE p."userId" = ${userId} AND p."capperId" = r.id AND p.status IN ('WIN', 'LOSS')
+        WHERE ${owner} AND p."capperId" = r.id AND p.status IN ('WIN', 'LOSS')
         ORDER BY ${ORDER_DESC}
         LIMIT ${FORM_LOOKBACK}
       ) q
@@ -457,11 +463,12 @@ export const fallingEntriesFromRows = (rows: any[] | undefined): FallingEntry[] 
   (rows ?? []).map((h) => ({ capperId: h.capperId, name: h.name, colorTag: h.colorTag, pct: Number(h.pct), pts: Number(h.pts), results: (h.results ?? []).map(Boolean), baseline: Number(h.baseline) }));
 
 // One panel at one window, as its own small statement (the dropdown's fetch). Same SQL as the page.
-export async function getPanelRows(q: { userId: string; panel: PanelKey; window: PanelWindow; now?: Date }): Promise<PanelRows> {
+export async function getPanelRows(q: { userId: string; viewer?: ViewerScope; panel: PanelKey; window: PanelWindow; now?: Date }): Promise<PanelRows> {
   const range = panelRange(q.window, q.now ?? new Date());
+  const v = scopeOf(q);
   const rows = await prisma.$queryRaw<any[]>(Prisma.sql`
-    WITH roster AS (SELECT id, name, "colorTag", "isFavorite" FROM cappers WHERE "userId" = ${q.userId} AND NOT "isTest"),
-    pnl AS (${panelSql(q.panel, q.userId, range)})
+    WITH roster AS (${rosterCteSql(v)}),
+    pnl AS (${panelSql(q.panel, v, range)})
     SELECT * FROM pnl
   `);
   return rows.map((r) => ({
@@ -476,17 +483,18 @@ export async function getPanelRows(q: { userId: string; panel: PanelKey; window:
 // Did the roster have any graded pick (WIN / LOSS / PUSH) in a panel's window? Read with the panel's
 // own date: datePosted for Most Active and Biggest Winners, gameTime (and a gradedAt) for the streak
 // panels. It tells an empty panel's "no graded picks" apart from "graded picks, but nobody qualifies".
-export async function panelWindowHasGraded(q: { userId: string; panel: PanelKey; window: PanelWindow; now?: Date }): Promise<boolean> {
+export async function panelWindowHasGraded(q: { userId: string; viewer?: ViewerScope; panel: PanelKey; window: PanelWindow; now?: Date }): Promise<boolean> {
   const range = panelRange(q.window, q.now ?? new Date());
+  const v = scopeOf(q);
   const streak = q.panel === "hottest" || q.panel === "coldest";
   const col = Prisma.raw(streak ? `p."gameTime"` : `p."datePosted"`);
   const rows = await prisma.$queryRaw<{ graded: boolean }[]>(Prisma.sql`
     SELECT EXISTS (
       SELECT 1 FROM picks p
-      WHERE p."userId" = ${q.userId} AND p.status IN ('WIN', 'LOSS', 'PUSH')
+      WHERE ${pickScopeSql(v)} AND p.status IN ('WIN', 'LOSS', 'PUSH')
         ${streak ? Prisma.sql`AND p."gradedAt" IS NOT NULL` : Prisma.empty}
         AND ${col} >= ${ts(range.start)} ${streak || range.closed ? Prisma.sql`AND ${col} < ${ts(range.end)}` : Prisma.empty}
-        AND p."capperId" IN (SELECT id FROM cappers WHERE "userId" = ${q.userId} AND NOT "isTest")
+        AND p."capperId" IN (${v.shared ? Prisma.sql`SELECT id FROM (${rosterCteSql(v)}) roster` : Prisma.sql`SELECT id FROM cappers WHERE "userId" = ${q.userId} AND NOT "isTest"`})
     ) AS graded
   `);
   return Boolean(rows[0]?.graded);
@@ -499,15 +507,16 @@ export function buildCappersPageQuery(q: CappersPageQuery): Prisma.Sql {
   const weekEdges = Array.from({ length: STAT_WEEKS + 1 }, (_, i) => new Date(now.getTime() - (STAT_WEEKS - i) * 7 * DAY_MS));
   const weekEnds = Prisma.join(weekEdges.slice(1).map((d, i) => Prisma.sql`(${i}::int, ${ts(d)})`));
 
+  const v = scopeOf(q);
   const ctes: [string, Prisma.Sql][] = [];
   const add = (name: string, sql: Prisma.Sql) => ctes.push([name, sql]);
 
-  add("roster", Prisma.sql`SELECT id, name, "colorTag", "isFavorite", "createdAt" FROM cappers WHERE "userId" = ${q.userId} AND NOT "isTest"`);
-  add("ut", scoreboardWindowTotalsSelect({ userId: q.userId }));
+  add("roster", rosterCteSql(v, { createdAt: true }));
+  add("ut", scoreboardWindowTotalsSelect({ userId: q.userId, viewer: v }));
   add("ut_r", Prisma.sql`SELECT * FROM ut WHERE "capperId" IN (SELECT id FROM roster)`);
   if (q.league) {
-    add("lroster", Prisma.sql`SELECT DISTINCT p."capperId" AS cid FROM picks p WHERE p."userId" = ${q.userId} AND p."sportId" IN (SELECT id FROM sports WHERE name = ${q.league}) AND p."betType" <> 'MLP'`);
-    add("lt", scoreboardWindowTotalsSelect({ userId: q.userId, sportName: q.league }));
+    add("lroster", Prisma.sql`SELECT DISTINCT p."capperId" AS cid FROM picks p WHERE ${pickScopeSql(v)} AND p."sportId" IN (SELECT id FROM sports WHERE name = ${q.league}) AND p."betType" <> 'MLP'`);
+    add("lt", scoreboardWindowTotalsSelect({ userId: q.userId, viewer: v, sportName: q.league }));
   }
   ctes.push(...entryCtes("e", q.league ? "lt" : "ut", !!q.league, q.window));
   // The unscoped roster for Top cappers: with no league it is the same CTE.
@@ -533,7 +542,7 @@ export function buildCappersPageQuery(q: CappersPageQuery): Prisma.Sql {
             CASE p.status WHEN 'WIN' THEN COALESCE(${WIN_UNITS}, 0) WHEN 'LOSS' THEN -p.units ELSE 0 END::float8 AS delta,
             row_number() OVER (PARTITION BY p."capperId" ORDER BY ${ORDER_DESC}) AS rn
           FROM picks p
-          WHERE p."userId" = ${q.userId} AND p."capperId" IN (SELECT id FROM roster) AND p.status IN ('WIN', 'LOSS', 'PUSH')
+          WHERE ${pickScopeSql(v)} AND p."capperId" IN (SELECT id FROM roster) AND p.status IN ('WIN', 'LOSS', 'PUSH')
         ) r
         WHERE rn <= ${SPARKLINE_PICKS}
         GROUP BY lcid
@@ -570,14 +579,14 @@ export function buildCappersPageQuery(q: CappersPageQuery): Prisma.Sql {
   // Streaks: every capper's (unscoped) streak, computed once; the leaderboard rows and the Standout
   // cards read theirs from it, or - with a league - the rows read a league-scoped one for the page's
   // cappers only.
-  add("st_u", currentStreaksSelect({ userId: q.userId, windows: [q.window], now }));
+  add("st_u", currentStreaksSelect({ userId: q.userId, viewer: v, windows: [q.window], now }));
   add(
     "st",
     q.league
-      ? currentStreaksSelect({ userId: q.userId, sportName: q.league, windows: [q.window], now, onlyCappersFrom: "pg" })
+      ? currentStreaksSelect({ userId: q.userId, viewer: v, sportName: q.league, windows: [q.window], now, onlyCappersFrom: "pg" })
       : Prisma.sql`SELECT * FROM st_u WHERE "capperId" IN (SELECT cid FROM pg)`
   );
-  add("sp", specialistCandidatesSelect({ userId: q.userId, sportName: q.league, minShare: SPECIALIST_CONCENTRATION_THRESHOLD, minSample: RANKING_MIN_SAMPLE, onlyCappersFrom: "pg" }));
+  add("sp", specialistCandidatesSelect({ userId: q.userId, viewer: v, sportName: q.league, minShare: SPECIALIST_CONCENTRATION_THRESHOLD, minSample: RANKING_MIN_SAMPLE, onlyCappersFrom: "pg" }));
 
   // Sparkline: each displayed capper's last 20 graded picks (WIN/LOSS/PUSH; pending and cancelled
   // excluded) newest-first in the canonical (gameTime, createdAt, id) order, then a running sum
@@ -593,7 +602,7 @@ export function buildCappersPageQuery(q: CappersPageQuery): Prisma.Sql {
             CASE p.status WHEN 'WIN' THEN COALESCE(${WIN_UNITS}, 0) WHEN 'LOSS' THEN -p.units ELSE 0 END::float8 AS delta,
             row_number() OVER (PARTITION BY p."capperId" ORDER BY ${ORDER_DESC}) AS rn
           FROM picks p
-          WHERE p."userId" = ${q.userId} AND p."capperId" IN (SELECT cid FROM disp) AND p.status IN ('WIN', 'LOSS', 'PUSH')
+          WHERE ${pickScopeSql(v)} AND p."capperId" IN (SELECT cid FROM disp) AND p.status IN ('WIN', 'LOSS', 'PUSH')
         ) r
         WHERE rn <= ${SPARKLINE_PICKS}
       ) s
@@ -619,7 +628,7 @@ export function buildCappersPageQuery(q: CappersPageQuery): Prisma.Sql {
                 CASE p.status WHEN 'WIN' THEN COALESCE(${WIN_UNITS}, 0) WHEN 'LOSS' THEN -p.units ELSE 0 END::float8 AS delta
               FROM picks p
               JOIN w ON ${IN_WINDOW}
-              WHERE p."userId" = ${q.userId} AND p."capperId" IN (SELECT cid FROM top) AND p.status IN ('WIN', 'LOSS', 'PUSH')
+              WHERE ${pickScopeSql(v)} AND p."capperId" IN (SELECT cid FROM top) AND p.status IN ('WIN', 'LOSS', 'PUSH')
             ) g
           ) r
         ) c
@@ -630,9 +639,9 @@ export function buildCappersPageQuery(q: CappersPageQuery): Prisma.Sql {
   // The two windowed panels at the default "This week" window (see panelSql; the dropdown fetches one
   // panel at another window through getPanelRows), and the windowless Most Consistent.
   const weekRange = panelRange(DEFAULT_PANEL_WINDOW, now);
-  add("ma", panelSql("active", q.userId, weekRange));
-  add("win", panelSql("winners", q.userId, weekRange));
-  ctes.push(formLookupCte(q.userId), consistentCte());
+  add("ma", panelSql("active", v, weekRange));
+  add("win", panelSql("winners", v, weekRange));
+  ctes.push(formLookupCte(v), consistentCte());
   // Streaks for the Standout cards (always the unscoped roster, like the cards themselves).
   add("stt", Prisma.sql`SELECT * FROM st_u WHERE "capperId" IN (SELECT cid FROM top)`);
 
@@ -666,7 +675,7 @@ export function buildCappersPageQuery(q: CappersPageQuery): Prisma.Sql {
             CASE WHEN ${weekOf('"datePosted"')} BETWEEN 0 AND ${STAT_WEEKS - 1} THEN ${weekOf('"datePosted"')} END AS dw,
             CASE WHEN p."gradedAt" IS NOT NULL AND ${weekOf('"gameTime"')} BETWEEN 0 AND ${STAT_WEEKS - 1} THEN ${weekOf('"gameTime"')} END AS gw
           FROM picks p CROSS JOIN (SELECT ${ts(weekEdges[0])} AS t0 OFFSET 0) k
-          WHERE p."userId" = ${q.userId} AND p."capperId" IN (SELECT id FROM roster) ${lowerBound}
+          WHERE ${pickScopeSql(v)} AND p."capperId" IN (SELECT id FROM roster) ${lowerBound}
         ) x
         GROUP BY x.cid, x.dw, x.gw, x.cur
       ) c
@@ -690,7 +699,7 @@ export function buildCappersPageQuery(q: CappersPageQuery): Prisma.Sql {
         (SELECT COALESCE(sum("unitsRisked"), 0) FROM ut_r)::float8 AS "unitsRisked"
     `
   );
-  if (q.fav) add("fs", scoreboardWindowTotalsSelect({ userId: q.userId, favoritesOnly: true, pooled: true }));
+  if (q.fav) add("fs", scoreboardWindowTotalsSelect({ userId: q.userId, viewer: v, favoritesOnly: true, pooled: true }));
 
   const outputs = ["ov", "pg", "top", "st", "stt", "sp", "sl", "tsl", "ma", "win", "consistent", ...(q.fav ? ["fs"] : [])];
   return Prisma.sql`
@@ -761,9 +770,15 @@ async function loadCappersPageBundle(q: CappersPageQuery): Promise<Record<string
     return rows[0]?.out ?? {};
   };
   if (q.q !== "" || q.now) return run();
-  return cachedByTag(cacheKeys.cappersPage(q.userId, cappersPageCacheParams(q)), CAPPER_PAGES_CACHE_TTL_SECONDS, run, [
-    cacheKeys.statsPages(q.userId),
-  ]);
+  // A private client under live reads gets its own key and the source's tag too (viewer-scope.ts); everyone else's
+  // key and tag are exactly as before.
+  const v = scopeOf(q);
+  return cachedByTag(
+    cacheKeys.cappersPage(q.userId, cappersPageCacheParams(q) + scopeKeyPart(v)),
+    CAPPER_PAGES_CACHE_TTL_SECONDS,
+    run,
+    v.shared ? scopeTags(v, cacheKeys.statsPages) : [cacheKeys.statsPages(q.userId)]
+  );
 }
 
 export async function getCappersPageData(q: CappersPageQuery): Promise<CappersPageData> {

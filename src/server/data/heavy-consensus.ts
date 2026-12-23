@@ -20,6 +20,7 @@ import { prisma } from "@/lib/prisma";
 import { cachedByTag } from "@/server/data/cached";
 import { cacheKeys } from "@/lib/cache-keys";
 import { easternDateKey } from "@/lib/dates";
+import { getViewerScope, ownScope, scopeKeyPart } from "@/server/data/viewer-scope";
 import { classifyPickTeamGroup } from "@/lib/pick-team-group";
 import {
   buildHeavyConsensusInstances,
@@ -148,7 +149,29 @@ export async function loadHeavyConsensusInstances(now: Date, fromDate: string | 
 // single revalidateTag clears them all. A failed read is null (no pill) rather
 // than an error: the badge is optional, and the Live page must still render.
 // Errors are never cached (cachedByTag), so the next load retries.
-export function getHeavyConsensusRate(userId: string): Promise<HeavyConsensusRate | null> {
+export async function getHeavyConsensusRate(userId: string): Promise<HeavyConsensusRate | null> {
+  // A private client under live reads (viewer-scope.ts) has no copies, so no rows of their own: they read the
+  // source's markets from their window's first day on (gameDate is the Eastern slate day, like historyFrom).
+  const viewer = await getViewerScope(userId).catch(() => ownScope(userId));
+  if (viewer.shared) {
+    const { sourceUserId, from } = viewer.shared;
+    const fromDay = easternDateKey(from);
+    return cachedByTag(
+      cacheKeys.heavyConsensusRate(userId) + scopeKeyPart(viewer),
+      RATE_TTL_SECONDS,
+      async () => {
+        const rows = await prisma.heavyConsensusMarket.findMany({
+          where: { userId: sourceUserId, gameDate: { gte: fromDay }, cappers: { gte: HEAVY_CONSENSUS_MIN_CAPPERS }, outcome: { not: null } },
+          select: { userId: true, cappers: true, outcome: true },
+        });
+        return viewerHeavyConsensusRate(rows.map((r) => ({ ...r, outcome: r.outcome as HeavyOutcome | null })), sourceUserId);
+      },
+      [cacheKeys.heavyConsensusRateTag()]
+    ).catch((err: unknown) => {
+      console.error("getHeavyConsensusRate failed", err);
+      return null;
+    });
+  }
   return cachedByTag(
     cacheKeys.heavyConsensusRate(userId),
     RATE_TTL_SECONDS,

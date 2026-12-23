@@ -1,6 +1,7 @@
 import { requireUser } from "@/server/auth";
 import { getCappersWithPickCounts, findSuspectedDuplicateCappers } from "@/server/data/cappers";
 import { getCappersPageData } from "@/server/data/cappers-page-aggregates";
+import { getViewerScope } from "@/server/data/viewer-scope";
 import { LIVE_SPORTS } from "@/server/data/odds";
 import { parseCappersParams } from "@/lib/cappers-page-params";
 import { CapperForm } from "@/components/dashboard/capper-form";
@@ -22,8 +23,10 @@ export default async function CappersPage({ searchParams }: { searchParams: Reco
 
   // One database statement for everything on the page (see cappers-page-aggregates.ts): the
   // database filters, ranks and paginates, and returns only what is drawn.
+  const viewer = await getViewerScope(user.id);
   const data = await getCappersPageData({
     userId: user.id,
+    viewer,
     window: params.window,
     league: params.league,
     min: params.min,
