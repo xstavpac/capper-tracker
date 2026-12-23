@@ -94,6 +94,23 @@ for (const f of [
   check("D: the stats-pages tag holds the userId and differs from the dashboard tag", cacheKeys.statsPages("u1").includes("u1") && cacheKeys.statsPages("u1") !== cacheKeys.dashboard("u1") && cacheKeys.statsPages("u1") !== cacheKeys.statsPages("u2"));
 }
 
+// ---- E. no import path clears the /dashboard or /cappers page path ----
+// revalidatePath(p) clears the implicit "_N_T_" + p tag that every unstable_cache read on page p carries, so one call
+// turns every cached read on the next /dashboard or /cappers render into a blocking rebuild (Dec 23 2026).
+const PAGE_PATH_BUST = /\brevalidatePath\s*\(\s*["'`]\/(dashboard|cappers)["'`]/;
+for (const f of [
+  "src/server/data/bulk-import-core.ts",
+  "src/server/actions/bulk-picks.ts",
+  "src/server/data/mlp-import.ts",
+  "src/server/data/ingest-review.ts",
+  "src/server/data/grading.ts",
+  "src/server/actions/grade-due-picks.ts",
+  "src/server/data/pick-recipients.ts",
+]) {
+  check(`E: ${f} never clears the /dashboard or /cappers page path`, !PAGE_PATH_BUST.test(read(f)));
+}
+check("E: a pick import still refreshes the /picks page path", /\brevalidatePath\s*\(\s*["']\/picks["']/.test(functionBody(read("src/server/data/bulk-import-core.ts"), "importPicksForUser") ?? ""));
+
 if (failures > 0) {
   console.log(`\n${failures} check(s) failed`);
   process.exit(1);

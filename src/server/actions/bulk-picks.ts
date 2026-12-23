@@ -235,8 +235,11 @@ export async function bulkImportParlaysAction(items: BulkImportParlayItem[]): Pr
   // rejected: compare the list's size, not the parlays imported.
   revalidateTag(cacheKeys.dashboard(user.id));
   if (existingCappers.length > rosterSizeBefore) revalidateCapperRoster(user.id);
+  // No revalidatePath("/dashboard") or ("/cappers") here: in Next 14 that clears the implicit page tag, so EVERY
+  // cached read on the next /dashboard or /cappers render (stats pages, layout reads) becomes a blocking rebuild
+  // (~4 s on the free Supabase server). Those pages' stats catch up through their 60 s TTL instead
+  // (docs/cache-invalidation-contract.md, "Imports and page paths").
   revalidatePath("/picks");
-  revalidatePath("/dashboard");
 
   return { success: true, imported, skipped: items.length - imported, errors, unmatchedParlays };
 }
