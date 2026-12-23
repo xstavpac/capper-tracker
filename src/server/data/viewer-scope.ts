@@ -218,7 +218,8 @@ export function asScope(who: string | ViewerScope): ViewerScope {
 // The `roster` CTE the /cappers page and the /dashboard panels share: the viewer's non-test cappers with id, name,
 // colorTag, isFavorite (and createdAt). Own-only scopes produce the old text byte for byte. A client's roster adds the
 // source's cappers that have picks in their window (capperScopeSql), with the "(mine)" label on a clashing own name;
-// the source's colour tags and favorites are the source's own choices, so the client sees none of them (null / false).
+// the source's colour tags and favorite marks are the source's own choices, so the client sees none of them: a source
+// capper's colour is null and it is a favorite only when the client starred it (client_capper_favorites).
 export function rosterCteSql(scope: ViewerScope, opts: { createdAt?: boolean } = {}): Prisma.Sql {
   const createdAt = opts.createdAt ? Prisma.sql`, "createdAt"` : Prisma.empty;
   if (!scope.shared) {
@@ -228,8 +229,20 @@ export function rosterCteSql(scope: ViewerScope, opts: { createdAt?: boolean } =
   }
   const own = Prisma.sql`cappers."userId" = ${scope.viewerId}`;
   return Prisma.sql`SELECT id, ${capperNameSql(scope, "cappers")} AS name,
-      (CASE WHEN ${own} THEN "colorTag" END) AS "colorTag", (${own} AND "isFavorite") AS "isFavorite"${createdAt}
+      (CASE WHEN ${own} THEN "colorTag" END) AS "colorTag",
+      (CASE WHEN ${own} THEN "isFavorite" ELSE EXISTS (
+        SELECT 1 FROM client_capper_favorites scope_f WHERE scope_f."userId" = ${scope.viewerId} AND scope_f."capperId" = cappers.id
+      ) END) AS "isFavorite"${createdAt}
     FROM cappers WHERE ${capperScopeSql(scope, "cappers")} AND NOT "isTest"`;
+}
+
+// The ids of the viewer's favorite cappers, as a subquery for `"capperId" IN (...)` (a favorites-only filter). Own-only
+// scopes produce the old text byte for byte. A client's favorites are their own cappers marked favorite plus the
+// source's cappers they starred (client_capper_favorites: the source's own marks are the source's, never theirs).
+export function favoriteCapperIdsSql(scope: ViewerScope): Prisma.Sql {
+  const own = Prisma.sql`SELECT id FROM cappers WHERE "userId" = ${scope.viewerId} AND "isFavorite"`;
+  if (!scope.shared) return own;
+  return Prisma.sql`${own} UNION ALL SELECT "capperId" FROM client_capper_favorites WHERE "userId" = ${scope.viewerId}`;
 }
 
 // The suffix on a client's OWN capper whose name matches one of the source's, so the two records read apart.

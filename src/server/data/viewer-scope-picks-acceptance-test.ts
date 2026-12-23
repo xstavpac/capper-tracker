@@ -69,7 +69,7 @@ const client: ViewerScope = { viewerId: "CLIENT", shared: { sourceUserId: "SRC",
   check("labels never mutate the input", rows[1].name === "zack cimini ");
   check("own-only scope: no labels", labelCapperNames(ownScope("CLIENT"), rows).every((r, i) => r.name === rows[i].name));
   const roster = read("src/server/data/capper-roster.ts");
-  check("roster: the source's favorite marks are not a client's", roster.includes("r.userId === s.viewerId ? r.isFavorite : false"));
+  check("roster: the source's favorite marks are not a client's", roster.includes("isFavorite: own ? r.isFavorite : fav.has(r.id)"));
   check("the import page lists only the user's own cappers", read("src/app/(app)/picks/import/page.tsx").includes("getOwnCapperRoster(user.id)"));
 }
 

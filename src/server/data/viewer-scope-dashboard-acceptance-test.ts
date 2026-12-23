@@ -44,7 +44,7 @@ const client: ViewerScope = { viewerId: "CLIENT", shared: { sourceUserId: "SRC",
   const t = scoreboardWindowTotalsSelect({ userId: "CLIENT", viewer: client, pooled: true });
   check("client totals: the picks edges skip copies too", t.text.includes(`NOT p."isRecipientCopy"`));
   const r = rosterCteSql(client);
-  check("client roster: the source's colour tags and favorites are not the client's", r.text.includes(`(CASE WHEN cappers."userId" = `) && r.text.includes(`AND "isFavorite") AS "isFavorite"`));
+  check("client roster: the source's colour tags and favorites are not the client's", r.text.includes(`(CASE WHEN cappers."userId" = `) && r.text.includes(`THEN "isFavorite" ELSE EXISTS (`));
   check("client roster: source test cappers left out", r.text.includes(`NOT cappers."isTest"`));
   const d = buildDashboardBundleQuery("CLIENT", NOW, client);
   check("client dashboard: reads the source", d.values.includes("SRC"));
@@ -58,7 +58,7 @@ const client: ViewerScope = { viewerId: "CLIENT", shared: { sourceUserId: "SRC",
   check("capper page: opens through the viewer's scope", page.includes("getViewableCapper(viewer, params.capperId)"));
   check("capper page: a source capper offers no edit or merge", page.includes("{!capper.shared && (") && page.includes("{!capper.shared && <MergeDuplicateNotice"));
   const cappers = read("src/server/data/cappers.ts");
-  check("a source capper's notes and colour are not shown", cappers.includes("notes: null, colorTag: null, isFavorite: false, shared: true"));
+  check("a source capper's notes and colour are not shown", cappers.includes("notes: null, colorTag: null, isFavorite: starred !== null, shared: true"));
   check("/cappers passes the viewer", read("src/app/(app)/cappers/(list)/page.tsx").includes("viewer,"));
   check("panel dropdown passes the viewer and keys by scope", read("src/app/api/cappers/panel/route.ts").includes("getPanelRows({ userId, viewer,"));
   for (const f of ["dashboard-summary.ts", "capper-panels.ts", "cappers-page-aggregates.ts", "capper-detail.ts", "pick-aggregates-cappers-adapter.ts", "heavy-consensus.ts"]) {

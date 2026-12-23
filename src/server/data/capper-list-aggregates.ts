@@ -29,7 +29,7 @@ import "server-only";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { SCORECARD_WINDOWS, scorecardWindowRange, type ScorecardWindow } from "@/server/data/stats";
-import { pickScopeSql, scopeOf, type ViewerScope } from "@/server/data/viewer-scope";
+import { favoriteCapperIdsSql, ownScope, pickScopeSql, scopeOf, type ViewerScope } from "@/server/data/viewer-scope";
 
 export type WindowTotals = {
   // null on the pooled (favorites-collective) variant, which has no per-capper grouping.
@@ -135,9 +135,9 @@ export function windowsValues(windows: ScorecardWindow[], now: Date): Prisma.Sql
 
 export const IN_WINDOW = Prisma.sql`(w.wstart IS NULL OR (p."gradedAt" IS NOT NULL AND p."gameTime" >= w.wstart AND p."gameTime" < w.wend))`;
 
-function scopePredicates(scope: { userId?: string; sportName?: string; capperIds?: string[]; favoritesOnly?: boolean }): Prisma.Sql {
+function scopePredicates(scope: { userId?: string; viewer?: ViewerScope; sportName?: string; capperIds?: string[]; favoritesOnly?: boolean }): Prisma.Sql {
   const parts: Prisma.Sql[] = [];
-  if (scope.favoritesOnly) parts.push(Prisma.sql`AND p."capperId" IN (SELECT id FROM cappers WHERE "userId" = ${scope.userId} AND "isFavorite")`);
+  if (scope.favoritesOnly) parts.push(Prisma.sql`AND p."capperId" IN (${favoriteCapperIdsSql(scope.viewer ?? ownScope(scope.userId ?? ""))})`);
   // A league scope never counts an MLP (BetType MLP): it is in the capper's overall record only, whatever its first leg's league.
   if (scope.sportName) parts.push(Prisma.sql`AND p."sportId" IN (SELECT id FROM sports WHERE name = ${scope.sportName}) AND p."betType" <> 'MLP'`);
   if (scope.capperIds) parts.push(Prisma.sql`AND p."capperId" IN (${Prisma.join(scope.capperIds)})`);

@@ -38,18 +38,23 @@ export async function loadCapperRoster(userId: string, scope?: ViewerScope): Pro
       orderBy: [{ isFavorite: "desc" }, { name: "asc" }],
     });
   }
-  const rows = await prisma.capper.findMany({
-    where: capperScopeWhere(s),
-    select: { id: true, userId: true, name: true, colorTag: true, isFavorite: true },
-    orderBy: [{ isFavorite: "desc" }, { name: "asc" }],
-  });
-  // The source's own favorite marks are not a client's: a client's source cappers are never "favorite" here.
-  return labelCapperNames(s, rows).map((r) => ({
-    id: r.id,
-    name: r.name,
-    colorTag: r.colorTag,
-    isFavorite: r.userId === s.viewerId ? r.isFavorite : false,
-  }));
+  const [rows, starred] = await Promise.all([
+    prisma.capper.findMany({
+      where: capperScopeWhere(s),
+      select: { id: true, userId: true, name: true, colorTag: true, isFavorite: true },
+      orderBy: { name: "asc" },
+    }),
+    prisma.clientCapperFavorite.findMany({ where: { userId: s.viewerId }, select: { capperId: true } }),
+  ]);
+  // The source's own favorite marks and colours are not a client's: a source capper is a favorite only when the
+  // client starred it (client_capper_favorites), and has no colour. Favorites first, then name, as for members.
+  const fav = new Set(starred.map((f) => f.capperId));
+  return labelCapperNames(s, rows)
+    .map((r) => {
+      const own = r.userId === s.viewerId;
+      return { id: r.id, name: r.name, colorTag: own ? r.colorTag : null, isFavorite: own ? r.isFavorite : fav.has(r.id) };
+    })
+    .sort((a, b) => Number(b.isFavorite) - Number(a.isFavorite));
 }
 
 export async function getCapperRoster(userId: string): Promise<CapperRosterEntry[]> {

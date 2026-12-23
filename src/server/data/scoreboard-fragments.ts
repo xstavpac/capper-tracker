@@ -15,7 +15,7 @@
 import "server-only";
 import { Prisma } from "@prisma/client";
 import { chipSetsBySport, DEFAULT_CHIP_SET } from "@/server/data/stats";
-import { pickScopeSql, scoreboardScopeSql, scopeOf, type ViewerScope } from "@/server/data/viewer-scope";
+import { favoriteCapperIdsSql, pickScopeSql, scoreboardScopeSql, scopeOf, type ViewerScope } from "@/server/data/viewer-scope";
 
 const TZ = Prisma.raw(`'America/New_York'`);
 
@@ -96,7 +96,7 @@ export type ScoreboardWindowScope = {
 function scopePredicatesFor(a: "p" | "c", scope: ScoreboardWindowScope): Prisma.Sql {
   const t = Prisma.raw(a);
   const parts: Prisma.Sql[] = [];
-  if (scope.favoritesOnly) parts.push(Prisma.sql`AND ${t}."capperId" IN (SELECT id FROM cappers WHERE "userId" = ${scope.userId} AND "isFavorite")`);
+  if (scope.favoritesOnly) parts.push(Prisma.sql`AND ${t}."capperId" IN (${favoriteCapperIdsSql(scopeOf(scope))})`);
   if (scope.sportName) parts.push(Prisma.sql`AND ${t}."sportId" IN (SELECT id FROM sports WHERE name = ${scope.sportName}) AND ${t}."betType" <> 'MLP'`);
   if (scope.capperIds) parts.push(Prisma.sql`AND ${t}."capperId" IN (${Prisma.join(scope.capperIds)})`);
   if (scope.groupBySport && !scope.sportName) parts.push(Prisma.sql`AND ${t}."betType" <> 'MLP'`);
