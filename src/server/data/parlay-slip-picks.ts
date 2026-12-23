@@ -19,17 +19,31 @@ import type { SlipPickState } from "@/server/actions/parlay-slip";
 import { findBoardGameForPick } from "@/lib/parlay/off-board-game";
 import { MAX_GAME_TIME_DRIFT_MS } from "@/server/data/grading";
 import { SPORT_LABEL_TO_KEY } from "@/lib/sport-seasons";
+import { getCapperRoster, loadCapperRoster } from "@/server/data/capper-roster";
+import { getViewerScope, isSharedRow, pickScopeWhere, type ViewerScope } from "@/server/data/viewer-scope";
 
 export type SlipPickRow = Pick & { capper: Capper; sport: { name: string } };
 
-// An id that isn't this user's pick (someone else's, deleted, made up) is
-// simply absent from the result.
-export async function getOwnedSlipPickRows(userId: string, pickIds: string[]): Promise<SlipPickRow[]> {
+// An id that isn't a pick this user can read (someone else's, deleted, made up) is
+// simply absent from the result. A private client under live reads (viewer-scope.ts) can put the source's picks
+// from their window on a slip, as they see them on the Live board; those rows carry the capper as the client's
+// roster has it (the client's own favorite mark, no colour or notes of the source's).
+// `scope` is for tests only; production resolves it from the account.
+export async function getOwnedSlipPickRows(userId: string, pickIds: string[], scope?: ViewerScope): Promise<SlipPickRow[]> {
   if (pickIds.length === 0) return [];
-  return prisma.pick.findMany({
-    // Never an MLP (lib/mlp.ts): it is one bet on several games, never a slip item or a generated leg.
-    where: { userId, id: { in: pickIds }, betType: { not: "MLP" } },
+  const viewer = scope ?? (await getViewerScope(userId));
+  // Never an MLP (lib/mlp.ts): it is one bet on several games, never a slip item or a generated leg.
+  const rest = { id: { in: pickIds }, betType: { not: "MLP" as const } };
+  const rows = await prisma.pick.findMany({
+    where: viewer.shared ? { AND: [pickScopeWhere(viewer), rest] } : { userId, ...rest },
     include: { capper: true, sport: { select: { name: true } } },
+  });
+  if (!viewer.shared || !rows.some((r) => isSharedRow(viewer, r.userId))) return rows;
+  const roster = new Map((scope ? await loadCapperRoster(userId, scope) : await getCapperRoster(userId)).map((c) => [c.id, c]));
+  return rows.map((r) => {
+    if (!isSharedRow(viewer, r.userId)) return r;
+    const c = roster.get(r.capperId);
+    return { ...r, capper: { ...r.capper, name: c?.name ?? r.capper.name, colorTag: c?.colorTag ?? null, isFavorite: c?.isFavorite ?? false, notes: null } };
   });
 }
 

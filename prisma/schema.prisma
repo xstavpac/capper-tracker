@@ -218,6 +218,7 @@ model User {
   liveSnapshots             LiveSnapshot[]
   sentParlays               SentParlay[]
   learnedTeamAliases        LearnedTeamAlias[]
+  clientCapperFavorites     ClientCapperFavorite[]
 
   @@map("users")
 }
@@ -314,6 +315,7 @@ model Capper {
   parlayBets        ParlayBet[]
   dismissedPairsAsA DismissedDuplicatePair[] @relation("DismissedDuplicatePairCapperA")
   dismissedPairsAsB DismissedDuplicatePair[] @relation("DismissedDuplicatePairCapperB")
+  clientFavorites   ClientCapperFavorite[]
 
   // NOT EXPRESSIBLE HERE: UNIQUE INDEX cappers_user_lower_name_key
   // ("userId", lower(btrim(name))) - one capper name per user, case-insensitive.
@@ -2450,4 +2452,19 @@ model CapperDayRecord {
 
   @@id([userId, day, capperId, sportId, category, propMarket, betType, period, stake, isMax])
   @@map("capper_day_records")
+}
+
+// A private client's favorite marks on the SOURCE account's cappers, which they read live (viewer-scope.ts) but do not
+// own: Capper.isFavorite is the source's own mark, so a client's goes here. A client's favorites on their OWN cappers
+// stay on Capper.isFavorite as for every user. Server-only (RLS on, no policies).
+model ClientCapperFavorite {
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  capperId  String
+  capper    Capper   @relation(fields: [capperId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@id([userId, capperId])
+  @@index([capperId])
+  @@map("client_capper_favorites")
 }

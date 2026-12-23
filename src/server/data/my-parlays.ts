@@ -11,6 +11,7 @@ import { revalidateTag } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { cacheKeys } from "@/lib/cache-keys";
 import { cachedByTag } from "@/server/data/cached";
+import { getViewerScope, pickScopeWhere, type ViewerScope } from "@/server/data/viewer-scope";
 import {
   MAX_TICKETS_READ,
   TICKET_WINDOW_MS,
@@ -73,10 +74,16 @@ export function getMyParlays(userId: string): Promise<MyParlaysRows> {
   return cachedByTag(cacheKeys.myParlaysRows(userId), MY_PARLAYS_TTL_SECONDS, () => readMyParlays(userId), [cacheKeys.myParlaysTag(userId)]);
 }
 
-export async function getLegPickStatuses(userId: string, tickets: readonly Ticket[]): Promise<Record<string, string>> {
+// `scope` is for tests only; production resolves it from the account.
+export async function getLegPickStatuses(userId: string, tickets: readonly Ticket[], scope?: ViewerScope): Promise<Record<string, string>> {
   const ids = pickIdsToRead(tickets);
   if (ids.length === 0) return {};
-  const rows = await prisma.pick.findMany({ where: { userId, id: { in: ids } }, select: { id: true, status: true } });
+  // A private client under live reads (viewer-scope.ts) may have sent the source's picks as legs: read those too.
+  const viewer = scope ?? (await getViewerScope(userId));
+  const rows = await prisma.pick.findMany({
+    where: viewer.shared ? { AND: [pickScopeWhere(viewer), { id: { in: ids } }] } : { userId, id: { in: ids } },
+    select: { id: true, status: true },
+  });
   return Object.fromEntries(rows.map((r) => [r.id, r.status]));
 }
 

@@ -8,7 +8,7 @@ import { normalizeName, duplicateNameDistance } from "@/lib/fuzzy-match";
 import { cacheKeys } from "@/lib/cache-keys";
 import { cachedByTag } from "@/server/data/cached";
 import { getCapperRoster } from "@/server/data/capper-roster";
-import { capperScopeWhere, isSharedRow, OWN_CAPPER_SUFFIX, type ViewerScope } from "@/server/data/viewer-scope";
+import { capperScopeWhere, getViewerScope, isSharedRow, OWN_CAPPER_SUFFIX, type ViewerScope } from "@/server/data/viewer-scope";
 import {
   computeStats,
   computeSpecialistTag,
@@ -52,7 +52,10 @@ export async function getViewableCapper(viewer: ViewerScope, capperId: string) {
   const row = await prisma.capper.findFirst({ where: { AND: [{ id: capperId }, capperScopeWhere(viewer)] } });
   if (!row) return null;
   const shared = isSharedRow(viewer, row.userId);
-  if (shared) return { ...row, notes: null, colorTag: null, isFavorite: false, shared: true };
+  if (shared) {
+    const starred = await prisma.clientCapperFavorite.findUnique({ where: { userId_capperId: { userId: viewer.viewerId, capperId } }, select: { capperId: true } });
+    return { ...row, notes: null, colorTag: null, isFavorite: starred !== null, shared: true };
+  }
   const clash = await prisma.capper.findFirst({
     where: { userId: viewer.shared.sourceUserId, name: { equals: row.name.trim(), mode: "insensitive" } },
     select: { id: true },
@@ -86,10 +89,20 @@ export type LeaderboardEntry = {
 // capper. Returns the new value (not just void) so the caller can update
 // optimistic UI state from the real persisted result rather than assuming
 // the toggle direction it guessed client-side actually landed.
-export async function toggleFavoriteCapper(userId: string, capperId: string): Promise<boolean> {
+// A private client under live reads can also star one of the source's cappers they read (viewer-scope.ts): that mark
+// is the client's own row in client_capper_favorites, never a change to the source's capper.
+// `scope` is for tests only; production resolves it from the account.
+export async function toggleFavoriteCapper(userId: string, capperId: string, scope?: ViewerScope): Promise<boolean> {
   const capper = await prisma.capper.findFirst({ where: { id: capperId, userId } });
   if (!capper) {
-    throw new Error("Capper not found.");
+    const viewer = scope ?? (await getViewerScope(userId));
+    if (!viewer.shared || !(await prisma.capper.findFirst({ where: { AND: [{ id: capperId }, capperScopeWhere(viewer)] }, select: { id: true } }))) {
+      throw new Error("Capper not found.");
+    }
+    const removed = await prisma.clientCapperFavorite.deleteMany({ where: { userId, capperId } });
+    if (removed.count > 0) return false;
+    await prisma.clientCapperFavorite.upsert({ where: { userId_capperId: { userId, capperId } }, create: { userId, capperId }, update: {} });
+    return true;
   }
   const updated = await prisma.capper.update({
     where: { id: capperId },
