@@ -60,6 +60,7 @@ import {
   type GradeFailure,
 } from "@/server/data/grading-failures";
 import { getSportIdByName } from "@/server/data/sport-ids";
+import { teamAfterLeadingMatchup } from "@/lib/leading-matchup";
 
 function findMarket(game: OddsGame, key: string) {
   for (const b of game.bookmakers) {
@@ -686,7 +687,29 @@ export type GradeOutcome = SettleOutcome;
 //      text - a capper writing it flush ("RedSox ML", "BlueJays -1.5").
 // A same-mascot matchup (Clemson Tigers @ LSU Tigers) has no mascot signal at
 // all. An NCAAF school name ("Duke ML") counts for its side either way.
+//
+// Text that opens with the game's matchup and then names the team bet on
+// ("Pistons @ Thunder Thunder -1.5") answers to both teams as a whole, but the
+// matchup is only the game: the team named after it is the side
+// (lib/leading-matchup.ts). Anything else naming both stays ambiguous.
 export function textPickedSide(
+  betDetail: string,
+  homeTeam: string,
+  awayTeam: string
+): { home: boolean; away: boolean; ambiguous: boolean } {
+  // Read first, not only when the whole text is ambiguous: a school name inside
+  // the other's ("Arizona State @ Arizona Arizona +3") hides the shorter one
+  // from the whole-text read, which then names the opening team alone.
+  const side = teamAfterLeadingMatchup(betDetail, (phrase) => {
+    const named = textTeamsNamed(phrase, homeTeam, awayTeam);
+    return [...(named.home ? (["HOME"] as const) : []), ...(named.away ? (["AWAY"] as const) : [])];
+  });
+  if (side === "HOME") return { home: true, away: false, ambiguous: false };
+  if (side === "AWAY") return { home: false, away: true, ambiguous: false };
+  return textTeamsNamed(betDetail, homeTeam, awayTeam);
+}
+
+function textTeamsNamed(
   betDetail: string,
   homeTeam: string,
   awayTeam: string

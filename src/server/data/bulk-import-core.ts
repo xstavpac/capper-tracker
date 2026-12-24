@@ -28,6 +28,7 @@ import {
   RESOLVABLE_SPORT_KEYS,
 } from "@/server/data/odds";
 import { addDaysToDateKey, easternDateKey } from "@/lib/dates";
+import { teamAfterLeadingMatchup } from "@/lib/leading-matchup";
 import { decideLeague, leagueCodeIn, lineFit, lineMatchesExactly, type LeagueCandidate, type LeagueFitBet, type PostedLines } from "@/lib/league-line-fit";
 import { leagueCounterpart } from "@/lib/league-counterpart";
 import { slashOpponentMismatch } from "@/lib/slash-matchup";
@@ -212,13 +213,20 @@ export function declareImportItems(getOdds: OddsLoader, items: Pick<ResolvableIt
 // again with the parser's own team lists (teamsNamedIn), the same ones that found the two teams in the first place,
 // and a nickname counts as named when one of those readings is that team. Still exactly one or nothing.
 export function leadNickname(description: string, nicknames: string[], sportName?: string): string | null {
-  const text = " " + description.toLowerCase().replace(/[^a-z0-9&']+/g, " ") + " ";
-  const named = nicknames.filter((n) => {
-    const key = " " + n.toLowerCase().replace(/[^a-z0-9&']+/g, " ").trim() + " ";
-    if (!text.includes(key)) return false;
-    // A shorter name found only inside the other nickname's match does not count.
-    return !nicknames.some((o) => o !== n && o.length > n.length && o.toLowerCase().includes(n.toLowerCase()) && text.includes(" " + o.toLowerCase() + " "));
-  });
+  const namedIn = (phrase: string) => {
+    const text = " " + phrase.toLowerCase().replace(/[^a-z0-9&']+/g, " ") + " ";
+    return nicknames.filter((n) => {
+      const key = " " + n.toLowerCase().replace(/[^a-z0-9&']+/g, " ").trim() + " ";
+      if (!text.includes(key)) return false;
+      // A shorter name found only inside the other nickname's match does not count.
+      return !nicknames.some((o) => o !== n && o.length > n.length && o.toLowerCase().includes(n.toLowerCase()) && text.includes(" " + o.toLowerCase() + " "));
+    });
+  };
+  // A line that opens with the matchup and then names its team ("Pistons @ Thunder Thunder -1.5", 2026-12-23 Daily Ref):
+  // the team after the matchup is the side (lib/leading-matchup.ts). Any other text naming both: no side.
+  const afterMatchup = teamAfterLeadingMatchup(description, namedIn);
+  if (afterMatchup) return afterMatchup;
+  const named = namedIn(description);
   if (named.length === 1) return named[0];
   if (named.length > 1 || !sportName) return null;
   const sportKey = LIVE_SPORTS.find((s) => s.label.toUpperCase() === sportName.toUpperCase())?.key;

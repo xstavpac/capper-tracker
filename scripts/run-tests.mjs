@@ -84,6 +84,7 @@ const PURE_DESPITE_PRISMA_IMPORT = new Set([
   "src/server/data/nba-prop-odds-import-acceptance-test.ts",
   "src/server/data/league-line-fit-import-acceptance-test.ts",
   "src/server/data/vs-opponent-side-import-acceptance-test.ts",
+  "src/server/data/leading-matchup-side-acceptance-test.ts",
   "src/server/data/shared-caches-acceptance-test.ts",
   "src/server/data/delete-scoping-acceptance-test.ts",
   "src/server/data/parlays-bounded-acceptance-test.ts",
