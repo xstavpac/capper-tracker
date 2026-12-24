@@ -213,13 +213,22 @@ export function declareImportItems(getOdds: OddsLoader, items: Pick<ResolvableIt
 // again with the parser's own team lists (teamsNamedIn), the same ones that found the two teams in the first place,
 // and a nickname counts as named when one of those readings is that team. Still exactly one or nothing.
 export function leadNickname(description: string, nicknames: string[], sportName?: string): string | null {
+  const words = (s: string) => " " + s.toLowerCase().replace(/[^a-z0-9&']+/g, " ").trim() + " ";
   const namedIn = (phrase: string) => {
-    const text = " " + phrase.toLowerCase().replace(/[^a-z0-9&']+/g, " ") + " ";
+    const text = words(phrase);
     return nicknames.filter((n) => {
-      const key = " " + n.toLowerCase().replace(/[^a-z0-9&']+/g, " ").trim() + " ";
+      const key = words(n);
       if (!text.includes(key)) return false;
-      // A shorter name found only inside the other nickname's match does not count.
-      return !nicknames.some((o) => o !== n && o.length > n.length && o.toLowerCase().includes(n.toLowerCase()) && text.includes(" " + o.toLowerCase() + " "));
+      // A shorter name found only inside the other nickname's match does not count: "arizona" inside "arizona state".
+      // Inside means whole words - "nets" only shares letters with "hornets", so "Nets vs Hornets ML" names both teams
+      // (it used to drop the Nets and save a Hornets side).
+      let rest = text;
+      for (const o of nicknames) {
+        const longer = words(o);
+        if (o === n || longer.length <= key.length || !longer.includes(key)) continue;
+        rest = rest.replace(new RegExp("(?<= )" + longer.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?= )", "g"), "#");
+      }
+      return rest.includes(key);
     });
   };
   // A line that opens with the matchup and then names its team ("Pistons @ Thunder Thunder -1.5", 2026-12-23 Daily Ref):
