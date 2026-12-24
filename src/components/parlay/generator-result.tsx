@@ -32,7 +32,6 @@ import { ClipboardIcon, ClockIcon, FlameIcon, ListChecksIcon, PinIcon, RefreshIc
 import { headerSplit, rotationStrip } from "@/lib/parlay/combined-ui";
 import { LABEL } from "@/components/parlay/parlay-controls";
 import { currentOdds } from "@/lib/parlay/live-price";
-import { LIVE_TARGET_NOTE } from "@/lib/parlay/include-live";
 import { SendToFanDuel } from "@/components/parlay/send-to-fanduel";
 import { combineOdds, decimalToAmerican, formatAmericanOdds, formatPayout, hasUsablePrice, payoutOn, type CombineLeg } from "@/lib/parlay/combine-odds";
 import { ANALYZING_STATUS, easeOut, LAND_MS, ODDS_TWEEN_MS } from "@/lib/parlay/build-reveal";
@@ -1001,8 +1000,6 @@ export function GeneratorResult({
   favoritesOnly = false,
   busy,
   noAlternative,
-  unavailableTargetLabels,
-  liveTargetLabels = [],
   onRegenerate,
   changedPickIds = null,
   selectionMode,
@@ -1026,10 +1023,6 @@ export function GeneratorResult({
   busy: boolean;
   // Why the last Regenerate couldn't vary the parlay (subset-ui.ts); null when it could.
   noAlternative: NoAlternativeReason | null;
-  // Targeted games that are over or have left the board, by name.
-  unavailableTargetLabels: string[];
-  // Targeted games skipped because they started with "Include live games" off.
-  liveTargetLabels?: string[];
   onRegenerate: () => void;
   // A Regenerate's parlay: the pickIds of the legs that differ from the parlay the card showed before
   // (changed-legs.ts) - only these land with the highlight. Null: a Generate, every leg lands as built.
@@ -1163,16 +1156,6 @@ export function GeneratorResult({
   };
   const arrive = reveal !== null;
   const placeholders = analyzing ? 2 : building && revealed < total ? 1 : 0;
-  const notes = done
-    ? [
-        ...done.dropped.filter((d) => d.reason === "left_out").map((d) => `${d.label}: ${d.note}`),
-        // LIMITED has its own banner for the "N of M legs" line; the targeted-game lines after it stay notes.
-        ...(done.limited ? done.shortfall.slice(1) : done.shortfall),
-        ...done.mixNotes,
-        ...(unavailableTargetLabels.length > 0 ? [`${unavailableTargetLabels.join(", ")}: over or no longer on the board — not used.`] : []),
-        ...(liveTargetLabels.length > 0 ? [`${liveTargetLabels.join(", ")}: ${LIVE_TARGET_NOTE}`] : []),
-      ]
-    : [];
   const leagues = new Set(keptLegs.map((l) => l.pick.leagueName)).size;
   const status = building ? (reveal?.status || ANALYZING_STATUS) : (swapStatus ?? (reveal ? `${total} of ${total} selections added` : null));
   const anySwapped = legs.some((l) => l.handSwapped);
@@ -1276,15 +1259,6 @@ export function GeneratorResult({
       {done && (
         <div className="mt-2">
           <UnusedPicks picks={unusedPicks(done)} />
-        </div>
-      )}
-      {notes.length > 0 && (
-        <div role="status" className="mt-2.5 rounded-[12px] border border-amber-300 bg-amber-50/60 px-3.5 py-2.5 dark:border-amber-800 dark:bg-amber-500/10">
-          {notes.map((n) => (
-            <p key={n} className="text-xs font-medium text-foreground">
-              {n}
-            </p>
-          ))}
         </div>
       )}
 

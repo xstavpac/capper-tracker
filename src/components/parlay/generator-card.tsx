@@ -755,8 +755,6 @@ export function GeneratorCard({ leagues, hasFavorites = true, onSummary }: { lea
           favoritesOnly={favoritesOnly}
           busy={busy}
           noAlternative={noAlternative}
-          unavailableTargetLabels={(parlay?.unavailableTargets ?? []).map((id) => targetLabel.get(id) ?? "A targeted game")}
-          liveTargetLabels={(parlay?.liveTargets ?? []).map((id) => targetLabel.get(id) ?? "A targeted game")}
           onRegenerate={() => void run("regenerate", true)}
           changedPickIds={changedPickIds}
           selectionMode={selectionMode}
