@@ -69,7 +69,7 @@ const pool = { leagues: ["MLB"], slipPickIds: ["g4ml"], targets: [] as { gameId:
   const session = createGeneratorSession({ generate, now: () => new Date(clock), firstSeed: 1 });
   const g1 = await session.generate(pool, S);
   check("first Generate: one request", [calls.length, "error" in g1 ? null : g1.fetched], [1, true]);
-  check("...carrying the Generate draw (seed and mode) to the server", [typeof (draws[0] as { seed?: unknown })?.seed, (draws[0] as { mode?: unknown })?.mode], ["number", "DIVERSIFIED"]);
+  check("...carrying the Generate draw (seed and mode, always Best) to the server", [typeof (draws[0] as { seed?: unknown })?.seed, (draws[0] as { mode?: unknown })?.mode], ["number", "BEST"]);
   const keys: string[] = [];
   for (let i = 0; i < 5; i++) {
     const r = await session.regenerate(pool, S);

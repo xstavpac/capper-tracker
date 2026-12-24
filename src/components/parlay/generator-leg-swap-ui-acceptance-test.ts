@@ -93,7 +93,9 @@ stub("../../server/actions/parlay-slip", {
 
 // The generator session's seed for this test (see the crypto pin in main). Overridable to re-pin after an engine
 // change: SWAP_TEST_SEED=<n>; the Regenerate check says when a seed no longer changes some legs and keeps others.
-const SESSION_SEED = Number(process.env.SWAP_TEST_SEED ?? 1) >>> 0;
+// Re-pinned from 1 to 10 when the generator moved to Best's beta for every draw (2026-12): at Best, seed 1's
+// Regenerate on this small pool no longer changed some legs and kept others.
+const SESSION_SEED = Number(process.env.SWAP_TEST_SEED ?? 10) >>> 0;
 
 async function main() {
   const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/parlay" });

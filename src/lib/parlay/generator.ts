@@ -93,7 +93,12 @@
 // the selection mode, no exposure penalty - so two clicks differ, Best barely.
 // Regenerate (`variation`) gives another parlay: the same draw times an exposure
 // penalty for every bet and game this result card has shown (selection.ts), never
-// a combination already shown. The same constraints hold in every draw. Nothing
+// a combination already shown. Today's memory (`variation.usage`, selection.ts
+// TODAY_USE_PENALTY_POINTS) lowers every generated candidate's draw score by its
+// count of today's sent parlays, in the rank-order Primary, Generate's draw and
+// every Regenerate draw alike; slip picks, Hedge and Contrarian never carry it, and
+// the gate and filters read the real score before it. The product always draws at
+// Best's beta (DEFAULT_SELECTION_MODE). The same constraints hold in every draw. Nothing
 // outside the gate is ever drawn. Slip picks and targets are the same in every
 // build; under Your picks only (rule 6) Generate stays the strongest subset.
 import type { CapperLeagueRecords, PropMarketRecord } from "@/server/data/picks";
@@ -103,6 +108,7 @@ import type { GeneratorGame, GeneratorPick, SwapMode } from "@/lib/parlay/auto-g
 import { bestAvailableRecord, rankPoolPicks, shownRecord, type RankRecordSource } from "@/lib/parlay/pick-record";
 import { compareScores, EMPTY_PLATFORM_RATES, passesGate, scorePick, type PickScore, type PlatformRates, type ScoredPick } from "@/lib/parlay/scoring";
 import { scorePickByRecord } from "@/lib/parlay/record-score";
+import { betKeyOfBet, boardBet, exposureKeyOf } from "@/lib/parlay/exposure";
 import { belowPriceFloor } from "@/lib/parlay/price-floor";
 import {
   betKeyOf,
@@ -113,6 +119,7 @@ import {
   gameExposureKey,
   legTrace,
   NO_EXPOSURE,
+  NO_USAGE,
   orderCandidates,
   SELECTION_BETA,
   SELECTION_MODES,
@@ -128,6 +135,7 @@ import {
   type SelectionLegTrace,
   type SelectionMode,
   type SelectionTrace,
+  type TodayUsage,
 } from "@/lib/parlay/selection";
 import { rankCandidatesByScore, toParlayCandidate, toParlayLeg, wilsonLowerBound } from "@/lib/parlay/qualification-core";
 import { GATE_DEFAULT, normalizeMinWinPct } from "@/lib/parlay/gate";
@@ -245,7 +253,10 @@ export const keepsFavorite = (favoritesOnly: boolean, pick: Pick<GeneratorPick, 
 
 // A draw: the seed to draw with, and the varied legs (pick ids) of the parlays
 // already shown on this result card, newest first. Also:
-//   mode     - Best / Diversified / Explore (selection.ts), Diversified when absent;
+//   mode     - Best / Diversified / Explore (selection.ts), Best when absent (the product only
+//              ever draws at Best; the others are for tests and backtests);
+//   usage    - today's memory: how many of today's sent parlays hold each leg (exposure key),
+//              lowering a generated candidate's draw score (selection.ts); none when absent;
 //   generate - a Generate's draw (generateVariation): one draw, no exposure penalty,
 //              nothing rejected as shown, Hedge / Contrarian as with no draw, and
 //              Your picks only's subset the strongest, as with no draw;
@@ -260,25 +271,35 @@ export type Variation = {
   mode?: SelectionMode;
   generate?: true;
   exposure?: Exposure;
+  usage?: TodayUsage;
   shown?: string[];
   enumerationBudget?: { nodes?: number; ms?: number };
   // Combined (rule 7), Regenerate only: the rotation so far (the session's). Absent: a new one.
   rotation?: CombinedRotation;
 };
 
-// What a Generate request carries (the server action and the session): the click's seed and the mode.
+// What a Generate request carries (the server action and the session): the click's seed and the mode
+// (always Best from the product).
 export type GenerateDraw = { seed: number; mode: SelectionMode };
 
-// A Generate's draw as a Variation.
-export const generateVariation = (draw: GenerateDraw): Variation => ({ seed: draw.seed >>> 0, mode: draw.mode, generate: true, history: [] });
+// A Generate's draw as a Variation, with today's memory when there is one (an empty map adds nothing).
+export const generateVariation = (draw: GenerateDraw, usage?: TodayUsage): Variation => ({
+  seed: draw.seed >>> 0,
+  mode: draw.mode,
+  generate: true,
+  history: [],
+  ...(usage && Object.keys(usage).length > 0 ? { usage } : {}),
+});
 
-// A Generate draw from an untrusted request, or null (the build is then the rank order).
+// A Generate draw from an untrusted request, or null (the build is then the rank order). The mode is
+// fixed at Best: the Best / Diversified / Explore control is gone, so a mode an older page still sends
+// is ignored, never an error. A mode that isn't one at all still reads as no draw, as before.
 export function parseGenerateDraw(raw: unknown): GenerateDraw | null {
   if (typeof raw !== "object" || raw === null) return null;
   const { seed, mode } = raw as Record<string, unknown>;
   if (typeof seed !== "number" || !Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) return null;
-  const m = SELECTION_MODES.find((x) => x === mode);
-  return m ? { seed, mode: m } : null;
+  if (mode !== undefined && !SELECTION_MODES.some((x) => x === mode)) return null;
+  return { seed, mode: DEFAULT_SELECTION_MODE };
 }
 
 // ---------------------------------------------------------------------------
@@ -820,6 +841,9 @@ export function buildGeneratedParlay(
   // A Regenerate (not a Generate's draw): the exposure penalty, the shown combinations and Hedge's draw are its alone.
   const regenerate = variation && !variation.generate ? variation : null;
   const exposure = regenerate?.exposure ?? NO_EXPOSURE;
+  // Today's memory: Generate's and Regenerate's alike (and the rank-order Primary each starts from).
+  const usage: TodayUsage = variation?.usage ?? NO_USAGE;
+  const usageEntries = Object.keys(usage).length;
   const shownKeys = new Set(regenerate ? (regenerate.shown ?? regenerate.history.map((ids) => legSetKey(ids))) : []);
   const onScreen = regenerate && regenerate.history.length > 0 ? legSetKey(regenerate.history[0]) : null;
   // Draw i of this build. Generated legs carry the card's exposure on a Regenerate; slip picks (Your picks only's subset) never do.
@@ -839,6 +863,7 @@ export function buildGeneratedParlay(
     tr.reuseHits = picked.filter((r) => r.legReuse < 1).length;
     const gameHits = picked.filter((r) => r.gameReuse < 1).length;
     if (gameHits > 0) tr.gameReuseHits = gameHits;
+    if (usageEntries > 0) tr.usage = { entries: usageEntries, penalized: picked.filter((r) => r.usedToday > 0).length };
     return tr;
   };
   // ---- 1c. Combined (rule 7): the manual half -------------------------------
@@ -1012,6 +1037,9 @@ export function buildGeneratedParlay(
         score: c.score,
         category: c.category,
         ...(slipOnGame.has(c.game.gameId) ? {} : { gameKey: gameExposureKey(c.pick) }),
+        // Today's memory, keyed as the Parlay Summary counts (exposure-ui.ts eligibleUse). Worked out only
+        // when there is a usage map: with none, the candidates are exactly what they were.
+        ...(usageEntries > 0 ? { usageKey: exposureKeyOf(betKeyOfBet(boardBet(c.pick))) } : {}),
       }));
     const fill: FillRules<Candidate, GeneratorPick> = {
       need,
@@ -1027,12 +1055,12 @@ export function buildGeneratedParlay(
       oneLegPerGameFirst: true,
     };
     const tr = baseTrace();
-    const primary = selectLegs(orderCandidates(cands, null), fill);
+    const primary = selectLegs(orderCandidates(cands, null, usage), fill);
     let picked = primary.chosen;
     tr.repaired = primary.repaired;
     if (variation?.generate) {
       // Generate: one draw on the click's seed, no exposure. Never shorter than the rank order's parlay.
-      const d = selectLegs(orderCandidates(cands, drawAt(0)), fill).chosen;
+      const d = selectLegs(orderCandidates(cands, drawAt(0), usage), fill).chosen;
       if (d.length >= picked.length) picked = d;
     } else if (regenerate) {
       let found: Ranked<Candidate>[] | null = null;
@@ -1043,7 +1071,7 @@ export function buildGeneratedParlay(
       const slipPart = combined ? slipLegs.map((p) => p.pickId) : [];
       const previousAuto = combined && regenerate.history.length > 0 ? legSetKey(regenerate.history[0].filter((id) => !allSlipIds.has(id))) : null;
       for (let i = 0; i < STANDARD_DRAW_TRIES && !found; i++) {
-        const d = selectLegs(orderCandidates(cands, drawAt(i)), fill).chosen;
+        const d = selectLegs(orderCandidates(cands, drawAt(i), usage), fill).chosen;
         const key = legSetKey([...slipPart, ...d.map((r) => r.id)]);
         const sameAuto = previousAuto !== null && d.length > 0 && legSetKey(d.map((r) => r.id)) === previousAuto;
         if (!shownKeys.has(key) && !sameAuto) found = d;

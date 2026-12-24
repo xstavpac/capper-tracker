@@ -176,7 +176,10 @@ async function taps(cap: number) {
   check(`${label} · history: each entry is the 7 slip picks used`, historyCarriesSlip, true);
   check(`${label} · strength: the draws average above a uniform pick of valid parlays`, drawnAvg > uniformAvg, true);
   check(`${label} · strength: the 5 strongest picks are in more parlays than uniform, the 5 weakest in fewer`, [topDrawn > topUniform, bottomDrawn < bottomUniform], [true, true]);
-  check(`${label} · both sides of every opposing pair appear across the 20 taps`, OPPOSING.every(([a, b]) => seen.has(a) && seen.has(b)), true);
+  // At Best's beta (the only mode since the mode control was retired, 2026-12) Regenerate sticks closer to the strongest
+  // picks than Diversified did, so both sides of a pair can take more than 20 taps to show; 40 is the window now.
+  const seen40 = new Set(chosen.flat());
+  check(`${label} · both sides of every opposing pair appear across the 40 taps`, OPPOSING.every(([a, b]) => seen40.has(a) && seen40.has(b)), true);
 }
 
 // ============================================================================

@@ -129,6 +129,8 @@ async function main() {
     }
   };
   const generate = async () => {
+    // A fresh Generate: with a parlay shown the primary button reads Regenerate, so clear the result first.
+    if (!button("Generate parlay")) await click(button("Clear result"));
     await click(button("Generate parlay"));
     await waitUntil(() => !text().includes("Generating…"), "Generating… to clear");
   };

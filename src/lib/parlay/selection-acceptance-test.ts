@@ -485,7 +485,7 @@ async function freshSeedAndLog() {
   await session.regenerate(pool(SLATE), s);
   const regen = traces[traces.length - 1];
   const sel = regen.extras.selection!;
-  check("run log: Regenerate records mode, beta, seed and each leg's rank and weight", [sel.trigger, sel.mode, sel.beta, typeof sel.seed, sel.legs.length, sel.legs.every((l) => l.rank >= 1 && l.weight > 0 && l.weight <= 1)], ["REGENERATE", "DIVERSIFIED", SELECTION_BETA.DIVERSIFIED, "number", 8, true]);
+  check("run log: Regenerate records mode (always Best), beta, seed and each leg's rank and weight", [sel.trigger, sel.mode, sel.beta, typeof sel.seed, sel.legs.length, sel.legs.every((l) => l.rank >= 1 && l.weight > 0 && l.weight <= 1)], ["REGENERATE", "BEST", SELECTION_BETA.BEST, "number", 8, true]);
   check("run log: the session's last parlay's legs were weighed down (reuse hits counted)", typeof sel.reuseHits, "number");
   const clean = sanitizeClientTrace(JSON.parse(JSON.stringify(regen)));
   check("run log: extras.selection survives sanitizeClientTrace unchanged", canon(clean?.extras.selection), canon(sel));

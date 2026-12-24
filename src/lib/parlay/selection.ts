@@ -11,10 +11,18 @@
 //   A draw     - weighted sampling without replacement, weight
 //                exp(beta * (score - top)) x exposure penalty, on a seedable RNG
 //                (Gumbel top-k: the same distribution as drawing one leg at a
-//                time). The mode (Best / Diversified / Explore) sets beta.
-//                Generate draws on a fresh seed per click with no exposure
+//                time). The product always draws at Best's beta (the mode control
+//                is gone; Diversified / Explore stay here for tests and backtests).
+//                Generate draws on a fresh seed per click with no card exposure
 //                penalty; Regenerate draws with the penalty for every bet and
 //                game already shown on this result card.
+//   Today's memory - every generated candidate's draw score is lowered by
+//                TODAY_USE_PENALTY_POINTS for each of today's SENT parlays that
+//                already holds its leg (TodayUsage, keyed by the line-agnostic
+//                exposure key). It only reorders: the gate, the price floor and
+//                every filter read the real score before this, and the score a
+//                leg shows stays the real one. Slip picks carry no usage key.
+//                With an empty map every order is exactly what it was without it.
 //
 // Either way the order is filled greedily under the constraints, inside the
 // fill, never as an after-filter:
@@ -42,7 +50,9 @@ import { easternDateKey } from "@/lib/dates";
 // ---------------------------------------------------------------------------
 export type SelectionMode = "BEST" | "DIVERSIFIED" | "EXPLORE";
 export const SELECTION_MODES: readonly SelectionMode[] = ["BEST", "DIVERSIFIED", "EXPLORE"];
-export const DEFAULT_SELECTION_MODE: SelectionMode = "DIVERSIFIED";
+// The one mode the product draws in. The Best / Diversified / Explore control was removed
+// (2026-12): Generate starts at the top and today's memory (below) rotates the pool instead.
+export const DEFAULT_SELECTION_MODE: SelectionMode = "BEST";
 
 // Per point of combined win %. Measured on prod Regenerate traces (2026-11): a gated pool
 // runs ~13-20 points from its top pick to its last (rank 2-3 ~3 points behind the top,
@@ -68,6 +78,46 @@ export const SELECTION_BETA: Record<SelectionMode, number> = { BEST: 1.0, DIVERS
 export const LEG_EXPOSURE_PENALTY = 1.0;
 export const GAME_EXPOSURE_PENALTY = 0.8;
 export const MAX_EXPOSURE_COUNTED = 3;
+
+// Today's memory: points taken off a generated candidate's DRAW score for every one of today's
+// sent parlays (the Parlay Summary's count: exposure-ui.ts todayParlays, perKeyCounts) that
+// already holds its leg. Uncapped. Measured on the real Dec 23 2026 slate (gate 55%, one leg
+// per game, 40 bets on 15 games): a draw on fresh seeds at Best never used 14 of the 40 - mostly
+// second picks on a game whose stronger pick always took the spot. At 3 points per sent parlay
+// every bet was used within ~15 sent parlays (5 or 12 legs) and the top 10 still had the most
+// uses: a top pick on 1-2 parlays still outranks most of the pool, and only falls behind once
+// the picks it beats by 3-6 points have had their turn. Order only - see the header.
+export const TODAY_USE_PENALTY_POINTS = 3;
+
+// Today's usage as a generate request carries it (exposure key -> sent parlays holding it).
+// Bounded: untrusted, it only ever reorders candidates that already qualified.
+export type TodayUsage = Readonly<Record<string, number>>;
+export const NO_USAGE: TodayUsage = {};
+export const MAX_USAGE_ENTRIES = 200;
+export const MAX_USAGE_KEY_LENGTH = 200;
+export const MAX_USAGE_COUNT = 50;
+
+// A usage map from an untrusted request. Not an object, an array, or more than MAX_USAGE_ENTRIES
+// entries: none at all. Otherwise each entry kept only with a string key of 1..MAX_USAGE_KEY_LENGTH
+// characters and a whole count of 1..MAX_USAGE_COUNT (0 means nothing and is dropped). Never throws.
+export function parseTodayUsage(raw: unknown): TodayUsage {
+  try {
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return NO_USAGE;
+    const entries = Object.entries(raw as Record<string, unknown>);
+    if (entries.length > MAX_USAGE_ENTRIES) return NO_USAGE;
+    const out: Record<string, number> = {};
+    for (const [k, v] of entries) {
+      if (k.length === 0 || k.length > MAX_USAGE_KEY_LENGTH) continue;
+      if (typeof v !== "number" || !Number.isInteger(v) || v < 1 || v > MAX_USAGE_COUNT) continue;
+      out[k] = v;
+    }
+    return Object.keys(out).length > 0 ? out : NO_USAGE;
+  } catch {
+    return NO_USAGE;
+  }
+}
+
+export const usageSize = (usage: TodayUsage | undefined): number => (usage ? Object.keys(usage).length : 0);
 
 // Random draws a Regenerate makes before it settles (Standard) or enumerates (Your picks only).
 export const STANDARD_DRAW_TRIES = 12;
@@ -204,11 +254,19 @@ export type SelectionCandidate<T> = {
   category?: string;
   // The game's exposure identity (gameExposureKey). Absent: no game penalty (a slip pick's game).
   gameKey?: string;
+  // The leg's line-agnostic exposure key (exposure.ts exposureKeyOf), for today's memory. Absent:
+  // never penalized (slip picks, Hedge / Contrarian).
+  usageKey?: string;
 };
 
 export type Ranked<T> = SelectionCandidate<T> & {
-  // 1-based position in the rank order (no draw).
+  // 1-based position in the rank order (no draw): by drawScore, which is score with no usage.
   rank: number;
+  // score minus today's memory (TODAY_USE_PENALTY_POINTS per sent parlay holding the leg): what orders
+  // and weighs it. score stays the real one.
+  drawScore: number;
+  // Today's sent parlays that already hold this leg (0 with no usage map or no usageKey).
+  usedToday: number;
   // The draw weight relative to the top candidate: exp(beta * (score - top)) x reuse. 1 with no draw.
   weight: number;
   // The exposure penalty, as a multiplier: the bet's and the game's together, then each alone. 1 with none.
@@ -224,19 +282,27 @@ export const byScoreThenKey = <T>(a: SelectionCandidate<T>, b: SelectionCandidat
   b.score !== a.score ? b.score - a.score : a.betKey < b.betKey ? -1 : a.betKey > b.betKey ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 
 // The rank order (no draw), or one draw: Gumbel top-k over log-weights, which is
-// weighted sampling without replacement.
-export function orderCandidates<T>(candidates: readonly SelectionCandidate<T>[], draw: DrawOptions | null): Ranked<T>[] {
-  const base = [...candidates].sort(byScoreThenKey);
-  const top = base.length > 0 ? base[0].score : 0;
+// weighted sampling without replacement. `usage`: today's memory - each candidate with a usageKey
+// orders and weighs at score - TODAY_USE_PENALTY_POINTS x its count. With no usage (or an empty
+// map) every order is exactly the one without it.
+export function orderCandidates<T>(candidates: readonly SelectionCandidate<T>[], draw: DrawOptions | null, usage: TodayUsage = NO_USAGE): Ranked<T>[] {
+  const withUsage = candidates.map((c) => {
+    const usedToday = c.usageKey === undefined ? 0 : (usage[c.usageKey] ?? 0);
+    return { ...c, usedToday, drawScore: usedToday > 0 ? c.score - TODAY_USE_PENALTY_POINTS * usedToday : c.score };
+  });
+  const base = withUsage.sort((a, b) =>
+    b.drawScore !== a.drawScore ? b.drawScore - a.drawScore : a.betKey < b.betKey ? -1 : a.betKey > b.betKey ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0
+  );
+  const top = base.length > 0 ? base[0].drawScore : 0;
   const exposure = draw?.exposure ?? NO_EXPOSURE;
   const ranked: Ranked<T>[] = base.map((c, i) => {
     const m = draw ? exposureMultiplier(c.betKey, c.gameKey, exposure) : { leg: 1, game: 1, total: 1 };
-    return { ...c, rank: i + 1, reuse: m.total, legReuse: m.leg, gameReuse: m.game, weight: draw ? Math.exp(draw.beta * (c.score - top)) * m.total : 1 };
+    return { ...c, rank: i + 1, reuse: m.total, legReuse: m.leg, gameReuse: m.game, weight: draw ? Math.exp(draw.beta * (c.drawScore - top)) * m.total : 1 };
   });
   if (!draw) return ranked;
   const keyed = ranked.map((r) => {
     const u = Math.min(Math.max(draw.rng(), 1e-300), 1 - 1e-16);
-    return { r, key: draw.beta * (r.score - top) + Math.log(r.reuse) - Math.log(-Math.log(u)) };
+    return { r, key: draw.beta * (r.drawScore - top) + Math.log(r.reuse) - Math.log(-Math.log(u)) };
   });
   keyed.sort((a, b) => b.key - a.key || a.r.rank - b.r.rank);
   return keyed.map((k) => k.r);
@@ -430,7 +496,8 @@ export function enumerateCombos<T, L>(
 // The run log's view of a selection
 // ---------------------------------------------------------------------------
 // reused: the bet was already shown on this card; gameReused: its game was.
-export type SelectionLegTrace = { id: string; rank: number; weight: number; reused?: boolean; gameReused?: boolean };
+// usedToday: today's sent parlays already holding the leg (today's memory), when any.
+export type SelectionLegTrace = { id: string; rank: number; weight: number; reused?: boolean; gameReused?: boolean; usedToday?: number };
 
 // How a build varied, for the run log: the outcome, how many of the varied legs (historyIds) are new
 // against the parlay on screen before it (null with none), and the shape of the pool - games with a
@@ -458,6 +525,9 @@ export type SelectionTrace = {
   reuseHits: number;
   gameReuseHits?: number;
   outcome?: VarietyTrace;
+  // Today's memory, when the build had one: how many legs the usage map named, and how many of the
+  // chosen legs it penalized (on 1+ of today's sent parlays). Absent: no sent parlays today.
+  usage?: { entries: number; penalized: number };
   // Your picks only: draws rejected as already shown, valid combinations the
   // enumeration visited, and whether its budget ran out.
   rejectedCombos?: number;
@@ -470,5 +540,12 @@ export type SelectionTrace = {
 const round4 = (x: number) => Math.round(x * 10_000) / 10_000;
 
 export function legTrace<T>(r: Ranked<T>): SelectionLegTrace {
-  return { id: r.id, rank: r.rank, weight: round4(r.weight), ...(r.legReuse < 1 ? { reused: true } : {}), ...(r.gameReuse < 1 ? { gameReused: true } : {}) };
+  return {
+    id: r.id,
+    rank: r.rank,
+    weight: round4(r.weight),
+    ...(r.legReuse < 1 ? { reused: true } : {}),
+    ...(r.gameReuse < 1 ? { gameReused: true } : {}),
+    ...(r.usedToday > 0 ? { usedToday: r.usedToday } : {}),
+  };
 }

@@ -2,18 +2,19 @@
 // generateParlayAction (server/actions/parlay-generate.ts) and answers Generate,
 // Regenerate and settings changes from it whenever it can.
 //
-//   - Generate: one draw (generator.ts generateVariation) on the Generate seed in
-//     the selection mode, with no exposure penalty. `reseed` (the Generate button)
+//   - Generate: one draw (generator.ts generateVariation) on the Generate seed at
+//     Best's beta, with no card exposure penalty but with today's memory (`usage`:
+//     how many of today's SENT parlays hold each leg - the Parlay Summary's counts,
+//     read from the page's My Parlays data each build, never a request of its own). `reseed` (the Generate button)
 //     takes a new seed first, so every click gives another first parlay; a settings
 //     rebuild keeps the seed, so changing Total legs doesn't reshuffle the card. The
 //     pool-defining inputs (league scope, slip picks, targets) unchanged and the
 //     snapshot fresh -> the engine runs here on the snapshot. Otherwise one request,
-//     carrying the seed and mode, which brings a new snapshot and its parlay built
+//     carrying the seed, the mode and the usage map, which brings a new snapshot and its parlay built
 //     on that draw. Either way the result card restarts: history, shown
 //     combinations and exposure.
 //   - Regenerate: the engine here with the next seed (fresh per session, so a page
-//     load never replays the last one's draws), the selection mode (the card's
-//     control, Diversified by default), the card's exposure - how many parlays shown
+//     load never replays the last one's draws), Best's beta, today's memory, the card's exposure - how many parlays shown
 //     on this card held each bet and game, weighed down (selection.ts) - and every
 //     combination this result card has shown (never repeated) - never a request,
 //     unless the pool changed or the snapshot went stale (snapshotIsStale: older
@@ -30,7 +31,8 @@
 //   - Leg count, max per game, Include Picks, Pick Mix and Fill from don't
 //     change the pool, so they never cause a request - only a rebuild.
 //
-// Nothing is kept between page loads: the exposure is this result card's, in memory.
+// Nothing is kept between page loads: the exposure is this result card's, in memory. Today's memory
+// lives in My Parlays (the sent tickets), so only a parlay sent to FanDuel ever moves it.
 //
 // Hedge and Contrarian come with every build (GeneratedParlay.hedge /
 // .contrarian), so showing them is never a request either.
@@ -65,7 +67,7 @@ import { normalizeIncludeLive } from "@/lib/parlay/include-live";
 import { isStarted } from "@/lib/parlay/game-progress";
 import { standardScoringVersion, TraceCollector, type RunTrace } from "@/lib/parlay/run-trace";
 import type { CombinedRotation } from "@/lib/parlay/combined-fill";
-import { addExposure, DEFAULT_SELECTION_MODE, deriveSeed, freshSeed, NO_EXPOSURE, type Exposure, type SelectionMode } from "@/lib/parlay/selection";
+import { addExposure, DEFAULT_SELECTION_MODE, deriveSeed, freshSeed, NO_EXPOSURE, NO_USAGE, type Exposure, type SelectionMode, type TodayUsage } from "@/lib/parlay/selection";
 
 export type PoolInputs = {
   leagues: string[];
@@ -74,11 +76,12 @@ export type PoolInputs = {
 };
 
 // `draw`: the Generate's seed and mode, so the server builds the same parlay this session would.
-export type GenerateCall = (request: PoolInputs & { settings: GeneratorSettings; draw?: GenerateDraw }) => Promise<{ snapshot: GeneratorSnapshot; parlay: GeneratedParlay } | ParlayRejection>;
+// `usage`: today's memory (exposure key -> sent parlays holding it), sent only when it has entries.
+export type GenerateCall = (request: PoolInputs & { settings: GeneratorSettings; draw?: GenerateDraw; usage?: TodayUsage }) => Promise<{ snapshot: GeneratorSnapshot; parlay: GeneratedParlay } | ParlayRejection>;
 
-// Generate / Refresh: the mode to draw in (the session's default when absent), and whether to take a
-// new Generate seed first (the Generate button; a settings rebuild keeps the seed).
-export type GenerateOptions = { mode?: SelectionMode; reseed?: boolean };
+// Generate / Refresh: whether to take a new Generate seed first (the Generate button; a settings
+// rebuild keeps the seed).
+export type GenerateOptions = { reseed?: boolean };
 
 // Order-free: the same leagues, picks and targets in another order are the same pool.
 export function poolKey(inputs: PoolInputs): string {
@@ -97,7 +100,10 @@ export type SessionResult = { parlay: GeneratedParlay; fetched: boolean } | Parl
 // browser; a build that came back from the server was traced there. It never affects a build: the trace is
 // written to, never read from, and a throwing handler is ignored.
 // `firstSeed` (tests): the session's seed; absent, a fresh one (crypto). Every Generate and Regenerate seed derives from it.
-export function createGeneratorSession(deps: { generate: GenerateCall; now?: () => Date; firstSeed?: number; mode?: SelectionMode; onTrace?: (trace: RunTrace) => void }) {
+// `usage` (the card's): today's memory as it stands at each build - read fresh every time, so a parlay
+// sent since the last build counts on the next one. Absent: none.
+// `mode` (tests and backtests only): the beta to draw at; the product always draws at Best.
+export function createGeneratorSession(deps: { generate: GenerateCall; now?: () => Date; firstSeed?: number; mode?: SelectionMode; usage?: () => TodayUsage; onTrace?: (trace: RunTrace) => void }) {
   const now = deps.now ?? (() => new Date());
   let snapshot: GeneratorSnapshot | null = null;
   let key: string | null = null;
@@ -108,7 +114,16 @@ export function createGeneratorSession(deps: { generate: GenerateCall; now?: () 
   let seed = baseSeed;
   let generates = 0;
   let generateSeed = deriveSeed(baseSeed, "generate:0");
-  const defaultMode = deps.mode ?? DEFAULT_SELECTION_MODE;
+  const mode = deps.mode ?? DEFAULT_SELECTION_MODE;
+  // Never lets a broken getter break a build: no memory instead.
+  const usageNow = (): TodayUsage => {
+    try {
+      const u = deps.usage?.() ?? NO_USAGE;
+      return Object.keys(u).length > 0 ? u : NO_USAGE;
+    } catch {
+      return NO_USAGE;
+    }
+  };
   // This result card: every combination shown (never repeated), and how many parlays shown on it held
   // each bet and game (the exposure). In memory only; reset by Generate / Refresh.
   let shown = new Set<string>();
@@ -140,12 +155,12 @@ export function createGeneratorSession(deps: { generate: GenerateCall; now?: () 
   // The Generate draw for these options: a new seed first when asked.
   const generateDraw = (opts: GenerateOptions): GenerateDraw => {
     if (opts.reseed) generateSeed = deriveSeed(baseSeed, "generate:" + ++generates);
-    return { seed: generateSeed, mode: opts.mode ?? defaultMode };
+    return { seed: generateSeed, mode };
   };
 
-  async function load(inputs: PoolInputs, settings: GeneratorSettings, draw?: GenerateDraw): Promise<{ snapshot: GeneratorSnapshot; parlay: GeneratedParlay } | ParlayRejection> {
+  async function load(inputs: PoolInputs, settings: GeneratorSettings, draw?: GenerateDraw, usage: TodayUsage = NO_USAGE): Promise<{ snapshot: GeneratorSnapshot; parlay: GeneratedParlay } | ParlayRejection> {
     requests++;
-    const res = await deps.generate({ ...inputs, settings, ...(draw ? { draw } : {}) });
+    const res = await deps.generate({ ...inputs, settings, ...(draw ? { draw } : {}), ...(draw && Object.keys(usage).length > 0 ? { usage } : {}) });
     if ("error" in res) return res;
     snapshot = res.snapshot;
     key = poolKey(inputs);
@@ -194,13 +209,14 @@ export function createGeneratorSession(deps: { generate: GenerateCall; now?: () 
     async generate(inputs: PoolInputs, settings: GeneratorSettings, opts: GenerateOptions = {}): Promise<SessionResult> {
       resetCard();
       const draw = generateDraw(opts);
+      const usage = usageNow();
       if (usable(inputs, settings)) {
-        const parlay = build(inputs, settings, generateVariation(draw));
+        const parlay = build(inputs, settings, generateVariation(draw, usage));
         remember(parlay);
         takeRotation(parlay, inputs);
         return { parlay, fetched: false };
       }
-      const res = await load(inputs, settings, draw);
+      const res = await load(inputs, settings, draw, usage);
       if ("error" in res) return res;
       remember(res.parlay);
       takeRotation(res.parlay, inputs);
@@ -210,16 +226,15 @@ export function createGeneratorSession(deps: { generate: GenerateCall; now?: () 
     // A fresh snapshot, whether or not the held one is still usable.
     async refresh(inputs: PoolInputs, settings: GeneratorSettings, opts: GenerateOptions = {}): Promise<SessionResult> {
       resetCard();
-      const res = await load(inputs, settings, generateDraw(opts));
+      const res = await load(inputs, settings, generateDraw(opts), usageNow());
       if ("error" in res) return res;
       remember(res.parlay);
       takeRotation(res.parlay, inputs);
       return { parlay: res.parlay, fetched: true };
     },
 
-    // Another parlay of comparable strength.
-    // `mode` (Best / Diversified / Explore) applies to this Regenerate only; absent, the session's default.
-    async regenerate(inputs: PoolInputs, settings: GeneratorSettings, mode: SelectionMode = defaultMode): Promise<SessionResult> {
+    // Another parlay of comparable strength: the card's exposure and shown combinations on top of today's memory.
+    async regenerate(inputs: PoolInputs, settings: GeneratorSettings): Promise<SessionResult> {
       let fetched = false;
       if (!usable(inputs, settings)) {
         const res = await load(inputs, settings);
@@ -229,7 +244,16 @@ export function createGeneratorSession(deps: { generate: GenerateCall; now?: () 
       seed = (seed + 1) >>> 0;
       // A different slip: the rotation starts again from your best picks.
       const carried = rotation && rotationSlip === slipKeyOf(inputs) ? rotation : null;
-      const parlay = build(inputs, settings, { seed, history, mode, exposure, shown: Array.from(shown), ...(carried ? { rotation: carried } : {}) });
+      const usage = usageNow();
+      const parlay = build(inputs, settings, {
+        seed,
+        history,
+        mode,
+        exposure,
+        ...(Object.keys(usage).length > 0 ? { usage } : {}),
+        shown: Array.from(shown),
+        ...(carried ? { rotation: carried } : {}),
+      });
       if (parlay.variety !== "NO_ALTERNATIVE") {
         remember(parlay);
         takeRotation(parlay, inputs);
