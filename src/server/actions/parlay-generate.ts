@@ -30,6 +30,7 @@ import { normalizeFavoritesOnly } from "@/lib/parlay/favorites-only";
 import { normalizeIncludeLive } from "@/lib/parlay/include-live";
 import { legCapRejection, MAX_PARLAY_LEGS, MAX_POOL_REQUEST_PICKS, type ParlayRejection } from "@/lib/parlay/leg-cap";
 import { selectedCategories, toIncludeSelection, toPickMix } from "@/lib/parlay/include-picks";
+import { parseTodayUsage, type TodayUsage } from "@/lib/parlay/selection";
 import {
   buildGeneratedParlay,
   generateVariation,
@@ -51,8 +52,14 @@ export type GenerateRequest = {
   targets: GenerateTarget[];
   settings: GeneratorSettings;
   // The Generate click's seed and selection mode (generator-session.ts): the parlay is that draw,
-  // the same one the browser would build. Absent or invalid: the rank order (deterministic).
+  // the same one the browser would build. Absent or invalid: the rank order (deterministic). The mode
+  // is always read as Best.
   draw?: GenerateDraw;
+  // Today's memory (selection.ts TodayUsage): exposure key -> how many of today's sent parlays hold it,
+  // from the tickets the page already holds. Bounded and validated (parseTodayUsage); a bad map is
+  // dropped, never an error. It only reorders picks that already qualified here - nothing about a pick
+  // is taken from it - and it costs no read.
+  usage?: TodayUsage;
 };
 
 export type GenerateResponse = { snapshot: GeneratorSnapshot; parlay: GeneratedParlay };
@@ -66,7 +73,7 @@ const okId = (v: unknown): v is string => typeof v === "string" && v.length > 0 
 // Never trusted as sent: ids only, bounded, leagues from the Live list.
 function parseRequest(raw: unknown): GenerateRequest | ParlayRejection {
   if (typeof raw !== "object" || raw === null) return { error: INVALID_REQUEST };
-  const { leagues, slipPickIds, targets, settings, draw } = raw as Record<string, unknown>;
+  const { leagues, slipPickIds, targets, settings, draw, usage } = raw as Record<string, unknown>;
   if (!Array.isArray(leagues) || !leagues.every((l) => typeof l === "string" && LIVE_LABELS.has(l))) return { error: INVALID_REQUEST };
   if (!Array.isArray(slipPickIds) || !Array.isArray(targets)) return { error: INVALID_REQUEST };
   if (slipPickIds.length > MAX_POOL_REQUEST_PICKS || targets.length > MAX_POOL_REQUEST_PICKS) return { error: TOO_MANY };
@@ -89,8 +96,10 @@ function parseRequest(raw: unknown): GenerateRequest | ParlayRejection {
   const manualSlots = typeof s.manualSlots === "number" && Number.isInteger(s.manualSlots) && s.manualSlots >= 0 && s.manualSlots <= MAX_PARLAY_LEGS ? s.manualSlots : null;
   const include = toIncludeSelection(s.include);
   const parsedDraw = parseGenerateDraw(draw);
+  const parsedUsage = parseTodayUsage(usage);
   return {
     ...(parsedDraw ? { draw: parsedDraw } : {}),
+    ...(parsedDraw && Object.keys(parsedUsage).length > 0 ? { usage: parsedUsage } : {}),
     leagues: Array.from(new Set(leagues as string[])),
     slipPickIds: Array.from(new Set(slipPickIds as string[])),
     targets: parsedTargets,
@@ -135,7 +144,7 @@ export async function generateParlayAction(request: GenerateRequest): Promise<Ge
   const { snapshot } = loaded;
   let parlay: GeneratedParlay;
   try {
-    parlay = buildGeneratedParlay(snapshot, req.settings, req.draw ? generateVariation(req.draw) : null, now, trace);
+    parlay = buildGeneratedParlay(snapshot, req.settings, req.draw ? generateVariation(req.draw, req.usage) : null, now, trace);
   } catch (err) {
     trace.error("ENGINE_ERROR", err);
     await recordGeneratorRun(user.id, trace.finish());

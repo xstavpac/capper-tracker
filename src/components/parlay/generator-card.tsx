@@ -8,12 +8,16 @@
 //   2 · Pick Filters - league scope, Bet Types (All Picks / Moneyline / Spread /
 //       Totals / Props) + Customize Mix, max legs per game, minimum capper win
 //       rate, Fill from; Total legs leads the settings block.
-//   Clear, Generate parlay - and the result under it.
+//   Clear, Generate parlay (Regenerate once a parlay is shown) - and the result under it.
 //
 // Generate asks the server once (generateParlayAction) for the pool and the
 // Primary; Regenerate and every setting that doesn't change the pool run the
 // engine here on that pool (generator-session.ts) - no request. Changing the
 // pool (picks, targets, leagues) clears the result until the next Generate.
+//
+// Every build starts from the strongest parlay and leans away from legs already on today's SENT
+// parlays (today's memory: selection.ts TODAY_USE_PENALTY_POINTS), read from My Parlays' tickets the
+// page already holds - no read of its own. There is no mode to choose.
 //
 // Generate and Regenerate show the result pick by pick (use-build-reveal.ts) -
 // the engine's answer as it is, revealed in steps. Settings rebuilds and Refresh
@@ -44,8 +48,11 @@ import { combinedLegsNote, FILL_FROM_LABELS, FILL_FROM_ORDER, fillFromHelp, NEED
 import { CombinedMixBox } from "@/components/parlay/combined-mix-box";
 import { bestAvailableRecord } from "@/lib/parlay/pick-record";
 import { effectiveFillFrom, legRange, legsNote, POOL_OVER_CAP_NOTE, type NoAlternativeReason } from "@/lib/parlay/subset-ui";
-import { readStoredMode, writeStoredMode } from "@/lib/parlay/selection-mode-store";
-import { DEFAULT_SELECTION_MODE, type SelectionMode } from "@/lib/parlay/selection";
+import { clearRetiredGeneratorStorage } from "@/lib/parlay/selection-mode-store";
+import { NO_USAGE, type TodayUsage } from "@/lib/parlay/selection";
+import { todayUsageOf } from "@/lib/parlay/exposure-ui";
+import { useMyParlays } from "@/components/parlay/my-parlays-context";
+import { generatorPrimaryLabel } from "@/lib/parlay/generator-buttons";
 import { createGeneratorSession, poolKey, type PoolInputs } from "@/lib/parlay/generator-session";
 import { removedHeading, removedPickText } from "@/lib/parlay/slip-state";
 import { FAVORITES_EMPTY, FAVORITES_STAR_LABEL, FAVORITES_SUBTITLE, NO_FAVORITES_SUBTITLE, readStoredFavoritesOnly, writeStoredFavoritesOnly } from "@/lib/parlay/favorites-only";
@@ -217,9 +224,16 @@ export function GeneratorCard({ leagues, hasFavorites = true, onSummary }: { lea
   const builtLegCount = useRef<number | null>(null);
   // The run log (run-trace.ts): the trace of a build made here is sent to the server, fire and forget. It is
   // diagnostics - a failure is ignored and never touches the parlay.
+  // Today's memory: how many of today's sent parlays (the Parlay Summary's count) hold each leg. Read through a
+  // ref at each build, so a parlay sent since the last one counts on the next - and sending never rebuilds the card.
+  const my = useMyParlays();
+  const usage: TodayUsage = useMemo(() => (my.enabled ? todayUsageOf(my.today) : NO_USAGE), [my.enabled, my.today]);
+  const usageRef = useRef<TodayUsage>(usage);
+  usageRef.current = usage;
   const session = useRef(
     createGeneratorSession({
       generate: (req) => generateParlayAction(req),
+      usage: () => usageRef.current,
       onTrace: (trace) => void recordGeneratorRunAction(trace).catch(() => undefined),
     })
   );
@@ -249,15 +263,10 @@ export function GeneratorCard({ leagues, hasFavorites = true, onSummary }: { lea
 
   // The records Your Picks shows beside each pick - the same call the old
   // slip list made, once per change of picks.
-  // Best / Diversified / Explore: how Generate and Regenerate draw. Remembered per user, best-effort.
-  const [selectionMode, setSelectionModeState] = useState<SelectionMode>(DEFAULT_SELECTION_MODE);
+  // The retired Best / Diversified / Explore preference: removed from storage, never read (selection-mode-store.ts).
   useEffect(() => {
-    setSelectionModeState(readStoredMode(userId));
+    clearRetiredGeneratorStorage(userId);
   }, [userId]);
-  function setSelectionMode(m: SelectionMode) {
-    setSelectionModeState(m);
-    writeStoredMode(userId, m);
-  }
   const [records, setRecords] = useState<CapperLeagueRecords | null>(null);
   const picksKey = pool.map((p) => p.pickId).join(",");
   useEffect(() => {
@@ -280,10 +289,13 @@ export function GeneratorCard({ leagues, hasFavorites = true, onSummary }: { lea
   // superseded (a newer build, Clear result, a pool change) is dropped, never shown.
   const build = useBuildReveal();
   const runs = useRef(0);
+  // The kind of the latest build, for the primary button's busy text.
+  const lastRun = useRef<"generate" | "regenerate" | "refresh">("generate");
   // `reseed`: the Generate button - a new draw, so each click gives another first parlay. A settings
   // rebuild keeps the draw's seed (generator-session.ts), so the card doesn't reshuffle on every step.
   async function run(kind: "generate" | "regenerate" | "refresh", animate = false, reseed = false) {
     const run = ++runs.current;
+    lastRun.current = kind;
     // A new build ends any sequence still running.
     build.cancel();
     // Generate starts analyzing now, while the server works; Regenerate (no request)
@@ -299,10 +311,10 @@ export function GeneratorCard({ leagues, hasFavorites = true, onSummary }: { lea
       }
       const res =
         kind === "refresh"
-          ? await session.current.refresh(inputs, settings, { mode: selectionMode })
+          ? await session.current.refresh(inputs, settings)
           : kind === "generate"
-            ? await session.current.generate(inputs, settings, { mode: selectionMode, reseed })
-            : await session.current.regenerate(inputs, settings, selectionMode);
+            ? await session.current.generate(inputs, settings, { reseed })
+            : await session.current.regenerate(inputs, settings);
       if (run !== runs.current) return;
       if ("error" in res) {
         build.cancel();
@@ -390,6 +402,11 @@ export function GeneratorCard({ leagues, hasFavorites = true, onSummary }: { lea
   const slipFilter = useMemo(() => filterSlipPicks(fillFrom === "BEST_AVAILABLE" ? [] : pool, include), [fillFrom, pool, include]);
   const skippedNote = skippedByFilterNote(slipFilter.skipped.length, slipFilter.categories);
   const built = parlay && builtFor === key ? parlay : null;
+  // A parlay with legs is on the card for this pool, its legs all landed: the primary button reads Regenerate
+  // (generator-buttons.ts). While a build still reveals its legs it reads Generating… / Regenerating… (and a click
+  // starts over, as ever).
+  const revealing = build.reveal !== null && build.reveal.phase !== "complete";
+  const shownForPool = built !== null && built.legs.length > 0 && !revealing;
   // The Parlay Summary's eligible picks: today's picks that clear the current settings, from the held snapshot
   // (generator.ts eligiblePicks) - recomputed when a setting changes, never a request.
   const eligible = useMemo(
@@ -725,9 +742,15 @@ export function GeneratorCard({ leagues, hasFavorites = true, onSummary }: { lea
                 Refresh
               </button>
             )}
-            <button type="button" onClick={() => void run("generate", true, true)} disabled={busy || inputs.leagues.length === 0} className={PILL_PRIMARY}>
+            {/* Generate parlay until a parlay is shown, then Regenerate: the same button, the next parlay. */}
+            <button
+              type="button"
+              onClick={() => void (shownForPool ? run("regenerate", true) : run("generate", true, true))}
+              disabled={busy || inputs.leagues.length === 0}
+              className={PILL_PRIMARY}
+            >
               <BoltIcon className="h-4 w-4" />
-              {busy ? "Generating…" : "Generate parlay"}
+              {generatorPrimaryLabel(shownForPool, busy || revealing, lastRun.current === "regenerate")}
             </button>
           </div>
         </div>
@@ -757,8 +780,6 @@ export function GeneratorCard({ leagues, hasFavorites = true, onSummary }: { lea
           noAlternative={noAlternative}
           onRegenerate={() => void run("regenerate", true)}
           changedPickIds={changedPickIds}
-          selectionMode={selectionMode}
-          onSelectionMode={setSelectionMode}
           onSent={() => {
             // Your picks stay; only Live's slip mode ends.
             slip.exitSlipMode();

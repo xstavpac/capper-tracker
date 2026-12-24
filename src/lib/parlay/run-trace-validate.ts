@@ -209,7 +209,15 @@ function cleanSelectionLegs(v: unknown): SelectionTraceShape["legs"] {
     const rank = count(l.rank, 100_000);
     const weight = finite(l.weight, 0, 1);
     if (!id || rank === null || weight === null) continue;
-    out.push({ id, rank, weight, ...(l.reused === true ? { reused: true } : {}), ...(l.gameReused === true ? { gameReused: true } : {}) });
+    const usedToday = count(l.usedToday, 1000);
+    out.push({
+      id,
+      rank,
+      weight,
+      ...(l.reused === true ? { reused: true } : {}),
+      ...(l.gameReused === true ? { gameReused: true } : {}),
+      ...(usedToday !== null && usedToday > 0 ? { usedToday } : {}),
+    });
   }
   return out;
 }
@@ -244,6 +252,9 @@ function cleanSelection(v: unknown): SelectionTraceShape | null {
   const repaired = count(v.repaired, 1000);
   const gameReuseHits = count(v.gameReuseHits, 1000);
   const outcome = cleanOutcome(v.outcome);
+  // Today's memory (selection.ts SelectionTrace.usage): the map's size and the chosen legs it penalized.
+  const usageEntries = isObj(v.usage) ? count(v.usage.entries, 1000) : null;
+  const usagePenalized = isObj(v.usage) ? count(v.usage.penalized, 1000) : null;
   return {
     trigger: v.trigger,
     mode,
@@ -260,6 +271,7 @@ function cleanSelection(v: unknown): SelectionTraceShape | null {
     ...(repaired !== null ? { repaired } : {}),
     ...(gameReuseHits !== null ? { gameReuseHits } : {}),
     ...(outcome ? { outcome } : {}),
+    ...(usageEntries !== null && usagePenalized !== null ? { usage: { entries: usageEntries, penalized: usagePenalized } } : {}),
   };
 }
 

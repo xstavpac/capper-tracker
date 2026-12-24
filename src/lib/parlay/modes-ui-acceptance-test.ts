@@ -1,12 +1,12 @@
-// PR 6 (modes UI, LIMITED): the browser-kept mode survives broken storage, the old browser-kept reuse
-// history is removed and never read (the exposure penalty is the result card's, in memory - generator-session.ts),
-// LIMITED fires exactly when Best available builds fewer legs than Total legs and never touches the gate,
-// and the chosen mode reaches selection's beta.
+// PR 6 (modes UI, LIMITED), updated when the mode control was retired (2026-12): the old browser-kept mode and
+// reuse history are removed and never read (an old stored value is ignored, never an error), LIMITED fires
+// exactly when Best available builds fewer legs than Total legs and never touches the gate, and every build the
+// product makes draws at Best's beta. A session's `mode` (tests and backtests only) still reaches the beta.
 // Pure - no DB. Run with:  npx tsx src/lib/parlay/modes-ui-acceptance-test.ts
 import { createGeneratorSession, type GenerateCall } from "@/lib/parlay/generator-session";
 import { buildGeneratedParlay, type GeneratorSettings, type GeneratorSnapshot } from "@/lib/parlay/generator";
 import type { GeneratorGame, GeneratorPick } from "@/lib/parlay/auto-generate";
-import { LEGACY_REUSE_HISTORY_KEY, readStoredMode, writeStoredMode, type KeyValueStore } from "@/lib/parlay/selection-mode-store";
+import { clearRetiredGeneratorStorage, LEGACY_REUSE_HISTORY_KEY, RETIRED_MODE_KEY, type KeyValueStore } from "@/lib/parlay/selection-mode-store";
 import { SELECTION_BETA } from "@/lib/parlay/selection";
 import { sanitizeClientTrace } from "@/lib/parlay/run-trace-validate";
 import type { RunTrace } from "@/lib/parlay/run-trace";
@@ -35,26 +35,19 @@ const throwing: KeyValueStore = {
 };
 const NOW = Date.parse("2099-06-01T12:00:00.000Z");
 
-// ---- storage wrapper ----
-check("throwing storage: mode is Diversified", readStoredMode("u", throwing), "DIVERSIFIED");
-writeStoredMode("u", "EXPLORE", throwing);
-check("no storage: mode is Diversified", readStoredMode("u", null), "DIVERSIFIED");
+// ---- the retired storage: removed, never read, never an error ----
+clearRetiredGeneratorStorage("u", throwing);
+check("throwing storage: clearing never throws", true, true);
+clearRetiredGeneratorStorage("u", null);
+check("no storage: clearing never throws", true, true);
 const ms = memStore();
-writeStoredMode("u", "BEST", ms);
-check("mode round-trips", readStoredMode("u", ms), "BEST");
-ms.data.set("parlay-mode:v1:u", "WILD");
-check("an unknown stored mode falls back to Diversified", readStoredMode("u", ms), "DIVERSIFIED");
-writeStoredMode("u", "DIVERSIFIED", ms);
-check("Diversified clears the key", ms.data.has("parlay-mode:v1:u"), false);
-
-// ---- the old reuse history: removed on the next read, the mode untouched, other users' left alone ----
-const legacy = memStore();
-legacy.data.set("parlay-reuse:v1:u", JSON.stringify({ v: 1, parlays: [{ at: NOW, legs: ["a"] }] }));
-legacy.data.set("parlay-reuse:v1:v", "{}");
-writeStoredMode("u", "EXPLORE", legacy);
-check("legacy key name", LEGACY_REUSE_HISTORY_KEY("u"), "parlay-reuse:v1:u");
-check("reading the mode removes the old reuse history", [readStoredMode("u", legacy), legacy.data.has("parlay-reuse:v1:u")], ["EXPLORE", false]);
-check("...only this user's", legacy.data.has("parlay-reuse:v1:v"), true);
+ms.data.set("parlay-mode:v1:u", "EXPLORE");
+ms.data.set("parlay-mode:v1:v", "WILD");
+ms.data.set("parlay-reuse:v1:u", JSON.stringify({ v: 1, parlays: [{ at: NOW, legs: ["a"] }] }));
+check("key names", [RETIRED_MODE_KEY("u"), LEGACY_REUSE_HISTORY_KEY("u")], ["parlay-mode:v1:u", "parlay-reuse:v1:u"]);
+clearRetiredGeneratorStorage("u", ms);
+check("an old stored mode and the old reuse history are removed", [ms.data.has("parlay-mode:v1:u"), ms.data.has("parlay-reuse:v1:u")], [false, false]);
+check("...only this user's", ms.data.has("parlay-mode:v1:v"), true);
 
 // ---- the session: LIMITED, the gate, the mode ----
 const START = "2099-06-01T23:00:00.000Z";
@@ -113,19 +106,19 @@ const base: GeneratorSettings = { legCount: 3, maxLegsPerGame: 1, include: "ALL"
 
   for (const mode of ["BEST", "DIVERSIFIED", "EXPLORE"] as const) {
     const t: RunTrace[] = [];
-    const s = createGeneratorSession({ generate, now: () => new Date(NOW), onTrace: (x) => void t.push(x), firstSeed: 7 });
+    const s = createGeneratorSession({ generate, now: () => new Date(NOW), onTrace: (x) => void t.push(x), firstSeed: 7, mode });
     await s.generate(pool, base);
     t.length = 0;
-    await s.regenerate(pool, base, mode);
+    await s.regenerate(pool, base);
     const sel = t[0]?.extras.selection;
-    check("Regenerate in " + mode + " reaches selection's beta", [sel?.mode, sel?.beta], [mode, SELECTION_BETA[mode]]);
+    check("a session's mode (" + mode + ", tests only) reaches selection's beta", [sel?.mode, sel?.beta], [mode, SELECTION_BETA[mode]]);
   }
   const t3: RunTrace[] = [];
   const d = createGeneratorSession({ generate, now: () => new Date(NOW), onTrace: (x) => void t3.push(x) });
   await d.generate(pool, base);
   t3.length = 0;
   await d.regenerate(pool, base);
-  check("no mode passed: Diversified", t3[0]?.extras.selection?.mode, "DIVERSIFIED");
+  check("the product's session (no mode): Regenerate draws at Best", [t3[0]?.extras.selection?.mode, t3[0]?.extras.selection?.beta], ["BEST", SELECTION_BETA.BEST]);
 
   // Nothing about the parlays shown is kept between page loads: a new session's first Regenerate weighs down
   // only what its own card has shown (its Generate), however many parlays an earlier session showed.

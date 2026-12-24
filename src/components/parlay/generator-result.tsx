@@ -1,7 +1,7 @@
 "use client";
 
 // The Parlay Generator's result: a navy banner ("Your parlay is ready", N legs ·
-// N games · N leagues, Best / Diversified / Explore, Regenerate), the legs as
+// N games · N leagues, Regenerate), the legs as
 // cards strongest first, and a bottom bar (combined odds, $10 pays, Reset all,
 // Send to FanDuel). Renders a GeneratedParlay (lib/parlay/generator.ts) as built -
 // nothing is chosen here.
@@ -43,7 +43,6 @@ import type { PropMarketKey } from "@/lib/prop-market-key";
 import { shortNames, swapBetLabel } from "@/lib/parlay/market-lines";
 import { TeamMatchup } from "@/components/teams/team-matchup";
 import { LegLogo } from "@/components/parlay/leg-logo";
-import { SELECTION_MODES, type SelectionMode } from "@/lib/parlay/selection";
 import { boardBet, type ExposureBet } from "@/lib/parlay/exposure";
 import { BadgeLegend, ExposureTags, HeavyIfSentNotice, ParlaySummary } from "@/components/parlay/exposure-tags";
 import { noAlternativeText, pickSummary, regenerateState, unusedLine, unusedPicks, type NoAlternativeReason } from "@/lib/parlay/subset-ui";
@@ -889,39 +888,8 @@ export function UnusedPicks({ picks }: { picks: { pickId: string; label: string 
 const REGENERATE =
   "relative inline-flex shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-full border border-white/35 bg-white/10 px-2.5 py-1 text-xs font-semibold text-white transition hover:bg-white/20 disabled:opacity-50 after:absolute after:inset-x-0 after:-inset-y-2.5 after:content-['']";
 
-export const MODE_LABELS: Record<SelectionMode, string> = { BEST: "Best", DIVERSIFIED: "Diversified", EXPLORE: "Explore" };
-// One line under the banner per mode (the mode shapes Generate and Regenerate alike).
-export const MODE_HELP: Record<SelectionMode, string> = {
-  BEST: "Sticks closest to the top-rated picks.",
-  DIVERSIFIED: "Mixes in strong alternatives each time.",
-  EXPLORE: "Widest variety from the eligible pool.",
-};
 export const LIMITED_TITLE = (have: number, need: number) => `Only ${have} of ${need} legs clear your bar right now.`;
 export const LIMITED_BODY = "Lower Minimum Capper Win Rate, widen Bet Types, or switch on more leagues to add legs. Your bar stays where you set it.";
-
-// The banner's mode picker: a segmented control on navy, 26px tall with a 44px tap target.
-function ModePicker({ value, onChange, disabled }: { value: SelectionMode; onChange: (m: SelectionMode) => void; disabled: boolean }) {
-  return (
-    <div role="radiogroup" aria-label="Regenerate mode" className="flex shrink-0 items-center gap-0.5 rounded-full border border-white/25 bg-white/10 p-0.5">
-      {SELECTION_MODES.map((m) => (
-        <button
-          key={m}
-          type="button"
-          role="radio"
-          aria-checked={m === value}
-          disabled={disabled}
-          onClick={() => onChange(m)}
-          className={
-            "relative flex h-[22px] flex-1 items-center justify-center whitespace-nowrap rounded-full px-2 text-xs font-semibold transition disabled:opacity-50 sm:flex-none after:absolute after:inset-x-0 after:-inset-y-2.5 after:content-[''] " +
-            (m === value ? "bg-white text-banner" : "text-white/80 hover:text-white")
-          }
-        >
-          {MODE_LABELS[m]}
-        </button>
-      ))}
-    </div>
-  );
-}
 
 const sendLegs = (picks: ExpanderPick[]) =>
   picks.map((p) => ({
@@ -1002,8 +970,6 @@ export function GeneratorResult({
   noAlternative,
   onRegenerate,
   changedPickIds = null,
-  selectionMode,
-  onSelectionMode,
   onSent,
   ticketMode,
   legSwap,
@@ -1027,9 +993,6 @@ export function GeneratorResult({
   // A Regenerate's parlay: the pickIds of the legs that differ from the parlay the card showed before
   // (changed-legs.ts) - only these land with the highlight. Null: a Generate, every leg lands as built.
   changedPickIds?: ReadonlySet<string> | null;
-  // Best / Diversified / Explore: how Generate and Regenerate draw (the card remembers it).
-  selectionMode: SelectionMode;
-  onSelectionMode: (m: SelectionMode) => void;
   // The user opened FanDuel's betslip with this parlay.
   onSent: () => void;
   // The mode the Open FanDuel tap saves the ticket under in My Parlays.
@@ -1224,9 +1187,9 @@ export function GeneratorResult({
             </div>
           </div>
           {regenerate && (
-            // Phones: the picker full width, Regenerate full width under it (side by side doesn't fit at 360px). sm and up: as before.
+            // No mode to pick: every build starts at the top and leans away from legs on today's sent parlays.
+            // Phones: Regenerate full width. sm and up: at the banner's right.
             <div className="flex flex-col gap-3 sm:ml-auto sm:shrink-0 sm:flex-row sm:flex-wrap sm:items-center sm:justify-end sm:gap-x-2 sm:gap-y-1.5">
-              <ModePicker value={selectionMode} onChange={onSelectionMode} disabled={busy} />
               <button type="button" onClick={onRegenerate} disabled={busy || regenerate.disabled} title={regenerate.hint} aria-label={"Regenerate: " + regenerate.hint} className={REGENERATE}>
                 <RefreshIcon className="h-3.5 w-3.5 stroke-[2.4]" />
                 {busy ? "Regenerating…" : "Regenerate"}
@@ -1244,7 +1207,7 @@ export function GeneratorResult({
           {done.combined.backfillNote && <p className="mt-0.5 font-semibold">{done.combined.backfillNote}</p>}
         </div>
       )}
-      {done && <p className="mt-2.5 text-xs font-medium text-muted-foreground">{pickSummary(done)} · {MODE_HELP[selectionMode]}</p>}
+      {done && <p className="mt-2.5 text-xs font-medium text-muted-foreground">{pickSummary(done)}</p>}
       {done?.limited && (
         <div role="status" data-limited className="mt-2.5 rounded-[12px] border border-amber-300 bg-amber-50/60 px-3.5 py-2.5 dark:border-amber-800 dark:bg-amber-500/10">
           <p className="text-xs font-semibold text-foreground">{LIMITED_TITLE(done.limited.have, done.limited.need)}</p>

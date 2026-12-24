@@ -7,8 +7,10 @@
 // loads prisma or server/data, so Regenerate can run in the browser on the
 // snapshot it already has. Pure - no DB. Run with:
 //   npx tsx src/lib/parlay/generator-acceptance-test.ts
+import { addExposure, NO_EXPOSURE, type Exposure } from "@/lib/parlay/selection";
 import {
   buildGeneratedParlay,
+  historyGameKeysOf,
   snapshotIsStale,
   SNAPSHOT_MAX_AGE_MS,
   type GeneratedParlay,
@@ -133,7 +135,7 @@ const snap = (slate: ReturnType<typeof makeSlate>, slip: string[] = [], targets:
 });
 // Slip picks plus generated legs is Combined with every slip pick manual (Best available never reads the slip).
 const SETTINGS: GeneratorSettings = { legCount: 4, maxLegsPerGame: 1, include: "ALL", mix: null, fillFrom: "COMBINED", manualSlots: 25 };
-const run = (s: GeneratorSnapshot, over: Partial<GeneratorSettings> = {}, variation: { seed: number; history: string[][] } | null = null) =>
+const run = (s: GeneratorSnapshot, over: Partial<GeneratorSettings> = {}, variation: { seed: number; history: string[][]; shown?: string[]; exposure?: Exposure } | null = null) =>
   buildGeneratedParlay(s, { ...SETTINGS, ...over }, variation, NOW);
 const ids = (p: GeneratedParlay) => p.legs.map((l) => l.pick.pickId);
 const generatedIds = (p: GeneratedParlay) => p.legs.filter((l) => l.source === "GENERATED").map((l) => l.pick.pickId);
@@ -268,11 +270,15 @@ const slate = makeSlate(BASE);
   // What the card remembers (historyIds): under Combined, the whole parlay.
   const history: string[][] = [primary.historyIds];
   const seen = new Set([primary.generatedKey]);
+  let exposure: Exposure = addExposure(NO_EXPOSURE, primary.historyBetKeys ?? [], historyGameKeysOf(primary));
   let allVaried = true;
   let allQualified = true;
   let slipEvery = true;
   for (let i = 1; i <= 5; i++) {
-    const r = run(s, { legCount: 4 }, { seed: i * 101, history: [...history].reverse() });
+    // As the session (generator-session.ts) asks: every combination shown so far (`shown`) and the card's exposure, at
+    // Best's beta - the only mode since the mode control was retired.
+    const r = run(s, { legCount: 4 }, { seed: i * 101, history: [...history].reverse(), shown: Array.from(seen), exposure });
+    exposure = addExposure(exposure, r.historyBetKeys ?? [], historyGameKeysOf(r));
     if (r.variety !== "VARIED" || seen.has(r.generatedKey)) allVaried = false;
     seen.add(r.generatedKey);
     history.push(r.historyIds);

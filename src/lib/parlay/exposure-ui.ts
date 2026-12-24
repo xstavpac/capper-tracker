@@ -6,6 +6,7 @@ import { hybridTicketLeg, type HybridMarket, type LegStatus, type Ticket, type T
 import type { LegLogoPick } from "@/lib/parlay/leg-logos";
 import { easternDefaultDayKey } from "@/lib/dates";
 import { combineOdds, formatAmericanOdds } from "@/lib/parlay/combine-odds";
+import { MAX_USAGE_COUNT, MAX_USAGE_ENTRIES, MAX_USAGE_KEY_LENGTH, parseTodayUsage, type TodayUsage } from "@/lib/parlay/selection";
 
 // One badge each, in this order on a tile: the side count, Hedged, Partial coverage, Heavy on one side; New last.
 export type TagKind = "SIDE" | "HEDGED" | "PARTIAL" | "ONE_SIDE" | "NEW";
@@ -82,6 +83,23 @@ export function todayParlays(tickets: readonly Ticket[], open: readonly Ticket[]
 }
 
 export const EMPTY_TODAY: TodayParlays = { exposure: computeExposure([]), total: 0, open: 0 };
+
+// The Parlay Generator's memory of today (selection.ts TodayUsage): each leg's count of today's parlays, by the
+// same line-agnostic key the Parlay Summary counts by (perKeyCounts). Only sent parlays are tickets, so only a
+// parlay sent to FanDuel moves it. Bounded the way the server reads it (parseTodayUsage): the legs on the most
+// parlays first, MAX_USAGE_ENTRIES of them, each count at most MAX_USAGE_COUNT - so the browser and the server
+// build on the same map.
+export function todayUsageOf(today: TodayParlays): TodayUsage {
+  const out: Record<string, number> = {};
+  let n = 0;
+  for (const k of today.exposure.ranked) {
+    if (n >= MAX_USAGE_ENTRIES) break;
+    if (k.count < 1 || k.key.length === 0 || k.key.length > MAX_USAGE_KEY_LENGTH) continue;
+    out[k.key] = Math.min(MAX_USAGE_COUNT, k.count);
+    n++;
+  }
+  return parseTodayUsage(out);
+}
 
 // ---------------------------------------------------------------------------
 // The Parlay Summary on the generator: three tiles (Parlays today, Still open, Eligible picks used), the three most

@@ -87,12 +87,14 @@ async function pools() {
 // 2. Generate
 // ============================================================================
 function generate() {
-  // The request's draw: whole seeds in uint32, known modes; anything else is the rank order.
-  check("parseGenerateDraw: a valid draw", parseGenerateDraw({ seed: 4294967295, mode: "EXPLORE" }), { seed: 4294967295, mode: "EXPLORE" });
+  // The request's draw: whole seeds in uint32; anything else is the rank order. The mode is always read as Best (the
+  // mode control is retired): an older page's Explore or Diversified, or no mode at all, draws at Best.
+  check("parseGenerateDraw: a valid draw, its mode read as Best", parseGenerateDraw({ seed: 4294967295, mode: "EXPLORE" }), { seed: 4294967295, mode: "BEST" });
+  check("parseGenerateDraw: no mode is Best", parseGenerateDraw({ seed: 1 }), { seed: 1, mode: "BEST" });
   check(
     "parseGenerateDraw: bad seeds, modes and shapes are null",
-    [{ seed: -1, mode: "BEST" }, { seed: 1.5, mode: "BEST" }, { seed: 2 ** 32, mode: "BEST" }, { seed: "1", mode: "BEST" }, { seed: 1, mode: "LOUD" }, { seed: 1 }, null, "x", 7].map(parseGenerateDraw),
-    [null, null, null, null, null, null, null, null, null]
+    [{ seed: -1, mode: "BEST" }, { seed: 1.5, mode: "BEST" }, { seed: 2 ** 32, mode: "BEST" }, { seed: "1", mode: "BEST" }, { seed: 1, mode: "LOUD" }, null, "x", 7].map(parseGenerateDraw),
+    [null, null, null, null, null, null, null, null]
   );
 
   // Slip picks are in every draw, the same ones; a draw is never shorter than the rank order.
@@ -157,13 +159,13 @@ async function exposure() {
     return { snapshot: snap, parlay: buildGeneratedParlay(snap, req.settings, req.draw ? generateVariation(req.draw) : null, NOW) };
   };
   const traces: RunTrace[] = [];
-  const s = createGeneratorSession({ generate, now: () => NOW, firstSeed: 9, onTrace: (t) => void traces.push(t) });
+  const s = createGeneratorSession({ generate, now: () => NOW, firstSeed: 9, mode: "EXPLORE", onTrace: (t) => void traces.push(t) });
   const inputs = { leagues: ["MLB"], slipPickIds: [slipPick.pickId], targets: [] };
   // Slip picks plus generated legs is Combined (every slip pick manual); Best available never reads the slip.
   const settings: GeneratorSettings = { ...settingsFor(spec), maxLegsPerGame: 2, fillFrom: "COMBINED", manualSlots: 25 };
   const shown = [] as Awaited<ReturnType<typeof s.generate>>[];
   shown.push(await s.generate(inputs, settings, { reseed: true }));
-  for (let i = 0; i < 8; i++) shown.push(await s.regenerate(inputs, settings, "EXPLORE"));
+  for (let i = 0; i < 8; i++) shown.push(await s.regenerate(inputs, settings));
   const parlays = shown.flatMap((r) => ("error" in r ? [] : [r.parlay]));
   const slipKey = gameExposureKey(slipPick);
   check("slip game: generated legs did land on it (the check has teeth)", parlays.some((p) => p.legs.some((l) => l.gameId === slipGame.gameId && l.source === "GENERATED")), true);
@@ -176,7 +178,7 @@ async function exposure() {
   // Generate resets the card: the next Regenerate weighs down only that Generate's bets.
   const again = await s.generate(inputs, settings, { reseed: true });
   traces.length = 0;
-  await s.regenerate(inputs, settings, "EXPLORE");
+  await s.regenerate(inputs, settings);
   const gen = "error" in again ? [] : ids(again.parlay);
   const sel = traces[0].extras.selection!;
   check("Generate resets the card: only its legs count as shown", sel.legs.every((l) => (l.reused === true) === gen.includes(l.id)), true);
@@ -190,12 +192,12 @@ async function runLog() {
   const base = makePool(spec);
   const generate: GenerateCall = async (req) => ({ snapshot: base, parlay: buildGeneratedParlay(base, req.settings, req.draw ? generateVariation(req.draw) : null, NOW) });
   const traces: RunTrace[] = [];
-  const s = createGeneratorSession({ generate, now: () => NOW, firstSeed: 5, onTrace: (t) => void traces.push(t) });
+  const s = createGeneratorSession({ generate, now: () => NOW, firstSeed: 5, mode: "DIVERSIFIED", onTrace: (t) => void traces.push(t) });
   const inputs = { leagues: ["MLB"], slipPickIds: [], targets: [] };
   const settings = settingsFor(spec);
   const g = await s.generate(inputs, settings, { reseed: true });
   const g2 = await s.generate(inputs, settings, { reseed: true });
-  const r = await s.regenerate(inputs, settings, "DIVERSIFIED");
+  const r = await s.regenerate(inputs, settings);
   if ("error" in g || "error" in g2 || "error" in r) throw new Error("build");
   const genSel = traces[0].extras.selection!;
   check("Generate (built here): GENERATE with its seed, mode and outcome", [traces[0].trigger, genSel.trigger, typeof genSel.seed, genSel.mode, genSel.outcome?.variety, genSel.outcome?.changed], ["GENERATE", "GENERATE", "number", "DIVERSIFIED", "BEST", null]);

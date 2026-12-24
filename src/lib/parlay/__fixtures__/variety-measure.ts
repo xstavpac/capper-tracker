@@ -33,7 +33,8 @@ export const meanScore = (p: GeneratedParlay) => p.legs.reduce((s, l) => s + (l.
 export const share = (a: string[], b: string[]) => a.filter((x) => b.includes(x)).length / Math.max(1, Math.max(a.length, b.length));
 const avg = (xs: number[]) => xs.reduce((s, x) => s + x, 0) / Math.max(1, xs.length);
 
-const session = (snap: GeneratorSnapshot, seed: number) => createGeneratorSession({ generate: fakeGenerate(snap) as never, now: () => NOW, firstSeed: seed });
+// The mode is the session's (the product only ever draws at Best; the others are measured for comparison).
+const session = (snap: GeneratorSnapshot, seed: number, mode?: Mode) => createGeneratorSession({ generate: fakeGenerate(snap) as never, now: () => NOW, firstSeed: seed, ...(mode ? { mode } : {}) });
 
 export type VarietyRow = {
   mode: Mode;
@@ -64,13 +65,13 @@ export async function measure(spec: PoolSpec): Promise<{ spec: PoolSpec; topScor
     const sameGames: number[] = [];
     let noAlt = 0;
     for (let c = 0; c < CARDS; c++) {
-      const s = session(snap, 1000 + 31 * c + spec.seed);
-      const g = await s.generate(INPUTS, settings, { mode, reseed: true } as never);
+      const s = session(snap, 1000 + 31 * c + spec.seed, mode);
+      const g = await s.generate(INPUTS, settings, { reseed: true });
       if ("error" in g) throw new Error(g.error);
       let shown = g.parlay;
       const card = [shown];
       for (let i = 0; i < REGENERATES; i++) {
-        const r = await s.regenerate(INPUTS, settings, mode);
+        const r = await s.regenerate(INPUTS, settings);
         if ("error" in r) throw new Error(r.error);
         // A NO_ALTERNATIVE leaves the card as it was.
         const next = r.parlay.variety === "NO_ALTERNATIVE" ? shown : r.parlay;
@@ -85,7 +86,7 @@ export async function measure(spec: PoolSpec): Promise<{ spec: PoolSpec; topScor
     }
     const firsts: GeneratedParlay[] = [];
     for (let k = 0; k < GENERATES; k++) {
-      const r = await session(snap, 7919 * (k + 1) + spec.seed).generate(INPUTS, settings, { mode, reseed: true } as never);
+      const r = await session(snap, 7919 * (k + 1) + spec.seed, mode).generate(INPUTS, settings, { reseed: true });
       if ("error" in r) throw new Error(r.error);
       firsts.push(r.parlay);
     }

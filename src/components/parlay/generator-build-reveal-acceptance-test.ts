@@ -132,6 +132,14 @@ async function main() {
     if (!b) throw new Error("no such control: " + label);
     await act(() => void b.click());
   };
+  // The card's primary button (no aria-label, unlike the banner's Regenerate pill): Generate parlay until a parlay is
+  // shown, then Regenerate; Generating… / Regenerating… while a build runs or reveals.
+  const primary = () => Array.from(el.querySelectorAll("button")).find((b) => !b.getAttribute("aria-label") && /^(Generate parlay|Generating…|Regenerate|Regenerating…)$/.test((b.textContent ?? "").trim()));
+  const clickPrimary = async () => {
+    const b = primary();
+    if (!b) throw new Error("no primary button");
+    await act(() => void b.click());
+  };
   // The result card: the panel holding the progress bar or the leg list after the generator's own panel.
   const card = () => Array.from(el.querySelectorAll("section")).find((s) => /Building your parlay|Your parlay is ready/.test(s.querySelector("h2")?.textContent ?? "")) ?? null;
   const title = () => card()?.querySelector("h2")?.textContent ?? "";
@@ -201,7 +209,8 @@ async function main() {
   check("complete: the price moved leg by leg (from each combined value to the next)", oddsSeen.length >= 2, oddsSeen.join(" → "));
   check("complete: counter back to 'N legs', bar full, dot still", counter() === `${legs} legs` && progress() === legs && !card()?.querySelector('[role="status"] .animate-pulse'));
   check("complete: scan line gone", !card()?.querySelector(".animate-build-scan"));
-  check("complete: Regenerate, mode picker, a Swap on every leg (no variant tabs)", Boolean(button("Regenerate")) && Boolean(el.querySelector('[aria-label="Regenerate mode"]')) && el.querySelectorAll('[role="tab"]').length === 0 && card()!.querySelectorAll("[data-swap-button]").length === legs);
+  check("complete: Regenerate, no mode picker, a Swap on every leg (no variant tabs)", Boolean(button("Regenerate")) && !el.querySelector('[aria-label="Regenerate mode"]') && el.querySelectorAll('[role="tab"]').length === 0 && card()!.querySelectorAll("[data-swap-button]").length === legs);
+  check("complete: the primary button now reads Regenerate", (primary()?.textContent ?? "").trim() === "Regenerate", primary()?.textContent ?? "none");
   const banner = card()?.querySelector("[data-parlay-complete]");
   check("complete: the bottom bar holds the combined odds, Reset all and Send to FanDuel", Boolean(banner) && Boolean(banner?.querySelector("dl")) && Boolean(Array.from(banner?.querySelectorAll("button") ?? []).find((b) => b.textContent === "Send to FanDuel")) && Boolean(Array.from(banner?.querySelectorAll("button") ?? []).find((b) => b.textContent === "Reset all")));
   const order = Array.from(card()?.querySelectorAll("ol, [data-parlay-complete]") ?? []).map((n) => (n.tagName.toLowerCase() === "ol" ? "legs" : "bar"));
@@ -215,7 +224,8 @@ async function main() {
   check("Regenerate: completes with its legs", rows().length > 0);
 
   // ---- Clear result mid-build ----
-  await click("Generate parlay");
+  // A parlay is shown, so the primary button is Regenerate: it starts the build.
+  await clickPrimary();
   await waitFor(() => rows().length >= 1, "a leg");
   await click("Clear result");
   check("Clear result mid-build: the card is gone", card() === null);
@@ -225,8 +235,9 @@ async function main() {
   // ---- Generate mid-build: the old sequence stops, the new one starts over ----
   await click("Generate parlay");
   await waitFor(() => rows().length >= 2, "two legs");
-  await waitFor(() => !button("Generate parlay")?.disabled, "Generate enabled");
-  await click("Generate parlay");
+  await waitFor(() => primary() !== undefined && !primary()!.disabled, "Generate enabled");
+  check("mid-build: the primary button reads Generating…", (primary()?.textContent ?? "").trim() === "Generating…", primary()?.textContent ?? "none");
+  await clickPrimary();
   check("Generate mid-build: back to 0, analyzing", /^0 \/ \d+$/.test(counter()) && rows().length === 0 && status() === ANALYZING_STATUS, `${counter()} ${rows().length}`);
   let maxRows = 0;
   let restartsClean = true;
@@ -242,13 +253,15 @@ async function main() {
 
   // ---- Reduced motion: the result at once ----
   reduceMotion = true;
+  // A fresh Generate (Clear result first: with a parlay shown the primary button is Regenerate).
+  await click("Clear result");
   await click("Generate parlay");
   await wait(30);
   check("reduced motion: 'Your parlay is ready' at once, no progress, no build", title() === "Your parlay is ready" && progress() === -1 && rows().length > 0 && !card()?.querySelector(".animate-leg-land"));
   reduceMotion = false;
 
   // ---- Unmount mid-build ----
-  await click("Generate parlay");
+  await clickPrimary();
   await waitFor(() => rows().length >= 1, "a leg");
   await act(() => root.unmount());
   await wait(2500);

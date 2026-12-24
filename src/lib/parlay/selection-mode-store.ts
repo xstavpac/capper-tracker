@@ -1,17 +1,17 @@
-// What the Parlay Generator remembers between page loads, in localStorage and nowhere else: the
-// last-used selection mode (Best / Diversified / Explore). Nothing about parlays shown is kept - the
-// exposure penalty is the result card's own, in memory (generator-session.ts).
+// Retired (2026-12): the Parlay Generator used to remember the last-used selection mode (Best / Diversified /
+// Explore) in localStorage. The control is gone - the generator always draws at Best and rotates the pool with
+// today's memory of sent parlays (selection.ts TODAY_USE_PENALTY_POINTS) - so nothing is read from storage any
+// more. This module only tidies up: clearRetiredGeneratorStorage removes the old mode key and the even older
+// reuse history, so they don't sit in a user's storage forever. A stored value is never read, so an old one can
+// never change a build or throw.
 //
-// Best-effort: every read and write is in try/catch. Storage that throws, is empty, or holds something
-// that isn't ours reads as the default. Client-safe, no React; the storage is passed in so a test needs
-// no window.
-import { DEFAULT_SELECTION_MODE, SELECTION_MODES, type SelectionMode } from "@/lib/parlay/selection";
+// Best-effort: every call is in try/catch. Client-safe, no React; the storage is passed in so a test needs no window.
 
 export type KeyValueStore = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
-const modeKey = (userId: string) => `parlay-mode:v1:${userId}`;
-// The browser-kept reuse history this module used to hold (the last 10 parlays' legs, 24h). No longer read:
-// readStoredMode removes it, so it doesn't sit in a user's storage forever.
+// The retired mode preference ("BEST" / "DIVERSIFIED" / "EXPLORE", per user). Removed, never read.
+export const RETIRED_MODE_KEY = (userId: string) => `parlay-mode:v1:${userId}`;
+// The browser-kept reuse history this module held before that (the last 10 parlays' legs, 24h). Removed, never read.
 export const LEGACY_REUSE_HISTORY_KEY = (userId: string) => `parlay-reuse:v1:${userId}`;
 
 const browserStore = (): KeyValueStore | null => {
@@ -22,25 +22,13 @@ const browserStore = (): KeyValueStore | null => {
   }
 };
 
-export function readStoredMode(userId: string, store: KeyValueStore | null = browserStore()): SelectionMode {
-  try {
-    store?.removeItem(LEGACY_REUSE_HISTORY_KEY(userId));
-  } catch {
-    // Unavailable - nothing to clean up.
-  }
-  try {
-    const raw = store?.getItem(modeKey(userId));
-    return SELECTION_MODES.find((m) => m === raw) ?? DEFAULT_SELECTION_MODE;
-  } catch {
-    return DEFAULT_SELECTION_MODE;
-  }
-}
-
-export function writeStoredMode(userId: string, mode: SelectionMode, store: KeyValueStore | null = browserStore()): void {
-  try {
-    if (mode === DEFAULT_SELECTION_MODE) store?.removeItem(modeKey(userId));
-    else store?.setItem(modeKey(userId), mode);
-  } catch {
-    // Unavailable - the mode still holds for this visit.
+// Removes this user's retired keys (other users' are left alone). Storage that is missing or throws is ignored.
+export function clearRetiredGeneratorStorage(userId: string, store: KeyValueStore | null = browserStore()): void {
+  for (const key of [RETIRED_MODE_KEY(userId), LEGACY_REUSE_HISTORY_KEY(userId)]) {
+    try {
+      store?.removeItem(key);
+    } catch {
+      // Unavailable - nothing to clean up.
+    }
   }
 }
