@@ -13,6 +13,7 @@ import { createContext, useContext, useEffect, useMemo, useState, type ReactNode
 import { LivePortfolioProvider, type FeedScores } from "@/components/picks/live-portfolio";
 import { useSharedLiveScores } from "@/components/live/use-live-scores";
 import type { LivePortfolioRow } from "@/lib/live-portfolio";
+import { capPulseRows } from "@/lib/market-pulse-cap";
 import type { ScoreGame } from "@/server/data/odds";
 
 const FeedSink = createContext<((f: FeedScores) => void) | null>(null);
@@ -35,6 +36,9 @@ export function LivePulseProvider({
   initialScores: ScoreGame[];
   children: ReactNode;
 }) {
+  // Market Pulse counts each pick at most MARKET_PULSE_UNIT_CAP units (lib/market-pulse-cap.ts), like the
+  // cron's stored line. Nothing on the Live tab shows a single pick's units from this provider.
+  const pulseRows = useMemo(() => capPulseRows(rows), [rows]);
   const [reported, setReported] = useState<FeedScores | null>(null);
   const feed = useMemo<FeedScores | null>(() => {
     if (!boardMounted) return null;
@@ -42,7 +46,7 @@ export function LivePulseProvider({
   }, [boardMounted, reported, activeSport, initialScores]);
   return (
     <FeedSink.Provider value={setReported}>
-      <LivePortfolioProvider rows={rows} dayKey={dayKey} chart serverNowMs={serverNowMs} available feed={feed} refreshOnFinal={false}>
+      <LivePortfolioProvider rows={pulseRows} dayKey={dayKey} chart serverNowMs={serverNowMs} available feed={feed} refreshOnFinal={false}>
         {children}
       </LivePortfolioProvider>
     </FeedSink.Provider>

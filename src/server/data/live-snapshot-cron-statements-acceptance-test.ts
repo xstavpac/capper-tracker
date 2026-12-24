@@ -72,6 +72,7 @@ async function main() {
   }
   const { addDaysToDateKey, easternDateRange, easternDefaultDayKey } = await import("@/lib/dates");
   const { computeLivePortfolio } = await import("@/lib/live-portfolio");
+  const { capPulseRows } = await import("@/lib/market-pulse-cap");
   const { decodeBySport } = await import("@/lib/live-snapshot-by-sport");
   const { toLivePortfolioRows } = await import("@/server/data/live-portfolio-rows");
   const { toClientScores } = await import("@/server/data/odds");
@@ -164,7 +165,8 @@ async function main() {
       where: { userId, gameTime: { gte: slateStart, lt: slateEnd }, ...(sportFilter ? { sportId: sportFilter } : {}) },
       select: { id: true, units: true, odds: true, betType: true, betDetail: true, line: true, period: true, pickedSide: true, homeTeam: true, awayTeam: true, gameTime: true, gameNumber: true, status: true, sport: { select: { name: true } } },
     });
-    const p = computeLivePortfolio(toLivePortfolioRows(all), scores, now);
+    // Market Pulse's line counts each pick at most MARKET_PULSE_UNIT_CAP units, as the Live tab does.
+    const p = computeLivePortfolio(capPulseRows(toLivePortfolioRows(all)), scores, now);
     return { netCents: Math.round(p.netUnits * 100), winning: p.counts.winning, losing: p.counts.losing, tied: p.counts.tied, pending: p.counts.pending, awaitingGrade: p.counts.awaitingGrade, graded: p.counts.settled };
   };
   const rowValue = (r: Awaited<ReturnType<typeof ownRows>>[number]) => ({ netCents: r.netCents, winning: r.winning, losing: r.losing, tied: r.tied, pending: r.pending, awaitingGrade: r.awaitingGrade, graded: r.graded });
@@ -213,6 +215,7 @@ async function main() {
   const D = await makeUser("D"); // an MLP pending + graded (had a live row earlier)
   const E = await makeUser("E"); // an EPL pick pending + graded (had a live row earlier)
   const F = await makeUser("F"); // an EPL pick only
+  const G = await makeUser("G"); // a 17u graded win and a 10u live pick: both counted at the 5u cap
   const mixed: Seed[] = [
     { status: "WIN", odds: -110, teams: FINAL, at: anchor - 2 * H },
     { status: "WIN", odds: 150, units: 1.5, teams: FINAL, at: anchor - 2 * H, side: "AWAY" },
@@ -239,6 +242,7 @@ async function main() {
   await seed(D, [{ status: "WIN", teams: FINAL, at: anchor - 2 * H }, { status: "LOSS", teams: FINAL, at: anchor - 2 * H }, { betType: "MLP", detail: "4-leg MLP", odds: 900 }]);
   await seed(E, [{ status: "WIN", teams: FINAL, at: anchor - 2 * H }, { sport: EPL, teams: ["Arsenal", "Chelsea"], at: anchor - 2 * H }]);
   await seed(F, [{ sport: EPL, teams: ["Arsenal", "Chelsea"] }]);
+  await seed(G, [{ status: "WIN", odds: 100, units: 17, teams: FINAL, at: anchor - 2 * H }, { units: 10 }]);
   // C, D and E wrote live rows earlier today (an open live stretch, no final yet).
   for (const u of [C, D, E]) {
     await logged.liveSnapshot.create({ data: { userId: u, slateDate: new Date(slate + "T00:00:00.000Z"), ts: new Date(now.getTime() - H), netCents: 0, winning: 1, losing: 0, tied: 0, pending: 0, awaitingGrade: 0, graded: 1, source: LIVE_SOURCE } });
@@ -268,6 +272,11 @@ async function main() {
     check("...the final row still counts the MLP as pending", (await ownRows(D))[1]?.pending, 1);
     check("E: an EPL pick pending + graded: the final row", (await ownRows(E)).map((r) => r.source), [LIVE_SOURCE, FINAL_SOURCE]);
     check("F: an EPL pick alone: never a row", (await ownRows(F)).length, 0);
+    const g = await ownRows(G);
+    // 17u win at +100 counts +5u; 10u Lakers ML at -110, winning, counts +5 x 100/110 = +4.55u. Uncapped it would be +26.09u.
+    check("G: each pick counts at most 5 units on the stored line (+9.55u, not +26.09u)", g.map((r) => [r.source, r.netCents]), [[LIVE_SOURCE, 955]]);
+    check("...equal to the Live tab's capped value", g[0] && rowValue(g[0]), await pageValue(G));
+    check("...stored units untouched", (await logged.pick.findMany({ where: { userId: G }, select: { units: true }, orderBy: { units: "asc" } })).map((r) => r.units), [10, 17]);
   }
 
   // ---- C's last pick graded: its final row; then nothing more for anyone finished

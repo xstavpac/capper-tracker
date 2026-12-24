@@ -260,6 +260,7 @@ async function main() {
   expect("...tiles", ["Winning", "Losing", "Pending", "Awaiting grade"].map((t) => text(ac?.querySelector('[data-tile="' + t + '"]'))), ["Winning2", "Losing0", "Pending0", "Awaiting grade0"]);
   expect("...footer", [text(ac?.querySelector("[data-tied]")), text(ac?.querySelector("[data-graded]"))], ["+ 0 tied", "0 graded today"]);
   check("...no ROI, no At Risk", !/ROI|At Risk/.test(text(ac)));
+  expect("...the quiet cap note under the chart", text(ac?.querySelector("[data-cap-note]")), "Units capped at 5 per pick");
   expect("live, Today: no range read", rangeUrls().length, 0);
   await showTab();
   expect("tab shown again: one more read, only newer rows", snapUrls(), ["/api/live/snapshots?day=" + DAY, "/api/live/snapshots?day=" + DAY + "&since=" + todayRows[todayRows.length - 1][0]]);
