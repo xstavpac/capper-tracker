@@ -23,6 +23,7 @@
 // Skin: frosted glass (live-skin.css .lv-pp-frost; inner panels .glass-card), every line solid.
 import { useEffect, useId, useMemo, useRef, useState, type ComponentType, type ReactNode, type RefObject } from "react";
 import { useLivePortfolio } from "@/components/picks/live-portfolio";
+import { MARKET_PULSE_CAP_NOTE } from "@/lib/market-pulse-cap";
 import { PanelShell, TINTS, RED } from "@/components/dashboard/panel-shell";
 import { MUTED } from "@/components/dashboard/stat-card";
 import {
@@ -266,11 +267,10 @@ export function LivePulseCard() {
               </span>
             </div>
             <div className="relative h-[170px] md:h-[220px]">{body}</div>
-            {note && (
-              <div className="flex justify-end px-1 pt-1 text-[11px] font-medium text-muted-foreground">
-                <span data-days-note="">{note}</span>
-              </div>
-            )}
+            <div className="flex items-center justify-between gap-3 px-1 pt-1 text-[11px] font-medium text-muted-foreground">
+              <span data-cap-note="">{MARKET_PULSE_CAP_NOTE}</span>
+              {note && <span data-days-note="">{note}</span>}
+            </div>
           </div>
           <div className="order-2 min-w-0 md:order-1">
             <StatusPanel counts={tileCounts(lp.portfolio.counts, lp.portfolio.awaiting)} upcoming={upcoming ? lp.slate.total : null} />

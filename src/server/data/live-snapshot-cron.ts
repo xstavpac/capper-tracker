@@ -14,7 +14,8 @@
 //      grows with the number of distinct markets in play, not with users or picks.
 //   4. writeSnapshots: ONE INSERT ... SELECT. The keyed outcomes go in as array parameters; the SQL
 //      joins every candidate user's slate picks to them, aggregates net cents and the six counts per
-//      user and per sport ("bySport", lib/live-snapshot-by-sport.ts), and inserts the rows. It
+//      user and per sport ("bySport", lib/live-snapshot-by-sport.ts), and inserts the rows. Each pick
+//      counts at most MARKET_PULSE_UNIT_CAP units (lib/market-pulse-cap.ts); stored units are untouched. It
 //      returns one summary row (row counts by source), never the rows.
 // Plus, in the first run of the 6 AM America/Chicago hour, the rollup and the 30-day cleanup.
 //
@@ -48,6 +49,7 @@ import { SNAPSHOT_SOURCE } from "@/lib/live-points";
 import type { SettleSpec } from "@/lib/settle";
 import { getLiveScoresForSport, LIVE_SPORTS, toClientScores, type ScoreGame } from "@/server/data/odds";
 import { WIN_UNITS } from "@/server/data/capper-list-aggregates";
+import { MARKET_PULSE_UNIT_CAP } from "@/lib/market-pulse-cap";
 import { liveSettleSpec } from "@/server/data/grading";
 import { listLiveReadClients, type SharedSource } from "@/server/data/viewer-scope";
 
@@ -338,7 +340,7 @@ export async function writeSnapshots(w: WriteParams): Promise<WriteResult> {
     ),
     cand AS (SELECT "userId" FROM cand0 ${clientCand}),
     sp AS (
-      SELECT c."userId", s.name AS sport, p.units, p.odds,
+      SELECT c."userId", s.name AS sport, LEAST(p.units, ${MARKET_PULSE_UNIT_CAP}::float8) AS units, p.odds,
         (p."gameTime" <= ${now} AND p."betType" <> 'MLP' AND s.name = ANY(${FEED_SPORT_NAMES}::text[])) AS started,
         (p.status = 'PENDING' AND p."betType" <> 'MLP' AND p."gameTime" >= ${liveLo} AND p."gameTime" <= ${now}
           AND (p."sportId" = ANY(${w.heldSportIds}::text[]) OR COALESCE(o.code = 'H', false))) AS held,
