@@ -1,7 +1,7 @@
 ﻿import { prisma } from "@/lib/prisma";
 import { Prisma, type Source } from "@prisma/client";
 import { findOrCreateCapper, findCapperNameCollision } from "@/server/data/capper-find-or-create";
-import { findMergeDuplicates, lockUserPickInserts, type MergeDuplicatePick } from "@/server/data/pick-dedup";
+import { lockUserPickInserts, planMergeDrops } from "@/server/data/pick-dedup";
 import { EXISTING_PICK_SELECT } from "@/server/data/duplicate-db-match";
 import { ENTITLEMENT_TX_OPTIONS } from "@/server/data/subscriptions";
 import { normalizeName, duplicateNameDistance } from "@/lib/fuzzy-match";
@@ -269,12 +269,17 @@ export async function dismissDuplicatePair(userId: string, capperIdA: string, ca
 }
 
 export type MergeCappersResult = {
+  // Picks reassigned from the merged-away capper to the one kept (after any
+  // duplicates were removed).
   mergedPickCount: number;
+  // Picks removed because the kept capper would otherwise have held the same
+  // bet twice - see mergeCappers.
+  duplicatesRemoved: number;
   primaryName: string;
   duplicateName: string;
-  // Moved picks that are now the same bet as one the surviving capper already
-  // had. Reported only - see mergeCappers.
-  duplicatePicks: MergeDuplicatePick[];
+  // Recipient / private-client accounts whose copies changed, for cache
+  // invalidation only.
+  recipientUserIds: string[];
 };
 
 // Reassigns every pick from `duplicateId` to `primaryId`, then deletes the
@@ -287,12 +292,24 @@ export type MergeCappersResult = {
 // versa).
 //
 // Both cappers can hold the same pick (that is usually why they are being
-// merged), and moving the picks then leaves the survivor with it twice. Those
-// pairs are DETECTED and REPORTED in duplicatePicks - nothing is deleted,
-// skipped or changed because of them; what to do with them is the user's call.
-// The read, the reassign and the delete share one transaction under the
+// merged: the bot posted it under two spellings). Each such bet keeps ONE copy
+// on the surviving capper (planMergeDrops: graded over pending, then the
+// earlier-saved one) and the other copy is deleted, together with what hangs
+// off it:
+//   - its recipient / private-client copies: deleted where that account already
+//     holds a copy of the pick kept, otherwise re-pointed (sourcePickId) to the
+//     pick kept, so no account ever loses its only copy of a bet;
+//   - My Parlays legs built from it: re-pointed to the pick kept (they would
+//     otherwise be cut loose by the SetNull FK);
+//   - its MLP legs and grade-failure row: cascade with the pick.
+// The scoreboard rows (capper_day_records) follow by the picks triggers.
+//
+// Everything is set-based: the two picks reads the merge always did (two more
+// small columns), one read of this user's recipient ids, and - only when there
+// are duplicates - four statements keyed on the duplicate ids. The read, the
+// deletes, the reassign and the capper delete share one transaction under the
 // per-user pick-insert lock, so an import running at the same moment cannot
-// add a pick between the report and the move.
+// add a pick in between.
 export async function mergeCappers(userId: string, primaryId: string, duplicateId: string): Promise<MergeCappersResult> {
   if (primaryId === duplicateId) {
     throw new Error("Can't merge a capper into itself.");
@@ -306,18 +323,56 @@ export async function mergeCappers(userId: string, primaryId: string, duplicateI
     throw new Error("One or both cappers weren't found.");
   }
 
-  const { count, duplicatePicks } = await prisma.$transaction(async (tx) => {
+  const { count, duplicatesRemoved, recipientUserIds } = await prisma.$transaction(async (tx) => {
     await lockUserPickInserts(tx, userId);
-    const select = { ...EXISTING_PICK_SELECT, sport: { select: { name: true } } };
+    const select = { ...EXISTING_PICK_SELECT, status: true, createdAt: true, sport: { select: { name: true } } };
     const keptPicks = await tx.pick.findMany({ where: { userId, capperId: primaryId }, select, orderBy: { id: "asc" } });
     const movedPicks = await tx.pick.findMany({ where: { userId, capperId: duplicateId }, select, orderBy: { id: "asc" } });
-    const duplicatePicks = findMergeDuplicates(keptPicks, movedPicks);
+    const drops = planMergeDrops(keptPicks, movedPicks);
+
+    const touched = new Set<string>();
+    if (drops.length > 0) {
+      const dropIds = drops.map((d) => d.dropPickId);
+      const keepIds = drops.map((d) => d.keepPickId);
+      const recipients = await tx.pickRecipient.findMany({ where: { sourceUserId: userId }, select: { recipientUserId: true } });
+      const recipientIds = recipients.map((r) => r.recipientUserId);
+      if (recipientIds.length > 0) {
+        // A recipient's copy of a dropped pick goes when that account already has a copy of the pick kept, or an
+        // earlier copy of another pick dropped onto the same kept pick; the rest are re-pointed below. Both lookups
+        // ride picks_user_source_pick_key (userId, sourcePickId).
+        const deleted = await tx.$queryRaw<{ userId: string }[]>`
+          WITH m AS (
+            SELECT * FROM unnest(${dropIds}::text[], ${keepIds}::text[]) AS m(drop_id, keep_id)
+          ), c AS (
+            SELECT p.id, p."userId", p."createdAt", m.keep_id
+            FROM m JOIN picks p ON p."sourcePickId" = m.drop_id AND p."userId" = ANY(${recipientIds}::text[])
+          ), doomed AS (
+            SELECT c.id FROM c
+            WHERE EXISTS (SELECT 1 FROM picks k WHERE k."userId" = c."userId" AND k."sourcePickId" = c.keep_id)
+               OR EXISTS (SELECT 1 FROM c o WHERE o."userId" = c."userId" AND o.keep_id = c.keep_id
+                          AND (o."createdAt", o.id) < (c."createdAt", c.id))
+          )
+          DELETE FROM picks WHERE id IN (SELECT id FROM doomed) RETURNING "userId"`;
+        const repointed = await tx.$queryRaw<{ userId: string }[]>`
+          UPDATE picks p SET "sourcePickId" = m.keep_id
+          FROM unnest(${dropIds}::text[], ${keepIds}::text[]) AS m(drop_id, keep_id)
+          WHERE p."sourcePickId" = m.drop_id AND p."userId" = ANY(${recipientIds}::text[])
+          RETURNING p."userId"`;
+        for (const r of [...deleted, ...repointed]) touched.add(r.userId);
+      }
+      await tx.$executeRaw`
+        UPDATE sent_parlay_legs s SET "pickId" = m.keep_id
+        FROM unnest(${dropIds}::text[], ${keepIds}::text[]) AS m(drop_id, keep_id)
+        WHERE s."pickId" = m.drop_id`;
+      await tx.pick.deleteMany({ where: { userId, id: { in: dropIds } } });
+    }
+
     const { count } = await tx.pick.updateMany({ where: { userId, capperId: duplicateId }, data: { capperId: primaryId } });
     await tx.capper.delete({ where: { id: duplicateId } });
-    return { count, duplicatePicks };
+    return { count, duplicatesRemoved: drops.length, recipientUserIds: Array.from(touched) };
   }, ENTITLEMENT_TX_OPTIONS);
 
-  return { mergedPickCount: count, primaryName: primary.name, duplicateName: duplicate.name, duplicatePicks };
+  return { mergedPickCount: count, duplicatesRemoved, primaryName: primary.name, duplicateName: duplicate.name, recipientUserIds };
 }
 
 // Plain rename, no merge semantics - updateMany (not update) so the where

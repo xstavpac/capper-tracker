@@ -76,24 +76,36 @@ export type MergeCappersActionResult =
   | ({ success: true } & MergeCappersResult)
   | { success: false; error: string };
 
-// Reassigns every pick from the duplicate capper to the primary one, then
-// removes the duplicate - see mergeCappers (server/data/cappers.ts) for the
+// Reassigns every pick from the duplicate capper to the primary one (dropping
+// the copy of any bet both cappers held), then removes the duplicate - see mergeCappers (server/data/cappers.ts) for the
 // reassign-before-delete ordering and why it matters. Never called
 // automatically; the Cappers page UI always shows a preview and requires an
 // explicit confirm click first.
+const MERGE_USER_ERRORS = new Set(["Can't merge a capper into itself.", "One or both cappers weren't found."]);
+
 export async function mergeCappersAction(primaryId: string, duplicateId: string): Promise<MergeCappersActionResult> {
   const user = await requireUser();
 
   try {
     const result = await mergeCappers(user.id, primaryId, duplicateId);
     revalidatePickStats(user.id);
+    for (const id of result.recipientUserIds) revalidatePickStats(id);
+    if (result.duplicatesRemoved > 0) {
+      revalidateLivePulse(user.id);
+      for (const id of result.recipientUserIds) revalidateLivePulse(id);
+    }
     revalidatePath("/cappers");
     revalidatePath("/cappers/[capperId]", "page");
     revalidatePath("/dashboard");
+    revalidatePath("/picks");
     return { success: true, ...result };
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Something went wrong.";
-    return { success: false, error: message };
+    // The two checks mergeCappers makes itself carry a readable message; anything else (a database error) is logged
+    // and replaced by one short line - the transaction rolled back, so nothing changed.
+    const message = err instanceof Error ? err.message : "";
+    if (MERGE_USER_ERRORS.has(message)) return { success: false, error: message };
+    console.error("mergeCappersAction failed", err);
+    return { success: false, error: "The merge didn't go through and nothing was changed. Please try again." };
   }
 }
 

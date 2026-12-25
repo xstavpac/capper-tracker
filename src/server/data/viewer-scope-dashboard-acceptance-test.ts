@@ -56,7 +56,7 @@ const client: ViewerScope = { viewerId: "CLIENT", shared: { sourceUserId: "SRC",
 {
   const page = read("src/app/(app)/cappers/[capperId]/page.tsx");
   check("capper page: opens through the viewer's scope", page.includes("getViewableCapper(viewer, params.capperId)"));
-  check("capper page: a source capper offers no edit or merge", page.includes("{!capper.shared && (") && page.includes("{!capper.shared && <MergeDuplicateNotice"));
+  check("capper page: a source capper offers no edit or merge", page.includes("{!capper.shared && (") && page.includes("{!capper.shared && <StoredMergeResultNotice"));
   const cappers = read("src/server/data/cappers.ts");
   check("a source capper's notes and colour are not shown", cappers.includes("notes: null, colorTag: null, isFavorite: starred !== null, shared: true"));
   check("/cappers passes the viewer", read("src/app/(app)/cappers/(list)/page.tsx").includes("viewer,"));

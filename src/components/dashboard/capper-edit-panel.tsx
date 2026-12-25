@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { renameCapperAction, deleteCapperAction, mergeCappersAction } from "@/server/actions/cappers";
-import { mergeDuplicateStorageKey } from "@/lib/merge-duplicate-report";
+import { mergeResultStorageKey, type MergeSummary } from "@/lib/merge-result";
 
 type CapperSummary = { id: string; name: string; pickCount: number };
 type Mode = "closed" | "menu" | "rename" | "merge" | "merge-confirm" | "delete";
@@ -60,14 +60,17 @@ export function CapperEditPanel({
       // editing is the one being folded away, the picked target is kept.
       const result = await mergeCappersAction(mergeTargetId, capperId);
       if (result.success) {
-        // Picks the merge left duplicated under the surviving capper are
-        // reported on its page (MergeDuplicateNotice) - nothing is deleted.
-        if (result.duplicatePicks.length > 0) {
-          try {
-            window.sessionStorage.setItem(mergeDuplicateStorageKey(mergeTargetId), JSON.stringify(result.duplicatePicks));
-          } catch {
-            // No storage: the merge still succeeded, only the notice is lost.
-          }
+        // The summary is shown once on the surviving capper's page (StoredMergeResultNotice).
+        try {
+          const summary: MergeSummary = {
+            primaryName: result.primaryName,
+            duplicateName: result.duplicateName,
+            mergedPickCount: result.mergedPickCount,
+            duplicatesRemoved: result.duplicatesRemoved,
+          };
+          window.sessionStorage.setItem(mergeResultStorageKey(mergeTargetId), JSON.stringify(summary));
+        } catch {
+          // No storage: the merge still succeeded, only the notice is lost.
         }
         // This capper no longer exists once the merge completes - land on
         // the surviving capper's page instead of a now-dead route.
@@ -227,6 +230,7 @@ export function CapperEditPanel({
               Remove <span className="font-medium">&quot;{currentName}&quot;</span> and move its{" "}
               {associatedPickCount} pick{associatedPickCount === 1 ? "" : "s"} onto {mergeTarget.name}
             </div>
+            <div className="mt-1 text-xs text-amber-700 dark:text-amber-400">A bet both cappers already hold keeps one copy, and the duplicate is removed.</div>
           </div>
           <div className="mt-3 flex flex-wrap gap-2">
             <button
