@@ -3,8 +3,8 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { mergeCappersAction, dismissDuplicatePairAction } from "@/server/actions/cappers";
-import { MergeDuplicateList } from "@/components/dashboard/merge-duplicate-notice";
-import type { MergeDuplicateLine } from "@/lib/merge-duplicate-report";
+import { MergeResultNotice } from "@/components/dashboard/merge-result-notice";
+import type { MergeSummary } from "@/lib/merge-result";
 
 type CapperSummary = { id: string; name: string; pickCount: number };
 type SuspectedDuplicatePair = { capperA: CapperSummary; capperB: CapperSummary; distance: number };
@@ -30,9 +30,9 @@ export function MergeCappersPanel({
   const [pending, setPending] = useState<PendingMerge | null>(null);
   const [manualPrimaryId, setManualPrimaryId] = useState("");
   const [manualDuplicateId, setManualDuplicateId] = useState("");
-  const [message, setMessage] = useState<{ text: string; tone: "success" | "error" } | null>(null);
-  // Picks the last merge left duplicated under the surviving capper.
-  const [mergeDuplicates, setMergeDuplicates] = useState<MergeDuplicateLine[]>([]);
+  // A short error line (a failed merge or dismissal), or the last merge's summary - never both.
+  const [message, setMessage] = useState<string | null>(null);
+  const [lastMerge, setLastMerge] = useState<MergeSummary | null>(null);
   const [isMerging, startTransition] = useTransition();
   const [dismissingKey, setDismissingKey] = useState<string | null>(null);
 
@@ -41,7 +41,7 @@ export function MergeCappersPanel({
   // just a starting suggestion, the confirm step lets the user swap.
   function reviewSuggestedPair(a: CapperSummary, b: CapperSummary) {
     setMessage(null);
-    setMergeDuplicates([]);
+    setLastMerge(null);
     setPending(a.pickCount >= b.pickCount ? { primary: a, duplicate: b } : { primary: b, duplicate: a });
   }
 
@@ -49,7 +49,7 @@ export function MergeCappersPanel({
   // keep - respect that instead of re-deriving it from pick counts.
   function reviewManualPair(primary: CapperSummary, duplicate: CapperSummary) {
     setMessage(null);
-    setMergeDuplicates([]);
+    setLastMerge(null);
     setPending({ primary, duplicate });
   }
 
@@ -64,17 +64,20 @@ export function MergeCappersPanel({
     startTransition(async () => {
       const result = await mergeCappersAction(primary.id, duplicate.id);
       if (result.success) {
-        setMessage({
-          text: `Merged "${result.duplicateName}" into "${result.primaryName}" - ${result.mergedPickCount} pick${result.mergedPickCount === 1 ? "" : "s"} moved.`,
-          tone: "success",
+        setMessage(null);
+        setLastMerge({
+          primaryName: result.primaryName,
+          duplicateName: result.duplicateName,
+          mergedPickCount: result.mergedPickCount,
+          duplicatesRemoved: result.duplicatesRemoved,
         });
-        setMergeDuplicates(result.duplicatePicks);
         setPending(null);
         setManualPrimaryId("");
         setManualDuplicateId("");
         router.refresh();
       } else {
-        setMessage({ text: result.error, tone: "error" });
+        setLastMerge(null);
+        setMessage(result.error);
       }
     });
   }
@@ -91,7 +94,7 @@ export function MergeCappersPanel({
     if (result.success) {
       router.refresh();
     } else {
-      setMessage({ text: result.error, tone: "error" });
+      setMessage(result.error);
     }
     setDismissingKey(null);
   }
@@ -105,23 +108,20 @@ export function MergeCappersPanel({
       <h3 className="text-sm font-medium text-foreground">Merge duplicate cappers</h3>
       <p className="mt-1 text-xs text-muted-foreground">
         Combines two capper records into one - every pick moves to the capper you keep, and the
-        other record is removed. This can&apos;t be undone.
+        other record is removed. A bet both cappers already hold keeps one copy. This can&apos;t be undone.
       </p>
 
-      {message && (
-        <div
-          className={
-            "mt-3 rounded-lg px-3 py-2 text-sm " +
-            (message.tone === "success"
-              ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300"
-              : "bg-red-50 text-red-600 dark:bg-red-500/10 dark:text-red-400")
-          }
-        >
-          {message.text}
+      {lastMerge && (
+        <div className="mt-3">
+          <MergeResultNotice summary={lastMerge} onDismiss={() => setLastMerge(null)} />
         </div>
       )}
 
-      <MergeDuplicateList duplicates={mergeDuplicates} />
+      {message && (
+        <div role="alert" className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-[13px] text-red-700 dark:bg-red-500/10 dark:text-red-300">
+          {message}
+        </div>
+      )}
 
       {pending && (
         <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm dark:border-amber-800 dark:bg-amber-500/10">
@@ -135,6 +135,7 @@ export function MergeCappersPanel({
             {pending.duplicate.pickCount} pick{pending.duplicate.pickCount === 1 ? "" : "s"} onto{" "}
             {pending.primary.name}
           </div>
+          <div className="mt-1 text-xs text-amber-700 dark:text-amber-400">A bet both cappers already hold keeps one copy, and the duplicate is removed.</div>
           <div className="mt-2 flex flex-wrap gap-2">
             <button
               onClick={confirmMerge}

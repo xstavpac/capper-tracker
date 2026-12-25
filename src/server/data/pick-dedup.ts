@@ -357,25 +357,37 @@ export async function insertPicksDeduped(
 
 // ---- capper merge ----
 
-// A pair of picks that become the same bet under one capper once two cappers
-// are merged: `keptPickId` already belongs to the surviving capper,
-// `movedPickId` is being reassigned to it. Reported, never acted on.
-export type MergeDuplicatePick = {
-  keptPickId: string;
-  movedPickId: string;
-  keptLabel: string;
-  movedLabel: string;
-  homeTeam: string;
-  awayTeam: string;
-  gameTime: Date;
-};
+// A pick of either capper being merged, with what decides which copy of a
+// shared bet survives (status: graded beats pending; createdAt: earlier wins).
+export type MergePickRow = ExistingPickRow & { sport: { name: string }; status: string; createdAt: Date };
 
-export type MergePickRow = ExistingPickRow & { sport: { name: string } };
+// One pick the merge removes because the surviving capper ends up holding the
+// same bet twice: `dropPickId` goes, `keepPickId` (the copy kept) takes over
+// anything that pointed at it (recipient copies, My Parlays legs).
+export type MergeDrop = { dropPickId: string; keepPickId: string };
 
-// Every pick of the capper being merged away that is the same bet as a pick the
-// surviving capper already has (first match each, both lists in id order).
-// Pure - the merge itself moves every pick regardless.
-export function findMergeDuplicates(keptPicks: MergePickRow[], movedPicks: MergePickRow[]): MergeDuplicatePick[] {
+// Which copy of a shared bet survives: a graded pick over a pending one (it
+// already carries the result), then the earlier-saved one, then the lower id
+// so the choice never depends on read order.
+function survivorRank(p: MergePickRow): [number, number, string] {
+  return [p.status === "PENDING" ? 1 : 0, p.createdAt.getTime(), p.id];
+}
+
+function beats(a: MergePickRow, b: MergePickRow): boolean {
+  const [as, at, ai] = survivorRank(a);
+  const [bs, bt, bi] = survivorRank(b);
+  if (as !== bs) return as < bs;
+  if (at !== bt) return at < bt;
+  return ai < bi;
+}
+
+// The picks a merge removes. Each pick of the capper being merged away is
+// matched against the surviving capper's picks with the import duplicate
+// check's own definition (isSameBet, same sport, first match by id); every
+// group of a kept pick and the moved picks that match it keeps ONE pick
+// (survivorRank) and drops the rest. A moved pick that matches nothing is
+// simply moved. Pure - mergeCappers does the deletes.
+export function planMergeDrops(keptPicks: MergePickRow[], movedPicks: MergePickRow[]): MergeDrop[] {
   const identify = (p: MergePickRow) => ({ p, identity: existingBetIdentity(p, p.sport.name, sportKeyForName(p.sport.name)) });
   const keptBySport = new Map<string, ReturnType<typeof identify>[]>();
   for (const p of keptPicks) {
@@ -385,21 +397,22 @@ export function findMergeDuplicates(keptPicks: MergePickRow[], movedPicks: Merge
     if (list) list.push(entry);
     else keptBySport.set(p.sportId, [entry]);
   }
-  const out: MergeDuplicatePick[] = [];
+  // kept pick id -> the group: the kept pick, then every moved pick that matched it.
+  const groups = new Map<string, MergePickRow[]>();
   for (const p of movedPicks) {
     const moved = identify(p);
     if (!isComparableBet(moved.identity)) continue;
     const kept = (keptBySport.get(p.sportId) ?? []).find((k) => isSameBet(k.identity, moved.identity, MAX_GAME_TIME_DRIFT_MS));
     if (!kept) continue;
-    out.push({
-      keptPickId: kept.p.id,
-      movedPickId: p.id,
-      keptLabel: existingPickLabel(kept.p),
-      movedLabel: existingPickLabel(p),
-      homeTeam: p.homeTeam,
-      awayTeam: p.awayTeam,
-      gameTime: p.gameTime,
-    });
+    const group = groups.get(kept.p.id);
+    if (group) group.push(p);
+    else groups.set(kept.p.id, [kept.p, p]);
+  }
+  const out: MergeDrop[] = [];
+  for (const group of Array.from(groups.values())) {
+    let survivor = group[0];
+    for (const p of group) if (beats(p, survivor)) survivor = p;
+    for (const p of group) if (p.id !== survivor.id) out.push({ dropPickId: p.id, keepPickId: survivor.id });
   }
   return out;
 }

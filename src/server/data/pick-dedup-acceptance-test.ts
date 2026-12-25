@@ -414,7 +414,7 @@ async function main() {
       check("NEW: an import of a manually-logged pick is refused", viaImport.allowed && viaImport.skippedDuplicates.length === 1);
     }
 
-    // ---- 11. Capper merge reports the duplicates it creates, deletes nothing ----
+    // ---- 11. Capper merge keeps one copy of a bet both cappers hold ----
     {
       const N = await mkUser("merge-new");
       await insertPicksDeduped(N, [
@@ -429,22 +429,52 @@ async function main() {
         row({ capperName: "SHARP SHEET (old)", betDetail: "Under 44.5", betType: "TOTAL", line: 44.5 }),
       ]);
       const primary = await prisma.capper.findFirstOrThrow({ where: { userId: N, name: "Sharp Sheet" } });
-      const before = await prisma.pick.findMany({ where: { userId: N }, orderBy: { id: "asc" } });
+      const keptPending = await prisma.pick.findFirstOrThrow({ where: { userId: N, betDetail: "Wyoming +10.5" } });
+      const movedGraded = await prisma.pick.findFirstOrThrow({ where: { userId: N, betDetail: "Wyoming +10" } });
+      // The copy on the merged-away capper is the graded one: it is the copy that survives.
+      await prisma.pick.update({ where: { id: movedGraded.id }, data: { status: "WIN", gradedAt: new Date() } });
+
+      // Recipient A holds copies of both picks; recipient B only of the one that goes.
+      const recA = await mkUser("merge-rec-a");
+      const recB = await mkUser("merge-rec-b");
+      await prisma.pickRecipient.createMany({ data: [{ sourceUserId: N, recipientUserId: recA }, { sourceUserId: N, recipientUserId: recB }] });
+      // Each recipient gets its own two cappers of those names, made directly so name matching can't fold them.
+      const ncaaf = await prisma.sport.findFirstOrThrow({ where: { name: "NCAAF" } });
+      const recCapper = async (userId: string, name: string) => (await prisma.capper.create({ data: { userId, name, source: "OTHER" } })).id;
+      const aKept = await recCapper(recA, "Sharp Sheet");
+      const aOld = await recCapper(recA, "SHARP SHEET (old)");
+      const bKept = await recCapper(recB, "Sharp Sheet");
+      const copy = (capperId: string, betDetail: string, line: number, sourcePickId: string) =>
+        ({ ...row({ capperName: "x", betDetail, line }), capperId, sportId: ncaaf.id, isRecipientCopy: true, sourcePickId }) as DedupPickRow;
+      await insertPicksDeduped(recA, [copy(aKept, "Wyoming +10.5", 10.5, keptPending.id), copy(aOld, "Wyoming +10", 10, movedGraded.id)], { recipientCopy: true });
+      await insertPicksDeduped(recB, [copy(bKept, "Wyoming +10.5", 10.5, keptPending.id)], { recipientCopy: true });
+      const copiesA = await prisma.pick.count({ where: { userId: recA, isRecipientCopy: true } });
+      check("merge setup: recipient A holds both copies", copiesA === 2, String(copiesA));
+
       const res = await mergeCappers(N, primary.id, twin.id);
       const after = await prisma.pick.findMany({ where: { userId: N }, orderBy: { id: "asc" } });
-      check("merge: both of the merged capper's picks moved", res.mergedPickCount === 2);
-      check("merge: no pick deleted", after.length === 4 && after.every((p) => p.capperId === primary.id), String(after.length));
+      check("merge: one duplicate removed", res.duplicatesRemoved === 1, String(res.duplicatesRemoved));
+      check("merge: both of the merged capper's picks moved", res.mergedPickCount === 2, String(res.mergedPickCount));
+      check("merge: three picks left, all on the kept capper", after.length === 3 && after.every((p) => p.capperId === primary.id), String(after.length));
+      check("merge: the graded copy is the one kept", after.some((p) => p.id === movedGraded.id) && !after.some((p) => p.id === keptPending.id));
+      check("merge: the unrelated over and under are both kept", after.filter((p) => p.betType === "TOTAL").length === 2);
+      check("merge: the merged-away capper is gone", (await prisma.capper.count({ where: { id: twin.id } })) === 0);
+
+      const recAAfter = await prisma.pick.findMany({ where: { userId: recA }, select: { sourcePickId: true } });
+      check("merge: recipient A's copy of the removed pick is removed", recAAfter.length === 1 && recAAfter[0].sourcePickId === movedGraded.id, JSON.stringify(recAAfter));
+      const recBAfter = await prisma.pick.findMany({ where: { userId: recB }, select: { sourcePickId: true } });
+      check("merge: recipient B keeps its only copy, now pointing at the pick kept", recBAfter.length === 1 && recBAfter[0].sourcePickId === movedGraded.id, JSON.stringify(recBAfter));
       check(
-        "merge: no pick changed apart from its capper",
-        JSON.stringify(after.map(({ capperId: _c, updatedAt: _u, ...p }) => p)) === JSON.stringify(before.map(({ capperId: _c, updatedAt: _u, ...p }) => p))
+        "merge: the recipients are reported for cache invalidation",
+        res.recipientUserIds.includes(recA) && res.recipientUserIds.includes(recB),
+        JSON.stringify(res.recipientUserIds)
       );
-      const kept = before.find((p) => p.betDetail === "Wyoming +10.5");
-      const moved = before.find((p) => p.betDetail === "Wyoming +10");
-      check(
-        "merge: the one duplicate pair is reported with both pick ids",
-        res.duplicatePicks.length === 1 && res.duplicatePicks[0].keptPickId === kept?.id && res.duplicatePicks[0].movedPickId === moved?.id,
-        JSON.stringify(res.duplicatePicks)
-      );
+
+      // No shared bets: nothing removed, every pick moved.
+      const other = await prisma.capper.create({ data: { userId: N, name: "Other Sheet", source: "OTHER" } });
+      await insertPicksDeduped(N, [row({ capperName: "Other Sheet", betDetail: "Air Force -3", line: -3 })]);
+      const clean = await mergeCappers(N, primary.id, other.id);
+      check("merge with no shared bets: nothing removed", clean.duplicatesRemoved === 0 && clean.mergedPickCount === 1 && (await count(N)) === 4);
     }
 
     // ---- 12. cappersAdded: the signal the callers use to revalidate the cached capper roster ----

@@ -21,7 +21,7 @@ import {
   type BetIdentity,
   type ResolvedDupCandidate,
 } from "@/lib/duplicate-pick-detection";
-import { mergeDuplicateHeadline, mergeDuplicateLines } from "@/lib/merge-duplicate-report";
+import { mergeResultDetail, mergeResultTitle } from "@/lib/merge-result";
 
 let failures = 0;
 function check(label: string, pass: boolean, detail = "") {
@@ -216,23 +216,12 @@ async function main() {
   check("bulkImportPicksAction inserts through insertPicksDeduped", /insertPicksDeduped\(user\.id, toInsert\)/.test(action));
   check("createPick inserts through insertPicksDeduped", /insertPicksDeduped\(userId, \[/.test(readFileSync("src/server/data/picks.ts", "utf8")));
 
-  // ---- merge report ----
-  const dup = {
-    keptPickId: "p1",
-    movedPickId: "p2",
-    keptLabel: "Wyoming +10.5",
-    movedLabel: "Wyoming +10",
-    homeTeam: "Air Force Falcons",
-    awayTeam: "Wyoming Cowboys",
-    gameTime: new Date(T0),
-  };
-  check("merge report: nothing to say for no duplicates", mergeDuplicateHeadline(0) === "" && mergeDuplicateLines([]).length === 0);
-  check("merge report: the headline says nothing was deleted", mergeDuplicateHeadline(2).includes("2 moved picks are") && mergeDuplicateHeadline(1).includes("Nothing was deleted"));
-  check(
-    "merge report: a line names the game, both bets and both pick ids",
-    mergeDuplicateLines([dup])[0] === 'Wyoming Cowboys @ Air Force Falcons (2026-10-10): "Wyoming +10.5" / "Wyoming +10" - picks p1 and p2',
-    mergeDuplicateLines([dup])[0]
-  );
+  // ---- merge result notice ----
+  const summary = { primaryName: "Sharp Sheet", duplicateName: "SHARP SHEET (old)", mergedPickCount: 12, duplicatesRemoved: 3 };
+  check("merge notice: the title names both cappers", mergeResultTitle(summary) === "Merged SHARP SHEET (old) into Sharp Sheet", mergeResultTitle(summary));
+  check("merge notice: moved and removed counts", mergeResultDetail(summary) === "12 picks moved · 3 duplicates removed", mergeResultDetail(summary));
+  check("merge notice: singular counts", mergeResultDetail({ ...summary, mergedPickCount: 1, duplicatesRemoved: 1 }) === "1 pick moved · 1 duplicate removed");
+  check("merge notice: no removed part when nothing was removed", mergeResultDetail({ ...summary, duplicatesRemoved: 0 }) === "12 picks moved");
 }
 
 main()
