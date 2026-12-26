@@ -79,9 +79,11 @@ export function reuseBucket(nowMs: number): number {
 export type PropLineRow = {
   bookOrder: number;
   bookKey: string;
+  // The outcome's subject: a player, or for the NHL event markets (nhl-event-odds.ts) a team or "Draw".
   playerName: string;
-  side: "Over" | "Under";
-  point: number;
+  // "Yes" only for a one-sided outcome with no line (the NHL 3-way moneyline, nhl-event-odds.ts).
+  side: "Over" | "Under" | "Yes";
+  point: number | null;
   price: number;
   bookLastUpdate: Date | null;
 };
@@ -166,6 +168,7 @@ export function firstBookAtLine<T extends { bookOrder: number; playerName: strin
 // ---------------------------------------------------------------------------
 
 export type FetchRef = { id: string; fetchedAt: Date };
+export type PropLineSide = PropLineRow["side"];
 export type ExactLineRow = { bookOrder: number; bookKey: string; playerName: string; price: number };
 
 export type NbaPropOddsDeps = {
@@ -184,7 +187,7 @@ export type NbaPropOddsDeps = {
     saveLines: (fetchId: string, lines: PropLineRow[], fetchedAt: Date) => Promise<void>;
     release: (fetchId: string) => Promise<void>;
     playerNames: (fetchId: string) => Promise<string[]>;
-    exactLine: (fetchId: string, side: "Over" | "Under", point: number) => Promise<ExactLineRow[]>;
+    exactLine: (fetchId: string, side: PropLineSide, point: number | null) => Promise<ExactLineRow[]>;
   };
 };
 
@@ -242,8 +245,18 @@ const errMsg = (err: unknown) => (err instanceof Error ? err.message : String(er
 // game reach here together: the second waits on the first's request instead of losing the race for the claim row.
 const inFlight = new Map<string, Promise<FetchRef | null>>();
 
+// Which league a fetch is for, and how its response is turned into rows. NBA props by default; nhl-event-odds.ts
+// passes its own for the NHL team-total and 3-way markets, so both share one claim / reuse / usage-log path.
+export type EventMarketFetchOptions = {
+  sportKey: string;
+  parseLines: (bookmakers: OddsGame["bookmakers"], marketKey: string) => PropLineRow[];
+  logTag: string;
+};
+const NBA_FETCH_OPTIONS: EventMarketFetchOptions = { sportKey: NBA_SPORT_KEY, parseLines: propLinesFromBookmakers, logTag: LOG_TAG };
+
 // The fetch to price from: a reusable one, or a new one bought now. null when there is nothing to price from.
-async function loadFetch(game: OddsGame, marketKey: string, deps: NbaPropOddsDeps): Promise<FetchRef | null> {
+async function loadFetch(game: OddsGame, marketKey: string, deps: NbaPropOddsDeps, opts: EventMarketFetchOptions = NBA_FETCH_OPTIONS): Promise<FetchRef | null> {
+  const { sportKey, logTag } = opts;
   const nowMs = deps.now();
   const eventId = game.id;
   const reusable = await deps.store.findReusable(eventId, marketKey, new Date(nowMs - REUSE_WINDOW_MS));
@@ -252,16 +265,16 @@ async function loadFetch(game: OddsGame, marketKey: string, deps: NbaPropOddsDep
   if (!(Date.parse(game.commenceTime) > nowMs)) return null;
   const apiKey = deps.apiKey();
   if (!apiKey) {
-    console.error(LOG_TAG + " no ODDS_API_KEY configured");
+    console.error(logTag + " no ODDS_API_KEY configured");
     return null;
   }
   if ((await deps.creditLevel()) === "stop_lower_priority") {
-    console.error(LOG_TAG + " skipped - credit usage >=95%, lower-priority markets paused", JSON.stringify({ eventId, marketKey }));
+    console.error(logTag + " skipped - credit usage >=95%, lower-priority markets paused", JSON.stringify({ eventId, marketKey }));
     return null;
   }
 
   const bucket = reuseBucket(nowMs);
-  const claimed = await deps.store.claim({ sportKey: NBA_SPORT_KEY, eventId, marketKey, commenceTime: new Date(game.commenceTime), bucket });
+  const claimed = await deps.store.claim({ sportKey, eventId, marketKey, commenceTime: new Date(game.commenceTime), bucket });
   if (claimed === "taken") {
     // Another request owns this window's fetch. Whatever it has stored by now is all there is for this pick.
     const theirs = await deps.store.findClaim(eventId, marketKey, bucket);
@@ -270,11 +283,11 @@ async function loadFetch(game: OddsGame, marketKey: string, deps: NbaPropOddsDep
   const fetchId = claimed.id;
   const release = () =>
     deps.store.release(fetchId).catch((err) => {
-      console.error(LOG_TAG + " could not release a failed request's row - this event + market waits for the next window", JSON.stringify({ eventId, marketKey, fetchId, error: errMsg(err) }));
+      console.error(logTag + " could not release a failed request's row - this event + market waits for the next window", JSON.stringify({ eventId, marketKey, fetchId, error: errMsg(err) }));
     });
 
   // A preseason game's event URL needs the key its listing came from.
-  const requestSportKey = game.sportKey && game.sportKey.startsWith(NBA_SPORT_KEY) ? game.sportKey : NBA_SPORT_KEY;
+  const requestSportKey = game.sportKey && game.sportKey.startsWith(sportKey) ? game.sportKey : sportKey;
   const url =
     ODDS_API_BASE_URL + "/sports/" + requestSportKey + "/events/" + encodeURIComponent(eventId) + "/odds?apiKey=" + apiKey + "&regions=us&markets=" + marketKey + "&oddsFormat=american";
 
@@ -282,22 +295,22 @@ async function loadFetch(game: OddsGame, marketKey: string, deps: NbaPropOddsDep
   try {
     res = await deps.fetchEvent(url);
   } catch (err) {
-    console.error(LOG_TAG + " upstream fetch threw", JSON.stringify({ eventId, marketKey, error: errMsg(err) }));
+    console.error(logTag + " upstream fetch threw", JSON.stringify({ eventId, marketKey, error: errMsg(err) }));
     await release();
     return null;
   }
 
-  const credits = readOddsApiCredits(res, { sportKey: NBA_SPORT_KEY, requestSportKey });
+  const credits = readOddsApiCredits(res, { sportKey, requestSportKey });
   // One odds_api_usage_log row (caller nba-prop-odds) per call that got a response, failed or not. A failed write
   // there never loses the odds just bought.
   const logUsage = () =>
-    deps.logUsage({ sportKey: NBA_SPORT_KEY, marketsRequested: [marketKey], eventsRequested: 1, credits, httpStatus: res.status }).catch((err) => {
-      console.error(LOG_TAG + " failed to persist usage log", JSON.stringify({ eventId, marketKey, error: errMsg(err) }));
+    deps.logUsage({ sportKey, marketsRequested: [marketKey], eventsRequested: 1, credits, httpStatus: res.status }).catch((err) => {
+      console.error(logTag + " failed to persist usage log", JSON.stringify({ eventId, marketKey, error: errMsg(err) }));
     });
 
   if (!res.ok) {
     const body = await res.text().catch(() => "<unreadable body>");
-    console.error(LOG_TAG + " upstream fetch failed", JSON.stringify({ eventId, marketKey, status: res.status, body: body.slice(0, 500) }));
+    console.error(logTag + " upstream fetch failed", JSON.stringify({ eventId, marketKey, status: res.status, body: body.slice(0, 500) }));
     await logUsage();
     await release();
     return null;
@@ -308,15 +321,52 @@ async function loadFetch(game: OddsGame, marketKey: string, deps: NbaPropOddsDep
   let lines: PropLineRow[] = [];
   try {
     const raw = (await res.json()) as { bookmakers?: OddsGame["bookmakers"] };
-    lines = propLinesFromBookmakers(Array.isArray(raw.bookmakers) ? raw.bookmakers : [], marketKey);
+    lines = opts.parseLines(Array.isArray(raw.bookmakers) ? raw.bookmakers : [], marketKey);
   } catch (err) {
-    console.error(LOG_TAG + " unreadable response body", JSON.stringify({ eventId, marketKey, error: errMsg(err) }));
+    console.error(logTag + " unreadable response body", JSON.stringify({ eventId, marketKey, error: errMsg(err) }));
   }
   const fetchedAt = new Date(deps.now());
   await deps.store.saveLines(fetchId, lines, fetchedAt);
   await logUsage();
-  console.log(LOG_TAG + " fetched", JSON.stringify({ eventId, marketKey, lines: lines.length, cost: credits.lastCost }));
+  console.log(logTag + " fetched", JSON.stringify({ eventId, marketKey, lines: lines.length, cost: credits.lastCost }));
   return { id: fetchId, fetchedAt };
+}
+
+// The fetch for one event's market, shared by every pick on it that arrives together (inFlight), waited on for the
+// timeout at most. "timed_out": the request is still running and finishes in the background, its result pricing the
+// next pick on that game. null: nothing to price from (started game, no key, credit gate, failed request).
+export async function fetchEventMarket(
+  oddsGame: OddsGame,
+  marketKey: string,
+  deps: NbaPropOddsDeps,
+  opts: EventMarketFetchOptions = NBA_FETCH_OPTIONS
+): Promise<FetchRef | null | "timed_out"> {
+  const key = oddsGame.id + "|" + marketKey;
+  let pending = inFlight.get(key);
+  if (!pending) {
+    // Never rejects: a request that outlives the timeout below has nobody left waiting on it.
+    pending = loadFetch(oddsGame, marketKey, deps, opts)
+      .catch((err): null => {
+        console.error(opts.logTag + " lookup failed", JSON.stringify({ eventId: oddsGame.id, marketKey, error: errMsg(err) }));
+        return null;
+      })
+      .finally(() => inFlight.delete(key));
+    inFlight.set(key, pending);
+  }
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const timedOut = Symbol("timedOut");
+    const waitMs = timeoutMs();
+    const fetched = await Promise.race([pending, new Promise<typeof timedOut>((resolve) => (timer = setTimeout(() => resolve(timedOut), waitMs)))]);
+    if (fetched === timedOut) {
+      console.error(opts.logTag + " timed out - pick keeps its own price", JSON.stringify({ eventId: oddsGame.id, marketKey, waitMs }));
+      return "timed_out";
+    }
+    return fetched;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 export type NbaPropPrice =
@@ -338,31 +388,12 @@ export async function findNbaPropPrice(
   const marketKey = NBA_PROP_ODDS_MARKET_KEYS[prop.propMarket as NbaPropMarket];
   if (!marketKey) return { price: null, reason: null };
 
-  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const oddsGame = await resolveOddsGame(NBA_SPORT_KEY, game, getOdds);
     if (!oddsGame) return { price: null, reason: "no_market" };
 
-    const key = oddsGame.id + "|" + marketKey;
-    let pending = inFlight.get(key);
-    if (!pending) {
-      // Never rejects: a request that outlives the timeout below has nobody left waiting on it.
-      pending = loadFetch(oddsGame, marketKey, deps)
-        .catch((err): null => {
-          console.error(LOG_TAG + " lookup failed", JSON.stringify({ eventId: oddsGame.id, marketKey, error: errMsg(err) }));
-          return null;
-        })
-        .finally(() => inFlight.delete(key));
-      inFlight.set(key, pending);
-    }
-
-    const timedOut = Symbol("timedOut");
-    const waitMs = timeoutMs();
-    const fetched = await Promise.race([pending, new Promise<typeof timedOut>((resolve) => (timer = setTimeout(() => resolve(timedOut), waitMs)))]);
-    if (fetched === timedOut) {
-      console.error(LOG_TAG + " timed out - pick keeps its own price", JSON.stringify({ eventId: oddsGame.id, marketKey, waitMs }));
-      return { price: null, reason: "no_market" };
-    }
+    const fetched = await fetchEventMarket(oddsGame, marketKey, deps);
+    if (fetched === "timed_out") return { price: null, reason: "no_market" };
     if (!fetched) {
       // Nothing to price from. A started game says so through the caller's own game_started rule.
       return { price: null, reason: Date.parse(oddsGame.commenceTime) > deps.now() ? "no_market" : null };
@@ -389,7 +420,5 @@ export async function findNbaPropPrice(
   } catch (err) {
     console.error(LOG_TAG + " could not price the pick", JSON.stringify({ error: errMsg(err) }));
     return { price: null, reason: "no_market" };
-  } finally {
-    if (timer) clearTimeout(timer);
   }
 }

@@ -210,7 +210,8 @@ console.log("\n########## NHL 3-way, flipped ##########");
     homeTeam: B, // feed lists Toronto home
     awayTeam: A,
     commenceTime: START,
-    bookmakers: [{ key: "draftkings", title: "DraftKings", markets: [{ key: "h2h_3_way", outcomes: [{ name: A, price: 150 }, { name: B, price: 160 }, { name: "Draw", price: 300 }] }] }],
+    // FanDuel: DraftKings' 3-way is never read (nhl-goal-scorer-odds.ts THREE_WAY_EXCLUDED_BOOKS).
+    bookmakers: [{ key: "fanduel", title: "FanDuel", markets: [{ key: "h2h_3_way", outcomes: [{ name: A, price: 150 }, { name: B, price: 160 }, { name: "Draw", price: 300 }] }] }],
   };
   const game = { homeTeam: A, awayTeam: B, commenceTime: START }; // pick feed says Boston home
   check("3-way HOME (Boston) = Boston's +150", await resolveThreeWayOdds(NHL, game, "HOME", loaderOf([ev])), 150);
