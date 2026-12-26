@@ -190,3 +190,13 @@ export function orderBoardGames<T extends OrderableGame>(
     return new Date(a.game.commenceTime).getTime() - new Date(b.game.commenceTime).getTime();
   });
 }
+
+// Today's finished games, for the Games list's "Finals" chip (grid-live-game-list.tsx). orderBoardGames
+// keeps Finals off the board itself (rule 1); this is the same games and scores, read back out, so the
+// chip costs no new query or poll. Today = the game's Eastern start date, the same day key the board and
+// Board Pulse use; earliest start first. Empty under a ?status= filter (the caller passes none then).
+export function todaysFinalGames<T extends OrderableGame>(games: T[], todayKey: string): T[] {
+  return games
+    .filter(({ game, score }) => score?.status === "final" && easternDateKey(new Date(game.commenceTime)) === todayKey)
+    .sort((a, b) => new Date(a.game.commenceTime).getTime() - new Date(b.game.commenceTime).getTime());
+}

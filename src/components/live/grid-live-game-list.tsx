@@ -1,3 +1,6 @@
+"use client";
+
+import { useState } from "react";
 import type { OddsGame, ScoreGame } from "@/server/data/odds";
 import { LocalGameTime } from "@/components/local-game-time";
 import { getTeamColor } from "@/lib/team-colors";
@@ -15,6 +18,7 @@ import { SeeMoreGamesButton } from "@/components/live/live-list-scope";
 import { TargetGameCheckbox } from "@/components/parlay/target-game-checkbox";
 import { PicksCountPill } from "@/components/live/picks-count-pill";
 import { tileOdds } from "@/lib/grid-tile-odds";
+import { FinalGamesList, FinalsToggle, type FinalGameEntry } from "@/components/live/final-games-list";
 
 // The compact, one-row-per-game list Grid Live shows instead of Feed
 // Live's full accordion cards. Deliberately minimal - just enough to
@@ -33,6 +37,7 @@ import { tileOdds } from "@/lib/grid-tile-odds";
 // (see grid-live-board.tsx) so it stays bookmarkable/shareable.
 export function GridLiveGameList({
   sortedGames,
+  finals,
   hiddenCount,
   matchedPicksByGame,
   activeSport,
@@ -42,6 +47,8 @@ export function GridLiveGameList({
   onOpenGame,
 }: {
   sortedGames: { game: OddsGame; gameIndex: number; score: ScoreGame | undefined }[];
+  // Today's finished games (todaysFinalGames), behind the header's Finals chip; [] hides the chip.
+  finals: FinalGameEntry[];
   // Games the default today-and-live scope hides (the "See more" button's count; 0 = no button).
   hiddenCount: number;
   matchedPicksByGame: ExpanderPick[][];
@@ -58,7 +65,10 @@ export function GridLiveGameList({
   // navigation.
   onOpenGame: (gameId: string) => void;
 }) {
-  if (sortedGames.length === 0) {
+  // Closed by default: the list stays as short as before until the chip is tapped.
+  const [finalsOpen, setFinalsOpen] = useState(false);
+
+  if (sortedGames.length === 0 && finals.length === 0) {
     return (
       <div className="live-panel rounded-[18px] border p-6 text-center">
         <p className="text-[13px] font-medium text-muted-foreground">No games found for this sport right now.</p>
@@ -73,8 +83,17 @@ export function GridLiveGameList({
           <CalendarIcon className="h-[15px] w-[15px] stroke-[2.2]" />
         </span>
         <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-foreground">Games</h2>
+        {finals.length > 0 && (
+          <span className="ml-auto">
+            <FinalsToggle count={finals.length} open={finalsOpen} onToggle={() => setFinalsOpen(!finalsOpen)} />
+          </span>
+        )}
       </div>
       <div className="space-y-2">
+      {finalsOpen && finals.length > 0 && <FinalGamesList finals={finals} matchedPicksByGame={matchedPicksByGame} activeSport={activeSport} />}
+      {sortedGames.length === 0 && (
+        <p className="px-1 py-3 text-center text-[13px] font-medium text-muted-foreground">No more games right now.</p>
+      )}
       {sortedGames.map(({ game, gameIndex, score }) => {
         const isSelected = game.id === selectedGameId;
         const isLive = score?.status === "live";

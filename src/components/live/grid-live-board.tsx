@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import type { OddsGame, ScoreGame } from "@/server/data/odds";
-import { orderBoardGames, matchScoreToGame, hiddenLaterGameCount } from "@/components/live/live-scoreboard-ordering";
+import { orderBoardGames, matchScoreToGame, hiddenLaterGameCount, todaysFinalGames } from "@/components/live/live-scoreboard-ordering";
 import { useLiveListScope } from "@/components/live/live-list-scope";
 import { needsExpandToShow } from "@/lib/live-list-scope";
 import { easternDateKey } from "@/lib/dates";
@@ -163,6 +163,12 @@ export function GridLiveBoard({
     [gamesWithScores, statusFilter]
   );
   const sortedGameIds = useMemo(() => sortedGames.map(({ game }) => game.id), [sortedGames]);
+  // Today's Finals for the list's Finals chip - the same games and scores, so no new read. None under
+  // a ?status= filter, which asks for live or not-started games only.
+  const finals = useMemo(
+    () => (statusFilter ? [] : todaysFinalGames(gamesWithScores, easternDateKey(new Date()))),
+    [gamesWithScores, statusFilter]
+  );
 
   const isHiddenLater = (gameId: string) => !showAll && needsExpandToShow(gamesWithScores, easternDateKey(new Date()), gameId);
 
@@ -275,6 +281,7 @@ export function GridLiveBoard({
     <div className="grid grid-cols-1 items-start gap-3.5 lg:grid-cols-[minmax(0,300px)_minmax(0,1fr)] min-[1500px]:grid-cols-[minmax(0,380px)_minmax(0,1fr)] min-[1700px]:grid-cols-[minmax(0,420px)_minmax(0,1fr)]">
       <GridLiveGameList
         sortedGames={sortedGames}
+        finals={finals}
         hiddenCount={hiddenCount}
         matchedPicksByGame={matchedPicksByGame}
         activeSport={activeSport}
