@@ -34,6 +34,7 @@ import { candidateToScoreGame, LIVE_SPORTS, searchLeagueGames, RESOLVABLE_SPORT_
 import { addDaysToDateKey, easternDateKey } from "@/lib/dates";
 import type { TokenDayRule } from "@/lib/ingest-line-outcome";
 import { acceptedPickFromRow, acceptedResult, type ApiAcceptedPick } from "@/lib/api-pick-result";
+import { NEW_CAPPER_CHOICE_ID, newCapperKey } from "@/lib/review-new-capper-groups";
 import type { IngestQuestionType, Prisma } from "@prisma/client";
 
 export type ReviewItemDraft = {
@@ -184,6 +185,67 @@ export async function resolveReviewItem(userId: string, itemId: string, choiceId
   if (!choice.pick) return { ok: false, error: "no_game_match", message: choice.unmatched ?? "No game was matched for this choice." };
 
   return insertReviewPick(userId, { ...item, options: item.options }, choice.pick, choice.capperName, choice.id);
+}
+
+// One "Create capper" answer for every waiting row of the same new capper (lib/review-new-capper-groups.ts): the
+// items are read in one query, each is checked to ask only that capper's name, then each pick is logged through the
+// same claim + duplicate- and limit-checked insert as a single answer (insertReviewPick), one after another, so the
+// first insert creates the capper (findOrCreateCapper) and the rest find it. Every pick is filed under the group's
+// one spelling. A row that is refused (already answered, a duplicate, the plan limit) is reported and stays as it
+// was; the others are still logged.
+export type NewCapperBatchResult =
+  | { ok: false; message: string }
+  | { ok: true; capperName: string; logged: { itemId: string; pickId: string }[]; failed: { itemId: string; message: string }[] };
+
+export const NEW_CAPPER_BATCH_MAX = 50;
+
+export async function resolveNewCapperReviewItems(userId: string, itemIds: readonly string[]): Promise<NewCapperBatchResult> {
+  const ids = Array.from(new Set(itemIds.filter((id) => typeof id === "string" && id.length > 0))).slice(0, NEW_CAPPER_BATCH_MAX);
+  if (ids.length === 0) return { ok: false, message: "No picks to log." };
+  const items = await prisma.ingestReviewItem.findMany({
+    where: { id: { in: ids }, userId },
+    select: { id: true, status: true, options: true, questionType: true, ingestBatchId: true, ingestBatch: { select: { sourceType: true } } },
+  });
+  const byId = new Map(items.map((i) => [i.id, i]));
+  let groupKey: string | null = null;
+  let capperName = "";
+  const logged: { itemId: string; pickId: string }[] = [];
+  const failed: { itemId: string; message: string }[] = [];
+  for (const id of ids) {
+    const item = byId.get(id);
+    if (!item) {
+      failed.push({ itemId: id, message: "No such review item." });
+      continue;
+    }
+    if (item.status !== "PENDING") {
+      failed.push({ itemId: id, message: "This item was already answered." });
+      continue;
+    }
+    const options = isReviewOptions(item.options) ? item.options : null;
+    const only = options && options.choices.length === 1 ? options.choices[0] : null;
+    const name = only && only.id === NEW_CAPPER_CHOICE_ID ? (only.capperName ?? "").trim() : "";
+    if (!options || !only || item.questionType !== "CAPPER_FUZZY" || !name) {
+      failed.push({ itemId: id, message: "This pick asks something else." });
+      continue;
+    }
+    if (!only.pick) {
+      failed.push({ itemId: id, message: only.unmatched ?? "No game was matched for this pick." });
+      continue;
+    }
+    const key = newCapperKey(name);
+    if (groupKey === null) {
+      groupKey = key;
+      capperName = name;
+    } else if (key !== groupKey) {
+      failed.push({ itemId: id, message: "This pick is for another capper." });
+      continue;
+    }
+    const res = await insertReviewPick(userId, { ...item, options }, only.pick, capperName, only.id);
+    if (res.ok) logged.push({ itemId: id, pickId: res.pickId });
+    else failed.push({ itemId: id, message: res.message });
+  }
+  if (groupKey === null) return { ok: false, message: failed[0]?.message ?? "No picks to log." };
+  return { ok: true, capperName, logged, failed };
 }
 
 type ReviewItemForInsert = {

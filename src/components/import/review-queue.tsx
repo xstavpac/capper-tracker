@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import {
   dismissReviewItemAction,
   ensureGameChoicesAction,
+  resolveNewCapperReviewItemsAction,
   resolveReviewItemAction,
   resolveReviewItemOnGameAction,
   searchReviewGamesAction,
@@ -15,6 +16,7 @@ import type { ReviewSearchGame } from "@/server/data/ingest-review";
 import { playerLineIsNearMiss } from "@/lib/ingest-review-options";
 import { candidateLabel, gameChipDay, gameChipOpponent, gameChipStatus, gameIssueText } from "@/lib/review-card-labels";
 import { playerQuestionShort } from "@/components/import/review-question-ui";
+import { groupNewCapperCards } from "@/lib/review-new-capper-groups";
 
 // "Needs review" on the Catalog Import page: the picks the unattended Telegram ingest and bot API tokens parked
 // instead of guessing, and the ones left unanswered on a screenshot import - as compact inbox rows (2026-12-02):
@@ -22,6 +24,9 @@ import { playerQuestionShort } from "@/components/import/review-question-ui";
 //   middle - "LOG TO": one chip per answer; a game question shows the team's games (best match first, highlighted)
 //            plus "Other game…" (an inline search). One click logs the pick and removes the row.
 //   right  - dismiss (X)
+// A new capper with two or more waiting picks gets one row (2026-12-26, lib/review-new-capper-groups.ts): the
+// capper's name, one "Create capper" chip that creates it and logs every pick in one request, and the picks listed
+// under it, each with its own X. A pick that asks something else (which player, which game) keeps its own row.
 // Times are the viewer's own, so they appear after mount. Renders nothing when there is nothing pending and nothing
 // just answered. Answering refreshes the layout so the sidebar badge (same pending count) follows.
 
@@ -137,6 +142,51 @@ export function ReviewQueue({ initialCards }: { initialCards: ReviewCard[] }) {
     }
   }
 
+  async function createCapperFor(group: { key: string; capperName: string; cards: ReviewCard[] }) {
+    if (busy) return;
+    const errKey = "group:" + group.key;
+    setBusy(errKey);
+    setErrors((prev) => {
+      const next = { ...prev };
+      delete next[errKey];
+      for (const c of group.cards) delete next[c.id];
+      return next;
+    });
+    try {
+      const res = await resolveNewCapperReviewItemsAction(group.cards.map((c) => c.id));
+      if (!res.ok) {
+        setErrors((prev) => ({ ...prev, [errKey]: res.message }));
+        return;
+      }
+      if (res.logged.length > 0) {
+        const lineOf = new Map(group.cards.map((c) => [c.id, c.lineText]));
+        const labels = res.logged.map((l) => l.pickLabel ?? lineOf.get(l.itemId) ?? "");
+        const n = res.logged.length;
+        setAnswered((prev) => {
+          const next = new Set(prev);
+          for (const l of res.logged) next.add(l.itemId);
+          return next;
+        });
+        setConfirmations((prev) => [
+          ...prev,
+          { key: res.logged[0].itemId, text: "Created " + res.capperName + " and logged " + n + (n === 1 ? " pick: " : " picks: ") + labels.join("; ") + "." },
+        ]);
+        startTransition(() => router.refresh());
+      }
+      if (res.failed.length > 0) {
+        setErrors((prev) => {
+          const next = { ...prev };
+          for (const f of res.failed) next[f.itemId] = f.message;
+          return next;
+        });
+      }
+    } catch {
+      setErrors((prev) => ({ ...prev, [errKey]: "Something went wrong. Try again." }));
+    } finally {
+      setBusy(null);
+    }
+  }
+
   const logChoice = (card: ReviewCard, c: ReviewCardChoice, label: string) =>
     answer(
       card,
@@ -168,7 +218,23 @@ export function ReviewQueue({ initialCards }: { initialCards: ReviewCard[] }) {
       </div>
 
       <ul className="divide-y divide-[#EEF0F5] dark:divide-white/10">
-        {cards.map((card) => (
+        {groupNewCapperCards(cards).map((entry) => {
+          if (entry.kind === "newCapper") {
+            return (
+              <NewCapperGroupRow
+                key={"group:" + entry.key}
+                group={entry}
+                local={local}
+                disabled={busy !== null}
+                error={errors["group:" + entry.key]}
+                pickErrors={errors}
+                onCreate={() => createCapperFor(entry)}
+                onDismiss={(card) => answer(card, () => dismissReviewItemAction(card.id), () => "Dismissed: " + card.lineText)}
+              />
+            );
+          }
+          const card = entry.card;
+          return (
           <ReviewRow
             key={card.id}
             card={card}
@@ -186,7 +252,8 @@ export function ReviewQueue({ initialCards }: { initialCards: ReviewCard[] }) {
             }
             onDismiss={() => answer(card, () => dismissReviewItemAction(card.id), () => "Dismissed: " + card.lineText)}
           />
-        ))}
+          );
+        })}
       </ul>
     </section>
   );
@@ -196,6 +263,99 @@ function receivedLine(card: ReviewCard, local: boolean): string {
   const source = card.source.type === "TELEGRAM" ? "Telegram" : card.source.type === "SCREENSHOT" ? "Screenshot" : (card.source.tokenName ?? "API token");
   const time = local ? new Date(card.createdAt).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }) : "";
   return [card.capperName, time || source].join(" · ");
+}
+
+function DismissButton({ disabled, onClick, label = "Dismiss pick" }: { disabled: boolean; onClick: () => void; label?: string }) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      disabled={disabled}
+      onClick={onClick}
+      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[#E2E6EE] text-muted-foreground transition hover:bg-[#F7F9FC] hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50 dark:border-white/10 dark:hover:bg-white/[0.06]"
+    >
+      <svg aria-hidden viewBox="0 0 24 24" className="h-4 w-4 stroke-current stroke-[2.2]" fill="none" strokeLinecap="round">
+        <path d="M6 6l12 12M18 6L6 18" />
+      </svg>
+    </button>
+  );
+}
+
+// One row for a new capper's waiting picks: who, one "Create capper" chip for all of them, then each pick with its X.
+function NewCapperGroupRow({
+  group,
+  local,
+  disabled,
+  error,
+  pickErrors,
+  onCreate,
+  onDismiss,
+}: {
+  group: { key: string; capperName: string; cards: ReviewCard[] };
+  local: boolean;
+  disabled: boolean;
+  error?: string;
+  pickErrors: Record<string, string>;
+  onCreate: () => void;
+  onDismiss: (card: ReviewCard) => void;
+}) {
+  const n = group.cards.length;
+  return (
+    <li id={"review-group-" + group.key} tabIndex={-1} className="px-5 py-3.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500">
+      <div className="grid grid-cols-1 gap-y-2.5 md:grid-cols-[260px_minmax(0,1fr)] md:gap-x-5">
+        {/* LEFT: the capper */}
+        <div className="min-w-0">
+          <div className="break-words text-[14px] font-semibold text-foreground">{group.capperName}</div>
+          <div className="mt-0.5 text-xs text-muted-foreground">{n} picks waiting</div>
+          <div className="mt-1 text-xs font-medium text-amber-700 dark:text-amber-300">New capper name</div>
+        </div>
+
+        {/* MIDDLE: one answer for every pick */}
+        <div className="min-w-0">
+          <div className="mb-1.5 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">Log to</div>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" disabled={disabled} onClick={onCreate} className={PLAIN_CHIP} aria-label={'Create capper "' + group.capperName + '" and log all ' + n + " picks"}>
+              Create capper &quot;{group.capperName}&quot;
+            </button>
+          </div>
+          <div className="mt-1.5 text-xs text-muted-foreground">Logs all {n} picks below.</div>
+          {error && (
+            <div role="alert" className="mt-1.5 text-xs font-medium text-red-700 dark:text-red-300">
+              {error}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* The picks it logs, each dismissable on its own */}
+      <div role="list" className="mt-3 divide-y divide-[#EEF0F5] rounded-xl border border-[#EEF0F5] dark:divide-white/10 dark:border-white/10">
+        {group.cards.map((card) => {
+          const time = local ? new Date(card.createdAt).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }) : "";
+          return (
+            <div role="listitem" key={card.id} id={"review-item-" + card.id} className="flex items-center justify-between gap-3 py-1.5 pl-3 pr-1.5">
+              <div className="min-w-0">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="break-words text-[13px] font-semibold text-foreground">{card.lineText}</span>
+                  {card.league && (
+                    <span className="shrink-0 rounded-md border border-[#E2E6EE] px-1.5 py-0.5 text-[10.5px] font-semibold uppercase leading-none tracking-[0.05em] text-muted-foreground dark:border-white/10">
+                      {leagueLabel(card.league)}
+                    </span>
+                  )}
+                </div>
+                {time && <div className="mt-0.5 text-xs text-muted-foreground">{time}</div>}
+                {pickErrors[card.id] && (
+                  <div role="alert" className="mt-0.5 text-xs font-medium text-red-700 dark:text-red-300">
+                    {pickErrors[card.id]}
+                  </div>
+                )}
+              </div>
+              <DismissButton disabled={disabled} onClick={() => onDismiss(card)} />
+            </div>
+          );
+        })}
+      </div>
+    </li>
+  );
 }
 
 function ReviewRow({
