@@ -36,7 +36,7 @@ import type { AmbiguousOption } from "@/lib/parse-catalog";
 import { namedPickDay, tokenRequestDay, type LineRejectReason, type TokenDayRule } from "@/lib/ingest-line-outcome";
 import { resolvePropOdds, isNflOddsPropMarket } from "@/server/data/nfl-prop-odds";
 import { resolveAnytimeGoalOdds } from "@/server/data/nhl-goal-scorer-odds";
-import { NHL_SPORT_KEY, findNhlTeamTotalPrice, findNhlThreeWayPrice } from "@/server/data/nhl-event-odds";
+import { NHL_SPORT_KEY, findNhlPeriodPrice, findNhlTeamTotalPrice, findNhlThreeWayPrice, nhlPeriodMarketKey, type NhlPeriodBet } from "@/server/data/nhl-event-odds";
 import { findAltLinePrice } from "@/server/data/alt-line-odds";
 import { findNbaPropPrice, NBA_SPORT_KEY } from "@/server/data/nba-prop-odds";
 import { resolvePickPrice, postedOddsCapture, unpricedReasonFor, type OddsNullReason, type PickOddsSource, type PostedOddsCapture } from "@/lib/odds-source";
@@ -788,6 +788,31 @@ async function resolveInLeague(
             if (threeWay.book !== null) pricedProp = { book: threeWay.book, capturedAt: threeWay.capturedAt };
           } else {
             propUnpricedReason = threeWay.reason;
+          }
+        }
+      } else if (priceFromFeed && liveSportKey === NHL_SPORT_KEY && nhlPeriodMarketKey(item.betType, item.period) !== null) {
+        // An NHL period bet (1st / 2nd / 3rd period moneyline, spread, total, 1st-period team total): the snapshot is
+        // full-game only, so the event's period market is bought on demand (nhl-event-odds.ts), priced at the pick's
+        // own team, side and exact line.
+        const periodSide = item.totalSide ?? (totalSideFromText(item.description) === "OVER" ? "over" : totalSideFromText(item.description) === "UNDER" ? "under" : undefined);
+        const periodLine = importLine(item.betType, item.description) ?? item.inferredLine ?? null;
+        if (buyPropOdds) {
+          const period = await findNhlPeriodPrice(
+            game,
+            {
+              betType: item.betType as NhlPeriodBet,
+              period: item.period!,
+              team: pickedSide === "HOME" || pickedSide === "AWAY" ? pickedSide : null,
+              side: periodSide === "over" ? "Over" : periodSide === "under" ? "Under" : null,
+              point: periodLine,
+            },
+            getOdds
+          );
+          if (period.price !== null) {
+            feedPrice = period.price;
+            pricedProp = { book: period.book, capturedAt: period.capturedAt };
+          } else {
+            propUnpricedReason = period.reason;
           }
         }
       } else if (priceFromFeed && item.betType === "TEAM_TOTAL" && liveSportKey === NHL_SPORT_KEY && item.period === "FULL_GAME") {

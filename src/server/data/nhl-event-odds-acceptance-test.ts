@@ -12,6 +12,9 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
+  eventLineRowsFromBookmakers,
+  findNhlPeriodPrice,
+  nhlPeriodMarketKey,
   findNhlTeamTotalPrice,
   findNhlThreeWayPrice,
   preferredBookRow,
@@ -34,6 +37,8 @@ function expect(label: string, actual: unknown, expected: unknown) {
 
 const FIX = join(__dirname, "__fixtures__");
 const threeWayLive = JSON.parse(readFileSync(join(FIX, "odds-api-event-nhl-3way-response.json"), "utf8"));
+// FanDuel's NHL event listing with every period market (Detroit Red Wings v New Jersey Devils, 2026-10-13).
+const fdNhl = JSON.parse(readFileSync(join(__dirname, "..", "..", "lib", "parlay", "__fixtures__", "fanduel-event-nhl.json"), "utf8"));
 
 const NOW = Date.parse("2026-12-25T17:13:00Z");
 const TOMORROW = "2026-12-27T00:00:00Z"; // a game on the next day's slate
@@ -87,7 +92,15 @@ const wild: OddsGame = {
   commenceTime: TOMORROW,
   bookmakers: [{ key: "fanduel", title: "FanDuel", markets: [twoWay(threeWayLive.home_team, threeWayLive.away_team)] }],
 };
-const getOdds = async () => [habs, wild];
+const wings: OddsGame = {
+  id: fdNhl.id,
+  sportKey: "icehockey_nhl",
+  homeTeam: fdNhl.home_team,
+  awayTeam: fdNhl.away_team,
+  commenceTime: TOMORROW,
+  bookmakers: [{ key: "fanduel", title: "FanDuel", markets: [twoWay(fdNhl.home_team, fdNhl.away_team)] }],
+};
+const getOdds = async () => [habs, wild, wings];
 
 type Fetch = { id: string; eventId: string; marketKey: string; bucket: number; createdAt: number; fetchedAt: Date | null; lines: PropLineRow[] };
 let fetches: Fetch[] = [];
@@ -101,8 +114,9 @@ const deps: NbaPropOddsDeps = {
   creditLevel: async () => "ok",
   fetchEvent: async (url) => {
     calls.push(url);
-    if (url.includes("markets=" + NHL_TEAM_TOTALS_MARKET_KEY)) return new Response(JSON.stringify(ttResponse), { status: 200 });
+    if (url.includes("markets=" + NHL_TEAM_TOTALS_MARKET_KEY + "&")) return new Response(JSON.stringify(ttResponse), { status: 200 });
     if (url.includes("markets=" + NHL_THREE_WAY_MARKET_KEY)) return new Response(JSON.stringify(threeWayLive), { status: 200 });
+    if (/markets=(h2h|spreads|totals|team_totals)_p\d/.test(url)) return new Response(JSON.stringify(fdNhl), { status: 200 });
     return new Response("{}", { status: 404 });
   },
   logUsage: async (input) => {
@@ -214,6 +228,43 @@ async function main() {
   reset();
   const snap = await findNhlThreeWayPrice(panthers, "HOME", async () => [panthers], { buy: true, deps });
   expect("3-way: a game whose snapshot has the market is priced from it, no call", [priceOf(snap), calls.length], [{ price: -130, book: null }, 0]);
+
+  // ---- period bets (FanDuel's real period markets) ----
+  expect(
+    "nhlPeriodMarketKey: the period market each bet is priced from",
+    [
+      nhlPeriodMarketKey("TOTAL", "FIRST_PERIOD"),
+      nhlPeriodMarketKey("MONEYLINE", "SECOND_PERIOD"),
+      nhlPeriodMarketKey("SPREAD", "THIRD_PERIOD"),
+      nhlPeriodMarketKey("TEAM_TOTAL", "FIRST_PERIOD"),
+      nhlPeriodMarketKey("TEAM_TOTAL", "SECOND_PERIOD"),
+      nhlPeriodMarketKey("TOTAL", "FULL_GAME"),
+      nhlPeriodMarketKey("MONEYLINE", "REGULATION"),
+    ],
+    ["totals_p1", "h2h_p2", "spreads_p3", "team_totals_p1", null, null, null]
+  );
+  const t1 = eventLineRowsFromBookmakers(fdNhl.bookmakers, "totals_p1");
+  expect("eventLineRowsFromBookmakers: a game total has no team", t1.map((r) => [r.playerName, r.side, r.point, r.price]), [["", "Over", 1.5, -122], ["", "Under", 1.5, -104]]);
+  reset();
+  const over15 = await findNhlPeriodPrice(wings, { betType: "TOTAL", period: "FIRST_PERIOD", team: null, side: "Over", point: 1.5 }, getOdds, deps);
+  expect("1P total: 'Red Wings over 1.5 1P' -> FanDuel's -122, one totals_p1 request", [priceOf(over15), calls.length, usage.map((u) => u.marketsRequested[0])], [{ price: -122, book: "fanduel" }, 1, ["totals_p1"]]);
+  const over05 = await findNhlPeriodPrice(wings, { betType: "TOTAL", period: "FIRST_PERIOD", team: null, side: "Over", point: 0.5 }, getOdds, deps);
+  expect("1P total: a number the main market doesn't hang -> no_exact_line, no second call", [over05, calls.length], [{ price: null, reason: "no_exact_line" }, 1]);
+  const ml2 = await findNhlPeriodPrice(wings, { betType: "MONEYLINE", period: "SECOND_PERIOD", team: "AWAY", side: null, point: null }, getOdds, deps);
+  expect("2P moneyline: Devils -> FanDuel's 2-way h2h_p2 -108", priceOf(ml2), { price: -108, book: "fanduel" });
+  const sp1 = await findNhlPeriodPrice(wings, { betType: "SPREAD", period: "FIRST_PERIOD", team: "HOME", side: null, point: -0.5 }, getOdds, deps);
+  expect("1P spread: Red Wings -0.5 -> FanDuel's +180", priceOf(sp1), { price: 180, book: "fanduel" });
+  const spWrong = await findNhlPeriodPrice(wings, { betType: "SPREAD", period: "FIRST_PERIOD", team: "HOME", side: null, point: 0.5 }, getOdds, deps);
+  expect("1P spread: Red Wings +0.5 (the other team's number) -> no price", spWrong.price, null);
+  const tt1 = await findNhlPeriodPrice(wings, { betType: "TEAM_TOTAL", period: "FIRST_PERIOD", team: "AWAY", side: "Under", point: 0.5 }, getOdds, deps);
+  expect("1P team total: Devils under 0.5 -> FanDuel's +120", priceOf(tt1), { price: 120, book: "fanduel" });
+  const noSide = await findNhlPeriodPrice(wings, { betType: "TOTAL", period: "FIRST_PERIOD", team: null, side: null, point: 1.5 }, getOdds, deps);
+  const callsBefore = calls.length;
+  expect("1P total with no over/under -> no price, nothing bought", [noSide, calls.length], [{ price: null, reason: null }, callsBefore]);
+  reset();
+  nowMs = Date.parse(TOMORROW) + 60_000;
+  const late = await findNhlPeriodPrice(wings, { betType: "TOTAL", period: "FIRST_PERIOD", team: null, side: "Over", point: 1.5 }, getOdds, deps);
+  expect("period bet on a started game buys nothing", [late, calls.length], [{ price: null, reason: null }, 0]);
 
   if (failures > 0) {
     console.log(`\n${failures} FAILURE(S)`);
