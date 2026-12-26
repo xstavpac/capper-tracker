@@ -7,6 +7,7 @@ import {
   dismissReviewItem,
   ensureGameChoices,
   resolveReviewItem,
+  resolveNewCapperReviewItems,
   resolveReviewItemOnGame,
   searchGamesForReviewItem,
   type ReviewSearchGame,
@@ -50,6 +51,51 @@ export async function resolveReviewItemAction(itemId: string, choiceId: string):
   const res = await resolveReviewItem(user.id, itemId, choiceId);
   if (!res.ok) return { ok: false, message: res.message };
   return { ok: true, pickLabel: await gradeIfStarted(user.id, res.pickId) };
+}
+
+// "Create capper" once for a new capper's waiting picks (lib/review-new-capper-groups.ts): one request creates the
+// capper and logs every pick. Picks on games that have started are graded in one pass afterwards (one read of the
+// logged picks, one grading run over their leagues), not once per pick.
+export type NewCapperAnswerResult =
+  | { ok: true; capperName: string; logged: { itemId: string; pickLabel?: string }[]; failed: { itemId: string; message: string }[] }
+  | { ok: false; message: string };
+
+export async function resolveNewCapperReviewItemsAction(itemIds: string[]): Promise<NewCapperAnswerResult> {
+  const user = await requireUser();
+  if (!Array.isArray(itemIds) || itemIds.some((id) => typeof id !== "string")) return { ok: false, message: "Bad request." };
+  const res = await resolveNewCapperReviewItems(user.id, itemIds);
+  if (!res.ok) return res;
+  const labels = new Map<string, string>();
+  if (res.logged.length > 0) {
+    const picks = await prisma.pick.findMany({
+      where: { id: { in: res.logged.map((l) => l.pickId) }, userId: user.id },
+      select: { id: true, betDetail: true, awayTeam: true, homeTeam: true, gameTime: true, sport: { select: { name: true } } },
+    });
+    const now = Date.now();
+    const started = new Set<string>();
+    for (const p of picks) {
+      labels.set(p.id, p.betDetail ?? p.awayTeam + " @ " + p.homeTeam);
+      const sportKey = LIVE_SPORTS.find((s) => s.label === p.sport.name)?.key;
+      if (sportKey && RESOLVABLE_SPORT_KEYS.includes(sportKey) && p.gameTime.getTime() <= now) started.add(sportKey);
+    }
+    if (started.size > 0) {
+      try {
+        const graded = await gradeUserPagePicks(user.id, Array.from(started));
+        if (graded > 0) {
+          revalidateUserPickCaches(user.id);
+          revalidateLivePulse(user.id);
+        }
+      } catch {
+        // Best effort: the grading cron picks it up.
+      }
+    }
+  }
+  return {
+    ok: true,
+    capperName: res.capperName,
+    logged: res.logged.map((l) => ({ itemId: l.itemId, ...(labels.has(l.pickId) ? { pickLabel: labels.get(l.pickId) } : {}) })),
+    failed: res.failed,
+  };
 }
 
 export async function dismissReviewItemAction(itemId: string): Promise<AnswerResult> {
