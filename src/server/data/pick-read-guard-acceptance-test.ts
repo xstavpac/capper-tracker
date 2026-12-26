@@ -50,6 +50,9 @@ const LEGACY_MODULES = [
 
 // One entry per findMany call, in source order.
 const ALLOWLIST: Record<string, string[]> = {
+  "src/server/actions/ingest-review.ts": [
+    "resolveNewCapperReviewItemsAction: id IN the picks one Create capper answer just logged (<= NEW_CAPPER_BATCH_MAX), 6 columns, for labels + one grading pass",
+  ],
   "src/server/data/bulk-import-core.ts": ["existingPicksWhere: the paste's cappers x sports x its gameTime span +- drift"],
   "src/server/data/backfill-pick-category.ts": ["keyset batches, take: batchSize", "keyset batches, take: batchSize (in a transaction)"],
   "src/server/data/backfill-ml-side.ts": ["keyset batches, take: batchSize (one-off CLI backfill, full-game moneylines with no mlFavoredSide)"],
