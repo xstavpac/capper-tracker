@@ -92,8 +92,9 @@ check("a stated price is never replaced by the feed's", resolvePickPrice({ odds:
   check("wiring: resolveGameAndOdds found", start >= 0 && end > start, true);
   check("wiring: its odds + oddsSource come from one resolvePickPrice(item, feedPrice) call", (resolver.match(/const \{ odds, oddsSource \} = resolvePickPrice\(item, feedPrice\);/g) ?? []).length, 1);
   check("wiring: nothing else in the resolver assigns odds", /(^|[^.\w])odds\s*=[^=]/m.test(resolver.replace("const { odds, oddsSource } = resolvePickPrice(item, feedPrice);", "")), false);
-  // The sixth is the NBA prop price (nba-prop-odds.ts).
-  check("wiring: six feed lookups set feedPrice", (resolver.match(/feedPrice = (\w+Price|nba\.price);/g) ?? []).length, 6);
+  // The sixth is the NBA prop price (nba-prop-odds.ts); the seventh is the NHL team total (nhl-event-odds.ts), and
+  // the NHL 3-way moneyline now reads threeWay.price (nhl-event-odds.ts findNhlThreeWayPrice).
+  check("wiring: seven feed lookups set feedPrice", (resolver.match(/feedPrice = (\w+Price|nba\.price|threeWay\.price|tt\.price);/g) ?? []).length, 7);
   check(
     "wiring: the import row carries oddsSource",
     /const row: DedupPickRow = \{[^}]*\bodds,\n\s*oddsSource,/.test(src) && /toInsert\.push\(row\);/.test(src),

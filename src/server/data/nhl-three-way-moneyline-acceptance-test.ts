@@ -239,11 +239,12 @@ async function main() {
   const storedAs = (i: number) => resolvePickPrice(items[i], preview.odds[i] ?? null);
   expect("pricing: every line without a stated price matched its game", items.filter((it, i) => !it.hasExplicitOdds && !preview.games[i]).length, 0);
 
-  expect("pricing: 3-way home -> the h2h_3_way home price, not the 2-way -125", storedAs(0), { odds: 140, oddsSource: "MARKET" });
-  expect("pricing: 3-way away -> the h2h_3_way away price, not the 2-way +105", storedAs(1), { odds: 140, oddsSource: "MARKET" });
-  expect("pricing: draw -> the h2h_3_way Draw price", storedAs(2), { odds: 300, oddsSource: "MARKET" });
-  expect("pricing: '60 min' wording prices the same way", storedAs(3), { odds: 140, oddsSource: "MARKET" });
+  expect("pricing: 3-way home -> FanDuel's h2h_3_way home price, not the 2-way -125 (nor DraftKings' +140)", storedAs(0), { odds: 130, oddsSource: "MARKET" });
+  expect("pricing: 3-way away -> FanDuel's h2h_3_way away price, not the 2-way +105", storedAs(1), { odds: 155, oddsSource: "MARKET" });
+  expect("pricing: draw -> FanDuel's h2h_3_way Draw price", storedAs(2), { odds: 330, oddsSource: "MARKET" });
+  expect("pricing: '60 min' wording prices the same way", storedAs(3), { odds: 130, oddsSource: "MARKET" });
   expect("pricing: plain 'Wild ML' is still the 2-way price", storedAs(4), { odds: -125, oddsSource: "MARKET" });
+  // No Odds API key in this test, so the on-demand h2h_3_way purchase (nhl-event-odds.ts) has nothing to buy with.
   expect("pricing: no h2h_3_way on the game -> DEFAULTED, never the 2-way price", storedAs(5), { odds: -110, oddsSource: "DEFAULTED" });
   expect("pricing: a draw with no h2h_3_way on the game -> DEFAULTED", storedAs(6), { odds: -110, oddsSource: "DEFAULTED" });
   expect("pricing: plain 'Bruins ML' on that same game is still the 2-way price", storedAs(7), { odds: -125, oddsSource: "MARKET" });

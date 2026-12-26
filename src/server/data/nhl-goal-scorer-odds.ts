@@ -104,13 +104,28 @@ export async function resolveAnytimeGoalOdds(
   return resolveAnytimeGoalOddsFromGame(oddsGame, playerName);
 }
 
+// Which books a 3-way price is read from, and in what order: FanDuel first (the book the Parlay Generator sends to),
+// then the rest in feed order - and DraftKings never. DraftKings' h2h_3_way in the Odds API feed does not price the
+// same bet as every other book: across the NHL snapshots from 2026-11-26 to 2026-12-26 (93 games), the side FanDuel
+// favored averaged -65 at DraftKings against -128 to -146 at the other six books, and sat at exactly -110 on games
+// where the rest were -118 to -145 (Panthers v Blues 12-21: DK -110, FD -130; Devils v Bruins 12-19: DK -110, FD
+// -145). DraftKings is usually first in feed order, so the old first-book rule stored that number on nearly every
+// regulation pick. Its 2-way h2h is in line with the other books and is not affected.
+export const THREE_WAY_EXCLUDED_BOOKS: ReadonlySet<string> = new Set(["draftkings"]);
+export const PREFERRED_BOOK = "fanduel";
+
+export function threeWayBookOrder<T extends { key: string }>(books: readonly T[]): T[] {
+  const usable = books.filter((b) => !THREE_WAY_EXCLUDED_BOOKS.has(b.key));
+  return [...usable.filter((b) => b.key === PREFERRED_BOOK), ...usable.filter((b) => b.key !== PREFERRED_BOOK)];
+}
+
 // 3-way moneyline price for one outcome: the home team, the away team, or the
-// draw. First bookmaker with a complete 3-way market (one that lists a "Draw")
-// wins. Read from h2h_3_way ONLY - the 2-way h2h price includes overtime and
-// the shootout and is never a substitute.
+// draw. Books in threeWayBookOrder; the first with a complete 3-way market (one
+// that lists a "Draw") wins. Read from h2h_3_way ONLY - the 2-way h2h price
+// includes overtime and the shootout and is never a substitute.
 export function resolveThreeWayOddsFromGame(game: OddsGame, side: "HOME" | "AWAY" | "DRAW"): number | null {
   const outcomeName = side === "HOME" ? game.homeTeam : side === "AWAY" ? game.awayTeam : "Draw";
-  for (const bookmaker of game.bookmakers) {
+  for (const bookmaker of threeWayBookOrder(game.bookmakers)) {
     const market = bookmaker.markets.find((m) => m.key === NHL_THREE_WAY_MARKET_KEY);
     if (!market || !market.outcomes.some((o) => o.name === "Draw")) continue;
     const outcome = market.outcomes.find((o) => o.name === outcomeName);

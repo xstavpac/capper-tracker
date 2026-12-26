@@ -35,14 +35,15 @@ import { slashOpponentMismatch } from "@/lib/slash-matchup";
 import type { AmbiguousOption } from "@/lib/parse-catalog";
 import { namedPickDay, tokenRequestDay, type LineRejectReason, type TokenDayRule } from "@/lib/ingest-line-outcome";
 import { resolvePropOdds, isNflOddsPropMarket } from "@/server/data/nfl-prop-odds";
-import { resolveAnytimeGoalOdds, resolveThreeWayOdds } from "@/server/data/nhl-goal-scorer-odds";
+import { resolveAnytimeGoalOdds } from "@/server/data/nhl-goal-scorer-odds";
+import { NHL_SPORT_KEY, findNhlTeamTotalPrice, findNhlThreeWayPrice } from "@/server/data/nhl-event-odds";
 import { findAltLinePrice } from "@/server/data/alt-line-odds";
 import { findNbaPropPrice, NBA_SPORT_KEY } from "@/server/data/nba-prop-odds";
 import { resolvePickPrice, postedOddsCapture, unpricedReasonFor, type OddsNullReason, type PickOddsSource, type PostedOddsCapture } from "@/lib/odds-source";
 import { createPricingOddsLoader, type PricingOddsLoader } from "@/server/data/fresh-odds";
 import { evImportFields } from "@/server/data/ev-check";
 import type { EvImportFields } from "@/lib/ev-stamp";
-import { extractLine, importLine, parsePlayerPropLine, parseAnyPlayerProp, isAnytimeTdPick } from "@/lib/bet-line";
+import { extractLine, importLine, parsePlayerPropLine, parseAnyPlayerProp, isAnytimeTdPick, totalSideFromText } from "@/lib/bet-line";
 import { nhlAnytimeGoalSide } from "@/lib/nhl-prop";
 import { normalizeNbaNPlus, parseNbaProp } from "@/lib/nba-prop";
 import { threeWayWording } from "@/lib/nhl-three-way";
@@ -330,8 +331,9 @@ async function lookupGame(
 // only want the matched game.
 //
 // buyPropOdds: an NBA player prop with no price of its own may buy its event's prop market from the Odds API
-// (nba-prop-odds.ts - once per event and market per 2 h, bounded wait). On for exactly the callers that turn on
-// altLines; off for the callers that only want the matched game.
+// (nba-prop-odds.ts - once per event and market per 2 h, bounded wait), and an NHL team total or a 3-way moneyline on
+// a later day's game its event's team_totals / h2h_3_way market the same way (nhl-event-odds.ts). On for exactly the
+// callers that turn on altLines; off for the callers that only want the matched game.
 //
 // Every caller matches by the day rule (odds.ts resolveTokenDayGameFromFeeds): the team's game on the day the line
 // names, else on the Eastern day it arrived (upcoming, live or final), else its next game. dayRule (the bot API's
@@ -777,9 +779,30 @@ async function resolveInLeague(
         // Priced from h2h_3_way and nothing else. The 2-way h2h price includes
         // overtime and the shootout - a different bet - so there is no
         // fallback to it: no 3-way price means the line keeps its own.
-        const threeWayPrice = pickedSide ? await resolveThreeWayOdds(liveSportKey, game, pickedSide, getOdds) : null;
-        if (threeWayPrice !== null) {
-          feedPrice = threeWayPrice;
+        // A game on a later day's slate has no h2h_3_way in the snapshot yet: its event's market is bought on demand
+        // (nhl-event-odds.ts), on the same switch as the NBA prop purchase.
+        if (pickedSide && liveSportKey === NHL_SPORT_KEY) {
+          const threeWay = await findNhlThreeWayPrice(game, pickedSide, getOdds, { buy: buyPropOdds });
+          if (threeWay.price !== null) {
+            feedPrice = threeWay.price;
+            if (threeWay.book !== null) pricedProp = { book: threeWay.book, capturedAt: threeWay.capturedAt };
+          } else {
+            propUnpricedReason = threeWay.reason;
+          }
+        }
+      } else if (priceFromFeed && item.betType === "TEAM_TOTAL" && liveSportKey === NHL_SPORT_KEY && item.period === "FULL_GAME") {
+        // The snapshot has no team-total market: the event's team_totals is bought on demand (nhl-event-odds.ts),
+        // priced at the pick's own team, side and exact line. No side or no line: no price, as before.
+        const ttSide = item.totalSide ?? (totalSideFromText(item.description) === "OVER" ? "over" : totalSideFromText(item.description) === "UNDER" ? "under" : undefined);
+        const ttLine = importLine(item.betType, item.description) ?? item.inferredLine ?? null;
+        if (buyPropOdds && (pickedSide === "HOME" || pickedSide === "AWAY") && ttSide && ttLine !== null) {
+          const tt = await findNhlTeamTotalPrice(game, { team: pickedSide, side: ttSide === "over" ? "Over" : "Under", point: ttLine }, getOdds);
+          if (tt.price !== null) {
+            feedPrice = tt.price;
+            pricedProp = { book: tt.book, capturedAt: tt.capturedAt };
+          } else {
+            propUnpricedReason = tt.reason;
+          }
         }
       } else if (priceFromFeed) {
         // A non-TOTAL bet is priced off the same side pickedSide captured
@@ -797,7 +820,8 @@ async function resolveInLeague(
             ? "away"
             : null;
 
-        // No real market exists for team totals in this app's cached odds
+        // NHL team totals are priced above (nhl-event-odds.ts). For every other
+        // league no team-total market exists in this app's cached odds
         // (getOddsForSport only fetches h2h/spreads/totals) - findMarketPrice
         // has no TEAM_TOTAL case and returns null for it, same as it already
         // does for NRFI, so this is a no-op price lookup rather than a real

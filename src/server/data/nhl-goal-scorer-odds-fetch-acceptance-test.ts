@@ -176,9 +176,9 @@ async function main() {
     true
   );
   expect(
-    "3-way: home / away / draw prices from the first bookmaker",
+    "3-way: home / away / draw prices from FanDuel, never DraftKings (first in this capture's feed order)",
     [resolveThreeWayOddsFromGame(live3Game, "HOME"), resolveThreeWayOddsFromGame(live3Game, "AWAY"), resolveThreeWayOddsFromGame(live3Game, "DRAW")],
-    [140, 140, 300]
+    [130, 155, 330]
   );
   const twoWayOnly: OddsGame = { ...live3Game, bookmakers: live3Game.bookmakers.map((b) => ({ ...b, markets: [twoWay] })) };
   expect(
@@ -193,7 +193,9 @@ async function main() {
       ...live3Game.bookmakers,
     ],
   };
-  expect("3-way: a market with no Draw outcome is not a 3-way market and is skipped", resolveThreeWayOddsFromGame(noDrawFirst, "HOME"), 140);
+  expect("3-way: a market with no Draw outcome is not a 3-way market and is skipped", resolveThreeWayOddsFromGame(noDrawFirst, "HOME"), 130);
+  const noFanDuel: OddsGame = { ...noDrawFirst, bookmakers: noDrawFirst.bookmakers.filter((b) => b.key !== "fanduel") };
+  expect("3-way: no FanDuel -> the next book in feed order that is not DraftKings (BetMGM +135)", resolveThreeWayOddsFromGame(noFanDuel, "HOME"), 135);
 
   // =====================================================================
   // 2. nhlGamesNeedingGoalScorerOdds - the 24-hour window
