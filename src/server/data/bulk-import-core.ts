@@ -40,6 +40,7 @@ import { NHL_SPORT_KEY, findNhlPeriodPrice, findNhlThreeWayPrice, nhlPeriodMarke
 import { findTeamTotalPrice, teamTotalMarkets } from "@/server/data/team-total-odds";
 import { findAltLinePoint } from "@/server/data/alt-line-odds";
 import { findNbaPropPrice, NBA_SPORT_KEY } from "@/server/data/nba-prop-odds";
+import { findNflPropPrice, isNflPricedPropMarket, NFL_SPORT_KEY } from "@/server/data/nfl-prop-event-odds";
 import { resolvePickPrice, postedOddsCapture, unpricedReasonFor, type OddsNullReason, type PickOddsSource, type PostedOddsCapture } from "@/lib/odds-source";
 import { createPricingOddsLoader, type PricingOddsLoader } from "@/server/data/fresh-odds";
 import { evImportFields } from "@/server/data/ev-check";
@@ -334,8 +335,9 @@ async function lookupGame(
 // buyPropOdds: an NBA player prop with no price of its own may buy its event's prop market from the Odds API
 // (nba-prop-odds.ts - once per event and market per 2 h, bounded wait), an NHL 3-way moneyline on a later day's game
 // its event's h2h_3_way market the same way (nhl-event-odds.ts), and a team total its event's team_totals market
-// (team-total-odds.ts). On for exactly the callers that turn on altLines; off for the callers that only want the
-// matched game.
+// (team-total-odds.ts), and an NFL or NBA prop listed at another number its market's alternate ladder (nfl-prop-event-odds.ts,
+// nba-prop-odds.ts), as well as an NFL stat the day's snapshot doesn't carry its main market. On for exactly the callers
+// that turn on altLines; off for the callers that only want the matched game.
 //
 // Every caller matches by the day rule (odds.ts resolveTokenDayGameFromFeeds): the team's game on the day the line
 // names, else on the Eastern day it arrived (upcoming, live or final), else its next game. dayRule (the bot API's
@@ -754,6 +756,27 @@ async function resolveInLeague(
               } else {
                 propUnpricedReason = nba.reason;
               }
+            }
+          }
+        } else if (liveSportKey === NFL_SPORT_KEY && parsedProp && parsedLine && isNflPricedPropMarket(parsedProp.propMarket)) {
+          // NFL Over/Under props: the day's snapshot at the exact line, then - on the same switch as the NBA prop
+          // purchase - the stat's main market for a stat the snapshot doesn't carry, and the alternate ladder for a
+          // player listed at another number (nfl-prop-event-odds.ts). The capper's team nickname is stripped from the
+          // player name first, as below.
+          const playerName = stripTeamNamesFromPlayerName(parsedProp.playerName, [game.homeTeam, game.awayTeam], item.sportName);
+          if (playerName) {
+            const nfl = await findNflPropPrice(
+              game,
+              { playerName, propMarket: parsedProp.propMarket, side: parsedLine.direction === "OVER" ? "Over" : "Under", point: parsedLine.line },
+              getOdds,
+              { buy: buyPropOdds }
+            );
+            if (nfl.price !== null) {
+              feedPrice = nfl.price;
+              if (nfl.capturedAt !== null) pricedProp = { book: nfl.book, capturedAt: nfl.capturedAt };
+              else snapshotBook = nfl.book;
+            } else {
+              propUnpricedReason = nfl.reason;
             }
           }
         } else if (parsedProp && parsedLine && isNflOddsPropMarket(parsedProp.propMarket)) {

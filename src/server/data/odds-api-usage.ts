@@ -35,7 +35,7 @@ import type { OddsApiCredits } from "@/server/data/odds";
 //   team-total-odds - one team_totals / alternate_team_totals market (or its _h1) for one event, bought at import
 //     (team-total-odds.ts)
 //   live-prices - one league's in-play FanDuel h2h/spreads/totals for the Parlay Generator (live-prices.ts)
-export type OddsApiCaller = "odds-seed" | "odds-backfill" | "nfl-prop-odds" | "nhl-goal-scorer-odds" | "alt-lines" | "fanduel-link" | "hybrid-ladders" | "import-fresh" | "nba-prop-odds" | "nhl-event-odds" | "team-total-odds" | "live-prices" | "ev-check" | "ev-check-alt";
+export type OddsApiCaller = "odds-seed" | "odds-backfill" | "nfl-prop-odds" | "nhl-goal-scorer-odds" | "alt-lines" | "fanduel-link" | "hybrid-ladders" | "import-fresh" | "nba-prop-odds" | "nhl-event-odds" | "team-total-odds" | "alt-prop-odds" | "live-prices" | "ev-check" | "ev-check-alt";
 
 export const CREDIT_WARN_THRESHOLD = 0.7;
 export const CREDIT_ALERT_THRESHOLD = 0.85;
