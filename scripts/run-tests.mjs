@@ -82,6 +82,7 @@ const NEEDS_DB = new Set([
 const PURE_DESPITE_PRISMA_IMPORT = new Set([
   "src/server/data/duplicate-db-match-acceptance-test.ts",
   "src/server/data/nba-prop-odds-import-acceptance-test.ts",
+  "src/server/data/alt-line-odds-on-demand-acceptance-test.ts",
   "src/server/data/league-line-fit-import-acceptance-test.ts",
   "src/server/data/vs-opponent-side-import-acceptance-test.ts",
   "src/server/data/leading-matchup-side-acceptance-test.ts",
@@ -177,9 +178,25 @@ for (const rel of files) {
 
   // server-only-stub: the guarded server data modules import "server-only", which throws outside a
   // React Server build (see that file).
-  const res = spawnSync(process.execPath, ["--require", "./scripts/server-only-stub.cjs", "--import", "tsx", rel], { cwd: repoRoot, stdio: "inherit", env: testEnv });
+  // Output is piped (and echoed) so a suite that printed a failing check can't pass by exiting 0 anyway: a promise
+  // that never settles drains Node's event loop and exits 0 with the rest of the suite unrun
+  // (alt-line-odds-on-demand-acceptance-test.ts did this from 2026-12 until it was fixed).
+  const res = spawnSync(process.execPath, ["--require", "./scripts/server-only-stub.cjs", "--import", "tsx", rel], {
+    cwd: repoRoot,
+    stdio: ["inherit", "pipe", "pipe"],
+    env: testEnv,
+    maxBuffer: 256 * 1024 * 1024,
+  });
+  if (res.stdout) process.stdout.write(res.stdout);
+  if (res.stderr) process.stderr.write(res.stderr);
   if (res.error) {
     console.log(`FAIL (could not launch: ${res.error.message})  ${rel}\n`);
+    failed++;
+    continue;
+  }
+  const printedFail = res.status === 0 && /^\s*(?:\u274c\s*)?FAIL\b/m.test(String(res.stdout ?? ""));
+  if (printedFail) {
+    console.log(`FAIL (printed a FAIL line but exited 0)  ${rel}\n`);
     failed++;
     continue;
   }
