@@ -1,4 +1,5 @@
-// "Needs review" asks once per new capper (2026-12-26, lib/review-new-capper-groups.ts). Two halves:
+// "Needs review" asks a capper question once per posted name (2026-12-26 new names, 2026-12-27 near-miss names,
+// lib/review-new-capper-groups.ts). Two halves:
 //   1. The grouping, pure: two or more rows that only ask to create the same capper become one entry where the first
 //      row was; a single such row, a near-miss name ("same as X?"), a player question for a new capper, and a row with
 //      no playable choice keep their own rows; names that the capper insert treats as one capper group together.
@@ -9,7 +10,7 @@
 //   node --require ./scripts/server-only-stub.cjs --import tsx src/components/import/review-queue-new-capper-acceptance-test.ts
 import { JSDOM } from "jsdom";
 import type { ReviewCard, ReviewCardChoice } from "@/server/data/ingest-review-queue";
-import { groupNewCapperCards, newCapperKey, newCapperOnlyName } from "@/lib/review-new-capper-groups";
+import { capperOnlyQuestion, groupCapperQuestionCards, newCapperKey, newCapperOnlyName } from "@/lib/review-new-capper-groups";
 
 let failures = 0;
 function check(label: string, pass: boolean, detail = "") {
@@ -46,6 +47,22 @@ const sauce: ReviewCard = {
   ],
 };
 
+const fuzzy = (id: string, lineText: string, typed = "Pixks4Dayzzz", suggestion = "Picks4Dayzzz", extra: Partial<ReviewCard> = {}): ReviewCard => ({
+  id,
+  ...base,
+  capperName: typed,
+  lineText,
+  questionType: "CAPPER_FUZZY",
+  choices: [
+    choice({ id: "use-suggestion", label: `Use existing capper "${suggestion}"`, capperName: suggestion }),
+    choice({ id: "new-capper", label: `New capper "${typed}"`, capperName: typed }),
+  ],
+  ...extra,
+});
+const PIXKS = ["New York Jets ML 2u", "Baltimore Ravens -3 2u", "Las Vegas Raiders -2.5 2u", "Kansas City Chiefs +3 2u", "Houston Rockets -16 2u", "Onyeka Okongwu over 15.5 points 2u"].map((t, i) =>
+  fuzzy("p" + (i + 1), t)
+);
+
 // ---- 1 · The grouping ---------------------------------------------------------------------------
 eq("new-capper-only row: its name", newCapperOnlyName(tony1), "Tony George");
 eq(
@@ -60,17 +77,31 @@ eq(
 );
 eq("names the insert treats as one capper share a key", [newCapperKey("Tony George"), newCapperKey(" tony-george "), newCapperKey("TonyGeorge")], ["tonygeorge", "tonygeorge", "tonygeorge"]);
 
-const entries = groupNewCapperCards([tony1, sauce, tony2]);
+const label = (e: ReturnType<typeof groupCapperQuestionCards>[number]) =>
+  e.kind === "card" ? "card:" + e.card.id : "group:" + e.question.typed + ":" + e.cards.map((c) => c.id).join(",");
+const entries = groupCapperQuestionCards([tony1, sauce, tony2]);
 eq(
   "Tony's two rows become one entry where the first was; Sauce keeps his row",
-  entries.map((e) => (e.kind === "card" ? "card:" + e.card.id : "group:" + e.capperName + ":" + e.cards.map((c) => c.id).join(","))),
+  entries.map(label),
   ["group:Tony George:t1,t2", "card:s1"]
 );
-eq("a single new-capper row stays a plain row", groupNewCapperCards([tony1, sauce]).map((e) => e.kind), ["card", "card"]);
+eq("a single new-capper row stays a plain row", groupCapperQuestionCards([tony1, sauce]).map((e) => e.kind), ["card", "card"]);
 eq(
   "different new cappers: one group each",
-  groupNewCapperCards([tony1, newCapper("a1", "Ace", "Bills ML"), tony2, newCapper("a2", "Ace", "Jets ML")]).map((e) => (e.kind === "newCapper" ? e.capperName + ":" + e.cards.length : "card")),
+  groupCapperQuestionCards([tony1, newCapper("a1", "Ace", "Bills ML"), tony2, newCapper("a2", "Ace", "Jets ML")]).map((e) => (e.kind === "capperGroup" ? e.question.typed + ":" + e.cards.length : "card")),
   ["Tony George:2", "Ace:2"]
+);
+eq("near-miss row: its question names both spellings", capperOnlyQuestion(PIXKS[0]), { kind: "same", typed: "Pixks4Dayzzz", suggestion: "Picks4Dayzzz" });
+eq("the screenshot's six Pixks4Dayzzz rows: one group", groupCapperQuestionCards(PIXKS).map(label), ["group:Pixks4Dayzzz:p1,p2,p3,p4,p5,p6"]);
+eq(
+  "near-miss rows group by both names; a new-name row with the same typed name is its own question",
+  groupCapperQuestionCards([PIXKS[0], fuzzy("o1", "Bills ML", "Pixks4Dayzzz", "Other Guy"), PIXKS[1], fuzzy("o2", "Jets ML", "Pixks4Dayzzz", "Other Guy"), newCapper("n1", "Pixks4Dayzzz", "Rams ML")]).map(label),
+  ["group:Pixks4Dayzzz:p1,p2", "group:Pixks4Dayzzz:o1,o2", "card:n1"]
+);
+eq(
+  "a near-miss row whose pick could not be stored keeps its own row",
+  groupCapperQuestionCards([PIXKS[0], PIXKS[1], fuzzy("x", "Bills ML", "Pixks4Dayzzz", "Picks4Dayzzz", { choices: PIXKS[0].choices.map((c) => ({ ...c, playable: false })) })]).map(label),
+  ["group:Pixks4Dayzzz:p1,p2", "card:x"]
 );
 
 // ---- 2 · The queue ------------------------------------------------------------------------------
@@ -84,11 +115,11 @@ stub("../../server/actions/ingest-review", {
     calls.push("resolve:" + id + ":" + choiceId);
     return { ok: true };
   },
-  resolveNewCapperReviewItemsAction: async (ids: string[]) => {
-    calls.push("create:" + ids.join(","));
+  resolveCapperReviewItemsAction: async (ids: string[], choiceId: string) => {
+    calls.push(choiceId + ":" + ids.join(","));
     return {
       ok: true,
-      capperName: "Tony George",
+      capperName: ids[0].startsWith("p") ? (choiceId === "use-suggestion" ? "Picks4Dayzzz" : "Pixks4Dayzzz") : "Tony George",
       logged: ids.map((id) => ({ itemId: id, pickLabel: id === "t1" ? "Hockenson o4.5 rec" : "Hockenson ATD" })),
       failed: [],
     };
@@ -156,7 +187,7 @@ async function main() {
   check("every button is a 44px touch target", Array.from(el.querySelectorAll("button")).every((b) => b.className.includes("min-h-[44px]") || b.className.includes("h-11")));
 
   await click(createChips(el)[0]);
-  eq("one click: one request with both item ids", calls, ["create:t1,t2"]);
+  eq("one click: one request with both item ids", calls, ["new-capper:t1,t2"]);
   check("...both picks gone, Sauce left", rows(el).length === 1 && rows(el)[0].textContent!.includes("Mason over 44.5"));
   check("...one confirmation naming the capper and both picks", el.textContent!.includes("Created Tony George and logged 2 picks: Hockenson o4.5 rec; Hockenson ATD."));
   check("...count down to 1", el.querySelector("header")!.textContent!.includes("1 pick waiting"));
@@ -169,6 +200,17 @@ async function main() {
   check("the last Tony pick is a plain row with its own Create capper chip", rows(el2).length === 1 && rows(el2)[0].textContent!.includes(tony1.lineText) && createChips(el2).length === 1);
   await click(createChips(el2)[0]);
   eq("its chip answers that one row as before", calls[1], "resolve:t1:new-capper");
+
+  // (c) The screenshot's six near-miss rows: one row, both answers, one click logs all six under the saved capper.
+  calls.length = 0;
+  const el3 = await mount(PIXKS);
+  eq("six near-miss rows show as one row", rows(el3).length, 1);
+  const chips3 = Array.from(rows(el3)[0].querySelectorAll("button")).filter((b) => b.getAttribute("aria-label") !== "Dismiss pick");
+  eq("its answers: Use existing / New capper, once", chips3.map((b) => b.textContent), ['Use existing capper "Picks4Dayzzz"', 'New capper "Pixks4Dayzzz"']);
+  check("it asks the question once and lists all six picks", rows(el3)[0].textContent!.includes('New capper name - same as "Picks4Dayzzz"?') && rows(el3)[0].querySelectorAll('[role="listitem"]').length === 6);
+  await click(chips3[0]);
+  eq("Use existing: one request with all six ids", calls, ["use-suggestion:p1,p2,p3,p4,p5,p6"]);
+  check("...all six gone, one confirmation for the saved capper", rows(el3).length === 0 && el3.textContent!.includes("Logged 6 picks for Picks4Dayzzz:"));
 
   console.log(failures === 0 ? "\nALL PASS" : `\n${failures} FAILURE(S)`);
   process.exit(failures === 0 ? 0 : 1);

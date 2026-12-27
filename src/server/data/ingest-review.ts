@@ -34,7 +34,13 @@ import { candidateToScoreGame, LIVE_SPORTS, searchLeagueGames, RESOLVABLE_SPORT_
 import { addDaysToDateKey, easternDateKey } from "@/lib/dates";
 import type { TokenDayRule } from "@/lib/ingest-line-outcome";
 import { acceptedPickFromRow, acceptedResult, type ApiAcceptedPick } from "@/lib/api-pick-result";
-import { NEW_CAPPER_CHOICE_ID, newCapperKey } from "@/lib/review-new-capper-groups";
+import {
+  capperOnlyQuestionOf,
+  capperQuestionKey,
+  NEW_CAPPER_CHOICE_ID,
+  USE_SUGGESTION_CHOICE_ID,
+  type CapperGroupChoiceId,
+} from "@/lib/review-new-capper-groups";
 import type { IngestQuestionType, Prisma } from "@prisma/client";
 
 export type ReviewItemDraft = {
@@ -187,20 +193,22 @@ export async function resolveReviewItem(userId: string, itemId: string, choiceId
   return insertReviewPick(userId, { ...item, options: item.options }, choice.pick, choice.capperName, choice.id);
 }
 
-// One "Create capper" answer for every waiting row of the same new capper (lib/review-new-capper-groups.ts): the
-// items are read in one query, each is checked to ask only that capper's name, then each pick is logged through the
-// same claim + duplicate- and limit-checked insert as a single answer (insertReviewPick), one after another, so the
-// first insert creates the capper (findOrCreateCapper) and the rest find it. Every pick is filed under the group's
-// one spelling. A row that is refused (already answered, a duplicate, the plan limit) is reported and stays as it
-// was; the others are still logged.
-export type NewCapperBatchResult =
+// One capper answer for every waiting row that asks the same capper question (lib/review-new-capper-groups.ts): a
+// brand-new name ("Create capper") or a near-miss name ("Use existing capper" / "New capper"). The items are read in
+// one query, each is checked to ask exactly the first one's question, then each pick is logged through the same
+// claim + duplicate- and limit-checked insert as a single answer (insertReviewPick), one after another, so a new
+// capper is created by the first insert (findOrCreateCapper) and found by the rest. The name-pair answer is recorded
+// once. Every pick is filed under the chosen choice's one spelling. A row that is refused (already answered, a
+// duplicate, the plan limit) is reported and stays as it was; the others are still logged.
+export type CapperBatchResult =
   | { ok: false; message: string }
   | { ok: true; capperName: string; logged: { itemId: string; pickId: string }[]; failed: { itemId: string; message: string }[] };
 
-export const NEW_CAPPER_BATCH_MAX = 50;
+export const CAPPER_BATCH_MAX = 50;
 
-export async function resolveNewCapperReviewItems(userId: string, itemIds: readonly string[]): Promise<NewCapperBatchResult> {
-  const ids = Array.from(new Set(itemIds.filter((id) => typeof id === "string" && id.length > 0))).slice(0, NEW_CAPPER_BATCH_MAX);
+export async function resolveCapperReviewItems(userId: string, itemIds: readonly string[], choiceId: CapperGroupChoiceId): Promise<CapperBatchResult> {
+  if (choiceId !== NEW_CAPPER_CHOICE_ID && choiceId !== USE_SUGGESTION_CHOICE_ID) return { ok: false, message: "That is not one of these picks' choices." };
+  const ids = Array.from(new Set(itemIds.filter((id) => typeof id === "string" && id.length > 0))).slice(0, CAPPER_BATCH_MAX);
   if (ids.length === 0) return { ok: false, message: "No picks to log." };
   const items = await prisma.ingestReviewItem.findMany({
     where: { id: { in: ids }, userId },
@@ -209,6 +217,7 @@ export async function resolveNewCapperReviewItems(userId: string, itemIds: reado
   const byId = new Map(items.map((i) => [i.id, i]));
   let groupKey: string | null = null;
   let capperName = "";
+  let decisionRecorded = false;
   const logged: { itemId: string; pickId: string }[] = [];
   const failed: { itemId: string; message: string }[] = [];
   for (const id of ids) {
@@ -222,27 +231,31 @@ export async function resolveNewCapperReviewItems(userId: string, itemIds: reado
       continue;
     }
     const options = isReviewOptions(item.options) ? item.options : null;
-    const only = options && options.choices.length === 1 ? options.choices[0] : null;
-    const name = only && only.id === NEW_CAPPER_CHOICE_ID ? (only.capperName ?? "").trim() : "";
-    if (!options || !only || item.questionType !== "CAPPER_FUZZY" || !name) {
+    const question = options
+      ? capperOnlyQuestionOf(
+          item.questionType,
+          options.choices.map((c) => ({ id: c.id, capperName: c.capperName, playable: !!c.pick }))
+        )
+      : null;
+    const choice = options?.choices.find((c) => c.id === choiceId);
+    const chosenName = (choice?.capperName ?? "").trim();
+    if (!options || !question || !choice || !choice.pick || !chosenName) {
       failed.push({ itemId: id, message: "This pick asks something else." });
       continue;
     }
-    if (!only.pick) {
-      failed.push({ itemId: id, message: only.unmatched ?? "No game was matched for this pick." });
-      continue;
-    }
-    const key = newCapperKey(name);
+    const key = capperQuestionKey(question);
     if (groupKey === null) {
       groupKey = key;
-      capperName = name;
+      capperName = chosenName;
     } else if (key !== groupKey) {
-      failed.push({ itemId: id, message: "This pick is for another capper." });
+      failed.push({ itemId: id, message: "This pick asks about another capper." });
       continue;
     }
-    const res = await insertReviewPick(userId, { ...item, options }, only.pick, capperName, only.id);
-    if (res.ok) logged.push({ itemId: id, pickId: res.pickId });
-    else failed.push({ itemId: id, message: res.message });
+    const res = await insertReviewPick(userId, { ...item, options }, choice.pick, capperName, choice.id, { recordNameDecision: !decisionRecorded });
+    if (res.ok) {
+      decisionRecorded = true;
+      logged.push({ itemId: id, pickId: res.pickId });
+    } else failed.push({ itemId: id, message: res.message });
   }
   if (groupKey === null) return { ok: false, message: failed[0]?.message ?? "No picks to log." };
   return { ok: true, capperName, logged, failed };
@@ -263,7 +276,8 @@ async function insertReviewPick(
   item: ReviewItemForInsert,
   pick: StoredPick,
   capperName: string | undefined,
-  choiceId: string
+  choiceId: string,
+  { recordNameDecision = true }: { recordNameDecision?: boolean } = {}
 ): Promise<ReviewResult> {
   const itemId = item.id;
   const claimed = await prisma.ingestReviewItem.updateMany({
@@ -293,7 +307,7 @@ async function insertReviewPick(
   }
   const pickId = result.created[0].id;
   // A capper name-pair answer is remembered so the same pair is not asked again. Best effort: the pick is already saved.
-  if (item.questionType === "CAPPER_FUZZY") {
+  if (item.questionType === "CAPPER_FUZZY" && recordNameDecision) {
     const existing = item.options.choices.find((c) => c.id === "use-suggestion")?.capperName;
     const typed = item.options.choices.find((c) => c.id === "new-capper")?.capperName;
     if (existing && typed) await recordCapperNameDecision(userId, typed, existing, choiceId === "use-suggestion" ? "SAME" : "DIFFERENT").catch(() => undefined);

@@ -7,7 +7,7 @@ import {
   dismissReviewItem,
   ensureGameChoices,
   resolveReviewItem,
-  resolveNewCapperReviewItems,
+  resolveCapperReviewItems,
   resolveReviewItemOnGame,
   searchGamesForReviewItem,
   type ReviewSearchGame,
@@ -53,17 +53,18 @@ export async function resolveReviewItemAction(itemId: string, choiceId: string):
   return { ok: true, pickLabel: await gradeIfStarted(user.id, res.pickId) };
 }
 
-// "Create capper" once for a new capper's waiting picks (lib/review-new-capper-groups.ts): one request creates the
-// capper and logs every pick. Picks on games that have started are graded in one pass afterwards (one read of the
-// logged picks, one grading run over their leagues), not once per pick.
-export type NewCapperAnswerResult =
+// One capper answer for every waiting pick that asks the same capper question (lib/review-new-capper-groups.ts): one
+// request logs every pick ("Create capper", "Use existing capper" or "New capper"). Picks on games that have started
+// are graded in one pass afterwards (one read of the logged picks, one grading run over their leagues), not per pick.
+export type CapperGroupAnswerResult =
   | { ok: true; capperName: string; logged: { itemId: string; pickLabel?: string }[]; failed: { itemId: string; message: string }[] }
   | { ok: false; message: string };
 
-export async function resolveNewCapperReviewItemsAction(itemIds: string[]): Promise<NewCapperAnswerResult> {
+export async function resolveCapperReviewItemsAction(itemIds: string[], choiceId: string): Promise<CapperGroupAnswerResult> {
   const user = await requireUser();
   if (!Array.isArray(itemIds) || itemIds.some((id) => typeof id !== "string")) return { ok: false, message: "Bad request." };
-  const res = await resolveNewCapperReviewItems(user.id, itemIds);
+  if (choiceId !== "new-capper" && choiceId !== "use-suggestion") return { ok: false, message: "Bad request." };
+  const res = await resolveCapperReviewItems(user.id, itemIds, choiceId);
   if (!res.ok) return res;
   const labels = new Map<string, string>();
   if (res.logged.length > 0) {

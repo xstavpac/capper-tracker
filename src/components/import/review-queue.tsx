@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import {
   dismissReviewItemAction,
   ensureGameChoicesAction,
-  resolveNewCapperReviewItemsAction,
+  resolveCapperReviewItemsAction,
   resolveReviewItemAction,
   resolveReviewItemOnGameAction,
   searchReviewGamesAction,
@@ -16,7 +16,7 @@ import type { ReviewSearchGame } from "@/server/data/ingest-review";
 import { playerLineIsNearMiss } from "@/lib/ingest-review-options";
 import { candidateLabel, gameChipDay, gameChipOpponent, gameChipStatus, gameIssueText } from "@/lib/review-card-labels";
 import { playerQuestionShort } from "@/components/import/review-question-ui";
-import { groupNewCapperCards } from "@/lib/review-new-capper-groups";
+import { groupCapperQuestionCards, NEW_CAPPER_CHOICE_ID, USE_SUGGESTION_CHOICE_ID, type CapperGroupChoiceId, type CapperOnlyQuestion } from "@/lib/review-new-capper-groups";
 
 // "Needs review" on the Catalog Import page: the picks the unattended Telegram ingest and bot API tokens parked
 // instead of guessing, and the ones left unanswered on a screenshot import - as compact inbox rows (2026-12-02):
@@ -24,9 +24,10 @@ import { groupNewCapperCards } from "@/lib/review-new-capper-groups";
 //   middle - "LOG TO": one chip per answer; a game question shows the team's games (best match first, highlighted)
 //            plus "Other game…" (an inline search). One click logs the pick and removes the row.
 //   right  - dismiss (X)
-// A new capper with two or more waiting picks gets one row (2026-12-26, lib/review-new-capper-groups.ts): the
-// capper's name, one "Create capper" chip that creates it and logs every pick in one request, and the picks listed
-// under it, each with its own X. A pick that asks something else (which player, which game) keeps its own row.
+// A capper question asked by two or more waiting picks gets one row (2026-12-26, lib/review-new-capper-groups.ts):
+// a new name ("Create capper") or a near-miss name ("same as X?" - Use existing / New capper). The row names the
+// posted capper, its chips each log every pick in one request, and the picks are listed under it, each with its own
+// X. A pick that asks something else (which player, which game) keeps its own row.
 // Times are the viewer's own, so they appear after mount. Renders nothing when there is nothing pending and nothing
 // just answered. Answering refreshes the layout so the sidebar badge (same pending count) follows.
 
@@ -142,7 +143,7 @@ export function ReviewQueue({ initialCards }: { initialCards: ReviewCard[] }) {
     }
   }
 
-  async function createCapperFor(group: { key: string; capperName: string; cards: ReviewCard[] }) {
+  async function answerCapperGroup(group: { key: string; question: CapperOnlyQuestion; cards: ReviewCard[] }, choiceId: CapperGroupChoiceId) {
     if (busy) return;
     const errKey = "group:" + group.key;
     setBusy(errKey);
@@ -153,7 +154,10 @@ export function ReviewQueue({ initialCards }: { initialCards: ReviewCard[] }) {
       return next;
     });
     try {
-      const res = await resolveNewCapperReviewItemsAction(group.cards.map((c) => c.id));
+      const res = await resolveCapperReviewItemsAction(
+        group.cards.map((c) => c.id),
+        choiceId
+      );
       if (!res.ok) {
         setErrors((prev) => ({ ...prev, [errKey]: res.message }));
         return;
@@ -169,7 +173,14 @@ export function ReviewQueue({ initialCards }: { initialCards: ReviewCard[] }) {
         });
         setConfirmations((prev) => [
           ...prev,
-          { key: res.logged[0].itemId, text: "Created " + res.capperName + " and logged " + n + (n === 1 ? " pick: " : " picks: ") + labels.join("; ") + "." },
+          {
+            key: res.logged[0].itemId,
+            text:
+              (choiceId === USE_SUGGESTION_CHOICE_ID ? "Logged " + n + (n === 1 ? " pick" : " picks") + " for " + res.capperName : "Created " + res.capperName + " and logged " + n + (n === 1 ? " pick" : " picks")) +
+              ": " +
+              labels.join("; ") +
+              ".",
+          },
         ]);
         startTransition(() => router.refresh());
       }
@@ -218,17 +229,17 @@ export function ReviewQueue({ initialCards }: { initialCards: ReviewCard[] }) {
       </div>
 
       <ul className="divide-y divide-[#EEF0F5] dark:divide-white/10">
-        {groupNewCapperCards(cards).map((entry) => {
-          if (entry.kind === "newCapper") {
+        {groupCapperQuestionCards(cards).map((entry) => {
+          if (entry.kind === "capperGroup") {
             return (
-              <NewCapperGroupRow
+              <CapperGroupRow
                 key={"group:" + entry.key}
                 group={entry}
                 local={local}
                 disabled={busy !== null}
                 error={errors["group:" + entry.key]}
                 pickErrors={errors}
-                onCreate={() => createCapperFor(entry)}
+                onAnswer={(choiceId) => answerCapperGroup(entry, choiceId)}
                 onDismiss={(card) => answer(card, () => dismissReviewItemAction(card.id), () => "Dismissed: " + card.lineText)}
               />
             );
@@ -281,44 +292,57 @@ function DismissButton({ disabled, onClick, label = "Dismiss pick" }: { disabled
   );
 }
 
-// One row for a new capper's waiting picks: who, one "Create capper" chip for all of them, then each pick with its X.
-function NewCapperGroupRow({
+// One row for every waiting pick that asks the same capper question: who, the answer chips (each logs all of them),
+// then each pick with its X.
+function CapperGroupRow({
   group,
   local,
   disabled,
   error,
   pickErrors,
-  onCreate,
+  onAnswer,
   onDismiss,
 }: {
-  group: { key: string; capperName: string; cards: ReviewCard[] };
+  group: { key: string; question: CapperOnlyQuestion; cards: ReviewCard[] };
   local: boolean;
   disabled: boolean;
   error?: string;
   pickErrors: Record<string, string>;
-  onCreate: () => void;
+  onAnswer: (choiceId: CapperGroupChoiceId) => void;
   onDismiss: (card: ReviewCard) => void;
 }) {
   const n = group.cards.length;
+  const q = group.question;
+  const answers: { id: CapperGroupChoiceId; label: string }[] =
+    q.kind === "new"
+      ? [{ id: NEW_CAPPER_CHOICE_ID, label: 'Create capper "' + q.typed + '"' }]
+      : [
+          { id: USE_SUGGESTION_CHOICE_ID, label: 'Use existing capper "' + q.suggestion + '"' },
+          { id: NEW_CAPPER_CHOICE_ID, label: 'New capper "' + q.typed + '"' },
+        ];
   return (
     <li id={"review-group-" + group.key} tabIndex={-1} className="px-5 py-3.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500">
       <div className="grid grid-cols-1 gap-y-2.5 md:grid-cols-[260px_minmax(0,1fr)] md:gap-x-5">
         {/* LEFT: the capper */}
         <div className="min-w-0">
-          <div className="break-words text-[14px] font-semibold text-foreground">{group.capperName}</div>
+          <div className="break-words text-[14px] font-semibold text-foreground">{q.typed}</div>
           <div className="mt-0.5 text-xs text-muted-foreground">{n} picks waiting</div>
-          <div className="mt-1 text-xs font-medium text-amber-700 dark:text-amber-300">New capper name</div>
+          <div className="mt-1 text-xs font-medium text-amber-700 dark:text-amber-300">
+            {q.kind === "new" ? "New capper name" : 'New capper name - same as "' + q.suggestion + '"?'}
+          </div>
         </div>
 
         {/* MIDDLE: one answer for every pick */}
         <div className="min-w-0">
           <div className="mb-1.5 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">Log to</div>
           <div className="flex flex-wrap gap-2">
-            <button type="button" disabled={disabled} onClick={onCreate} className={PLAIN_CHIP} aria-label={'Create capper "' + group.capperName + '" and log all ' + n + " picks"}>
-              Create capper &quot;{group.capperName}&quot;
-            </button>
+            {answers.map((a) => (
+              <button key={a.id} type="button" disabled={disabled} onClick={() => onAnswer(a.id)} className={PLAIN_CHIP} aria-label={a.label + " and log all " + n + " picks"}>
+                {a.label}
+              </button>
+            ))}
           </div>
-          <div className="mt-1.5 text-xs text-muted-foreground">Logs all {n} picks below.</div>
+          <div className="mt-1.5 text-xs text-muted-foreground">{answers.length > 1 ? "Either answer logs" : "Logs"} all {n} picks below.</div>
           {error && (
             <div role="alert" className="mt-1.5 text-xs font-medium text-red-700 dark:text-red-300">
               {error}
