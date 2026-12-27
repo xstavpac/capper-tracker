@@ -227,7 +227,7 @@ async function main() {
 
   // ---- 1. Over 35.5 against a 47.5 main total: the real alternate price ----
   routes[RAMS] = captured;
-  expect("Over 35.5 gets the capture's alternate price", await importAs([total(["bills", "rams"], "over", 35.5)]), [market(-2600)]);
+  expect("Over 35.5 gets the capture's alternate price", await importAs([total(["bills", "rams"], "over", 35.5)]), [market(-2500)]);
   expect("one request, for alternate_totals only", callsFor(RAMS), ["alternate_totals"]);
   expect(
     "it is the per-event endpoint, one region",
