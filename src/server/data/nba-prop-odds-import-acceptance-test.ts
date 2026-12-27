@@ -178,8 +178,8 @@ async function main() {
     run(item("Nobody Realname over 10.5 points")),
   ]);
   expect("every line matched the Lakers @ Warriors game", [luka, niang, lendeborg, reaves, curry, luka245, nobody].every((r) => r.matched && r.homeTeam === GSW), true);
-  expect("Luka over 34.5 -> MARKET -119 at DraftKings, line + fetch time stored", stored(luka), { odds: -119, oddsSource: "MARKET", postedLine: 34.5, oddsBook: "draftkings", oddsCapturedAt: at, oddsNullReason: null });
-  expect("Niang over 7.5 -> MARKET -121", stored(niang), { odds: -121, oddsSource: "MARKET", postedLine: 7.5, oddsBook: "draftkings", oddsCapturedAt: at, oddsNullReason: null });
+  expect("Luka over 34.5 -> MARKET -119 at FanDuel, line + fetch time stored", stored(luka), { odds: -104, oddsSource: "MARKET", postedLine: 34.5, oddsBook: "fanduel", oddsCapturedAt: at, oddsNullReason: null });
+  expect("Niang over 7.5 -> MARKET -108", stored(niang), { odds: -108, oddsSource: "MARKET", postedLine: 7.5, oddsBook: "fanduel", oddsCapturedAt: at, oddsNullReason: null });
   expect("Lendeborg over 18.5 -> Bovada's ladder", stored(lendeborg), { odds: -135, oddsSource: "MARKET", postedLine: 18.5, oddsBook: "bovada", oddsCapturedAt: at, oddsNullReason: null });
   expect("Reaves over 19.5 -> Bovada's ladder", stored(reaves), { odds: -280, oddsSource: "MARKET", postedLine: 19.5, oddsBook: "bovada", oddsCapturedAt: at, oddsNullReason: null });
   expect("Curry over 19.5 -> DEFAULTED no_exact_line, line still recorded", stored(curry), { odds: -110, oddsSource: "DEFAULTED", postedLine: 19.5, oddsBook: null, oddsCapturedAt: null, oddsNullReason: "no_exact_line" });
@@ -190,7 +190,7 @@ async function main() {
   expect("one fetch row, every outcome of the market stored", [fetchRows.length, fetchRows[0]?.linesStored, lineRows.length], [1, 352, 352]);
 
   // N+ form is read as Over (N - 0.5), as grading reads it.
-  expect("'Luka Doncic 35+ points' prices the Over 34.5 line", stored(await run(item("Luka Doncic 35+ points"))).odds, -119);
+  expect("'Luka Doncic 35+ points' prices the Over 34.5 line", stored(await run(item("Luka Doncic 35+ points"))).odds, -104);
 
   // The capper's own price is kept and nothing is looked up.
   const statedRun = await run(item("Luka Doncic over 34.5 points -105", "warriors", -105));

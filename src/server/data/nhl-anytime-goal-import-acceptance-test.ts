@@ -193,9 +193,9 @@ async function main() {
   expect("every line without a stated price matched its game", items.filter((it, i) => !it.hasExplicitOdds && !preview.games[i]).length, 0);
 
   // ---- 1. the real price from the feed ----
-  expect("McDavid anytime goal scorer -> first book's Yes price", storedAs(mcdavid), { odds: 105, oddsSource: "MARKET" });
-  expect("team name in the line is stripped before matching ('Oilers Leon Draisaitl')", storedAs(draisaitl), { odds: 120, oddsSource: "MARKET" });
-  expect("a one-letter typo and the ATG abbreviation still match", storedAs(typo), { odds: 105, oddsSource: "MARKET" });
+  expect("McDavid anytime goal scorer -> FanDuel's Yes price", storedAs(mcdavid), { odds: 110, oddsSource: "MARKET" });
+  expect("team name in the line is stripped before matching ('Oilers Leon Draisaitl')", storedAs(draisaitl), { odds: 115, oddsSource: "MARKET" });
+  expect("a one-letter typo and the ATG abbreviation still match", storedAs(typo), { odds: 110, oddsSource: "MARKET" });
   expect("a player only the second book lists is priced from it", storedAs(secondBook), { odds: 240, oddsSource: "MARKET" });
 
   // ---- 2. no match: never an invented price ----

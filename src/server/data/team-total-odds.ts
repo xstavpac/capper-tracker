@@ -21,8 +21,8 @@
 // PERIOD_MARKETS. NBA follows the NFL table there (its capture is preseason with game lines only); NCAAB has no
 // FanDuel team total, but other books may hang one and an unsold market is free, so it is asked for too.
 //
-// Price rule - the pick's own team, side and exact line, never the nearest one. Books in preferred-book-first order
-// (pricing-book.ts: FanDuel, the book the Parlay Generator sends to), then feed order.
+// Price rule - the pick's own team, side and exact line, never the nearest one. Books in pricing order
+// (pricing-book.ts: PRICING_BOOKS), then feed order.
 //
 // Outcome shape (Odds API event odds, the same for the alternates): `{ name: "Over" | "Under", description: "<team>",
 // price, point }` - a player prop's shape, so propLinesFromBookmakers stores it as is, the team in playerName.

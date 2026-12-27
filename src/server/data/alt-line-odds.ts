@@ -41,6 +41,7 @@ import { prisma } from "@/lib/prisma";
 import { easternDateKey } from "@/lib/dates";
 import { ODDS_API_BASE_URL, readOddsApiCredits, resolveOddsGame, type OddsGame, type OddsLoader } from "@/server/data/odds";
 import { getLatestCreditUsageLevel, persistOddsApiUsage } from "@/server/data/odds-api-usage";
+import { PRICING_BOOKMAKERS_PARAM, inPricingOrder } from "@/server/data/pricing-book";
 
 export const ALT_LINE_MARKET_KEYS = { TOTAL: "alternate_totals", SPREAD: "alternate_spreads" } as const;
 export type AltLineMarketKey = (typeof ALT_LINE_MARKET_KEYS)[keyof typeof ALT_LINE_MARKET_KEYS];
@@ -54,19 +55,23 @@ function timeoutMs(): number {
   return Number.isFinite(n) && n > 0 ? n : DEFAULT_TIMEOUT_MS;
 }
 
-// Pure. The first bookmaker carrying this exact point on this side wins.
-export function altLinePriceFromBookmakers(
+// Pure. Of the books carrying this exact point on this side, PRICING_BOOKS first, else feed order (pricing-book.ts).
+export function altLinePointFromBookmakers(
   bookmakers: Bookmakers,
   marketKey: AltLineMarketKey,
   outcomeName: string,
   line: number
-): number | null {
-  for (const bookmaker of bookmakers) {
+): { price: number; book: string } | null {
+  for (const bookmaker of inPricingOrder(bookmakers)) {
     const market = bookmaker.markets.find((m) => m.key === marketKey);
     const outcome = market?.outcomes.find((o) => o.name === outcomeName && o.point === line);
-    if (outcome) return outcome.price;
+    if (outcome) return { price: outcome.price, book: bookmaker.key };
   }
   return null;
+}
+
+export function altLinePriceFromBookmakers(bookmakers: Bookmakers, marketKey: AltLineMarketKey, outcomeName: string, line: number): number | null {
+  return altLinePointFromBookmakers(bookmakers, marketKey, outcomeName, line)?.price ?? null;
 }
 
 // Requests under way on this instance, by event|market|day. A paste resolves
@@ -133,7 +138,8 @@ async function loadAltLineMarket(
     eventId +
     "/odds?apiKey=" +
     apiKey +
-    "&regions=us&markets=" +
+    PRICING_BOOKMAKERS_PARAM +
+    "&markets=" +
     marketKey +
     "&oddsFormat=american";
 
@@ -201,6 +207,18 @@ export async function findAltLinePrice(
   line: number,
   getOdds?: OddsLoader
 ): Promise<number | null> {
+  return (await findAltLinePoint(sportKey, game, betType, side, line, getOdds))?.price ?? null;
+}
+
+// findAltLinePrice, with the book it was read off.
+export async function findAltLinePoint(
+  sportKey: string,
+  game: { homeTeam: string; awayTeam: string; commenceTime: string },
+  betType: "SPREAD" | "TOTAL",
+  side: "home" | "away" | "over" | "under",
+  line: number,
+  getOdds?: OddsLoader
+): Promise<{ price: number; book: string } | null> {
   const apiKey = process.env.ODDS_API_KEY;
   if (!apiKey) return null;
 
@@ -245,7 +263,7 @@ export async function findAltLinePrice(
 
     const outcomeName =
       side === "home" ? oddsGame.homeTeam : side === "away" ? oddsGame.awayTeam : side === "over" ? "Over" : "Under";
-    return altLinePriceFromBookmakers(result, marketKey, outcomeName, line);
+    return altLinePointFromBookmakers(result, marketKey, outcomeName, line);
   } catch (err) {
     console.error("[alt-line-odds] could not resolve the game's odds", JSON.stringify({ sportKey, error: err instanceof Error ? err.message : String(err) }));
     return null;

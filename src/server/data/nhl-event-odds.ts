@@ -14,8 +14,8 @@
 // odds_prop_lines (never in odds_snapshots, so the day's row stays the size it is), skipped for a started game, at
 // >=95% credit usage and without an API key, and waited on for NBA_PROP_ODDS_TIMEOUT_MS at most.
 //
-// Price rule - the pick's own team, side and exact line, never the nearest one. Books in FanDuel-first order
-// (FanDuel is the book the Parlay Generator sends to), then feed order. For the 3-way, DraftKings is never read
+// Price rule - the pick's own team, side and exact line, never the nearest one. Books in pricing order
+// (pricing-book.ts: PRICING_BOOKS), then feed order. For the 3-way, DraftKings is never read
 // (nhl-goal-scorer-odds.ts THREE_WAY_EXCLUDED_BOOKS has why).
 //
 // Period bets (1st / 2nd / 3rd period moneyline, spread, total, and the 1st-period team total) work the same way
@@ -37,7 +37,7 @@ import {
   type NbaPropOddsDeps,
   type PropLineRow,
 } from "@/server/data/nba-prop-odds";
-import { NHL_THREE_WAY_MARKET_KEY, THREE_WAY_EXCLUDED_BOOKS, resolveThreeWayOddsFromGame } from "@/server/data/nhl-goal-scorer-odds";
+import { NHL_THREE_WAY_MARKET_KEY, THREE_WAY_EXCLUDED_BOOKS, resolveThreeWayPointFromGame } from "@/server/data/nhl-goal-scorer-odds";
 import { preferredBookRow } from "@/server/data/pricing-book";
 
 export const NHL_SPORT_KEY = "icehockey_nhl";
@@ -100,13 +100,13 @@ export async function findNhlThreeWayPrice(
   side: "HOME" | "AWAY" | "DRAW",
   getOdds: OddsLoader | undefined,
   { buy, deps = prismaNhlEventOddsDeps }: { buy: boolean; deps?: NbaPropOddsDeps }
-): Promise<NhlEventPrice | { price: number; book: null; capturedAt: null }> {
+): Promise<NhlEventPrice | { price: number; book: string; capturedAt: null }> {
   try {
     const oddsGame = await resolveOddsGame(NHL_SPORT_KEY, game, getOdds);
     if (!oddsGame) return { price: null, reason: "no_market" };
-    const fromSnapshot = resolveThreeWayOddsFromGame(oddsGame, side);
+    const fromSnapshot = resolveThreeWayPointFromGame(oddsGame, side);
     // Priced off the snapshot: the caller stamps the snapshot's own time, as for every other snapshot price.
-    if (fromSnapshot !== null) return { price: fromSnapshot, book: null, capturedAt: null };
+    if (fromSnapshot !== null) return { ...fromSnapshot, capturedAt: null };
     if (!buy) return { price: null, reason: "no_market" };
 
     const fetched = await fetchEventMarket(oddsGame, NHL_THREE_WAY_MARKET_KEY, deps, THREE_WAY_FETCH);

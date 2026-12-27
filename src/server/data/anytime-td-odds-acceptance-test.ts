@@ -48,12 +48,12 @@ expect("fixture: draftkings has 28 player anytime-TD prices (30 outcomes minus 2
 expect("fixture: favorites to longshots (min -120, max +3000)", [Math.min(...dk), Math.max(...dk)], [-120, 3000]);
 expect("fixture: many distinct prices", new Set(dk).size > 20, true);
 
-// 2. Real captured price is used (first bookmaker = draftkings).
-expect("Travis Kelce anytime TD -> draftkings +200", importPrice("Chiefs Travis Kelce Anytime TD", game), 200);
-expect("Rashee Rice (mid price) -> +155", importPrice("Rashee Rice Anytime TD", game), 155);
-expect("Kenneth Walker III (favorite) -> -120", importPrice("Kenneth Walker III Anytime TD", game), -120);
-expect("Nikko Remigio (longshot) -> +3000", importPrice("Nikko Remigio anytime td", game), 3000);
-expect("Patrick Mahomes -> +700", importPrice("Patrick Mahomes Anytime TD", game), 700);
+// 2. Real captured price is used: FanDuel's (pricing-book.ts), ahead of draftkings in feed order.
+expect("Travis Kelce anytime TD -> fanduel +200", importPrice("Chiefs Travis Kelce Anytime TD", game), 200);
+expect("Rashee Rice (mid price) -> +145", importPrice("Rashee Rice Anytime TD", game), 145);
+expect("Kenneth Walker III (favorite) -> -115", importPrice("Kenneth Walker III Anytime TD", game), -115);
+expect("Nikko Remigio (longshot) -> +2000", importPrice("Nikko Remigio anytime td", game), 2000);
+expect("Patrick Mahomes -> +650", importPrice("Patrick Mahomes Anytime TD", game), 650);
 expect("capper drops the suffix: 'Marvin Mims' matches 'Marvin Mims Jr.' -> +700", importPrice("Marvin Mims Anytime TD", game), 700);
 expect("bare 'TD' wording ('Kelce TD' style full name) -> +200", importPrice("Travis Kelce TD", game), 200);
 

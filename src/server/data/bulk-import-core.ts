@@ -34,11 +34,11 @@ import { leagueCounterpart } from "@/lib/league-counterpart";
 import { slashOpponentMismatch } from "@/lib/slash-matchup";
 import type { AmbiguousOption } from "@/lib/parse-catalog";
 import { namedPickDay, tokenRequestDay, type LineRejectReason, type TokenDayRule } from "@/lib/ingest-line-outcome";
-import { resolvePropOdds, isNflOddsPropMarket } from "@/server/data/nfl-prop-odds";
-import { resolveAnytimeGoalOdds } from "@/server/data/nhl-goal-scorer-odds";
+import { resolvePropPoint, isNflOddsPropMarket } from "@/server/data/nfl-prop-odds";
+import { resolveAnytimeGoalPoint } from "@/server/data/nhl-goal-scorer-odds";
 import { NHL_SPORT_KEY, findNhlPeriodPrice, findNhlThreeWayPrice, nhlPeriodMarketKey, type NhlPeriodBet } from "@/server/data/nhl-event-odds";
 import { findTeamTotalPrice, teamTotalMarkets } from "@/server/data/team-total-odds";
-import { findAltLinePrice } from "@/server/data/alt-line-odds";
+import { findAltLinePoint } from "@/server/data/alt-line-odds";
 import { findNbaPropPrice, NBA_SPORT_KEY } from "@/server/data/nba-prop-odds";
 import { resolvePickPrice, postedOddsCapture, unpricedReasonFor, type OddsNullReason, type PickOddsSource, type PostedOddsCapture } from "@/lib/odds-source";
 import { createPricingOddsLoader, type PricingOddsLoader } from "@/server/data/fresh-odds";
@@ -559,6 +559,9 @@ async function resolveInLeague(
   let pricedPoint: { book: string; eventId: string } | null = null;
   // NBA props only (nba-prop-odds.ts): where a prop price came from, why there was none, and the line it is for.
   let pricedProp: { book: string; capturedAt: Date } | null = null;
+  // The book behind a price that carries no time of its own (NFL prop, anytime goal, 3-way off the snapshot,
+  // alternate line): stamped on Pick.oddsBook beside the snapshot's time.
+  let snapshotBook: string | null = null;
   let propUnpricedReason: OddsNullReason | null = null;
   let propPostedLine: number | null = null;
   const importedAt = new Date();
@@ -714,9 +717,10 @@ async function resolveInLeague(
         if (parsedProp && parsedProp.propMarket === "TD") {
           if (isAnytimeTdPick(item.description)) {
             const tdName = stripTeamNamesFromPlayerName(parsedProp.playerName, [game.homeTeam, game.awayTeam], item.sportName);
-            const tdPrice = tdName ? await resolvePropOdds(liveSportKey, game, { playerName: tdName, propMarket: "TD" }, getOdds) : null;
-            if (tdPrice !== null) {
-              feedPrice = tdPrice;
+            const td = tdName ? await resolvePropPoint(liveSportKey, game, { playerName: tdName, propMarket: "TD" }, getOdds) : null;
+            if (td !== null) {
+              feedPrice = td.price;
+              snapshotBook = td.book;
             }
           }
         } else if (parsedProp && parsedProp.propMarket === "ANYTIME_GOAL") {
@@ -725,9 +729,10 @@ async function resolveInLeague(
           // price of "No Goal Scorer".
           if (liveSportKey === "icehockey_nhl" && nhlAnytimeGoalSide(item.description) === "YES") {
             const goalName = stripTeamNamesFromPlayerName(parsedProp.playerName, [game.homeTeam, game.awayTeam], item.sportName);
-            const goalPrice = goalName ? await resolveAnytimeGoalOdds(liveSportKey, game, goalName, getOdds) : null;
-            if (goalPrice !== null) {
-              feedPrice = goalPrice;
+            const goal = goalName ? await resolveAnytimeGoalPoint(liveSportKey, game, goalName, getOdds) : null;
+            if (goal !== null) {
+              feedPrice = goal.price;
+              snapshotBook = goal.book;
             }
           }
         } else if (liveSportKey === NBA_SPORT_KEY && parsedProp) {
@@ -760,8 +765,8 @@ async function resolveInLeague(
           // a real name, or "Travis Kelce" in the odds snapshot would never
           // match "Chiefs Travis Kelce" here.
           const playerName = stripTeamNamesFromPlayerName(parsedProp.playerName, [game.homeTeam, game.awayTeam], item.sportName);
-          const propPrice = playerName
-            ? await resolvePropOdds(
+          const prop = playerName
+            ? await resolvePropPoint(
                 liveSportKey,
                 game,
                 {
@@ -773,8 +778,9 @@ async function resolveInLeague(
                 getOdds
               )
             : null;
-          if (propPrice !== null) {
-            feedPrice = propPrice;
+          if (prop !== null) {
+            feedPrice = prop.price;
+            snapshotBook = prop.book;
           }
         }
       } else if (priceFromFeed && isThreeWay) {
@@ -787,7 +793,8 @@ async function resolveInLeague(
           const threeWay = await findNhlThreeWayPrice(game, pickedSide, getOdds, { buy: buyPropOdds });
           if (threeWay.price !== null) {
             feedPrice = threeWay.price;
-            if (threeWay.book !== null) pricedProp = { book: threeWay.book, capturedAt: threeWay.capturedAt };
+            if (threeWay.capturedAt !== null) pricedProp = { book: threeWay.book, capturedAt: threeWay.capturedAt };
+            else snapshotBook = threeWay.book;
           } else {
             propUnpricedReason = threeWay.reason;
           }
@@ -886,7 +893,9 @@ async function resolveInLeague(
           item.period === "FULL_GAME" &&
           (item.betType === "SPREAD" || item.betType === "TOTAL")
         ) {
-          marketPrice = await findAltLinePrice(liveSportKey, game, item.betType, side, line, getOdds);
+          const alt = await findAltLinePoint(liveSportKey, game, item.betType, side, line, getOdds);
+          marketPrice = alt?.price ?? null;
+          snapshotBook = alt?.book ?? null;
         }
         if (marketPrice !== null) {
           feedPrice = marketPrice;
@@ -909,7 +918,7 @@ async function resolveInLeague(
       ? { capturedAt: pricing?.capturedAt(liveSportKey, pricedPoint.eventId) ?? null, book: pricedPoint.book }
       : {
           capturedAt: (await (pastFetchDate === undefined ? pricing?.snapshotAt(liveSportKey) : pricing?.snapshotAt(liveSportKey, pastFetchDate))) ?? null,
-          book: null,
+          book: snapshotBook,
         };
   }
   const posted = postedOddsCapture({

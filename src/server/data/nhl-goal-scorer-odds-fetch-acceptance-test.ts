@@ -129,7 +129,7 @@ async function main() {
     commenceTime: sample.commence_time,
     bookmakers: sample.bookmakers,
   };
-  expect("resolve: McDavid -> first bookmaker's Yes price", resolveAnytimeGoalOddsFromGame(sampleGame, "Connor McDavid"), 105);
+  expect("resolve: McDavid -> FanDuel's Yes price", resolveAnytimeGoalOddsFromGame(sampleGame, "Connor McDavid"), 110);
   expect("resolve: a player only the second bookmaker lists", resolveAnytimeGoalOddsFromGame(sampleGame, "Ryan Nugent-Hopkins"), 240);
   expect("resolve: player not offered -> null", resolveAnytimeGoalOddsFromGame(sampleGame, "Nobody Realname"), null);
   expect("resolve: a No-only listing is never read as the Yes price", resolveAnytimeGoalOddsFromGame(sampleGame, "Evan Bouchard"), null);
@@ -152,8 +152,8 @@ async function main() {
     liveOutcomes.every((o) => o.name === "Yes" && !!o.description && typeof o.price === "number" && o.point === undefined),
     true
   );
-  expect("live capture: Jack Hughes -> draftkings +145", resolveAnytimeGoalOddsFromGame(liveGame, "Jack Hughes"), 145);
-  expect("live capture: 'Tim Stutzle' typed without the umlaut matches 'Tim Stützle'", resolveAnytimeGoalOddsFromGame(liveGame, "Tim Stutzle"), 225);
+  expect("live capture: Jack Hughes -> FanDuel +150 (ahead of DraftKings)", resolveAnytimeGoalOddsFromGame(liveGame, "Jack Hughes"), 150);
+  expect("live capture: 'Tim Stutzle' typed without the umlaut matches 'Tim Stützle'", resolveAnytimeGoalOddsFromGame(liveGame, "Tim Stutzle"), 220);
   expect("live capture: Luke Hughes is not in the trimmed capture and is not priced as Jack Hughes", resolveAnytimeGoalOddsFromGame(liveGame, "Luke Hughes"), null);
 
   // The 3-way moneyline against the REAL h2h_3_way response captured
@@ -299,7 +299,7 @@ async function main() {
   expect(
     "seed: ONE request per game asks the NHL event endpoint for both markets and nothing else",
     fetchCalls[0],
-    "https://api.the-odds-api.com/v4/sports/icehockey_nhl/events/tonight/odds?apiKey=REDACTED&regions=us&markets=player_goal_scorer_anytime,h2h_3_way&oddsFormat=american"
+    "https://api.the-odds-api.com/v4/sports/icehockey_nhl/events/tonight/odds?apiKey=REDACTED&bookmakers=pinnacle,fanduel,draftkings,betonlineag,betrivers,williamhill_us,bovada,fanatics,betmgm,lowvig&markets=player_goal_scorer_anytime,h2h_3_way&oddsFormat=american"
   );
   expect(
     "seed: one odds_api_usage_log row per call, filed under NHL with the markets asked for",
@@ -322,7 +322,7 @@ async function main() {
     slate.filter((g) => g.id !== "tonight" && g.id !== "lateTonight")
   );
   expect("seed: a fetched game keeps its game-lines market", persisted.find((g) => g.id === "tonight")?.bookmakers[0].markets.map((m) => m.key), ["h2h", "player_goal_scorer_anytime", "h2h_3_way"]);
-  expect("seed: and is now priced", resolveAnytimeGoalOddsFromGame(persisted.find((g) => g.id === "tonight") as OddsGame, "Connor McDavid"), 105);
+  expect("seed: and is now priced", resolveAnytimeGoalOddsFromGame(persisted.find((g) => g.id === "tonight") as OddsGame, "Connor McDavid"), 110);
 
   // 3e. A second run the same day over the enriched row buys nothing.
   // (the summary's market keys alone decide it: the placeholder-book path)
@@ -411,7 +411,7 @@ async function main() {
   expect(
     "NFL: request URL is exactly what it was",
     fetchCalls[0],
-    "https://api.the-odds-api.com/v4/sports/americanfootball_nfl/events/nflEvt/odds?apiKey=REDACTED&regions=us&markets=player_pass_tds,player_pass_yds,player_pass_attempts,player_pass_completions,player_anytime_td,player_rush_yds,player_reception_yds,player_receptions,player_rush_reception_yds,player_pass_rush_yds&oddsFormat=american"
+    "https://api.the-odds-api.com/v4/sports/americanfootball_nfl/events/nflEvt/odds?apiKey=REDACTED&bookmakers=pinnacle,fanduel,draftkings,betonlineag,betrivers,williamhill_us,bovada,fanatics,betmgm,lowvig&markets=player_pass_tds,player_pass_yds,player_pass_attempts,player_pass_completions,player_anytime_td,player_rush_yds,player_reception_yds,player_receptions,player_rush_reception_yds,player_pass_rush_yds&oddsFormat=american"
   );
   expect(
     "NFL: usage row is exactly what it was",

@@ -31,7 +31,7 @@ export function resolvePickPrice(
 //   STATED    - the capper's own price. oddsCapturedAt is our import time (the capper's own post time is not in
 //               the pasted text); no book.
 //   MARKET    - oddsCapturedAt is when the data that priced it was read (a fresh fetch's fetchedAt, or the snapshot
-//               row's createdAt - the data is at least that new); oddsBook is the bookmaker for a game line.
+//               row's createdAt - the data is at least that new); oddsBook is the bookmaker it was read off.
 //   DEFAULTED - the -110 placeholder is NOT a real price: no capture time, no book, and a reason.
 // ---------------------------------------------------------------------------
 // no_exact_line: an NBA prop whose player is listed in the event's prop market, but by no book at the pick's own
