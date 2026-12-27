@@ -10,8 +10,10 @@
 //     rechecks every one of them at T-20 / T-2.
 //   - imported less than EV_T20_SKIP_IF_IMPORTED_WITHIN_MIN before the start: evT20DoneAt is stamped now, so the pick
 //     skips T-20 and gets only T-2.
+//   - a market price taken from Pinnacle: 'unavailable' / priced_at_sharp, whatever the import computed, with both
+//     checks stamped done so the ev-check cron never claims it (no badge, and no market added to its requests).
 import { totalSideFromText } from "./bet-line";
-import { EV_T20_SKIP_IF_IMPORTED_WITHIN_MIN, evSpecForPick, importStatus, profitPerUnit, type EvSource, type EvStatus, type EvUnavailableReason } from "./ev";
+import { EV_T20_SKIP_IF_IMPORTED_WITHIN_MIN, evSpecForPick, importStatus, pricedAtSharp, profitPerUnit, type EvSource, type EvStatus, type EvUnavailableReason } from "./ev";
 
 // What the import carries on a row (all optional: most callers carry none).
 export type EvImportFields = {
@@ -34,6 +36,8 @@ export type EvInsertColumns = {
   evSharpOdds: number | null;
   evCheckedAt: Date | null;
   evT20DoneAt: Date | null;
+  // Set only for a pick that is never to be checked (priced_at_sharp); absent otherwise.
+  evT2DoneAt?: Date;
   evUnavailableReason: EvUnavailableReason | null;
 };
 
@@ -58,6 +62,7 @@ export type EvStampRow = EvImportFields & {
   line?: number | null;
   odds: number;
   oddsSource?: string | null;
+  oddsBook?: string | null;
   gameTime: Date;
 };
 
@@ -75,6 +80,7 @@ export function evInsertColumns(row: EvStampRow, opts: { sportHasOdds: boolean; 
     line: row.line,
   });
   if (!spec) return NO_EV_COLUMNS;
+  if (pricedAtSharp(row)) return { ...NO_EV_COLUMNS, evStatus: "unavailable", evUnavailableReason: "priced_at_sharp", evT20DoneAt: now, evT2DoneAt: now };
 
   const skipT20 = row.gameTime.getTime() - now.getTime() < EV_T20_SKIP_IF_IMPORTED_WITHIN_MIN * 60_000;
   const pct = typeof row.evImportPct === "number" && Number.isFinite(row.evImportPct) ? row.evImportPct : null;

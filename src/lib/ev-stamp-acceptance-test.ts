@@ -2,6 +2,9 @@
 // decisions: request shape and the write-back for one claimed pick).
 // Run: npx tsx src/lib/ev-stamp-acceptance-test.ts
 // Exits non-zero if any assertion fails.
+import { readFileSync } from "node:fs";
+import { evBadgeData } from "./ev-badge";
+import { EV_UNAVAILABLE_REASONS } from "./ev";
 import { evInsertColumns, NO_EV_COLUMNS, type EvStampRow } from "./ev-stamp";
 import { EV_BOOKMAKERS, evOddsUrl, marketsForPicks, planEvUpdate, type ClaimedPick } from "./ev-recheck";
 import type { EvEvent } from "./ev";
@@ -129,6 +132,33 @@ const claimed = (over: Partial<ClaimedPick> = {}): ClaimedPick => ({
     now
   );
   check("line moved -> status kept, moved-to line recorded", spreadMoved.evStatus === "positive" && spreadMoved.evSharpLine === -2.5 && !("evCurrentPct" in spreadMoved));
+}
+
+// ---- a price taken from Pinnacle is never checked ----
+{
+  const sharp: EvStampRow = { ...ml, oddsSource: "MARKET", oddsBook: "pinnacle" };
+  for (const [label, evImportPct] of [["negative", -2.4], ["positive", 3.1], ["no", null]] as const) {
+    const c = evInsertColumns({ ...sharp, evImportPct }, opts);
+    check(
+      `Pinnacle-priced, ${label} import number -> unavailable / priced_at_sharp, no numbers`,
+      c.evStatus === "unavailable" && c.evUnavailableReason === "priced_at_sharp" && c.evImportPct === null && c.evCurrentPct === null && c.evSharpOdds === null
+    );
+    check(`Pinnacle-priced, ${label} import number -> no badge`, evBadgeData({ ...c, betType: "MONEYLINE" }) === null);
+  }
+  const c = evInsertColumns(sharp, opts);
+  check("both checks stamped done at insert", c.evT20DoneAt?.getTime() === now.getTime() && c.evT2DoneAt?.getTime() === now.getTime());
+  const cron = readFileSync("src/server/data/ev-check.ts", "utf8");
+  check("so the cron cannot claim it: both claim queries require evT2DoneAt IS NULL", (cron.match(/AND p\."evT2DoneAt" IS NULL/g) ?? []).length >= 2);
+
+  const fanduel = evInsertColumns({ ...sharp, oddsBook: "fanduel", evImportPct: -2.4 }, opts);
+  check("another book's price -> EV as before, still due a check", fanduel.evStatus === "negative" && fanduel.evImportPct === -2.4 && fanduel.evT2DoneAt === undefined);
+  const stated = evInsertColumns({ ...ml, oddsSource: "STATED", oddsBook: null, evImportPct: 3.1 }, opts);
+  check("a stated price -> EV as before", stated.evStatus === "positive" && stated.evT2DoneAt === undefined);
+  const prop = evInsertColumns({ ...sharp, betType: "PLAYER_PROP", pickedSide: null, line: 1.5 }, opts);
+  check("a Pinnacle-priced bet with no EV at all stays blank", JSON.stringify(prop) === JSON.stringify(NO_EV_COLUMNS));
+
+  const migration = readFileSync("prisma/migrations/20261227000000_add_ev_reason_priced_at_sharp/migration.sql", "utf8");
+  check("the CHECK constraint allows every reason the code writes", EV_UNAVAILABLE_REASONS.every((r) => migration.includes(`'${r}'`)));
 }
 
 if (failures > 0) {
