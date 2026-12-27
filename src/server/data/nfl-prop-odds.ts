@@ -296,8 +296,14 @@ async function fetchOneEventPropOdds(
 // never a `point` - see this file's header) and has no Over/Under+line
 // concept to match a pick's parsed side/point against - it is priced by its
 // own one-sided path (resolveAnytimeTdOddsFromGame), not through this map.
-const PLAYER_PROP_ODDS_MARKET_KEYS: Partial<Record<PlayerPropMarket, NflPropMarketKey>> = {
+// PASS_TDS / PASS_ATTEMPTS / PASS_COMPLETIONS: the day's seed has always bought these markets (NFL_PROP_MARKET_KEYS)
+// but nothing priced a pick from them until 2026-12-27. Rush attempts and interceptions are not seeded: they are bought
+// per event when a pick needs one (nfl-prop-event-odds.ts).
+export const PLAYER_PROP_ODDS_MARKET_KEYS: Partial<Record<PlayerPropMarket, NflPropMarketKey>> = {
   PASS_YDS: "player_pass_yds",
+  PASS_TDS: "player_pass_tds",
+  PASS_ATTEMPTS: "player_pass_attempts",
+  PASS_COMPLETIONS: "player_pass_completions",
   RUSH_YDS: "player_rush_yds",
   REC_YDS: "player_reception_yds",
   RECEPTIONS: "player_receptions",

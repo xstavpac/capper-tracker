@@ -197,24 +197,29 @@ async function main() {
   ]);
   expect("Luka over 34.5 priced, stamped with the fetch time", price(luka), { price: -104, book: "fanduel", capturedAt: "2026-10-30T17:30:00.000Z" });
   expect("Niang over 7.5 priced", price(niang), { price: -108, book: "fanduel", capturedAt: "2026-10-30T17:30:00.000Z" });
+  // Curry is listed, but at 24.5/25.5: his pick also asks the alternate ladder (none in this capture), so it stays
+  // no_exact_line after one more request.
   expect("Curry over 19.5 -> no_exact_line", price(curry), { reason: "no_exact_line" });
   expect("'Reaves' resolves through the roster", price(reaves), { price: -280, book: "bovada", capturedAt: "2026-10-30T17:30:00.000Z" });
-  expect("four concurrent picks, one request", calls.length, 1);
+  expect("four concurrent picks, one main-market request and Curry's alternate-ladder request", calls.map((c) => /&markets=([^&]+)/.exec(c)?.[1]), ["player_points", "player_points_alternate"]);
   expect("the request asks for the one market, the named books, this event", [calls[0].includes("/sports/basketball_nba/events/" + hist.id + "/odds?"), calls[0].includes("&markets=player_points&"), calls[0].includes("bookmakers=pinnacle,fanduel,draftkings,betonlineag,betrivers,williamhill_us,bovada,fanatics,betmgm,lowvig&")], [true, true, true]);
-  expect("one usage row for the call", usage, [{ marketsRequested: ["player_points"], httpStatus: 200 }]);
+  expect("one usage row per call", usage, [
+    { marketsRequested: ["player_points"], httpStatus: 200 },
+    { marketsRequested: ["player_points_alternate"], httpStatus: 200 },
+  ]);
 
   // 4b. Unknown player / ambiguous surname -> no_market; unmapped market -> no fetch, caller's reason.
   expect("a player not listed -> no_market", price(await findNbaPropPrice(game, q("Nobody Realname", "Over", 10.5), getOdds, deps)), { reason: "no_market" });
   expect("ambiguous surname -> no_market", price(await findNbaPropPrice(game, q("Williams", "Over", 10.5), getOdds, deps)), { reason: "no_market" });
-  expect("double-double has no market key -> nothing fetched", [price(await findNbaPropPrice(game, q("Luka Doncic", "Over", 0.5, "DOUBLE_DOUBLE"), getOdds, deps)), calls.length], [{ reason: null }, 1]);
+  expect("double-double has no market key -> nothing fetched", [price(await findNbaPropPrice(game, q("Luka Doncic", "Over", 0.5, "DOUBLE_DOUBLE"), getOdds, deps)), calls.length], [{ reason: null }, 2]);
 
   // 4c. Reuse window: 1h59 later reuses, 2h01 later buys again.
   nowMs += 2 * HOUR - 60_000;
   await findNbaPropPrice(game, q("Luka Doncic", "Over", 34.5), getOdds, deps);
-  expect("1h59m later: reused, no new request", calls.length, 1);
+  expect("1h59m later: reused, no new request", calls.length, 2);
   nowMs += 2 * 60_000;
   const later = await findNbaPropPrice(game, q("Luka Doncic", "Over", 34.5), getOdds, deps);
-  expect("2h01m later: a new request, priced from it", [calls.length, later.price !== null && later.capturedAt.toISOString()], [2, new Date(nowMs).toISOString()]);
+  expect("2h01m later: a new request, priced from it", [calls.length, later.price !== null && later.capturedAt.toISOString()], [3, new Date(nowMs).toISOString()]);
   expect("reuse window is 2 h and buckets follow it", [REUSE_WINDOW_MS, reuseBucket(REUSE_WINDOW_MS * 5 + 1)], [7_200_000, 5]);
 
   // 4d. A second market on the same game is its own (1-credit) request.
@@ -227,7 +232,8 @@ async function main() {
   const tatumAst = await findNbaPropPrice(liveGame, q("Jayson Tatum", "Over", 6.5, "ASSISTS"), liveLoader, deps);
   const tatumPts = await findNbaPropPrice(liveGame, q("Jayson Tatum", "Over", 6.5, "POINTS"), liveLoader, deps);
   expect("live: Tatum over 6.5 assists priced from the first book with 6.5 (FanDuel)", tatumAst.price !== null && tatumAst.book, "fanduel");
-  expect("live: two markets, two requests", calls.map((u) => u.match(/markets=([a-z_]+)/)![1]), ["player_assists", "player_points"]);
+  // Tatum is listed in player_points far above 6.5, so that pick also asks the points ladder.
+  expect("live: two markets, two requests, then the points ladder for the off-number pick", calls.map((u) => u.match(/markets=([a-z_]+)/)![1]), ["player_assists", "player_points", "player_points_alternate"]);
   expect("live: 6.5 is not a points line for Tatum -> no_exact_line", price(tatumPts), { reason: "no_exact_line" });
 
   // 4e. Never buys for a started game, without a key, or past the 95% gate.
