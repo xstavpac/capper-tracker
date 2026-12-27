@@ -24,6 +24,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { resolvePickPrice } from "@/lib/odds-source";
 import type { OddsGame } from "./odds";
+import { installOddsSnapshotSqlFake } from "./__fixtures__/fake-odds-snapshot-sql";
 
 const env = process.env as Record<string, string | undefined>;
 env.NODE_ENV = "development";
@@ -86,6 +87,11 @@ function stub(model: string, methods: Record<string, unknown>) {
   Object.assign((client[model] ??= {}), methods);
 }
 
+// The import reads the day's board and its games with raw SQL (odds-projections.ts), not oddsSnapshot.findUnique:
+// answer those from SNAPSHOT, and every other raw read (the stored schedule) with no rows. Without this every line
+// went unmatched and the checks below ran against nothing.
+(prisma as unknown as { $queryRaw: unknown }).$queryRaw = async () => [];
+installOddsSnapshotSqlFake(prisma, (sportKey) => (sportKey === NFL ? SNAPSHOT : null));
 stub("oddsSnapshot", {
   findUnique: async (args: { where: { sportKey_fetchDate: { sportKey: string; fetchDate: string } } }) => {
     const { sportKey, fetchDate } = args.where.sportKey_fetchDate;
@@ -253,8 +259,9 @@ async function main() {
   expect(
     "later picks on that game are priced from the stored response",
     await importAs([total(["bills", "rams"], "under", 41.5), total(["bills", "rams"], "over", 27.5)]),
+    // FanDuel (a PRICING_BOOKS book) wins over DraftKings, which comes first in the feed (pricing-book.ts).
     // 27.5 is hung by the second book only - every bookmaker is checked.
-    [market(401), market(-20000)]
+    [market(430), market(-20000)]
   );
   expect("still one request for the game's totals", callsFor(RAMS), ["alternate_totals"]);
 
@@ -262,8 +269,8 @@ async function main() {
   expect(
     "two alternate spreads in one paste",
     await importAs([spread("bills", "+10.5"), spread("rams", "-14.5"), spread("rams", "-15")]),
-    // -15 is hung by the third book only.
-    [market(-292), market(296), market(450)]
+    // FanDuel's price where it hangs the number; -15 is hung by the third book only.
+    [market(-390), market(420), market(450)]
   );
   expect("alternate_spreads was bought once, and only when a spread needed it", callsFor(RAMS), ["alternate_totals", "alternate_spreads"]);
   expect("one usage row per call", usageRows.map((r) => r.marketsRequested), ["alternate_totals", "alternate_spreads"]);
@@ -284,7 +291,8 @@ async function main() {
       total(["broncos", "chiefs"], "over", 30.5, { hasExplicitOdds: true, odds: 250 }),
       total(["broncos", "chiefs"], "over", 20.5, { period: "FIRST_HALF" }),
     ]),
-    [market(-108), { odds: 250, oddsSource: "STATED" }, DEFAULTED]
+    // The main total from FanDuel's -112, not DraftKings' -108 ahead of it in the feed.
+    [market(-112), { odds: 250, oddsSource: "STATED" }, DEFAULTED]
   );
   expect("none of them made a request", oddsApiCalls.length, 2);
 
@@ -299,11 +307,14 @@ async function main() {
   const started = performance.now();
   const slow = await importAs([total(["broncos", "chiefs"], "over", 35.5), total(["bills", "rams"], "over", 47.5)]);
   const waited = performance.now() - started;
-  expect("timeout: the pick falls back to DEFAULTED, the rest of the paste is priced", slow, [DEFAULTED, market(-108)]);
+  expect("timeout: the pick falls back to DEFAULTED, the rest of the paste is priced", slow, [DEFAULTED, market(-112)]);
   expect("timeout: the import returned without waiting for the response", waited < 1000, true);
   expect("while it is still in flight, another pick does not fetch again", await importAs([total(["broncos", "chiefs"], "under", 41.5)]), [DEFAULTED]);
-  await slowDone;
-  expect("once the late response lands it prices the next pick", await importAs([total(["broncos", "chiefs"], "over", 35.5)]), [market(-2600)]);
+  // Bounded: if the slow request was never made, this promise never settles, Node drains its event loop and exits 0
+  // with every check below unrun. That is how this file passed CI while failing.
+  const slowLanded = await Promise.race([slowDone.then(() => true), sleep(5000).then(() => false)]);
+  expect("the slow request was made and answered", slowLanded, true);
+  expect("once the late response lands it prices the next pick", await importAs([total(["broncos", "chiefs"], "over", 35.5)]), [market(-2500)]);
   expect("all on one request", callsFor("nfl-den-kc"), ["alternate_totals"]);
 
   // ---- 6. a failed call: DEFAULTED now, and nothing was bought so it may retry ----
@@ -315,8 +326,8 @@ async function main() {
   expect("HTTP 500 -> DEFAULTED", await importAs([total(["buccaneers", "cowboys"], "over", 35.5)]), [DEFAULTED]);
   expect("a failed request leaves no row behind", rowsFor("nfl-tb-dal"), []);
   routes["nfl-tb-dal"] = captured;
-  expect("the next import tries again and is priced", await importAs([total(["buccaneers", "cowboys"], "over", 35.5)]), [market(-2600)]);
-  expect("three attempts, then no more", [callsFor("nfl-tb-dal").length, (await importAs([total(["buccaneers", "cowboys"], "under", 35.5)]))[0], callsFor("nfl-tb-dal").length], [3, market(830), 3]);
+  expect("the next import tries again and is priced", await importAs([total(["buccaneers", "cowboys"], "over", 35.5)]), [market(-2500)]);
+  expect("three attempts, then no more", [callsFor("nfl-tb-dal").length, (await importAs([total(["buccaneers", "cowboys"], "under", 35.5)]))[0], callsFor("nfl-tb-dal").length], [3, market(900), 3]);
 
   // ---- 7. an empty response is free, and is still only asked for once ----
   routes["nfl-sf-sea"] = () => ok({ id: "nfl-sf-sea", bookmakers: [] });
@@ -330,7 +341,7 @@ async function main() {
   expect("at 95.5% used the pick stays DEFAULTED", await importAs([total(["packers", "bears"], "over", 35.5)]), [DEFAULTED]);
   expect("and no request or row was made", [callsFor("nfl-gb-chi"), rowsFor("nfl-gb-chi")], [[], []]);
   gateRow = { creditsUsed: 18900, creditsRemaining: 1100 };
-  expect("at 94.5% it is bought", await importAs([total(["packers", "bears"], "over", 35.5)]), [market(-2600)]);
+  expect("at 94.5% it is bought", await importAs([total(["packers", "bears"], "over", 35.5)]), [market(-2500)]);
   gateRow = null;
 
   // ---- 9. no API key: nothing is read or requested ----
