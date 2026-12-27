@@ -227,12 +227,12 @@ async function main() {
 
   // ---- 1. Over 35.5 against a 47.5 main total: the real alternate price ----
   routes[RAMS] = captured;
-  expect("Over 35.5 gets the capture's alternate price", await importAs([total(["bills", "rams"], "over", 35.5)]), [market(-2600)]);
+  expect("Over 35.5 gets the capture's alternate price", await importAs([total(["bills", "rams"], "over", 35.5)]), [market(-2500)]);
   expect("one request, for alternate_totals only", callsFor(RAMS), ["alternate_totals"]);
   expect(
     "it is the per-event endpoint, one region",
     oddsApiCalls[0]?.url,
-    `https://api.the-odds-api.com/v4/sports/${NFL}/events/${RAMS}/odds?apiKey=REDACTED&regions=us&markets=alternate_totals&oddsFormat=american`
+    `https://api.the-odds-api.com/v4/sports/${NFL}/events/${RAMS}/odds?apiKey=REDACTED&bookmakers=pinnacle,fanduel,draftkings,betonlineag,betrivers,williamhill_us,bovada,fanatics,betmgm,lowvig&markets=alternate_totals&oddsFormat=american`
   );
   expect("the call is logged to odds_api_usage_log", usageRows, [
     {

@@ -1015,7 +1015,8 @@ export const STATEMENT_LABELS: StatementLabel[] = [
     source:
       "getBoardGamesProjection (odds-projections.ts), via getBoardOddsWithSource / readPastDayList / getYesterdayOddsForSport (odds.ts): shared cache per sport and day (until Eastern midnight, odds tag)",
     matches: (s) =>
-      /^SELECT COALESCE\( ?\(SELECT jsonb_agg\( ?\(g\.elem - (?:'bookmakers'|\$\d+)\) \|\| jsonb_build_object\(/.test(s.text) &&
+      // The second key dropped (sharpBookmakers) is optional: statements recorded before Pinnacle was stored lack it.
+      /^SELECT COALESCE\( ?\(SELECT jsonb_agg\( ?\(g\.elem - (?:'bookmakers'|\$\d+)(?: - (?:'sharpBookmakers'|\$\d+))?\) \|\| jsonb_build_object\(/.test(s.text) &&
       /\bseen_h2h\b/.test(s.text) &&
       /FROM odds_snapshots s WHERE s\."sportKey" = \$\d+ AND s\."fetchDate" = \$\d+$/.test(s.text),
     // Measured on prod 2026-12-08 over today's and yesterday's 10 rows: avg 18,616 B, max 44,922 B (NCAAB).

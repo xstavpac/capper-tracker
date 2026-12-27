@@ -64,9 +64,9 @@ async function main() {
   //    has it" false positive.
   // =====================================================================
   expect(
-    "Travis Kelce Over 42.5 Receiving Yards -> draftkings' -110 (first bookmaker), not fanduel/-onlineag/bovada's later prices",
+  "Travis Kelce Over 42.5 Receiving Yards -> fanduel's -113 (the preferred book here), not draftkings' earlier -110",
     resolvePropOddsFromGame(game, { playerName: "Travis Kelce", propMarket: "REC_YDS", side: "Over", point: 42.5 }),
-    -110
+    -113
   );
 
   // =====================================================================
@@ -97,7 +97,7 @@ async function main() {
   expect(
     "typo'd 'Travis Kelcee' still fuzzy-matches the real 'Travis Kelce' line",
     resolvePropOddsFromGame(game, { playerName: "Travis Kelcee", propMarket: "REC_YDS", side: "Over", point: 42.5 }),
-    -110
+    -113
   );
 
   // =====================================================================
@@ -170,7 +170,7 @@ async function main() {
     side: parsedLine.direction === "OVER" ? "Over" : "Under",
     point: parsedLine.line,
   });
-  expect("pipeline: 'Chiefs Travis Kelce Over 42.5 Receiving Yards' with no explicit odds resolves to draftkings' real -110", pipelinePrice, -110);
+  expect("pipeline: 'Chiefs Travis Kelce Over 42.5 Receiving Yards' with no explicit odds resolves to fanduel's real -113", pipelinePrice, -113);
 
   console.log(`\n${failures === 0 ? "ALL PASS" : `${failures} CHECK(S) FAILED`}`);
   process.exit(failures === 0 ? 0 : 1);

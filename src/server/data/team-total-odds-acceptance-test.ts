@@ -10,8 +10,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { TEAM_TOTAL_MARKETS, findTeamTotalPrice, teamTotalMarkets } from "@/server/data/team-total-odds";
-import { PRICING_BOOK, preferredBookRow } from "@/server/data/pricing-book";
-import { PREFERRED_BOOK } from "@/server/data/nhl-goal-scorer-odds";
+import { PRICING_BOOKS, preferredBookRow } from "@/server/data/pricing-book";
 import type { NbaPropOddsDeps, PropLineRow } from "@/server/data/nba-prop-odds";
 import type { OddsGame } from "@/server/data/odds";
 
@@ -124,15 +123,14 @@ const NFL = "americanfootball_nfl";
 
 async function main() {
   // ---- the one book setting ----
-  expect("pricing-book: one setting, FanDuel today", PRICING_BOOK, "fanduel");
-  expect("pricing-book: the NHL 3-way order reads the same setting", PREFERRED_BOOK, PRICING_BOOK);
+  expect("pricing-book: Pinnacle, then FanDuel", PRICING_BOOKS, ["pinnacle", "fanduel"]);
   expect(
-    "preferredBookRow: the preferred book wins over a book earlier in feed order",
+    "preferredBookRow: FanDuel wins over a book earlier in feed order",
     preferredBookRow([
       { bookOrder: 0, bookKey: "draftkings" },
-      { bookOrder: 1, bookKey: PRICING_BOOK },
+      { bookOrder: 1, bookKey: "fanduel" },
     ])?.bookKey,
-    PRICING_BOOK
+    "fanduel"
   );
 
   // ---- which markets ----

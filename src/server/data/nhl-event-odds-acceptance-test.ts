@@ -227,7 +227,7 @@ async function main() {
   expect("3-way: buy off (a caller that only wants the matched game) -> no call, no price", [noBuy, calls.length], [{ price: null, reason: "no_market" }, 0]);
   reset();
   const snap = await findNhlThreeWayPrice(panthers, "HOME", async () => [panthers], { buy: true, deps });
-  expect("3-way: a game whose snapshot has the market is priced from it, no call", [priceOf(snap), calls.length], [{ price: -130, book: null }, 0]);
+  expect("3-way: a game whose snapshot has the market is priced from it, no call", [priceOf(snap), calls.length], [{ price: -130, book: "fanduel" }, 0]);
 
   // ---- period bets (FanDuel's real period markets) ----
   expect(

@@ -96,21 +96,21 @@ async function main() {
   expect("roster unavailable: a bare surname does not", resolveBookPlayerName("Curry", bookNames, []), { status: "none" });
 
   // =====================================================================
-  // 3. Exact line, first book in feed order - against the real 10/30 lines
+  // 3. Exact line, Pinnacle, FanDuel, then feed order - against the real 10/30 lines
   // =====================================================================
   const at = (side: "Over" | "Under", point: number) => histPoints.filter((r) => r.side === side && r.point === point);
   const priceOf = (name: string, side: "Over" | "Under", point: number) => {
     const r = firstBookAtLine(at(side, point), name);
     return r ? [r.bookKey, r.price] : null;
   };
-  expect("Luka Doncic over 34.5 -> DraftKings, first in this feed", priceOf("Luka Doncic", "Over", 34.5), ["draftkings", -119]);
-  expect("Georges Niang over 7.5 -> DraftKings", priceOf("Georges Niang", "Over", 7.5), ["draftkings", -121]);
+  expect("Luka Doncic over 34.5 -> FanDuel, ahead of DraftKings in this feed", priceOf("Luka Doncic", "Over", 34.5), ["fanduel", -104]);
+  expect("Georges Niang over 7.5 -> FanDuel", priceOf("Georges Niang", "Over", 7.5), ["fanduel", -108]);
   expect("Yaxel Lendeborg over 18.5 -> only Bovada's ladder has 18.5", priceOf("Yaxel Lendeborg", "Over", 18.5), ["bovada", -135]);
   expect("Austin Reaves over 19.5 -> Bovada's ladder price, not the 23.5 main line's", priceOf("Austin Reaves", "Over", 19.5), ["bovada", -280]);
   expect("Stephen Curry over 19.5 -> no book hangs 19.5 (main 24.5/25.5): unpriced, not the nearest line", priceOf("Stephen Curry", "Over", 19.5), null);
   expect("Luka Doncic over 24.5 -> unpriced", priceOf("Luka Doncic", "Over", 24.5), null);
   const lukaUnder = firstBookAtLine(at("Under", 34.5), "Luka Doncic");
-  expect("the Under side is read off the Under outcome", lukaUnder && [lukaUnder.bookKey, lukaUnder.price !== -119], ["draftkings", true]);
+  expect("the Under side is read off the Under outcome", lukaUnder && [lukaUnder.bookKey, lukaUnder.price !== -104], ["fanduel", true]);
 
   // =====================================================================
   // 4. Buy / reuse flow over in-memory deps
@@ -195,12 +195,12 @@ async function main() {
     findNbaPropPrice(game, q("Stephen Curry", "Over", 19.5), getOdds, deps),
     findNbaPropPrice(game, q("Reaves", "Over", 19.5), getOdds, deps),
   ]);
-  expect("Luka over 34.5 priced, stamped with the fetch time", price(luka), { price: -119, book: "draftkings", capturedAt: "2026-10-30T17:30:00.000Z" });
-  expect("Niang over 7.5 priced", price(niang), { price: -121, book: "draftkings", capturedAt: "2026-10-30T17:30:00.000Z" });
+  expect("Luka over 34.5 priced, stamped with the fetch time", price(luka), { price: -104, book: "fanduel", capturedAt: "2026-10-30T17:30:00.000Z" });
+  expect("Niang over 7.5 priced", price(niang), { price: -108, book: "fanduel", capturedAt: "2026-10-30T17:30:00.000Z" });
   expect("Curry over 19.5 -> no_exact_line", price(curry), { reason: "no_exact_line" });
   expect("'Reaves' resolves through the roster", price(reaves), { price: -280, book: "bovada", capturedAt: "2026-10-30T17:30:00.000Z" });
   expect("four concurrent picks, one request", calls.length, 1);
-  expect("the request asks for the one market, us region, this event", [calls[0].includes("/sports/basketball_nba/events/" + hist.id + "/odds?"), calls[0].includes("&markets=player_points&"), calls[0].includes("regions=us")], [true, true, true]);
+  expect("the request asks for the one market, the named books, this event", [calls[0].includes("/sports/basketball_nba/events/" + hist.id + "/odds?"), calls[0].includes("&markets=player_points&"), calls[0].includes("bookmakers=pinnacle,fanduel,draftkings,betonlineag,betrivers,williamhill_us,bovada,fanatics,betmgm,lowvig&")], [true, true, true]);
   expect("one usage row for the call", usage, [{ marketsRequested: ["player_points"], httpStatus: 200 }]);
 
   // 4b. Unknown player / ambiguous surname -> no_market; unmapped market -> no fetch, caller's reason.
@@ -247,7 +247,7 @@ async function main() {
   await findNbaPropPrice(game, q("Luka Doncic", "Over", 34.5), getOdds, deps);
   nowMs = Date.parse(hist.commence_time) + 60_000;
   const afterTip = await findNbaPropPrice(game, q("Georges Niang", "Over", 7.5), getOdds, deps);
-  expect("pregame fetch reused after tip, no new request", [afterTip.price, calls.length], [-121, 1]);
+  expect("pregame fetch reused after tip, no new request", [afterTip.price, calls.length], [-108, 1]);
 
   // 4g. Failures: nothing bought -> claim released, next pick retries.
   reset();
@@ -258,7 +258,7 @@ async function main() {
   respond = async () => new Response("quota", { status: 429 });
   expect("non-2xx -> usage logged, claim released", [price(await findNbaPropPrice(game, q("Luka Doncic", "Over", 34.5), getOdds, deps)), fetches.length, usage], [{ reason: "no_market" }, 0, [{ marketsRequested: ["player_points"], httpStatus: 429 }]]);
   respond = async () => new Response(JSON.stringify(hist), { status: 200 });
-  expect("the next pick retries and is priced", [(await findNbaPropPrice(game, q("Luka Doncic", "Over", 34.5), getOdds, deps)).price, calls.length], [-119, 3]);
+  expect("the next pick retries and is priced", [(await findNbaPropPrice(game, q("Luka Doncic", "Over", 34.5), getOdds, deps)).price, calls.length], [-104, 3]);
 
   // 4h. An empty answer is remembered for the window (free, no re-buy).
   reset();
@@ -280,7 +280,7 @@ async function main() {
   release();
   await new Promise((r) => setTimeout(r, 20));
   const next = await findNbaPropPrice(game, q("Luka Doncic", "Over", 34.5), getOdds, deps);
-  expect("its result prices the next pick, no second request", [next.price, calls.length], [-119, 1]);
+  expect("its result prices the next pick, no second request", [next.price, calls.length], [-104, 1]);
 
   // 4k. Odds game not in the listing.
   reset();
