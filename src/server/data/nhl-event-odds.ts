@@ -1,4 +1,5 @@
-// NHL team-total and 3-way moneyline prices, bought on demand at import.
+// NHL 3-way moneyline and period prices, bought on demand at import. (The full-game team total started here and now
+// lives in team-total-odds.ts with every other league's.)
 //
 // Two NHL bets used to be stored at the -110 placeholder (DEFAULTED) far more often than not:
 //   - a team total ("Maple Leafs TT under 3.5"): the day's odds snapshot carries h2h / spreads / totals only, so
@@ -32,13 +33,12 @@ import { persistOddsApiUsage } from "@/server/data/odds-api-usage";
 import {
   fetchEventMarket,
   prismaNbaPropOddsDeps,
-  propLinesFromBookmakers,
   type EventMarketFetchOptions,
-  type ExactLineRow,
   type NbaPropOddsDeps,
   type PropLineRow,
 } from "@/server/data/nba-prop-odds";
-import { NHL_THREE_WAY_MARKET_KEY, PREFERRED_BOOK, THREE_WAY_EXCLUDED_BOOKS, resolveThreeWayOddsFromGame } from "@/server/data/nhl-goal-scorer-odds";
+import { NHL_THREE_WAY_MARKET_KEY, THREE_WAY_EXCLUDED_BOOKS, resolveThreeWayOddsFromGame } from "@/server/data/nhl-goal-scorer-odds";
+import { preferredBookRow } from "@/server/data/pricing-book";
 
 export const NHL_SPORT_KEY = "icehockey_nhl";
 export const NHL_TEAM_TOTALS_MARKET_KEY = "team_totals";
@@ -77,18 +77,10 @@ export function threeWayLinesFromBookmakers(bookmakers: OddsGame["bookmakers"], 
   return rows;
 }
 
-const TEAM_TOTAL_FETCH: EventMarketFetchOptions = { sportKey: NHL_SPORT_KEY, parseLines: propLinesFromBookmakers, logTag: LOG_TAG };
 const THREE_WAY_FETCH: EventMarketFetchOptions = { sportKey: NHL_SPORT_KEY, parseLines: threeWayLinesFromBookmakers, logTag: LOG_TAG };
 
-// FanDuel's row when it has one, else the first book in feed order. `excluded` books are never read.
-export function preferredBookRow<T extends Pick<ExactLineRow, "bookOrder" | "bookKey">>(rows: readonly T[], excluded: ReadonlySet<string> = new Set()): T | null {
-  const usable = rows.filter((r) => !excluded.has(r.bookKey));
-  const fanduel = usable.find((r) => r.bookKey === PREFERRED_BOOK);
-  if (fanduel) return fanduel;
-  let best: T | null = null;
-  for (const r of usable) if (!best || r.bookOrder < best.bookOrder) best = r;
-  return best;
-}
+// The preferred book's row (pricing-book.ts) - moved there, kept exported here for existing callers.
+export { preferredBookRow };
 
 export type NhlEventPrice =
   | { price: number; book: string; capturedAt: Date }
@@ -98,32 +90,7 @@ export type NhlEventPrice =
 type GameRef = { homeTeam: string; awayTeam: string; commenceTime: string };
 const errMsg = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
-// The price of an NHL full-game team total at its own team, side and exact line. Never throws.
-export async function findNhlTeamTotalPrice(
-  game: GameRef,
-  pick: { team: "HOME" | "AWAY"; side: "Over" | "Under"; point: number },
-  getOdds?: OddsLoader,
-  deps: NbaPropOddsDeps = prismaNhlEventOddsDeps
-): Promise<NhlEventPrice> {
-  try {
-    const oddsGame = await resolveOddsGame(NHL_SPORT_KEY, game, getOdds);
-    if (!oddsGame) return { price: null, reason: "no_market" };
-    const fetched = await fetchEventMarket(oddsGame, NHL_TEAM_TOTALS_MARKET_KEY, deps, TEAM_TOTAL_FETCH);
-    if (fetched === "timed_out") return { price: null, reason: "no_market" };
-    if (!fetched) return { price: null, reason: Date.parse(oddsGame.commenceTime) > deps.now() ? "no_market" : null };
-
-    // oddsGame is in the caller's orientation (resolveOddsGame mirrors a reversed listing), so HOME is its homeTeam.
-    const team = pick.team === "HOME" ? oddsGame.homeTeam : oddsGame.awayTeam;
-    const atLine = (await deps.store.exactLine(fetched.id, pick.side, pick.point)).filter((r) => teamNamesMatch(r.playerName, team, NHL_SPORT_KEY));
-    const row = preferredBookRow(atLine);
-    if (row) return { price: row.price, book: row.bookKey, capturedAt: fetched.fetchedAt };
-    const listed = (await deps.store.playerNames(fetched.id)).some((n) => teamNamesMatch(n, team, NHL_SPORT_KEY));
-    return { price: null, reason: listed ? "no_exact_line" : "no_market" };
-  } catch (err) {
-    console.error(LOG_TAG + " could not price the team total", JSON.stringify({ error: errMsg(err) }));
-    return { price: null, reason: "no_market" };
-  }
-}
+// The NHL full-game team total is priced in team-total-odds.ts findTeamTotalPrice, with every other league's.
 
 // The price of an NHL 3-way (regulation) moneyline outcome. The day's snapshot first - a game on today's slate
 // already carries h2h_3_way, at no cost. Only when it has no usable 3-way market (the game is on a later day's slate)
