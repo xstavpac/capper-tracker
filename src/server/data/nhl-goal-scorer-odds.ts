@@ -35,6 +35,7 @@
 // shape as player_anytime_td (see nfl-prop-odds.ts's header): no "No" outcome,
 // no `point`, and no team or "no scorer" entries. Trimmed capture saved at
 // __fixtures__/odds-api-event-nhl-goal-scorer-response.json.
+import { PRICING_BOOK } from "@/server/data/pricing-book";
 import type { OddsGame } from "@/server/data/odds";
 import { resolveOddsGame, type OddsLoader } from "@/server/data/odds";
 import {
@@ -112,7 +113,8 @@ export async function resolveAnytimeGoalOdds(
 // -145). DraftKings is usually first in feed order, so the old first-book rule stored that number on nearly every
 // regulation pick. Its 2-way h2h is in line with the other books and is not affected.
 export const THREE_WAY_EXCLUDED_BOOKS: ReadonlySet<string> = new Set(["draftkings"]);
-export const PREFERRED_BOOK = "fanduel";
+// The preferred book is one setting for every price path (pricing-book.ts).
+export const PREFERRED_BOOK = PRICING_BOOK;
 
 export function threeWayBookOrder<T extends { key: string }>(books: readonly T[]): T[] {
   const usable = books.filter((b) => !THREE_WAY_EXCLUDED_BOOKS.has(b.key));
