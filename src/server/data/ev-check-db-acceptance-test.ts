@@ -118,16 +118,20 @@ async function main() {
       { ...base, homeTeam: HOME, awayTeam: AWAY, betType: "MONEYLINE", betDetail: "Columbus Blue Jackets ML", odds: 150, pickedSide: "AWAY", gameTime: at(10) },
       // E: see offsetTime. Unavailable at import, with the reason the import recorded.
       { ...base, homeTeam: "Winnipeg Jets", awayTeam: "Dallas Stars", betType: "MONEYLINE", betDetail: "Jets ML", odds: -142, pickedSide: "HOME", gameTime: offsetTime, evUnavailableReason: "insufficient_books" },
+      // P: T-20 time, but its price is Pinnacle's own. A total, so a claim would add `totals` to the request below.
+      { ...base, homeTeam: HOME, awayTeam: AWAY, betType: "TOTAL", betDetail: "Over 6.5", line: 6.5, odds: -108, oddsSource: "MARKET", oddsBook: "pinnacle", gameTime: t20Time, evImportPct: -3 },
     ];
     const res = await createPicksWithEntitlementCheck(user.id, rows);
     if (!res.allowed) throw new Error("insert refused");
     pickIds.push(...res.created.map((c) => c.id));
-    const [a, b, c, d, e] = pickIds;
+    const [a, b, c, d, e, p] = pickIds;
     const read = (id: string) =>
       prisma.pick.findUnique({
         where: { id },
         select: { evStatus: true, evImportPct: true, evCheckedAt: true, evCurrentPct: true, evClosePct: true, evSource: true, evT20DoneAt: true, evT2DoneAt: true, evSharpOdds: true, evUnavailableReason: true },
       });
+    const rp = await read(p);
+    expect("P (Pinnacle price) inserted unavailable / priced_at_sharp, checks done, no number", [rp?.evStatus, rp?.evUnavailableReason, rp?.evImportPct, rp?.evT20DoneAt !== null, rp?.evT2DoneAt !== null], ["unavailable", "priced_at_sharp", null, true, true]);
 
     const ra = await read(a);
     expect("A inserted positive, import = current", [ra?.evStatus, ra?.evImportPct, ra?.evCurrentPct, ra?.evT20DoneAt], ["positive", 3.96, 3.96, null]);

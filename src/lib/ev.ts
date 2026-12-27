@@ -209,6 +209,8 @@ export function checkEvPinnacleAlt(event: EvEvent, spec: EvPickSpec, pickOdds: n
 //   insufficient_books no Pinnacle market and fewer than EV_MIN_CONSENSUS_BOOKS books
 //   market_missing     no book lists the market (two-sided)
 //   request_failed     the odds request was not made or failed (credit gate, daily cap, HTTP error)
+//   priced_at_sharp    the pick's own odds were taken from Pinnacle (pricedAtSharp): there is no edge to measure against
+//                      the same book, so it is never checked
 export const EV_UNAVAILABLE_REASONS = [
   "window_no_event",
   "event_unmatched",
@@ -217,8 +219,14 @@ export const EV_UNAVAILABLE_REASONS = [
   "insufficient_books",
   "market_missing",
   "request_failed",
+  "priced_at_sharp",
 ] as const;
 export type EvUnavailableReason = (typeof EV_UNAVAILABLE_REASONS)[number];
+
+// The market price on the pick is Pinnacle's own. A price the capper stated is theirs, whatever book it matches.
+export function pricedAtSharp(pick: { oddsSource?: string | null; oddsBook?: string | null }): boolean {
+  return pick.oddsSource === "MARKET" && pick.oddsBook === EV_SHARP_BOOK;
+}
 
 export function evUnavailableReasonFor(reason: Extract<EvCheck, { ok: false }>["reason"]): EvUnavailableReason {
   if (reason === "line_mismatch") return "line_mismatch";
