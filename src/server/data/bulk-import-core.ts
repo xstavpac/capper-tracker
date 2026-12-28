@@ -31,6 +31,7 @@ import { addDaysToDateKey, easternDateKey } from "@/lib/dates";
 import { teamAfterLeadingMatchup } from "@/lib/leading-matchup";
 import { decideLeague, leagueCodeIn, lineFit, lineMatchesExactly, type LeagueCandidate, type LeagueFitBet, type PostedLines } from "@/lib/league-line-fit";
 import { leagueCounterpart } from "@/lib/league-counterpart";
+import { decideNamesake, namesakeFit, namesakeSchools, renameSchoolInText, type NamesakeCandidate } from "@/lib/namesake-schools";
 import { slashOpponentMismatch } from "@/lib/slash-matchup";
 import type { AmbiguousOption } from "@/lib/parse-catalog";
 import { namedPickDay, tokenRequestDay, type LineRejectReason, type TokenDayRule } from "@/lib/ingest-line-outcome";
@@ -359,8 +360,8 @@ async function lookupGame(
 export async function resolveGameAndOdds(
   item: ResolvableItem,
   getOdds: OddsLoader,
-  opts: ResolveOptions & { leagueCheck?: boolean } = {}
-): Promise<GameResolution & { league: { sportName: string; teamNicknames: string[] }; leagueHold: LeagueHold | null; opponentHold: boolean }> {
+  opts: ResolveOptions & { leagueCheck?: boolean; namesakeCheck?: boolean } = {}
+): Promise<GameResolution & { league: { sportName: string; teamNicknames: string[]; description?: string }; leagueHold: LeagueHold | null; opponentHold: boolean }> {
   let effective = item;
   let leagueHold: LeagueHold | null = null;
   if (opts.leagueCheck !== false && !opts.forceGame) {
@@ -371,6 +372,16 @@ export async function resolveGameAndOdds(
     } else if (check.kind === "review") {
       leagueHold = check.hold;
       console.log("[league-check] held", JSON.stringify({ sport: item.sportName, reason: check.hold.reason, raw: item.raw ?? item.description }));
+    }
+  }
+  // A school named by a place two Division I schools share ("Charleston" / "Charleston Southern"): when the named one
+  // has no game on the pick's day and exactly one namesake does, at the pick's line, the pick is on the namesake's game
+  // (checkNamesakeSchool). Before matching, so nothing is priced or bought for the wrong game.
+  if (opts.namesakeCheck !== false && !opts.forceGame) {
+    const namesake = await checkNamesakeSchool(effective, getOdds, opts.dayRule, opts.realTimeIngest === true);
+    if (namesake) {
+      console.log("[namesake-check] moved", JSON.stringify({ from: effective.teamNicknames, to: namesake.nickname, reason: namesake.reason, raw: item.raw ?? item.description }));
+      effective = { ...effective, teamNicknames: [namesake.nickname], description: namesake.description };
     }
   }
   const r = await resolveInLeague(effective, getOdds, opts);
@@ -384,7 +395,12 @@ export async function resolveGameAndOdds(
       opponentHold = slashOpponentMismatch(item.raw ?? item.description, picked, opponent);
     }
   }
-  return { ...r, league: { sportName: effective.sportName, teamNicknames: effective.teamNicknames }, leagueHold, opponentHold };
+  return {
+    ...r,
+    league: { sportName: effective.sportName, teamNicknames: effective.teamNicknames, ...(effective.description !== item.description ? { description: effective.description } : {}) },
+    leagueHold,
+    opponentHold,
+  };
 }
 
 // A pick held for its league: the review question (AMBIGUOUS_TEAM) - its key, the two leagues as choices, and why.
@@ -448,6 +464,60 @@ export async function checkPickLeague(item: ResolvableItem, getOdds: OddsLoader,
     return { kind: "switch", sportName: decision.sport, teamNicknames, reason: decision.reason };
   }
   return { kind: "review", hold: { key: counterpart.key, options: [counterpart.current, counterpart.paired], reason: decision.reason } };
+}
+
+// The namesake check (see resolveGameAndOdds, lib/namesake-schools.ts). Only for a college spread or total on the full
+// game naming one school, and it looks no further than that school's own game unless the school has no game on the
+// pick's day. Then each namesake's game is found by the same day rule, and only the ones on that day have their posted
+// line read. Reads only what matching already reads (the request's odds loader: the cached board list, and one game's
+// full odds per namesake playing that day); no other database read. null: keep the pick as it is.
+export async function checkNamesakeSchool(
+  item: ResolvableItem,
+  getOdds: OddsLoader,
+  dayRule?: TokenDayRule,
+  realTimeIngest = false
+): Promise<{ nickname: string; description: string; reason: string } | null> {
+  const sport = item.sportName.toUpperCase();
+  if (sport !== "NCAAB" && sport !== "NCAAF") return null;
+  if (item.period !== undefined && item.period !== "FULL_GAME") return null;
+  if (item.betType !== "SPREAD" && item.betType !== "TOTAL") return null;
+  const nicknames = canonicalNicknames(item);
+  if (nicknames.length !== 1) return null;
+  const namesakes = namesakeSchools(nicknames[0], sport);
+  if (namesakes.length === 0) return null;
+  const sportKey = sportKeyFor(sport);
+  if (!sportKey || !RESOLVABLE_SPORT_KEYS.includes(sportKey)) return null;
+  const bet: LeagueFitBet = { betType: item.betType, period: "FULL_GAME", line: importLine(item.betType, item.description) ?? item.inferredLine ?? null };
+  if (bet.line === null) return null;
+
+  const at = new Date();
+  const requestDay = dayRule?.requestDay ?? tokenRequestDay(at);
+  const dayMatch: TokenDayMatch = { requestDay, namedDay: namedPickDay(item.raw ?? item.description, requestDay) };
+  const target = dayMatch.namedDay ?? requestDay;
+  type Looked = { candidate: NamesakeCandidate; game: ScoreGame | null };
+  const look = async (nickname: string): Promise<Looked> => {
+    const { game } = await lookupGame(sportKey, [nickname], item.gameNumber, getOdds, dayMatch, at).catch(() => ({ game: null }));
+    if (!game) return { candidate: { nickname, hasGame: false, onDay: false, playable: false, fit: "unknown", exact: false }, game: null };
+    const onDay = easternDateKey(new Date(game.commenceTime)) === target;
+    const playable = !(realTimeIngest && game.status === "final") && game.status !== "postponed" && game.status !== "cancelled";
+    return { candidate: { nickname, hasGame: true, onDay, playable, fit: "unknown", exact: false }, game };
+  };
+  const withLines = async ({ candidate, game }: Looked): Promise<NamesakeCandidate> => {
+    if (!game) return candidate;
+    const posted = await postedLinesFor(sportKey, game, [candidate.nickname], bet, getOdds).catch(() => null);
+    return { ...candidate, ...namesakeFit(bet, sport, posted) };
+  };
+
+  const own = await look(nicknames[0]);
+  // The common case: the named school plays that day. Nothing else is looked at.
+  if (own.candidate.hasGame && own.candidate.onDay) return null;
+  // Only a namesake playing that day has its posted line read.
+  const others = await Promise.all(namesakes.map((n) => look(n).then((l) => (l.candidate.onDay ? withLines(l) : l.candidate))));
+  if (!others.some((o) => o.onDay && o.playable && o.fit === "fit")) return null;
+  // The named school's own later game: only to see whether it posts the pick's exact number.
+  const decision = decideNamesake(bet, await withLines(own), others);
+  if (decision.kind === "keep") return null;
+  return { nickname: decision.nickname, description: renameSchoolInText(item.description, nicknames[0], decision.nickname), reason: decision.reason };
 }
 
 // A matched game's posted full-game line for this bet (the number under its game tile), or null when the bet has no
