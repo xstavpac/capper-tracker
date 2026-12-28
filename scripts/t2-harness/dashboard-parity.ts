@@ -39,7 +39,7 @@ async function main() {
       if (d) failed++;
       if (d || off === 0) {
         console.log(
-          `${d ? "FAIL" : "PASS"}  user #${i + 1}${i === 0 ? " (heaviest)" : ""} picks=${u.picks} chartPoints=${legacy.chartData.length} tiles=${legacy.categoryBreakdown.length} now=max-${off}d${d ? "  " + d : ""}`
+          `${d ? "FAIL" : "PASS"}  user #${i + 1}${i === 0 ? " (heaviest)" : ""} picks=${u.picks} recent=${legacy.recentPicks.length} tiles=${legacy.categoryBreakdown.length} now=max-${off}d${d ? "  " + d : ""}`
         );
       }
     }

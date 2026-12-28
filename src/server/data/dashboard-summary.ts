@@ -1,22 +1,21 @@
 // The /dashboard summary, computed by ONE statement in the database instead of by
 // fetching every pick the user ever made (docs/design/dashboard-capper-detail-egress.md,
 // PR 2). The statement is composed from the shared blocks in page-aggregate-fragments.ts:
-// pooled ALL-window totals, category tiles (DEFAULT_CHIP_SET pushed down), the settled
-// units series already downsampled in SQL (Q10), the newest 10 picks, the pending
-// counts, and - for the stat cards' deltas and sparklines - the last STAT_WEEKS weeks'
+// pooled ALL-window totals, category tiles (DEFAULT_CHIP_SET pushed down), the newest
+// 10 picks, the pending counts, and - for the stat cards' deltas and sparklines - the last STAT_WEEKS weeks'
 // activity and the roster counts. ROI / winPct / round2 / labels stay in stats.ts and the mappers, applied to raw
 // totals, so each rule has one implementation. dashboard-summary-legacy.ts is the frozen
 // JS path this replaces; dashboard-summary-acceptance-test.ts and
 // scripts/t2-harness/dashboard-parity.ts hold the two equal on everything but `trends`,
-// which the legacy path never had.
+// which the legacy path never had. The units series (the Performance chart) was dropped
+// from this statement on 2026-12-28 when that chart left the dashboard; the legacy path's
+// chartData is narrowed away before comparing.
 import { cacheKeys } from "@/lib/cache-keys";
 import { cachedByTag } from "@/server/data/cached";
 import {
   DASHBOARD_RECENT_ORDER_BY,
-  UNITS_SERIES_ORDER_BY,
   buildPageBundleQuery,
   categoryTileRowsFromBundle,
-  chartPointsFromSeriesRows,
   dashboardRecentPicksFromRows,
   dashboardRecentPicksSelect,
   dashboardTrendsFromBundle,
@@ -24,8 +23,6 @@ import {
   pendingCountsSelect,
   queryPageBundle,
   rosterTrendSelect,
-  unitsSeriesRowsFromBundle,
-  unitsSeriesSelect,
 } from "@/server/data/page-aggregate-fragments";
 import { STAT_WEEKS } from "@/server/data/cappers-page-aggregates";
 import { zeroOddsWinUnitsWon, type WindowTotals } from "@/server/data/capper-list-aggregates";
@@ -66,7 +63,6 @@ export function buildDashboardBundleQuery(userId: string, now: Date, viewer?: Vi
       // the same rows the picks-scanning fragments returned, without reading every pick.
       { name: "totals", select: scoreboardWindowTotalsSelect({ userId, viewer, pooled: true }) },
       { name: "tiles", select: scoreboardCategoryTilesSelect({ userId, viewer, chipSet: DEFAULT_CHIP_SET }) },
-      { name: "series", select: unitsSeriesSelect({ userId, viewer }), orderBy: UNITS_SERIES_ORDER_BY },
       { name: "recent", select: dashboardRecentPicksSelect({ userId, viewer }), orderBy: DASHBOARD_RECENT_ORDER_BY },
       { name: "pending", select: pendingCountsSelect({ userId, viewer, staleCutoff }) },
       { name: "weekly", select: scoreboardWeeklyTrendSelect({ userId, viewer, weekEdges }) },
@@ -101,7 +97,6 @@ export async function computeDashboardSummary(userId: string, now: Date = new Da
     // DEFAULT_CHIP_SET, not chipSetForLeague: this mixes every sport, and F5 ML / NRFI only
     // mean anything within MLB. Stored Pick.category only.
     categoryBreakdown: categoryBreakdownFromCounts(categoryTileRowsFromBundle(bundle.tiles ?? []), DEFAULT_CHIP_SET),
-    chartData: chartPointsFromSeriesRows(unitsSeriesRowsFromBundle(bundle.series ?? [])),
     pendingCount: pending.pending,
     stalePendingCount: pending.stale,
     recentPicks: dashboardRecentPicksFromRows(bundle.recent ?? []),

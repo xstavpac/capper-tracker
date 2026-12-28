@@ -4,7 +4,7 @@ import { Area, AreaChart, CartesianGrid, ReferenceDot, ReferenceLine, Responsive
 import { Theme } from "@prisma/client";
 import { useTheme } from "@/components/layout/theme-provider";
 import { formatSignedUnits, unitsExtremes } from "@/lib/units-extremes";
-import type { UnitsChartPoint } from "@/components/dashboard/units-chart";
+import type { UnitsChartPoint } from "@/server/data/stats";
 
 const LINE = "#2563EB";
 const PEAK = "#10B981";
@@ -13,7 +13,7 @@ const LOW = "#EF4444";
 // The capper page's units chart: one point per pick with straight segments between them, an x axis
 // that labels each date once (several points share a date), a soft fill under the line, the
 // break-even line dashed, and markers on the peak, the low and the latest pick.
-// Recharts draws raw SVG, so the theme's colors are picked here (see units-chart.tsx).
+// Recharts draws raw SVG, so the theme's colors are picked here.
 export function CapperUnitsChart({ data }: { data: UnitsChartPoint[] }) {
   const { theme } = useTheme();
   const isDark = theme === Theme.DARK;
