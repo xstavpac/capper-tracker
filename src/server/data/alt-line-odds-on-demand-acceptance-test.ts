@@ -42,14 +42,16 @@ function expect(label: string, actual: unknown, expected: unknown) {
 
 // Frozen a few minutes after the capture, well before any game below starts.
 const base = Date.parse("2026-10-12T17:30:00Z");
+// The clock the code under test reads. Moved forward only in the reuse-window case at the end.
+let nowMs = base;
 const RealDate = Date;
 class FakeDate extends RealDate {
   constructor(...args: unknown[]) {
-    if (args.length === 0) super(base);
+    if (args.length === 0) super(nowMs);
     else super(...(args as [string]));
   }
   static now() {
-    return base;
+    return nowMs;
   }
 }
 (globalThis as { Date: unknown }).Date = FakeDate;
@@ -102,27 +104,37 @@ stub("user", {
   findUnique: async () => ({ id: "user-alt-line-test", supabaseId: "dev-local-bypass", email: "dev-local@bettingview.test", name: "Local Dev Test User" }),
 });
 
-// odds_alt_line_fetches, with its unique (eventId, marketKey, fetchDate) key.
-type AltRow = { eventId: string; marketKey: string; fetchDate: string; sportKey: string; bookmakers: unknown };
+// odds_alt_line_fetches, with its unique (eventId, marketKey, fetchDate, bucket) key.
+type AltRow = { eventId: string; marketKey: string; fetchDate: string; bucket: number; sportKey: string; bookmakers: unknown; createdAt: Date };
 const altRows = new Map<string, AltRow>();
 let altTableCalls = 0;
-const rowKey = (k: { eventId: string; marketKey: string; fetchDate: string }) => [k.eventId, k.marketKey, k.fetchDate].join("|");
+const rowKey = (k: { eventId: string; marketKey: string; fetchDate: string; bucket: number }) => [k.eventId, k.marketKey, k.fetchDate, k.bucket].join("|");
 stub("oddsAltLineFetch", {
-  findUnique: async (args: { where: { eventId_marketKey_fetchDate: AltRow } }) => {
+  findFirst: async (args: { where: { eventId: string; marketKey: string; createdAt: { gte: Date } } }) => {
     altTableCalls++;
-    return altRows.get(rowKey(args.where.eventId_marketKey_fetchDate)) ?? null;
+    const { eventId, marketKey, createdAt } = args.where;
+    return (
+      [...altRows.values()]
+        .filter((r) => r.eventId === eventId && r.marketKey === marketKey && r.createdAt.getTime() >= createdAt.gte.getTime())
+        .sort((x, y) => y.createdAt.getTime() - x.createdAt.getTime())[0] ?? null
+    );
+  },
+  findUnique: async (args: { where: { eventId_marketKey_fetchDate_bucket: AltRow } }) => {
+    altTableCalls++;
+    return altRows.get(rowKey(args.where.eventId_marketKey_fetchDate_bucket)) ?? null;
   },
   create: async (args: { data: AltRow }) => {
     altTableCalls++;
     if (altRows.has(rowKey(args.data))) {
       throw new Prisma.PrismaClientKnownRequestError("Unique constraint failed", { code: "P2002", clientVersion: "test" });
     }
-    altRows.set(rowKey(args.data), { ...args.data, bookmakers: null });
-    return args.data;
+    const row = { ...args.data, bookmakers: null, createdAt: new Date() };
+    altRows.set(rowKey(args.data), row);
+    return row;
   },
-  update: async (args: { where: { eventId_marketKey_fetchDate: AltRow }; data: { bookmakers: unknown } }) => {
+  update: async (args: { where: { eventId_marketKey_fetchDate_bucket: AltRow }; data: { bookmakers: unknown } }) => {
     altTableCalls++;
-    const row = altRows.get(rowKey(args.where.eventId_marketKey_fetchDate));
+    const row = altRows.get(rowKey(args.where.eventId_marketKey_fetchDate_bucket));
     if (!row) throw new Error("update of a row that does not exist");
     row.bookmakers = args.data.bookmakers;
     return row;
@@ -360,6 +372,32 @@ async function main() {
   expect("wiring: only the import and the preview turn it on outright", (source.match(/altLines: true/g) ?? []).length, 2);
   const resolverBody = source.slice(source.indexOf("export function createPickRowResolver"));
   expect("wiring: createPickRowResolver follows paidLookups (default on)", /altLines: paidLookups/.test(resolverBody) && /paidLookups = true/.test(resolverBody), true);
+
+  // ---- 11. the price's capture time, and a 2-hour reuse window (2026-12-28: an evening pick was stamped with the
+  // morning snapshot's time, and an alternate market bought in the morning priced picks all day) ----
+  env.ODDS_API_KEY = "test-key-never-sent-anywhere";
+  const { resolveGameAndOdds } = await import("@/server/data/bulk-import-core");
+  const { getOddsForSport } = await import("@/server/data/odds");
+  const stamp = async (it: Item) => {
+    const r = await resolveGameAndOdds(it as never, getOddsForSport, { retryOnMiss: false, altLines: true });
+    return [r.odds, r.posted.oddsBook, r.posted.oddsCapturedAt?.toISOString() ?? null];
+  };
+  const ramsTotalsCalls = () => callsFor(RAMS).filter((m) => m === "alternate_totals").length;
+  const before11 = ramsTotalsCalls();
+  nowMs = base + 60 * 60_000;
+  expect(
+    "1 h later: priced from the stored purchase, stamped with when it was bought (not the snapshot)",
+    await stamp(total(["bills", "rams"], "over", 35.5)),
+    [-2500, "fanduel", new RealDate(base).toISOString()]
+  );
+  expect("  no new request", ramsTotalsCalls(), before11);
+  nowMs = base + 2 * 3600_000 + 60_000;
+  expect(
+    "2 h 1 min later: bought again, stamped with the new purchase",
+    await stamp(total(["bills", "rams"], "over", 35.5)),
+    [-2500, "fanduel", new RealDate(nowMs).toISOString()]
+  );
+  expect("  one new request", ramsTotalsCalls(), before11 + 1);
 
   console.log(`\n${failures === 0 ? "ALL PASS" : `${failures} CHECK(S) FAILED`}`);
   process.exit(failures === 0 ? 0 : 1);

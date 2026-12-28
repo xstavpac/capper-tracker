@@ -255,8 +255,11 @@ add("no such game -> null", NBA, "", (l) => findMarketPricePoint(NBA, { homeTeam
 
 // The stored alternate markets (prisma.oddsAltLineFetch): an in-memory fake, so findAltLinePrice never fetches.
 (prisma as unknown as { oddsAltLineFetch: unknown }).oddsAltLineFetch = {
-  findUnique: async ({ where }: { where: { eventId_marketKey_fetchDate: { eventId: string } } }) =>
-    where.eventId_marketKey_fetchDate.eventId === altCap.id ? { bookmakers: altCap.bookmakers } : null,
+  // The newest purchase inside the reuse window (loadAltLineMarket's first read), then this window's claim.
+  findFirst: async ({ where }: { where: { eventId: string } }) =>
+    where.eventId === altCap.id ? { bookmakers: altCap.bookmakers, createdAt: new Date() } : null,
+  findUnique: async ({ where }: { where: { eventId_marketKey_fetchDate_bucket: { eventId: string } } }) =>
+    where.eventId_marketKey_fetchDate_bucket.eventId === altCap.id ? { bookmakers: altCap.bookmakers, createdAt: new Date() } : null,
   create: async () => {
     throw new Error("unexpected alt-line claim");
   },
