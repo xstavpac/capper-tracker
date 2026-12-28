@@ -262,6 +262,28 @@ async function main() {
   check("...each league card opens that league's games", Array.from(ac?.querySelectorAll("[data-league] a") ?? []).map((el) => el.getAttribute("href")).join(",") === "/live?sport=" + NBA + ",/live?sport=" + MLB);
   check("...no ROI, no At Risk", !/ROI|At Risk/.test(text(ac)));
   expect("...the quiet cap note under the chart", text(ac?.querySelector("[data-cap-note]")), "Units capped at 5 per pick");
+  {
+    // Pointing at the chart: a readout of the units and the time at that point, from the points already drawn.
+    const surface = ac?.querySelector("[data-hover-surface]");
+    check("...a pointer surface over the plot that leaves vertical scrolling to the page", !!surface && (surface as SVGElement).style.touchAction === "pan-y");
+    const PE = (win as unknown as { PointerEvent?: typeof win.MouseEvent }).PointerEvent ?? win.MouseEvent;
+    await React.act(async () => {
+      surface?.dispatchEvent(new PE("pointermove", { bubbles: true, clientX: 10_000 }) as Event);
+      await tick();
+    });
+    const readout = ac?.querySelector("[data-readout]");
+    check("...pointing at the right end reads the current net with a time", text(readout).startsWith("+1.82u") && /\d{1,2}:\d{2}\s?(AM|PM)/.test(text(readout)), text(readout));
+    await React.act(async () => {
+      surface?.dispatchEvent(new PE("pointermove", { bubbles: true, clientX: -10_000 }) as Event);
+      await tick();
+    });
+    check("...pointing at the left end reads the line's start", text(ac?.querySelector("[data-readout]")).startsWith("0.00u"), text(ac?.querySelector("[data-readout]")));
+    expect("...hovering reads nothing from the network", calls.filter((c) => c.url.includes("snapshots")).length, 1);
+    await React.act(async () => {
+      surface?.dispatchEvent(new PE("pointerleave", { bubbles: false, pointerType: "mouse" } as never) as Event);
+      await tick();
+    });
+  }
   expect("live, Today: no range read", rangeUrls().length, 0);
   await showTab();
   expect("tab shown again: one more read, only newer rows", snapUrls(), ["/api/live/snapshots?day=" + DAY, "/api/live/snapshots?day=" + DAY + "&since=" + todayRows[todayRows.length - 1][0]]);

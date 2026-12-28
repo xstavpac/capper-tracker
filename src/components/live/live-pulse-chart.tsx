@@ -51,7 +51,9 @@ import {
   daysLoggedNote,
   lastSlateBefore,
   linePath,
+  nearestPoint,
   pulseStatus,
+  readoutTime,
   RANGE_SLATES,
   runStats,
   slateFinalLabel,
@@ -196,7 +198,7 @@ export function LivePulseCard() {
   if (!tz) body = <PlotMessage text="Loading…" />;
   else if (view === "today") {
     model = todayModel ?? fallbackModel;
-    if (model) body = <Plot model={model} live={live} />;
+    if (model) body = <Plot model={model} live={live} tz={tz} withDay={false} />;
     else if (live) body = <PlotMessage text="Waiting for the first score…" />;
     else if (needFallback && rangeStatus === "error") body = <PlotMessage text="Couldn't load the last slate" onRetry={retry} />;
     else if (!lp.snapshotsLoaded || (needFallback && rangeStatus !== "done")) body = <PlotMessage text="Loading…" />;
@@ -206,7 +208,7 @@ export function LivePulseCard() {
     if (rangeStatus === "error") body = <PlotMessage text="Couldn't load the last 3 days" onRetry={retry} />;
     else if (rangeStatus !== "done") body = <PlotMessage text="Loading…" />;
     else if (!model) body = <PlotMessage text="No slates logged in the last 3 days" flat />;
-    else body = <Plot model={model} live={live} />;
+    else body = <Plot model={model} live={live} tz={tz} withDay />;
     if (slates && rangeStatus === "done") note = daysLoggedNote(slates.length);
   }
   const stats = runStats(model);
@@ -488,10 +490,13 @@ const tickU = (v: number) => (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v) + 
 
 // The chart itself: an SVG in CSS px. One solid line of straight segments per line through all its snapshots,
 // however far apart; the area under it is filled only when the line is wide enough not to be a sliver. The main
-// line ends in a dot with its value in a small pill above it.
-function Plot({ model: m, live }: { model: ChartModel; live: boolean }) {
+// line ends in a dot with its value in a small pill above it. Pointing at the chart (mouse, or a tap / drag on a
+// phone) shows where the line stood at that moment: a guide, a dot and the units with the time, from the points the
+// chart already draws.
+function Plot({ model: m, live, tz, withDay }: { model: ChartModel; live: boolean; tz: string; withDay: boolean }) {
   const uid = useId().replace(/:/g, "");
   const [ref, { w, h }] = useBoxSize<HTMLDivElement>();
+  const [hoverX, setHoverX] = useState<number | null>(null);
   const hasLabels = m.lines.some((l) => l.endLabel);
   const L = 40;
   const R = hasLabels ? 64 : 14;
@@ -508,6 +513,15 @@ function Plot({ model: m, live }: { model: ChartModel; live: boolean }) {
   const above = "pa" + uid;
   const below = "pb" + uid;
   const last = m.lines[m.lines.length - 1]?.pts.slice(-1)[0];
+  // Plot x under the pointer -> the nearest point on the followed line.
+  const point = (clientX: number, el: Element) => {
+    const px = clientX - el.getBoundingClientRect().left;
+    setHoverX(m.xMin + ((Math.min(Math.max(px, L), L + pw) - L) / pw) * (m.xMax - m.xMin));
+  };
+  const hit = hoverX === null ? null : nearestPoint(m, hoverX);
+  const hx = hit ? sx(hit.x) : 0;
+  const hy = hit ? sy(hit.v) : 0;
+  const hoverColor = !hit ? GREY : m.lines.some((l) => l.dot && l.tone === "grey") ? GREY : hit.v < 0 ? RED_HEX : GREEN;
 
   return (
     <div ref={ref} className="absolute inset-0">
@@ -597,7 +611,40 @@ function Plot({ model: m, live }: { model: ChartModel; live: boolean }) {
             </g>
           );
         })}
+        {hit && (
+          <g data-hover="" pointerEvents="none">
+            <line x1={hx} x2={hx} y1={T} y2={T + ph} stroke="#94A3B8" strokeWidth={1} className="dark:stroke-slate-500" />
+            <circle cx={hx} cy={hy} r={5} fill={hoverColor} stroke="#fff" strokeWidth={2} />
+          </g>
+        )}
+        {/* The pointer surface over the plot: mouse moves, taps and horizontal drags (vertical drags still scroll). */}
+        <rect
+          data-hover-surface=""
+          x={L}
+          y={T}
+          width={pw}
+          height={ph}
+          fill="transparent"
+          style={{ touchAction: "pan-y", cursor: "crosshair" }}
+          onPointerMove={(e) => point(e.clientX, e.currentTarget)}
+          onPointerDown={(e) => point(e.clientX, e.currentTarget)}
+          onPointerLeave={(e) => {
+            if (e.pointerType === "mouse") setHoverX(null);
+          }}
+          onPointerCancel={() => setHoverX(null)}
+        />
       </svg>
+      {hit && (
+        <div
+          data-readout=""
+          role="status"
+          className="pointer-events-none absolute z-10 -translate-x-1/2 whitespace-nowrap rounded-[10px] border border-[#E6E8EF] bg-white px-2.5 py-1.5 text-center shadow-[0_4px_14px_rgba(15,20,32,0.12)] dark:border-border dark:bg-card"
+          style={{ left: Math.min(Math.max(hx, L + 44), L + pw - 44), top: Math.max(0, hy - 52) }}
+        >
+          <p className={"text-[13px] font-semibold leading-tight tabular-nums " + (hoverColor === GREY ? "text-foreground" : hit.v < -0.005 ? "text-[#B91C1C] dark:text-red-400" : "text-[#15803D] dark:text-emerald-400")}>{unitsLabel(hit.v)}</p>
+          <p className={"text-[11px] font-medium leading-tight " + MUTED}>{readoutTime(hit.t, tz, withDay)}</p>
+        </div>
+      )}
     </div>
   );
 }

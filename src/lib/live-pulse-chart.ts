@@ -513,3 +513,18 @@ export function runStats(model: ChartModel | null): RunStats | null {
   }
   return { best: round2(best), worst: round2(worst), current: round2(line.pts[line.pts.length - 1].v) };
 }
+
+// The chart's hover / touch readout: the point of the line the chart follows (the one ending in the dot, else the
+// last) nearest to plot x `x`. null with no line.
+export function nearestPoint(model: ChartModel, x: number): XPoint | null {
+  const line = [...model.lines].reverse().find((l) => l.dot) ?? model.lines[model.lines.length - 1];
+  if (!line || line.pts.length === 0) return null;
+  let best = line.pts[0];
+  for (const p of line.pts) if (Math.abs(p.x - x) < Math.abs(best.x - x)) best = p;
+  return best;
+}
+
+// "8:42 PM" (with the weekday, "Sat 8:42 PM", on the 3-day views) in the viewer's time zone.
+export function readoutTime(t: number, tz: string, withDay: boolean): string {
+  return new Date(t).toLocaleString("en-US", { timeZone: tz, hour: "numeric", minute: "2-digit", ...(withDay ? { weekday: "short" } : {}) });
+}
