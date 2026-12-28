@@ -7,15 +7,17 @@
 //     snapshot rows are read once on load and again (newer only) when the tab is shown; the 3-day range is read
 //     ONCE, only when 3D is chosen (or, with nothing live and no line today, once for the last slate);
 //     Continuous / Overlay / Today toggles never read again;
-//   - skin: frosted card (no green / red tint), the net in a green / red / grey pill, frosted panels, blue active
-//     toggle segment, tile and footer icons, Performance title and legend, no dashed lines or dashed caption;
+//   - layout (Dec 2026 redesign): the net profit card (green / red / grey), Win rate / Total picks / Winning /
+//     Losing tiles, the Cumulative Performance panel with its Best run / Worst drawdown / Current strip, the
+//     League Breakdown row (today's picks by league, linking to that league's games), a blue active toggle
+//     segment, no dashed run lines;
 //   - states: live (green / red pill, Live pill, today's line), inactive with today's line (grey, Inactive tag),
 //     inactive with no line today (the last slate, grey, "<day> final" caption, "Today · N upcoming" panel with
 //     no split bar or Of decided), inactive with no slate at all (still a card);
 //   - 3D: Continuous (one line, the 3-day total as the big number, day marks between the date labels) and Overlay (earlier days as labelled thin grey lines), and the
 //     "2 of 3 days logged" note with partial history;
-//   - the status panel: LIVE PICKS, the split bar, "Of decided" percentages without pending, the 4 tiles, tied
-//     and graded today.
+//   - the tiles: win rate of decided picks (pending left out), live of today's picks, winning, losing (finals by
+//     their provisional result).
 //
 // Real components on a jsdom document; global fetch is replaced and counted. No database.
 // Run: npx tsx src/components/live/live-pulse-acceptance-test.ts
@@ -240,25 +242,24 @@ async function main() {
   expect("load: one snapshot read, today's whole slate", snapUrls(), ["/api/live/snapshots?day=" + DAY]);
   const ac = card(a.container);
   expect("the live state, net up", [ac?.getAttribute("data-state"), ac?.getAttribute("data-tone")], ["live", "up"]);
-  check("...a frosted card with no whole-card green / red tint", !!ac?.querySelector("section.lv-pp-frost") && !ac?.querySelector(".lv-pp-up, .lv-pp-down"));
-  expect("...the number sits in a green pill", ac?.querySelector("[data-net-pill]")?.getAttribute("data-net-pill"), "up");
-  check("...status and chart panels are frosted (.glass-card)", !!ac?.querySelector("[data-chart-panel].glass-card") && !!ac?.querySelector("[data-status] .glass-card"));
-  check("...the chart panel: Performance title, Cumulative units legend, no Area item", text(ac?.querySelector("[data-chart-panel]")).startsWith("Performance") && text(ac?.querySelector("[data-legend]")) === "Cumulative units" && !/\bArea\b/.test(text(ac)));
-  check("...no dashed caption and no dashed gap lines", !/Dashed line|missed snapshots/.test(text(ac)) && !ac?.querySelector("[data-gap]") && !ac?.querySelector('[data-line] [stroke-dasharray]'));
-  check("...the toggle's active segment is the blue pill (live-seg-on inside lv-pp-seg)", button(a.container, "Today")?.className.includes("live-seg-on") === true && !!button(a.container, "Today")?.closest(".lv-pp-seg"));
-  check("...tile icons and footer icons", ["Winning", "Losing", "Pending", "Awaiting grade"].every((t) => !!ac?.querySelector('[data-tile="' + t + '"] svg')) && !!ac?.querySelector("[data-tied] svg") && !!ac?.querySelector("[data-graded] svg"));
-  check("...no upcoming heading once games have started", !ac?.querySelector("[data-upcoming]"));
+  check("...the stat column, the chart panel and the League Breakdown row", !!ac?.querySelector("[data-status]") && !!ac?.querySelector("[data-chart-panel]") && !!ac?.querySelector("[data-leagues]"));
+  expect("...the net profit card is green", ac?.querySelector("[data-net-pill]")?.getAttribute("data-net-pill"), "up");
+  check("...the chart panel: Cumulative Performance title, no Area item", text(ac?.querySelector("[data-chart-panel]")).startsWith("Cumulative Performance") && !/\bArea\b/.test(text(ac)));
+  check("...no dashed caption and no dashed run lines", !/Dashed line|missed snapshots/.test(text(ac)) && !ac?.querySelector("[data-gap]") && !ac?.querySelector('[data-line] [stroke-dasharray]'));
+  check("...the toggle's active segment is the blue pill", button(a.container, "Today")?.className.includes("bg-[#1654E4]") === true && button(a.container, "3D")?.className.includes("bg-[#1654E4]") === false);
+  check("...tile icons", ["Win rate", "Total picks", "Winning", "Losing"].every((t) => !!ac?.querySelector('[data-tile="' + t + '"] svg')));
+  expect("...the headline counts the games live", text(ac?.querySelector("[data-headline]")), "Live performance · 2 games live");
   check("...titled Market Pulse, with the live subtitle", text(ac).includes("Market Pulse") && text(ac).includes("If every game ended at the current score · All sports"));
   check("...the chart is announced as the Market Pulse chart", (ac?.querySelector('svg[role="img"]')?.getAttribute("aria-label") ?? "").startsWith("Market Pulse chart"));
-  check("...a red Live pill, no Inactive tag", !!ac?.querySelector(".lv-live") && !ac?.querySelector("[data-inactive]"));
+  check("...a Live pill, no Inactive tag", !!ac?.querySelector("[data-live-pill]") && !ac?.querySelector("[data-inactive]"));
   expect("...the big number is the live net (two home MLs up at -110)", text(ac?.querySelector("[data-net]")), "+1.82u");
   check("...today's line in green / red, ending in a dot at the current value", ac?.querySelectorAll('[data-line="main"]').length === 1 && !!ac?.querySelector("[data-dot]"));
   check("...no 3-day controls yet: Today | 3D only", !!button(a.container, "Today") && !!button(a.container, "3D") && !button(a.container, "Continuous"));
-  check("...no link to /picks", a.container.querySelectorAll("a").length === 0);
-  expect("...status: LIVE PICKS 2", text(ac?.querySelector("[data-live-count]")), "2");
-  expect("...Of decided: 100% winning · 0% losing", text(ac?.querySelector("[data-decided]")), "Of decided: 100% winning · 0% losing");
-  expect("...tiles", ["Winning", "Losing", "Pending", "Awaiting grade"].map((t) => text(ac?.querySelector('[data-tile="' + t + '"]'))), ["Winning2", "Losing0", "Pending0", "Awaiting grade0"]);
-  expect("...footer", [text(ac?.querySelector("[data-tied]")), text(ac?.querySelector("[data-graded]"))], ["+ 0 tied", "0 graded today"]);
+  check("...no link to /picks", a.container.querySelectorAll('a[href^="/picks"]').length === 0);
+  expect("...tiles", ["Win rate", "Total picks", "Winning", "Losing"].map((t) => text(ac?.querySelector('[data-tile="' + t + '"] [data-tile-value]'))), ["100%", "2 / 2", "2", "0"]);
+  expect("...the strip ends where the line ends", text(ac?.querySelector('[data-run-stat="current"]')), "Current+1.82u");
+  expect("...League Breakdown: NBA then MLB, each one live pick up", ["[data-league]"].flatMap((q) => Array.from(ac?.querySelectorAll(q) ?? []).map((el) => el.getAttribute("data-league") + " " + text(el.querySelector("[data-league-net]")) + " " + text(el.querySelector("[data-league-record]")))), [NBA + " +0.91u 1–0 · 100% win rate", MLB + " +0.91u 1–0 · 100% win rate"]);
+  check("...each league card opens that league's games", Array.from(ac?.querySelectorAll("[data-league] a") ?? []).map((el) => el.getAttribute("href")).join(",") === "/live?sport=" + NBA + ",/live?sport=" + MLB);
   check("...no ROI, no At Risk", !/ROI|At Risk/.test(text(ac)));
   expect("...the quiet cap note under the chart", text(ac?.querySelector("[data-cap-note]")), "Units capped at 5 per pick");
   expect("live, Today: no range read", rangeUrls().length, 0);
@@ -305,9 +306,8 @@ async function main() {
   const pend = (id: string) => ({ ...row(id, NBA, "Chicago Bulls", "Detroit Pistons"), gameTimeIso: later });
   const s = await mount([row("w", NBA, "Los Angeles Lakers", "Boston Celtics"), row("l", NBA, "Los Angeles Lakers", "Boston Celtics", "AWAY"), pend("p1"), pend("p2")], true);
   const sc = card(s.container);
-  expect("LIVE PICKS counts winning + losing + pending", text(sc?.querySelector("[data-live-count]")), "4");
-  expect("Of decided: 50% / 50% (the 2 pending are not in it)", text(sc?.querySelector("[data-decided]")), "Of decided: 50% winning · 50% losing");
-  expect("the split bar: 25 / 25 / 50", ["winning", "losing", "pending"].map((k) => (sc?.querySelector('[data-bar="' + k + '"]') as HTMLElement | null)?.style.width), ["25%", "25%", "50%"]);
+  expect("Total picks counts winning + losing + pending of today's", text(sc?.querySelector('[data-tile="Total picks"] [data-tile-value]')), "4 / 4");
+  expect("Win rate: 50% of decided (the 2 pending are not in it)", text(sc?.querySelector('[data-tile="Win rate"]')), "Win rate50%1 / 2");
   await React.act(async () => s.root.unmount());
   s.container.remove();
 
@@ -335,8 +335,8 @@ async function main() {
   const u = await mount([row("w", NBA, "Los Angeles Lakers", "Boston Celtics"), row("w2", NBA, "Los Angeles Lakers", "Boston Celtics"), row("l", NBA, "Los Angeles Lakers", "Boston Celtics", "AWAY")], true);
   const uc = card(u.container);
   expect("the number counts the finals", text(uc?.querySelector("[data-net]")), "+0.82u");
-  expect("...and so do the tiles", ["Winning", "Losing", "Pending", "Awaiting grade"].map((t) => text(uc?.querySelector('[data-tile="' + t + '"]'))), ["Winning2", "Losing1", "Pending0", "Awaiting grade3"]);
-  expect("...Of decided", text(uc?.querySelector("[data-decided]")), "Of decided: 67% winning · 33% losing");
+  expect("...and so do the tiles", ["Winning", "Losing", "Win rate"].map((t) => text(uc?.querySelector('[data-tile="' + t + '"] [data-tile-value]'))), ["2", "1", "67%"]);
+  expect("...and the league card", text(uc?.querySelector('[data-league="' + NBA + '"] [data-league-net]')), "+0.82u");
   expect("...with nothing in play it is inactive", uc?.getAttribute("data-state"), "inactive");
   await React.act(async () => u.root.unmount());
   u.container.remove();
@@ -350,12 +350,12 @@ async function main() {
   const f = await mount([graded("w1", "WIN", 0.91), graded("w2", "WIN", 0.91), graded("l1", "LOSS", -1)], true);
   const fc = card(f.container);
   expect("inactive, neutral tone", [fc?.getAttribute("data-state"), fc?.getAttribute("data-tone")], ["inactive", "neutral"]);
-  expect("...a neutral grey pill", fc?.querySelector("[data-net-pill]")?.getAttribute("data-net-pill"), "neutral");
-  check("...today's games have run: live labels (LIVE PICKS), no last-slate caption", !!fc?.querySelector("[data-live-count]") && !fc?.querySelector("[data-upcoming]") && !fc?.querySelector("[data-net-caption]"));
+  expect("...a neutral grey net card", fc?.querySelector("[data-net-pill]")?.getAttribute("data-net-pill"), "neutral");
+  check("...today's games have run: no games live, no last-slate caption", text(fc?.querySelector("[data-headline]")) === "No games live" && !fc?.querySelector("[data-net-caption]"));
   check("...the Inactive tag and the last-slate subtitle", text(fc?.querySelector("[data-inactive]")) === "Inactive" && text(fc).includes("No games live · showing the last slate"));
   check("...today's curve, greyed", fc?.querySelectorAll('[data-line="grey"]').length === 1 && fc?.querySelectorAll('[data-line="main"]').length === 0);
-  check("...no Live pill", !fc?.querySelector(".lv-live"));
-  expect("...graded today", text(fc?.querySelector("[data-graded]")), "3 graded today");
+  check("...no Live pill", !fc?.querySelector("[data-live-pill]"));
+  expect("...the league card holds the graded results", text(fc?.querySelector('[data-league="' + NBA + '"] [data-league-record]')), "2–1 · 67% win rate");
   expect("...today has a line: no range read", rangeUrls().length, 0);
   await React.act(async () => f.root.unmount());
   f.container.remove();
@@ -378,8 +378,8 @@ async function main() {
   expect("...captioned with that slate's date", text(ec?.querySelector("[data-net-caption]")), slateFinalLabel(PREV1));
   expect("...in the neutral grey pill", ec?.querySelector("[data-net-pill]")?.getAttribute("data-net-pill"), "neutral");
   check("...subtitle", text(ec).includes("No games live · showing the last slate"));
-  expect("...the status panel: TODAY · 1 upcoming", text(ec?.querySelector("[data-upcoming]")), "Today · 1 upcoming");
-  check("...no LIVE PICKS, no split bar, no Of decided until something starts", !ec?.querySelector("[data-live-count]") && !ec?.querySelector("[data-bar]") && !ec?.querySelector("[data-decided]") && !/Live picks/i.test(text(ec)));
+  expect("...the headline: Today · 1 upcoming", text(ec?.querySelector("[data-headline]")), "Today · 1 upcoming");
+  expect("...no win rate and no live picks until something starts", ["Win rate", "Total picks"].map((t) => text(ec?.querySelector('[data-tile="' + t + '"]'))), ["Win rate—None decided yet", "Total picks0 / 1None started yet"]);
   check("...the grey line has its fill and no stray slivers (one fill shape at most)", (ec?.querySelectorAll("[data-area]").length ?? 0) <= 1);
   calls.length = 0;
   await click(button(e.container, "3D"));
@@ -395,7 +395,7 @@ async function main() {
   const n = await mount([], true);
   const nc = card(n.container);
   check("the card is still there, with a flat line and a note", !!nc && text(nc).includes("No slates logged yet"));
-  check("...and its status panel", !!nc?.querySelector("[data-status]"));
+  check("...and its stat column, and an empty League Breakdown", !!nc?.querySelector("[data-status]") && text(nc?.querySelector("[data-leagues]")).includes("No picks today yet."));
   check("no provider poll", !scoreUrls().some((u) => u.includes("sports=")), JSON.stringify(scoreUrls()));
   await React.act(async () => n.root.unmount());
   n.container.remove();
