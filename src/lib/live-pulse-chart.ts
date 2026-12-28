@@ -491,3 +491,25 @@ export function pulseStatus(c: PulseCounts): PulseStatus {
 export function unitsLabel(v: number): string {
   return (v > 0.005 ? "+" : v < -0.005 ? "−" : "") + Math.abs(v).toFixed(2) + "u";
 }
+
+export type RunStats = { best: number; worst: number; current: number };
+
+// The strip under the chart, from the line the chart shows (the one ending in the dot, else the last):
+// best run = the biggest rise from a low to a later high, worst drawdown = the biggest fall from a high to a later
+// low (0 or negative), current = where the line ends. null with no line.
+export function runStats(model: ChartModel | null): RunStats | null {
+  if (!model) return null;
+  const line = [...model.lines].reverse().find((l) => l.dot) ?? model.lines[model.lines.length - 1];
+  if (!line || line.pts.length === 0) return null;
+  let low = Infinity;
+  let high = -Infinity;
+  let best = 0;
+  let worst = 0;
+  for (const p of line.pts) {
+    low = Math.min(low, p.v);
+    high = Math.max(high, p.v);
+    best = Math.max(best, p.v - low);
+    worst = Math.min(worst, p.v - high);
+  }
+  return { best: round2(best), worst: round2(worst), current: round2(line.pts[line.pts.length - 1].v) };
+}

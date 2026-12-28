@@ -1,43 +1,47 @@
 "use client";
 
-// Market Pulse on the Live tab: the chart card between the sport chips and the record-by-category panel, all
-// sports (the chips do not filter it). Same card on desktop and phones; phones get a shorter chart with the
-// status panel stacked under it.
+// Market Pulse on the Live tab: the card between the sport chips and the record-by-category panel, all sports
+// (the chips do not filter it). Layout (Dec 2026 redesign, from Stav's approved mockup): a header with the
+// Continuous / Overlay and Today / 3D toggles and the Live pill; a stat column (net profit card, then Win rate,
+// Total picks, Winning, Losing) beside the Cumulative Performance chart with a Best run / Worst drawdown / Current
+// strip; then a League Breakdown row of today's picks by league. Phones stack it all in one column.
 //
 // Data: only what the page's LivePortfolioProvider (components/live/live-pulse.tsx) already holds - today's
-// valuation (portfolio), its score poll, and today's snapshot points (read on load and on tab-visible).
-// This card adds ONE read, and only in two cases, never polled: the 3-day range
+// valuation (portfolio, incl. its byLeague split), its score poll, and today's snapshot points (read on load and on
+// tab-visible). This card adds ONE read, and only in two cases, never polled: the 3-day range
 // (GET /api/live/snapshots?from&to) the first time 3D is chosen, or - with no game live and no line today -
-// the same range once, for the last slate's line. Either way it is read at most once per page view.
+// the same range once, for the last slate's line. Either way it is read at most once per page view. The strip is
+// computed from the line the chart draws (lib/live-pulse-chart.ts runStats); the league logos are the Slate Bar's.
 //
 // States:
-//   live     - a pick's game is in progress: today's line in green / red, the net in a green / red pill, a Live pill.
+//   live     - a pick's game is in progress: today's line in green / red, the net card green / red, a Live pill.
 //   inactive - nothing live: the most recent slate's curve (today's, or the last one logged) in grey, an
 //              "Inactive" tag, and the subtitle "No games live · showing the last slate". Never an empty card.
-//              Until one of today's games starts, the number is the last slate's final ("Sun Dec 6 final" under it)
-//              and the status panel reads "Today · N upcoming" with no split bar or "Of decided" line.
+//              Until one of today's games starts, the number is the last slate's final ("Sun Dec 6 final" under it).
 // A delayed or missing score changes nothing here: the card stays in color and holds the last known value.
 // Idle time is cut out of the axis like a stock chart's night (lib/live-pulse-chart.ts): one unbroken line, with
-// no mark where a cut is (the chart can't be tapped, so a mark would say nothing). The big number matches the
-// view: the 3-day running total on 3D Continuous (the line's end), today's net otherwise.
-// Skin: frosted glass (live-skin.css .lv-pp-frost; inner panels .glass-card), every line solid.
+// no mark where a cut is. The big number matches the view: the 3-day running total on 3D Continuous (the line's
+// end), today's net otherwise.
+import Link from "next/link";
 import { useEffect, useId, useMemo, useRef, useState, type ComponentType, type ReactNode, type RefObject } from "react";
 import { useLivePortfolio } from "@/components/picks/live-portfolio";
 import { MARKET_PULSE_CAP_NOTE } from "@/lib/market-pulse-cap";
-import { PanelShell, TINTS, RED } from "@/components/dashboard/panel-shell";
-import { MUTED } from "@/components/dashboard/stat-card";
 import {
-  ActivityIcon,
+  ArrowDownIcon,
+  AwardIcon,
+  ChartsIcon,
   CheckCircleIcon,
+  ChevronRightIcon,
   CircleXIcon,
-  ClockIcon,
-  EqualsIcon,
-  HourglassIcon,
+  LayersIcon,
+  TargetIcon,
   TrendingDownIcon,
   TrendingUpIcon,
   TrophyIcon,
 } from "@/components/dashboard/cappers-icons";
 import { addDaysToDateKey } from "@/lib/dates";
+import { SLATE_LEAGUES, leagueLogoForLight } from "@/lib/slate-counts";
+import type { LeagueLive } from "@/lib/live-portfolio";
 import type { LivePoint } from "@/lib/live-points";
 import {
   areaPath,
@@ -49,12 +53,12 @@ import {
   linePath,
   pulseStatus,
   RANGE_SLATES,
+  runStats,
   slateFinalLabel,
   slatesForRange,
   tileCounts,
   unitsLabel,
   type ChartModel,
-  type PulseCounts,
   type SlateRows,
 } from "@/lib/live-pulse-chart";
 
@@ -66,19 +70,29 @@ const NO_POINTS: LivePoint[] = [];
 type View = "today" | "3d";
 type Mode = "continuous" | "overlay";
 type RangeStatus = "idle" | "loading" | "done" | "error";
+type Tone = "up" | "down" | "neutral";
 
-// The Feed | Grid toggle's frosted container (globals.css .live-seg*), at the card header's size; the active
-// segment is a filled blue pill (live-skin.css .lv-pp-seg).
+// Site type scale (panel-shell.tsx, stat-card.tsx): labels 10.5px uppercase, titles 15px, stat values 22px.
+const LABEL = "text-[10.5px] font-semibold uppercase tracking-[0.07em] text-[#5B6275] dark:text-muted-foreground";
+const MUTED = "text-[#5B6275] dark:text-muted-foreground";
+const PANEL = "rounded-[22px] border border-white/80 bg-gradient-to-b from-[#F6F8FE] to-[#EFF4FE] shadow-[0_2px_12px_rgba(40,80,170,0.07)] dark:border-border dark:from-card dark:to-card dark:shadow-none";
+const TILE = "rounded-2xl border border-[#F1F4FB] bg-gradient-to-b from-[#FCFCFE] to-[#F2F6FE] shadow-[0_3px_12px_rgba(40,80,170,0.08)] dark:border-border dark:from-card dark:to-card dark:shadow-none";
+const tonedText = (v: number) => (v > 0.005 ? "text-[#15803D] dark:text-emerald-400" : v < -0.005 ? "text-[#B91C1C] dark:text-red-400" : "text-foreground");
+
+// A segmented toggle: the active segment is a filled blue pill.
 function Seg<K extends string>({ label, value, options, onChange }: { label: string; value: K; options: [K, string][]; onChange: (k: K) => void }) {
   return (
-    <div role="group" aria-label={label} className="live-seg lv-pp-seg flex h-[34px] flex-none items-center gap-[2px] rounded-full border p-[2px]">
+    <div role="group" aria-label={label} className="flex h-8 flex-none items-center gap-[2px] rounded-full border border-[#E1E8F6] bg-[#EDF2FC] p-[2px] dark:border-border dark:bg-white/5">
       {options.map(([k, text]) => (
         <button
           key={k}
           type="button"
           aria-pressed={value === k}
           onClick={() => onChange(k)}
-          className={"inline-flex h-7 items-center whitespace-nowrap rounded-full px-3 text-[12.5px] font-semibold leading-none transition " + (value === k ? "live-seg-on" : "live-seg-off")}
+          className={
+            "inline-flex h-7 items-center whitespace-nowrap rounded-full px-3 text-[12.5px] font-semibold leading-none transition " +
+            (value === k ? "bg-[#1654E4] text-white shadow-[0_2px_6px_rgba(22,84,228,0.25)]" : "text-[#3A4152] hover:text-foreground dark:text-foreground/75")
+          }
         >
           {text}
         </button>
@@ -164,9 +178,9 @@ export function LivePulseCard() {
   // 3D Continuous: the running total the line ends on.
   const rangeTotal = view === "3d" && mode === "continuous" && continuous ? continuous.total : null;
   const shownNet = rangeTotal ?? (showingLastSlate ? fallback!.settled : net);
-  // Nothing of today's has started (or settled) yet: the status panel counts upcoming picks, not live ones.
+  // Nothing of today's has started (or settled) yet.
   const upcoming = !lp.visible;
-  const tone = live && shownNet > 0.005 ? "up" : live && shownNet < -0.005 ? "down" : "neutral";
+  const tone: Tone = live && shownNet > 0.005 ? "up" : live && shownNet < -0.005 ? "down" : "neutral";
   const subtitle =
     rangeTotal !== null
       ? "Running total, last " + slates!.length + (slates!.length === 1 ? " day" : " days") + " · All sports"
@@ -176,108 +190,263 @@ export function LivePulseCard() {
           ? "No games live · showing the last slate"
           : "If every game ended at the current score · All sports";
 
+  let model: ChartModel | null = null;
   let body: ReactNode;
   let note: string | null = null;
   if (!tz) body = <PlotMessage text="Loading…" />;
   else if (view === "today") {
-    const model = todayModel ?? fallbackModel;
+    model = todayModel ?? fallbackModel;
     if (model) body = <Plot model={model} live={live} />;
     else if (live) body = <PlotMessage text="Waiting for the first score…" />;
     else if (needFallback && rangeStatus === "error") body = <PlotMessage text="Couldn't load the last slate" onRetry={retry} />;
     else if (!lp.snapshotsLoaded || (needFallback && rangeStatus !== "done")) body = <PlotMessage text="Loading…" />;
     else body = <PlotMessage text="No slates logged yet" flat />;
   } else {
-    const model = mode === "continuous" ? continuous : overlay;
+    model = rangeStatus === "done" ? (mode === "continuous" ? continuous : overlay) : null;
     if (rangeStatus === "error") body = <PlotMessage text="Couldn't load the last 3 days" onRetry={retry} />;
     else if (rangeStatus !== "done") body = <PlotMessage text="Loading…" />;
     else if (!model) body = <PlotMessage text="No slates logged in the last 3 days" flat />;
     else body = <Plot model={model} live={live} />;
     if (slates && rangeStatus === "done") note = daysLoggedNote(slates.length);
   }
+  const stats = runStats(model);
 
-  const controls = (
-    <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-      {view === "3d" && (
-        <Seg
-          label="3-day layout"
-          value={mode}
-          options={[
-            ["continuous", "Continuous"],
-            ["overlay", "Overlay"],
-          ]}
-          onChange={setMode}
-        />
-      )}
-      <Seg
-        label="Chart range"
-        value={view}
-        options={[
-          ["today", "Today"],
-          ["3d", "3D"],
-        ]}
-        onChange={setView}
-      />
-      {live && (
-        <span className="lv-live inline-flex h-[26px] flex-none items-center gap-1.5 rounded-full bg-red-100 px-2.5 text-[11.5px] font-semibold leading-none text-red-700 dark:bg-red-500/15 dark:text-red-400">
-          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#dc2626]" aria-hidden="true" />
-          Live
-        </span>
-      )}
-    </div>
-  );
+  // Until one of today's games starts, the tiles hold nothing yet (as the old status panel did).
+  const tiled = tileCounts(lp.portfolio.counts, lp.portfolio.awaiting);
+  const counts = upcoming ? { ...tiled, winning: 0, losing: 0, tied: 0, pending: 0 } : tiled;
+  const status = pulseStatus(counts);
+  const decided = counts.winning + counts.losing;
+  const headline = live
+    ? "Live performance · " + lp.portfolio.gamesLive + (lp.portfolio.gamesLive === 1 ? " game live" : " games live")
+    : upcoming
+      ? "Today · " + lp.slate.total + " upcoming"
+      : "No games live";
+  const netNote = showingLastSlate && rangeTotal === null ? null : rangeTotal !== null ? "Running total, last " + slates!.length + (slates!.length === 1 ? " day" : " days") : view === "3d" ? "Today's net" : "If every game ended now";
 
   return (
-    <div data-pulse-card="" data-state={live ? "live" : "inactive"} data-view={view} data-mode={view === "3d" ? mode : undefined} data-tone={tone}>
-      <PanelShell
-        theme={{
-          ...TINTS.neutral,
-          card: "live-panel lv-gpanel lv-pp-frost",
-          iconWrap: TINTS.neutral.iconWrap + " lv-ico",
-          title: "Market Pulse",
-          subtitle,
-          icon: <ActivityIcon className="h-[17px] w-[17px] stroke-[2.2]" />,
-        }}
-        titleBadge={
-          !live ? (
-            <span data-inactive="" className="ml-2 inline-flex h-[18px] items-center rounded-full bg-[#EEF0F4] px-2 align-middle text-[10.5px] font-semibold leading-none text-[#64748B] dark:bg-white/10 dark:text-muted-foreground">
-              Inactive
-            </span>
-          ) : undefined
-        }
-        control={controls}
-        footer={null}
-        wrapSubtitle
-        wrapControl
-      >
-        <div className="pl-[38px]">
-          <NetPill value={shownNet} tone={tone} />
-          {showingLastSlate && rangeTotal === null && (
-            <p data-net-caption="" className={"mt-1 pl-1 text-xs font-medium " + MUTED}>
-              {slateFinalLabel(fallback!.day)}
+    <div data-pulse-card="" data-state={live ? "live" : "inactive"} data-view={view} data-mode={view === "3d" ? mode : undefined} data-tone={tone} className="mb-4 space-y-4">
+      <section className={PANEL + " p-4 sm:p-5"}>
+        <header className="flex flex-wrap items-center gap-3">
+          <BarsLogo />
+          <div className="min-w-0">
+            <h2 className="flex items-center whitespace-nowrap text-[15px] font-semibold leading-tight tracking-[-0.01em] text-foreground">
+              Market Pulse
+              {!live && (
+                <span data-inactive="" className="ml-2 inline-flex h-[18px] items-center rounded-full bg-[#EEF0F4] px-2 text-[10.5px] font-semibold leading-none text-[#64748B] dark:bg-white/10 dark:text-muted-foreground">
+                  Inactive
+                </span>
+              )}
+            </h2>
+            <p data-headline="" className={"mt-0.5 flex items-center gap-1.5 text-xs font-medium leading-4 " + MUTED}>
+              {live && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#16a34a]" aria-hidden="true" />}
+              {headline}
             </p>
-          )}
-        </div>
-        <div className="mt-2.5 grid gap-3 md:grid-cols-[minmax(0,250px)_minmax(0,1fr)]">
-          <div data-chart-panel="" className="glass-card order-1 min-w-0 rounded-[14px] px-2 pb-1.5 pt-2 md:order-2">
-            <div className="flex items-center justify-between gap-3 px-1 pb-1">
-              <span className="text-[12px] font-semibold text-foreground">Performance</span>
-              <span data-legend="" className={"inline-flex items-center gap-1.5 text-[11px] font-medium " + MUTED}>
-                <span aria-hidden="true" className={"h-[2.5px] w-3.5 rounded-full " + (!live ? "bg-[#94A3B8]" : shownNet < -0.005 ? "bg-[#dc2626]" : "bg-[#16a34a]")} />
-                Cumulative units
+          </div>
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+            {view === "3d" && (
+              <Seg
+                label="3-day layout"
+                value={mode}
+                options={[
+                  ["continuous", "Continuous"],
+                  ["overlay", "Overlay"],
+                ]}
+                onChange={setMode}
+              />
+            )}
+            <Seg
+              label="Chart range"
+              value={view}
+              options={[
+                ["today", "Today"],
+                ["3d", "3D"],
+              ]}
+              onChange={setView}
+            />
+            {live && (
+              <span data-live-pill="" className="inline-flex h-[26px] flex-none items-center gap-1.5 rounded-full border border-[#D3F0DE] bg-[#E6F8ED] px-2.5 text-[11.5px] font-semibold leading-none text-[#15803D] dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-400">
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#16a34a]" aria-hidden="true" />
+                Live
+              </span>
+            )}
+          </div>
+        </header>
+
+        <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(300px,27fr)_minmax(0,73fr)]">
+          <div data-status="" className="flex min-w-0 flex-col gap-3">
+            <NetCard value={shownNet} tone={tone} note={netNote} caption={showingLastSlate && rangeTotal === null ? slateFinalLabel(fallback!.day) : null} />
+            <div className="grid grid-cols-2 gap-3">
+              <Tile label="Win rate" icon={TrophyIcon} iconClass="text-[#F59E0B]" value={status.winPct === null ? "—" : status.winPct + "%"} sub={decided > 0 ? counts.winning + " / " + decided : "None decided yet"} />
+              <Tile label="Total picks" icon={TargetIcon} iconClass="text-[#2563EB]" value={status.live + " / " + lp.slate.total} sub={upcoming ? "None started yet" : "Live of today's picks"} />
+              <Tile label="Winning" icon={CheckCircleIcon} iconClass="text-[#16A34A]" value={String(counts.winning)} valueClass="text-[#15803D] dark:text-emerald-400" />
+              <Tile label="Losing" icon={CircleXIcon} iconClass="text-[#DC2626]" value={String(counts.losing)} valueClass="text-[#B91C1C] dark:text-red-400" />
+            </div>
+          </div>
+
+          <div data-chart-panel="" className="flex min-w-0 flex-col rounded-[18px] bg-white p-4 shadow-[0_3px_14px_rgba(40,80,170,0.07)] dark:bg-white/[0.03] dark:shadow-none">
+            <div className="flex items-start gap-3">
+              <TrendingUpIcon className="mt-0.5 h-5 w-5 shrink-0 stroke-[2.4] text-[#2A72F6]" />
+              <div className="min-w-0">
+                <h3 className="whitespace-nowrap text-[15px] font-semibold leading-tight tracking-[-0.01em] text-foreground">Cumulative Performance</h3>
+                <p data-subtitle="" className={"mt-0.5 text-xs font-medium leading-4 " + MUTED}>
+                  {subtitle}
+                </p>
+              </div>
+              <span
+                data-chart-pill=""
+                className={
+                  "ml-auto inline-flex h-[30px] flex-none items-center rounded-full px-3 text-[15px] font-semibold tabular-nums tracking-[-0.01em] " +
+                  (tone === "up"
+                    ? "bg-[#DCF7E6] text-[#15803D] dark:bg-emerald-500/15 dark:text-emerald-400"
+                    : tone === "down"
+                      ? "bg-[#FFE0E0] text-[#B91C1C] dark:bg-red-500/15 dark:text-red-400"
+                      : "bg-[#EEF0F4] text-[#64748B] dark:bg-white/10 dark:text-muted-foreground")
+                }
+              >
+                {unitsLabel(shownNet)}
               </span>
             </div>
-            <div className="relative h-[170px] md:h-[220px]">{body}</div>
-            <div className="flex items-center justify-between gap-3 px-1 pt-1 text-[11px] font-medium text-muted-foreground">
+            <div className="relative mt-3 h-[200px] md:h-[250px]">{body}</div>
+            <div className={"flex items-center justify-between gap-3 px-1 pt-1 text-[11px] font-medium " + MUTED}>
               <span data-cap-note="">{MARKET_PULSE_CAP_NOTE}</span>
               {note && <span data-days-note="">{note}</span>}
             </div>
-          </div>
-          <div className="order-2 min-w-0 md:order-1">
-            <StatusPanel counts={tileCounts(lp.portfolio.counts, lp.portfolio.awaiting)} upcoming={upcoming ? lp.slate.total : null} />
+            <div data-strip="" className="mt-3 grid grid-cols-3 rounded-[14px] bg-[#EBF2FE] py-3 dark:bg-white/5">
+              <StripStat label="Best run" icon={<AwardIcon className="h-[18px] w-[18px] shrink-0 text-[#16A34A]" />} value={stats ? unitsLabel(stats.best) : "—"} cls={stats ? tonedText(stats.best) : MUTED} k="best" />
+              <StripStat label="Worst drawdown" icon={<ArrowDownIcon className="h-[18px] w-[18px] shrink-0 text-[#DC2626]" />} value={stats ? unitsLabel(stats.worst) : "—"} cls={stats ? tonedText(stats.worst) : MUTED} k="worst" divider />
+              <StripStat label="Current" icon={<ChartsIcon className="h-[18px] w-[18px] shrink-0 text-[#3A5C9E]" />} value={stats ? unitsLabel(stats.current) : "—"} cls={stats ? tonedText(stats.current) : MUTED} k="current" divider />
+            </div>
           </div>
         </div>
-      </PanelShell>
+      </section>
+
+      <LeagueBreakdown leagues={lp.portfolio.byLeague} />
     </div>
+  );
+}
+
+function BarsLogo() {
+  return (
+    <svg viewBox="0 0 56 57" className="h-8 w-8 shrink-0" aria-hidden="true">
+      <rect x="0" y="32" width="13" height="25" rx="3.5" fill="#2F7CF6" />
+      <rect x="21.5" y="15" width="13" height="42" rx="3.5" fill="#2F7CF6" />
+      <rect x="43" y="0" width="13" height="57" rx="3.5" fill="#2F7CF6" />
+    </svg>
+  );
+}
+
+// The net profit card: green while live and up, red while live and down, slate grey otherwise.
+function NetCard({ value, tone, note, caption }: { value: number; tone: Tone; note: string | null; caption: string | null }) {
+  const Icon = value < -0.005 ? TrendingDownIcon : TrendingUpIcon;
+  const bg =
+    tone === "up"
+      ? "bg-[linear-gradient(118deg,#013A3E_0%,#014A42_38%,#017A52_70%,#00A565_100%)]"
+      : tone === "down"
+        ? "bg-[linear-gradient(118deg,#3B0A0E_0%,#5A1016_38%,#9B1C22_70%,#DC2626_100%)]"
+        : "bg-[linear-gradient(118deg,#1E293B_0%,#334155_55%,#64748B_100%)]";
+  return (
+    <div data-net-pill={tone} className={"relative flex min-h-[132px] flex-col justify-center overflow-hidden rounded-[18px] px-6 py-5 text-white " + bg}>
+      <span aria-hidden="true" className="pointer-events-none absolute inset-0 bg-[repeating-linear-gradient(118deg,rgba(255,255,255,0)_0_70px,rgba(255,255,255,0.05)_70px_120px)]" />
+      <p className="relative text-[10.5px] font-semibold uppercase tracking-[0.07em] text-white/80">Net profit</p>
+      <p data-net="" className="relative mt-1.5 text-[28px] font-bold leading-[1.15] tracking-[-0.02em] tabular-nums">
+        {unitsLabel(value)}
+      </p>
+      {caption && (
+        <p data-net-caption="" className="relative mt-1.5 text-[11.5px] font-medium text-white/85">
+          {caption}
+        </p>
+      )}
+      {note && <p className="relative mt-1.5 text-[11.5px] font-medium text-white/85">{note}</p>}
+      <Icon className={"absolute right-6 top-1/2 h-12 w-12 -translate-y-1/2 stroke-[2.4] " + (tone === "down" ? "text-[#FCA5A5]" : tone === "up" ? "text-[#34D17D]" : "text-white/50")} />
+    </div>
+  );
+}
+
+function Tile({ label, icon: Icon, iconClass, value, valueClass, sub }: { label: string; icon: ComponentType<{ className?: string }>; iconClass: string; value: string; valueClass?: string; sub?: string }) {
+  return (
+    <div data-tile={label} className={TILE + " flex min-h-[104px] min-w-0 flex-col justify-center px-4 py-3.5"}>
+      <div className="flex min-w-0 items-center gap-2">
+        <Icon className={"h-4 w-4 shrink-0 " + iconClass} />
+        <span className={LABEL + " truncate"}>{label}</span>
+      </div>
+      <p data-tile-value="" className={"mt-1.5 whitespace-nowrap text-[22px] font-semibold leading-[1.15] tracking-[-0.02em] tabular-nums " + (valueClass ?? "text-foreground")}>
+        {value}
+      </p>
+      {sub && <p className={"mt-0.5 truncate text-[11.5px] font-medium tabular-nums " + MUTED}>{sub}</p>}
+    </div>
+  );
+}
+
+function StripStat({ label, icon, value, cls, k, divider }: { label: string; icon: ReactNode; value: string; cls: string; k: string; divider?: boolean }) {
+  return (
+    <div data-run-stat={k} className={"flex min-w-0 items-center justify-center gap-2.5 px-2 " + (divider ? "border-l border-[#C3CFE6] dark:border-white/10" : "")}>
+      {icon}
+      <div className="min-w-0">
+        <p className={LABEL + " truncate"}>{label}</p>
+        <p className={"text-lg font-semibold leading-[1.3] tracking-[-0.02em] tabular-nums " + cls}>{value}</p>
+      </div>
+    </div>
+  );
+}
+
+// Today's picks by league, one card each (five to a row on desktop), from the same valuation as the net.
+function LeagueBreakdown({ leagues }: { leagues: LeagueLive[] }) {
+  const meta = (key: string) => SLATE_LEAGUES.find((l) => l.key === key);
+  return (
+    <section data-leagues="" className={PANEL + " p-4 sm:p-5"}>
+      <div className="flex items-center gap-2.5">
+        <LayersIcon className="h-5 w-5 shrink-0 text-[#2F74EE]" />
+        <h3 className="whitespace-nowrap text-[15px] font-semibold leading-tight tracking-[-0.01em] text-foreground">League Breakdown</h3>
+        <span className={LABEL + " ml-auto"}>Today&apos;s picks</span>
+      </div>
+      {leagues.length === 0 ? (
+        <p className={"mt-3 text-[13px] font-medium " + MUTED}>No picks today yet.</p>
+      ) : (
+        <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+          {leagues.map((l) => {
+            const m = meta(l.sportKey);
+            const decided = l.won + l.lost;
+            const rate = decided > 0 ? Math.round((l.won / decided) * 100) : null;
+            const neg = l.net < -0.005;
+            return (
+              <article
+                key={l.sportKey}
+                data-league={l.sportKey}
+                className={"flex min-w-0 flex-col rounded-[16px] border-t-4 bg-white px-4 pb-3.5 pt-3 shadow-[0_4px_14px_rgba(40,80,170,0.08)] dark:bg-white/[0.03] dark:shadow-none " + (neg ? "border-t-[#DC2626]" : "border-t-[#16A34A]")}
+              >
+                <div className="flex min-w-0 items-center gap-2.5">
+                  {m ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={leagueLogoForLight(m.logo)} alt="" width={32} height={32} loading="lazy" className="h-8 w-8 shrink-0 object-contain" />
+                  ) : (
+                    <span className="h-8 w-8 shrink-0 rounded-full bg-[#EEF0F4] dark:bg-white/10" aria-hidden="true" />
+                  )}
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-semibold leading-tight text-foreground">{m?.label ?? l.sportKey}</p>
+                    <p className={"truncate text-xs font-medium leading-4 tabular-nums " + MUTED}>{l.picks + (l.picks === 1 ? " pick" : " picks") + (l.live > 0 ? " · " + l.live + " live" : "")}</p>
+                  </div>
+                </div>
+                <p data-league-net="" className={"mt-3 text-[22px] font-semibold leading-[1.15] tracking-[-0.02em] tabular-nums " + tonedText(l.net)}>
+                  {unitsLabel(l.net)}
+                </p>
+                <div className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-[#E2E8F3] dark:bg-white/10" aria-hidden="true">
+                  <span className={"block h-full rounded-full " + (neg ? "bg-[#DC2626]" : "bg-[#16A34A]")} style={{ width: (rate ?? 0) + "%" }} />
+                </div>
+                <div className="mt-2.5 flex min-w-0 items-center gap-2">
+                  <p data-league-record="" className="min-w-0 flex-1 truncate text-xs font-medium tabular-nums text-[#3A4152] dark:text-foreground/75">
+                    <span className="font-semibold text-foreground">{l.won + "–" + l.lost}</span>
+                    {" · " + (rate === null ? "none decided" : rate + "% win rate")}
+                  </p>
+                  <Link href={"/live?sport=" + l.sportKey} aria-label={"Open " + (m?.label ?? l.sportKey) + " games"} className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#EEF2FB] text-foreground hover:bg-[#E2E8F6] dark:bg-white/10">
+                    <ChevronRightIcon className="h-3.5 w-3.5 stroke-[2.6]" />
+                  </Link>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -298,7 +467,7 @@ function PlotMessage({ text, onRetry, flat }: { text: string; onRetry?: () => vo
 }
 
 // The box's size in CSS px (ResizeObserver); a fixed fallback where there is none (tests).
-function useBoxSize<T extends HTMLElement>(): [RefObject<T>,{ w: number; h: number }] {
+function useBoxSize<T extends HTMLElement>(): [RefObject<T>, { w: number; h: number }] {
   const ref = useRef<T>(null);
   const [size, setSize] = useState({ w: 600, h: 200 });
   useEffect(() => {
@@ -318,14 +487,15 @@ function useBoxSize<T extends HTMLElement>(): [RefObject<T>,{ w: number; h: numb
 const tickU = (v: number) => (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v) + "u";
 
 // The chart itself: an SVG in CSS px. One solid line of straight segments per line through all its snapshots,
-// however far apart; the area under it is filled only when the line is wide enough not to be a sliver.
+// however far apart; the area under it is filled only when the line is wide enough not to be a sliver. The main
+// line ends in a dot with its value in a small pill above it.
 function Plot({ model: m, live }: { model: ChartModel; live: boolean }) {
   const uid = useId().replace(/:/g, "");
   const [ref, { w, h }] = useBoxSize<HTMLDivElement>();
   const hasLabels = m.lines.some((l) => l.endLabel);
   const L = 40;
   const R = hasLabels ? 64 : 14;
-  const T = m.dayLabels.length > 0 ? 18 : 10;
+  const T = m.dayLabels.length > 0 ? 30 : 26;
   const B = 20;
   const pw = Math.max(1, w - L - R);
   const ph = Math.max(1, h - T - B);
@@ -334,6 +504,7 @@ function Plot({ model: m, live }: { model: ChartModel; live: boolean }) {
   const y0 = sy(0);
   const split = Math.min(1, Math.max(0, (y0 - T) / ph));
   const grad = "pg" + uid;
+  const fill = "pf" + uid;
   const above = "pa" + uid;
   const below = "pb" + uid;
   const last = m.lines[m.lines.length - 1]?.pts.slice(-1)[0];
@@ -345,6 +516,10 @@ function Plot({ model: m, live }: { model: ChartModel; live: boolean }) {
           <linearGradient id={grad} gradientUnits="userSpaceOnUse" x1="0" y1={T} x2="0" y2={T + ph}>
             <stop offset={split} stopColor={GREEN} />
             <stop offset={split} stopColor={RED_HEX} />
+          </linearGradient>
+          <linearGradient id={fill} gradientUnits="userSpaceOnUse" x1="0" y1={T} x2="0" y2={y0}>
+            <stop offset={0} stopColor="#1FBF78" stopOpacity={0.3} />
+            <stop offset={1} stopColor="#1FBF78" stopOpacity={0.06} />
           </linearGradient>
           <clipPath id={above}>
             <rect x={0} y={0} width={w} height={Math.max(0, y0)} />
@@ -371,12 +546,15 @@ function Plot({ model: m, live }: { model: ChartModel; live: boolean }) {
           </text>
         ))}
         {m.xTicks.map((k) => (
-          <text key={k.x} x={sx(k.x)} y={T + ph + 15} textAnchor="middle" fontSize={11} fill="currentColor" className="text-slate-500 dark:text-slate-400">
-            {k.label}
-          </text>
+          <g key={k.x}>
+            <line x1={sx(k.x)} x2={sx(k.x)} y1={T} y2={T + ph} stroke="#EEF2F8" strokeWidth={1} className="dark:stroke-white/5" />
+            <text x={sx(k.x)} y={T + ph + 15} textAnchor="middle" fontSize={11} fill="currentColor" className="text-slate-500 dark:text-slate-400">
+              {k.label}
+            </text>
+          </g>
         ))}
-        {/* The zero line, emphasized. */}
-        <line x1={L} x2={L + pw} y1={y0} y2={y0} stroke="#94A3B8" strokeWidth={1.5} />
+        {/* The zero line. */}
+        <line x1={L} x2={L + pw} y1={y0} y2={y0} stroke="#7189B8" strokeWidth={1.25} strokeDasharray="5 4" className="dark:stroke-slate-500" />
         {m.lines.map((line) => {
           const ghost = line.tone === "ghost";
           const grey = line.tone === "grey";
@@ -385,23 +563,34 @@ function Plot({ model: m, live }: { model: ChartModel; live: boolean }) {
           const px = line.pts.map((p) => ({ x: sx(p.x), y: sy(p.v) }));
           const d = linePath(px);
           const area = ghost ? null : areaPath(px, d, y0);
+          const ex = end ? sx(end.x) : 0;
+          const ey = end ? sy(end.v) : 0;
+          const pillW = end ? unitsLabel(end.v).length * 6.6 + 14 : 0;
           return (
             <g key={line.key} data-line={line.tone} opacity={ghost ? 0.85 : 1}>
               {area && grey && <path data-area="" d={area} fill="#E9EDF3" fillOpacity={0.8} className="dark:fill-white/10" />}
               {area && !grey && (
                 <>
-                  <path data-area="" d={area} fill={GREEN} fillOpacity={0.14} clipPath={"url(#" + above + ")"} />
-                  <path data-area="" d={area} fill={RED_HEX} fillOpacity={0.12} clipPath={"url(#" + below + ")"} />
+                  <path data-area="" d={area} fill={"url(#" + fill + ")"} clipPath={"url(#" + above + ")"} />
+                  <path data-area="" d={area} fill={RED_HEX} fillOpacity={0.14} clipPath={"url(#" + below + ")"} />
                 </>
               )}
               <path data-run="" d={d} fill="none" stroke={stroke} strokeWidth={ghost ? 1.25 : 2.5} strokeLinecap="round" strokeLinejoin="round" />
               {/* A segment of one point has no line to draw. */}
               {!line.dot && px.length === 1 && <circle cx={px[0].x} cy={px[0].y} r={1.5} fill={ghost || grey ? GREY : end.v < 0 ? RED_HEX : GREEN} />}
               {line.dot && end && (
-                <circle data-dot="" cx={sx(end.x)} cy={sy(end.v)} r={4.5} fill={grey ? GREY : end.v < 0 ? RED_HEX : GREEN} stroke="#fff" strokeWidth={2} className={live && !grey ? undefined : "dark:stroke-transparent"} />
+                <>
+                  <g data-end-pill="">
+                    <rect x={Math.max(L, ex - pillW + 4)} y={ey - 30} width={pillW} height={20} rx={10} fill={grey ? GREY : end.v < 0 ? RED_HEX : GREEN} />
+                    <text x={Math.max(L, ex - pillW + 4) + pillW / 2} y={ey - 20} dy="0.34em" textAnchor="middle" fontSize={11} fontWeight={600} fill="#fff">
+                      {unitsLabel(end.v)}
+                    </text>
+                  </g>
+                  <circle data-dot="" cx={ex} cy={ey} r={4.5} fill={grey ? GREY : end.v < 0 ? RED_HEX : GREEN} stroke="#fff" strokeWidth={2} className={live && !grey ? undefined : "dark:stroke-transparent"} />
+                </>
               )}
               {line.endLabel && end && (
-                <text x={sx(end.x) + 5} y={sy(end.v)} dy="0.32em" fontSize={10.5} fontWeight={600} fill="currentColor" className="text-slate-500 dark:text-slate-400">
+                <text x={ex + 5} y={ey} dy="0.32em" fontSize={10.5} fontWeight={600} fill="currentColor" className="text-slate-500 dark:text-slate-400">
                   {line.endLabel}
                 </text>
               )}
@@ -409,92 +598,6 @@ function Plot({ model: m, live }: { model: ChartModel; live: boolean }) {
           );
         })}
       </svg>
-    </div>
-  );
-}
-
-// The big net-units figure in a pill: green with a rising trend while live and up, red with a falling one while
-// live and down, neutral grey otherwise (inactive: the trend icon still follows the number's sign).
-function NetPill({ value, tone }: { value: number; tone: "up" | "down" | "neutral" }) {
-  const Icon = value > 0.005 ? TrendingUpIcon : value < -0.005 ? TrendingDownIcon : null;
-  const cls =
-    tone === "up"
-      ? "bg-[#DCF7E6] text-[#15803D] dark:bg-emerald-500/15 dark:text-emerald-400"
-      : tone === "down"
-        ? "bg-[#FFE0E0] text-[#B91C1C] dark:bg-red-500/15 dark:text-red-400"
-        : "bg-[#EEF0F4] text-[#64748B] dark:bg-white/10 dark:text-muted-foreground";
-  return (
-    <span data-net-pill={tone} className={"inline-flex items-center gap-2 rounded-full py-1 pl-3 pr-4 shadow-[0_1px_2px_rgba(17,26,46,0.06),inset_0_1px_0_rgba(255,255,255,0.6)] dark:shadow-none " + cls}>
-      {Icon && <Icon className="h-[22px] w-[22px] shrink-0 stroke-[2.4]" />}
-      <span data-net="" className="text-[28px] font-bold leading-[1.15] tracking-[-0.02em] tabular-nums">
-        {unitsLabel(value)}
-      </span>
-    </span>
-  );
-}
-
-// Left of the chart (under it on phones). No ROI, no At Risk. `upcoming`: none of today's picks has started yet,
-// so it is how many there are (all upcoming); the heading counts them and the split bar and "Of decided" line wait
-// until one starts. null once any has started or settled.
-function StatusPanel({ counts: c, upcoming }: { counts: PulseCounts; upcoming: number | null }) {
-  const s = pulseStatus(c);
-  const tiles: [string, number, string, string, ComponentType<{ className?: string }>][] = [
-    ["Winning", c.winning, "lv-g ct-g", "text-[#14773A] dark:text-emerald-400", TrophyIcon],
-    ["Losing", c.losing, "lv-r ct-r", RED, CircleXIcon],
-    ["Pending", c.pending, "lv-pp-n", MUTED, ClockIcon],
-    ["Awaiting grade", c.awaitingGrade, "lv-pp-b", "text-brand-700 dark:text-brand-300", HourglassIcon],
-  ];
-  const head = "text-[10.5px] font-semibold uppercase tracking-[0.07em] " + MUTED;
-  return (
-    <div data-status="" className="flex h-full flex-col gap-2.5">
-      <div className="glass-card rounded-[14px] px-3.5 py-3">
-        {upcoming !== null ? (
-          <p data-upcoming="" className={"text-[10.5px] font-semibold " + MUTED}>
-            <span className="uppercase tracking-[0.07em]">Today</span>
-            <span className="tabular-nums">{" · " + upcoming + " upcoming"}</span>
-          </p>
-        ) : (
-          <>
-            <div className="flex items-baseline justify-between gap-2">
-              <span className={head}>Live picks</span>
-              <span data-live-count="" className="text-lg font-semibold leading-none tabular-nums text-foreground">
-                {s.live}
-              </span>
-            </div>
-            <div className="mt-2.5 flex h-2 overflow-hidden rounded-full bg-[#EEF0F4] dark:bg-white/10" aria-hidden="true">
-              <span data-bar="winning" className="h-full bg-[#16a34a]" style={{ width: s.bar.winning + "%" }} />
-              <span data-bar="losing" className="h-full bg-[#dc2626]" style={{ width: s.bar.losing + "%" }} />
-              <span data-bar="pending" className="h-full bg-[#CBD5E1] dark:bg-slate-500" style={{ width: s.bar.pending + "%" }} />
-            </div>
-            <p data-decided="" className={"mt-2 text-xs font-medium tabular-nums " + MUTED}>
-              {s.winPct === null ? "Of decided: none yet" : "Of decided: " + s.winPct + "% winning · " + s.losePct + "% losing"}
-            </p>
-          </>
-        )}
-      </div>
-      <div className="grid grid-cols-2 gap-2">
-        {tiles.map(([label, n, cls, toneCls, Icon]) => (
-          <div key={label} className="lv-cell">
-            <div data-tile={label} className={"lv-tile lv-static flex items-center gap-2.5 rounded-2xl border px-3.5 py-2.5 " + cls}>
-              <Icon className={"h-4 w-4 shrink-0 " + toneCls} />
-              <div className="min-w-0">
-                <p className={"lv-lab truncate text-[10.5px] font-semibold uppercase tracking-[0.07em] " + toneCls}>{label}</p>
-                <p className="lv-rec text-lg font-semibold leading-[1.3] tracking-[-0.02em] tabular-nums text-foreground">{n}</p>
-              </div>
-            </div>
-          </div>
-        ))}
-      </div>
-      <div className={"flex items-center justify-between gap-2 px-0.5 text-xs font-medium tabular-nums " + MUTED}>
-        <span data-tied="" className="inline-flex items-center gap-1.5">
-          <EqualsIcon className="h-3.5 w-3.5 shrink-0" />
-          {"+ " + c.tied + " tied"}
-        </span>
-        <span data-graded="" className="inline-flex items-center gap-1.5">
-          <CheckCircleIcon className="h-3.5 w-3.5 shrink-0" />
-          {c.settled + " graded today"}
-        </span>
-      </div>
     </div>
   );
 }
