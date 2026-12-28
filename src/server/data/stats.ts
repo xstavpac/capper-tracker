@@ -1591,6 +1591,13 @@ export function computeLeagueRecordCards(
 // which runs during render where revalidateTag is illegal.
 export const DASHBOARD_REPORTS_CACHE_TTL_SECONDS = 60;
 
+// The stats pages (Dashboard summary and panels, /cappers, a capper's page) are tagged statsPages(userId), which
+// background changes (grading, imports, copies) never clear: they catch up through the TTL above, which serves the
+// last copy and rebuilds behind it. This caps how old that copy may be when it is shown: a visit within 5 minutes of
+// the copy is served it at once; a later one (the first after a quiet stretch) waits for the rebuild that is already
+// running and sees current numbers (cachedByTag maxStaleSeconds). No extra database read either way.
+export const STATS_PAGES_MAX_STALE_SECONDS = 300;
+
 export type UnitsChartPoint = { date: string; cumulativeUnits: number };
 export type PickNumberChartPoint = { pickNumber: number; cumulativeUnits: number };
 

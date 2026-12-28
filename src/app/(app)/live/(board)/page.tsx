@@ -4,6 +4,7 @@ import { matchScoreToGame, LIVE_SPORTS } from "@/server/data/odds";
 import { chipSetForLeague, DEFAULT_CHIP_SET, PICK_CATEGORY_LABELS } from "@/server/data/stats";
 import { getSportCategoryPanelData } from "@/server/data/pick-aggregates-cappers-adapter";
 import { getLiveBoardData } from "@/server/data/live-board-picks";
+import { getFreshClientScoresForSport } from "@/server/data/fresh-live-scores";
 import { getHeavyConsensusRate } from "@/server/data/heavy-consensus";
 import { getDefaultLiveSport } from "@/server/data/live-default-sport";
 import Link from "next/link";
@@ -54,7 +55,7 @@ export default async function LivePage({
   const pulseNow = new Date();
   const pulseDayKey = easternDefaultDayKey(pulseNow);
   const [{ odds, scores, expanderPicksByGame }, sportCategoryPanel, heavyRate, pulseRows] = await Promise.all([
-    getLiveBoardData(user.id, activeSport, sportLabel),
+    getLiveBoardData(user.id, activeSport, sportLabel, undefined, getFreshClientScoresForSport),
     hasSportSpecificCategories ? getSportCategoryPanelData(user.id, sportLabel) : Promise.resolve(null),
     getHeavyConsensusRate(user.id),
     getLivePulseRows(user.id, pulseDayKey).catch(() => []),

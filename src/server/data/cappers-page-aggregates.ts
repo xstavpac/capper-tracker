@@ -29,6 +29,7 @@ import {
   recordStatsFromTotals,
   RANKING_MIN_SAMPLE,
   SPECIALIST_CONCENTRATION_THRESHOLD,
+  STATS_PAGES_MAX_STALE_SECONDS,
   type ScorecardWindow,
 } from "@/server/data/stats";
 import {
@@ -777,7 +778,8 @@ async function loadCappersPageBundle(q: CappersPageQuery): Promise<Record<string
     cacheKeys.cappersPage(q.userId, cappersPageCacheParams(q) + scopeKeyPart(v)),
     CAPPER_PAGES_CACHE_TTL_SECONDS,
     run,
-    v.shared ? scopeTags(v, cacheKeys.statsPages) : [cacheKeys.statsPages(q.userId)]
+    v.shared ? scopeTags(v, cacheKeys.statsPages) : [cacheKeys.statsPages(q.userId)],
+    { maxStaleSeconds: STATS_PAGES_MAX_STALE_SECONDS }
   );
 }
 

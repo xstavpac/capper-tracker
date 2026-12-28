@@ -49,9 +49,12 @@ export async function getLiveBoardData(
   activeSport: string,
   sportLabel: string,
   // Diagnostics only (run trace): see getPicksForGames.
-  pickStats?: { fetched: number; matched: number }
+  pickStats?: { fetched: number; matched: number },
+  // How the score feed is read. The shared cache (getClientScoresForSport) by default; the /live page passes
+  // getFreshClientScoresForSport so a first open after a quiet stretch never paints old scores.
+  readScores: (sportKey: string) => Promise<ScoreGame[]> = getClientScoresForSport
 ): Promise<LiveBoardData> {
-  const games = await getLiveBoardGames(activeSport);
+  const games = await getLiveBoardGames(activeSport, readScores);
   const matchedPicksByGame = await getPicksForGames(userId, sportLabel, games.cards, pickStats);
   return assembleLiveBoardData(games, matchedPicksByGame, activeSport, sportLabel);
 }
@@ -69,13 +72,16 @@ export function assembleLiveBoardData(
   return { odds, scores, expanderPicksByGame };
 }
 
-export async function getLiveBoardGames(activeSport: string): Promise<LiveBoardGames> {
+export async function getLiveBoardGames(
+  activeSport: string,
+  readScores: (sportKey: string) => Promise<ScoreGame[]> = getClientScoresForSport
+): Promise<LiveBoardGames> {
   const [allOdds, yesterdayOdds, scores] = await Promise.all([
     getBoardOddsForSport(activeSport),
     getYesterdayOddsForSport(activeSport),
     // The browser-bound view: `scores` is returned to live/page.tsx, which
     // hands it to client components as props.
-    getClientScoresForSport(activeSport),
+    readScores(activeSport),
   ]);
 
   // Same board-slate scoping as live/page.tsx: the next slate (today plus a
