@@ -918,7 +918,9 @@ async function resolveInLeague(
         ) {
           const alt = await findAltLinePoint(liveSportKey, game, item.betType, side, line, getOdds);
           marketPrice = alt?.price ?? null;
-          snapshotBook = alt?.book ?? null;
+          // Stamped with when that alternate market was bought, not the day's snapshot time (which could be ~20 h
+          // earlier, 2026-12-27: PICKS Office 76ers -8.5).
+          if (alt) pricedProp = { book: alt.book, capturedAt: alt.capturedAt };
         }
         if (marketPrice !== null) {
           feedPrice = marketPrice;
@@ -929,8 +931,9 @@ async function resolveInLeague(
 
   const { odds, oddsSource } = resolvePickPrice(item, feedPrice);
 
-  // When the data that priced a MARKET pick was read. A game line carries its event's own time; a price read off an
-  // alternate-line or prop cache is stamped with the snapshot's time (the data is at least that new) - the snapshot
+  // When the data that priced a MARKET pick was read. A game line carries its event's own time; an alternate line, an
+  // on-demand prop or event market carries the time it was bought (pricedProp); a price read off a prop cache merged
+  // into the snapshot is stamped with the snapshot's time (the data is at least that new) - the snapshot
   // the game was priced from: its own ET day's row once that day is over (pastSnapshotDateFor), else today's.
   let priced: { capturedAt: Date | null; book: string | null } | null = null;
   if (oddsSource === "MARKET" && liveSportKey) {
