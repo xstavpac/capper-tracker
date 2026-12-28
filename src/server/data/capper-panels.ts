@@ -7,7 +7,7 @@
 // capper's newest 20 graded picks; this file applies their thresholds. No pick row ever reaches JS.
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { round2, SCORECARD_WIN_THRESHOLD, DASHBOARD_REPORTS_CACHE_TTL_SECONDS } from "@/server/data/stats";
+import { round2, SCORECARD_WIN_THRESHOLD, DASHBOARD_REPORTS_CACHE_TTL_SECONDS, STATS_PAGES_MAX_STALE_SECONDS } from "@/server/data/stats";
 import { ORDER_GRADED_DESC } from "@/server/data/capper-list-aggregates";
 import { fallingCte, fallingEntriesFromRows, formLookupCte, panelRange, panelSql, streakEntriesFromRows } from "@/server/data/cappers-page-aggregates";
 import { SAVANT_OUTPUTS, savantCtes, savantFromRows, type SavantFeed } from "@/server/data/league-savant";
@@ -84,7 +84,8 @@ export async function getCapperPanels(userId: string): Promise<CapperPanels> {
     capperPanelsCacheKey(userId) + scopeKeyPart(viewer),
     DASHBOARD_REPORTS_CACHE_TTL_SECONDS,
     () => computeCapperPanels(userId, new Date(), LIVE_SPORTS, viewer),
-    viewer.shared ? scopeTags(viewer, cacheKeys.statsPages) : [cacheKeys.statsPages(userId)]
+    viewer.shared ? scopeTags(viewer, cacheKeys.statsPages) : [cacheKeys.statsPages(userId)],
+    { maxStaleSeconds: STATS_PAGES_MAX_STALE_SECONDS }
   );
 }
 

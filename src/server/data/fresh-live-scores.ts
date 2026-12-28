@@ -15,7 +15,7 @@
 // only (game-progress.ts backstops), never by the old rows.
 //
 // Free feeds only (ESPN / MLB Stats API). No database read, no Odds API call.
-import { fetchLiveScoresUncached, getLiveScoresForSport, type ScoreGame } from "@/server/data/odds";
+import { fetchLiveScoresUncached, getClientScoresForSport, getLiveScoresForSport, toClientScores, type ScoreGame } from "@/server/data/odds";
 import { memoizeWithTtl } from "@/server/data/ttl-memo";
 
 export const LIVE_STATE_MAX_AGE_MS = 45_000;
@@ -99,4 +99,21 @@ export async function readFreshLiveScores(sportKey: string, now: Date, deps: Fre
   } catch {
     return { kind: "UNAVAILABLE" };
   }
+}
+
+// The /live page's first paint: the browser-bound scores (toClientScores), never older than LIVE_STATE_MAX_AGE_MS
+// when a free feed can be read again. The shared cache serves an expired entry as is (see the top of this file), so
+// after a quiet stretch the board opened on hours-old scores and badges until its first poll. Fresh cached rows are
+// used as they are (the usual case while anyone is on the site); older ones are read again from the free feed,
+// memoized per instance for the max age. If that read fails or times out, or the league's feed is not free (CFL),
+// the cached copy is shown as before, and the board's poll corrects it.
+export async function getFreshClientScoresForSport(
+  sportKey: string,
+  now: Date = new Date(),
+  deps: FreshLiveScoreDeps = productionDeps,
+  readCachedClient: (sportKey: string) => Promise<ScoreGame[]> = getClientScoresForSport
+): Promise<ScoreGame[]> {
+  const read = await readFreshLiveScores(sportKey, now, deps);
+  if (read.kind !== "UNAVAILABLE") return toClientScores(read.scores);
+  return readCachedClient(sportKey);
 }

@@ -31,7 +31,7 @@ import { STAT_WEEKS } from "@/server/data/cappers-page-aggregates";
 import { zeroOddsWinUnitsWon, type WindowTotals } from "@/server/data/capper-list-aggregates";
 import { scoreboardCategoryTilesSelect, scoreboardWeeklyTrendSelect, scoreboardWindowTotalsSelect } from "@/server/data/scoreboard-fragments";
 import { getViewerScope, scopeKeyPart, scopeTags, type ViewerScope } from "@/server/data/viewer-scope";
-import { DASHBOARD_REPORTS_CACHE_TTL_SECONDS, DEFAULT_CHIP_SET, categoryBreakdownFromCounts, recordStatsFromTotals } from "@/server/data/stats";
+import { DASHBOARD_REPORTS_CACHE_TTL_SECONDS, STATS_PAGES_MAX_STALE_SECONDS, DEFAULT_CHIP_SET, categoryBreakdownFromCounts, recordStatsFromTotals } from "@/server/data/stats";
 
 export const STALE_PENDING_HOURS = 24;
 const DAY_MS = 86400000;
@@ -48,7 +48,8 @@ export async function getDashboardSummary(userId: string) {
     `dashboard-summary:v2:${userId}${scopeKeyPart(viewer)}`,
     DASHBOARD_REPORTS_CACHE_TTL_SECONDS,
     () => computeDashboardSummary(userId, new Date(), viewer),
-    viewer.shared ? scopeTags(viewer, cacheKeys.statsPages) : [cacheKeys.statsPages(userId)]
+    viewer.shared ? scopeTags(viewer, cacheKeys.statsPages) : [cacheKeys.statsPages(userId)],
+    { maxStaleSeconds: STATS_PAGES_MAX_STALE_SECONDS }
   );
 }
 

@@ -71,6 +71,7 @@ import {
   round2,
   winPctOf,
   scorecardWindowRange,
+  STATS_PAGES_MAX_STALE_SECONDS,
   type CategoryBreakdownItem,
   type MomentumBreakdown,
   type OddsRangeStat,
@@ -496,7 +497,8 @@ export async function getCapperPageData(userId: string, capperId: string, params
         CAPPER_PAGE_CACHE_TTL_SECONDS,
         load,
         // The user's own edits clear it; background changes are picked up by the TTL's background rebuild.
-        viewer?.shared ? scopeTags(viewer, cacheKeys.statsPages) : [cacheKeys.statsPages(userId)]
+        viewer?.shared ? scopeTags(viewer, cacheKeys.statsPages) : [cacheKeys.statsPages(userId)],
+        { maxStaleSeconds: STATS_PAGES_MAX_STALE_SECONDS }
       );
   return capperPageFromBundle(bundle, params, new Date(nowMs));
 }
