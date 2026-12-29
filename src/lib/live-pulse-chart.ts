@@ -17,6 +17,7 @@
 // (the header's own number).
 import { SNAPSHOT_STEP_MS, type LivePoint, type SnapshotRow } from "@/lib/live-points";
 import { localParts, xTicksFor } from "@/lib/momentum";
+import { addDaysToDateKey } from "@/lib/dates";
 
 export type SlateRows = { day: string; finalAt: number | null; rows: SnapshotRow[] };
 
@@ -527,4 +528,29 @@ export function nearestPoint(model: ChartModel, x: number): XPoint | null {
 // "8:42 PM" (with the weekday, "Sat 8:42 PM", on the 3-day views) in the viewer's time zone.
 export function readoutTime(t: number, tz: string, withDay: boolean): string {
   return new Date(t).toLocaleString("en-US", { timeZone: tz, hour: "numeric", minute: "2-digit", ...(withDay ? { weekday: "short" } : {}) });
+}
+
+// The chip under the Market Pulse card's net number. Today and Overlay (whose number is today's net): today's ROI,
+// net units for every unit risked (LivePortfolio.roiPct, already worked out on the page). 3D Continuous (whose number
+// is the running total): today's net against the slate before it, in units, from the slates the 3D view already
+// loaded. A percent change in units isn't used: it breaks when the earlier day is negative or near zero.
+export type NetChip = { text: string; dir: "up" | "down" | "flat" };
+export function netChip(input: {
+  view: "today" | "3d";
+  mode: "continuous" | "overlay";
+  roiPct: number | null;
+  slates: Slate[] | null;
+  todayKey: string;
+}): NetChip | null {
+  const dirOf = (v: number): NetChip["dir"] => (v > 0.005 ? "up" : v < -0.005 ? "down" : "flat");
+  if (input.view === "3d" && input.mode === "continuous") {
+    const s = input.slates;
+    if (!s || s.length < 2 || s[s.length - 1].day !== input.todayKey) return null;
+    const prev = s[s.length - 2];
+    const diff = Math.round((s[s.length - 1].settled - prev.settled) * 100) / 100;
+    const when = prev.day === addDaysToDateKey(input.todayKey, -1) ? "yesterday" : slateWeekday(prev.day);
+    return { text: Math.abs(diff).toFixed(2) + "u vs " + when, dir: dirOf(diff) };
+  }
+  if (input.roiPct === null) return null;
+  return { text: Math.abs(input.roiPct).toFixed(1) + "% ROI", dir: dirOf(input.roiPct) };
 }

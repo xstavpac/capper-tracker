@@ -52,6 +52,7 @@ import {
   lastSlateBefore,
   linePath,
   nearestPoint,
+  netChip,
   pulseStatus,
   readoutTime,
   RANGE_SLATES,
@@ -61,6 +62,7 @@ import {
   tileCounts,
   unitsLabel,
   type ChartModel,
+  type NetChip,
   type SlateRows,
 } from "@/lib/live-pulse-chart";
 
@@ -223,7 +225,9 @@ export function LivePulseCard() {
     : upcoming
       ? "Today · " + lp.slate.total + " upcoming"
       : "No games live";
-  const netNote = showingLastSlate && rangeTotal === null ? null : rangeTotal !== null ? "Running total, last " + slates!.length + (slates!.length === 1 ? " day" : " days") : view === "3d" ? "Today's net" : "If every game ended now";
+  // The chip under the number: today's ROI, or on 3D Continuous today against the slate before it. None while the
+  // number is the last slate's result or nothing of today's has started.
+  const chip = showingLastSlate || upcoming ? null : netChip({ view, mode, roiPct: lp.portfolio.roiPct, slates: rangeStatus === "done" ? slates : null, todayKey: dayKey });
 
   return (
     <div data-pulse-card="" data-state={live ? "live" : "inactive"} data-view={view} data-mode={view === "3d" ? mode : undefined} data-tone={tone} className="mb-4 space-y-4">
@@ -276,7 +280,7 @@ export function LivePulseCard() {
 
         <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(300px,27fr)_minmax(0,73fr)]">
           <div data-status="" className="flex min-w-0 flex-col gap-3">
-            <NetCard value={shownNet} tone={tone} note={netNote} caption={showingLastSlate && rangeTotal === null ? slateFinalLabel(fallback!.day) : null} />
+            <NetCard value={shownNet} tone={tone} chip={chip} caption={showingLastSlate && rangeTotal === null ? slateFinalLabel(fallback!.day) : null} />
             <div className="grid grid-cols-2 gap-3">
               <Tile label="Win rate" icon={TrophyIcon} iconClass="text-[#F59E0B]" value={status.winPct === null ? "—" : status.winPct + "%"} sub={decided > 0 ? counts.winning + " / " + decided : "None decided yet"} />
               <Tile label="Total picks" icon={TargetIcon} iconClass="text-[#2563EB]" value={status.live + " / " + lp.slate.total} sub={upcoming ? "None started yet" : "Live of today's picks"} />
@@ -338,28 +342,98 @@ function BarsLogo() {
 }
 
 // The net profit card: green while live and up, red while live and down, slate grey otherwise.
-function NetCard({ value, tone, note, caption }: { value: number; tone: Tone; note: string | null; caption: string | null }) {
-  const Icon = value < -0.005 ? TrendingDownIcon : TrendingUpIcon;
-  const bg =
-    tone === "up"
-      ? "bg-[linear-gradient(118deg,#013A3E_0%,#014A42_38%,#017A52_70%,#00A565_100%)]"
-      : tone === "down"
-        ? "bg-[linear-gradient(118deg,#3B0A0E_0%,#5A1016_38%,#9B1C22_70%,#DC2626_100%)]"
-        : "bg-[linear-gradient(118deg,#1E293B_0%,#334155_55%,#64748B_100%)]";
+// The dot wave behind the net number: a field of dots in a band that climbs left to right (sinks on a losing
+// net), brightest where it ends. Worked out once per shape at module load, not per render.
+type WaveDot = { x: number; y: number; r: number; o: number };
+function waveDots(down: boolean): WaveDot[][] {
+  const groups: WaveDot[][] = [[], [], []];
+  const cols = 70, rows = 26, W = 300, H = 150;
+  for (let c = 0; c < cols; c++) {
+    const t = c / (cols - 1);
+    const x = 20 + t * (W - 20);
+    const mid = down ? 28 + t * 78 + 14 * Math.sin(t * 5.4 + 0.6) : 122 - t * 78 + 14 * Math.sin(t * 5.4 + 0.6);
+    for (let r = 0; r < rows; r++) {
+      const y = (r / (rows - 1)) * H;
+      const k = Math.exp(-((y - mid) ** 2) / (2 * 17 * 17)) * (0.2 + 0.8 * t);
+      if (k < 0.06) continue;
+      groups[(c + r) % 3].push({
+        x: Math.round(x * 10) / 10,
+        y: Math.round((y + 1.5 * Math.sin(c * 0.35 + r * 0.8)) * 10) / 10,
+        r: Math.round((0.45 + 1.35 * k) * 100) / 100,
+        o: Math.round(Math.min(1, 0.12 + k) * 100) / 100,
+      });
+    }
+  }
+  return groups;
+}
+const WAVE_UP = waveDots(false);
+const WAVE_DOWN = waveDots(true);
+
+const NET_THEME: Record<Tone, { hi: string; rim: string; bg1: string; bg2: string; chip: string; chipText: string }> = {
+  up: { hi: "#4ADE80", rim: "rgba(74,222,128,0.55)", bg1: "#03200F", bg2: "#063D1D", chip: "rgba(74,222,128,0.13)", chipText: "#BFF5D1" },
+  down: { hi: "#FF5A6A", rim: "rgba(255,90,106,0.55)", bg1: "#22060A", bg2: "#47101A", chip: "rgba(255,90,106,0.14)", chipText: "#FFD0D5" },
+  neutral: { hi: "#94A3B8", rim: "rgba(148,163,184,0.35)", bg1: "#0F172A", bg2: "#1E293B", chip: "rgba(148,163,184,0.14)", chipText: "#CBD5E1" },
+};
+
+function NetCard({ value, tone, chip, caption }: { value: number; tone: Tone; chip: NetChip | null; caption: string | null }) {
+  const down = value < -0.005;
+  const Icon = down ? TrendingDownIcon : TrendingUpIcon;
+  const th = NET_THEME[tone];
+  const wave = down ? WAVE_DOWN : WAVE_UP;
+  // Glows and breathes only while games are live (globals.css, np-* classes; off with reduced motion).
+  const live = tone !== "neutral";
   return (
-    <div data-net-pill={tone} className={"relative flex min-h-[132px] flex-col justify-center overflow-hidden rounded-[18px] px-6 py-5 text-white " + bg}>
-      <span aria-hidden="true" className="pointer-events-none absolute inset-0 bg-[repeating-linear-gradient(118deg,rgba(255,255,255,0)_0_70px,rgba(255,255,255,0.05)_70px_120px)]" />
-      <p className="relative text-[10.5px] font-semibold uppercase tracking-[0.07em] text-white/80">Net profit</p>
-      <p data-net="" className="relative mt-1.5 text-[28px] font-bold leading-[1.15] tracking-[-0.02em] tabular-nums">
+    <div
+      data-net-pill={tone}
+      className={"relative isolate flex min-h-[132px] flex-col justify-center overflow-hidden rounded-[18px] border-[1.5px] px-6 py-5 text-white " + (live ? "np-breathe" : "")}
+      style={{
+        borderColor: th.rim,
+        background: "radial-gradient(120% 140% at 85% 20%, " + th.bg2 + " 0%, " + th.bg1 + " 62%)",
+        boxShadow: live ? "0 0 18px -2px " + th.rim + ", 0 0 42px -10px " + th.hi : undefined,
+        ["--np-rim" as string]: th.rim,
+        ["--np-hi" as string]: th.hi,
+      }}
+    >
+      <svg aria-hidden="true" viewBox="0 0 300 150" preserveAspectRatio="xMaxYMid slice" className={"pointer-events-none absolute inset-y-0 -right-[14px] -z-10 h-full w-[calc(78%+14px)] " + (live ? "np-wave" : "")}>
+        {wave.map((g, i) => (
+          <g key={i} fill={th.hi} className={live ? "np-wg np-wg" + i : undefined}>
+            {g.map((d, j) => (
+              <circle key={j} cx={d.x} cy={d.y} r={d.r} opacity={d.o} />
+            ))}
+          </g>
+        ))}
+      </svg>
+      <span aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10" style={{ background: "linear-gradient(90deg, " + th.bg1 + " 18%, transparent 52%)" }} />
+      <div className="flex items-center gap-2.5 text-[10.5px] font-semibold uppercase tracking-[0.09em] text-white/80">
+        <span className={"shrink-0 " + (live ? "np-icon" : "")} style={{ color: th.hi }}>
+          <Icon className="h-5 w-5 stroke-[2.4]" />
+        </span>
+        <span aria-hidden="true" className="h-3.5 w-px bg-white/40" />
+        Net profit
+      </div>
+      <p data-net="" className="mt-2 text-[28px] font-bold leading-[1.15] tracking-[-0.02em] tabular-nums">
         {unitsLabel(value)}
       </p>
       {caption && (
-        <p data-net-caption="" className="relative mt-1.5 text-[11.5px] font-medium text-white/85">
+        <p data-net-caption="" className="mt-1.5 text-[11.5px] font-medium text-white/85">
           {caption}
         </p>
       )}
-      {note && <p className="relative mt-1.5 text-[11.5px] font-medium text-white/85">{note}</p>}
-      <Icon className={"absolute right-6 top-1/2 h-12 w-12 -translate-y-1/2 stroke-[2.4] " + (tone === "down" ? "text-[#FCA5A5]" : tone === "up" ? "text-[#34D17D]" : "text-white/50")} />
+      {chip && (
+        <p
+          data-net-chip={chip.dir}
+          className="mt-2 inline-flex h-6 items-center gap-1.5 self-start whitespace-nowrap rounded-full border px-2.5 text-[11.5px] font-medium tabular-nums"
+          style={{ background: th.chip, borderColor: th.rim, color: th.chipText }}
+        >
+          {chip.dir !== "flat" && (
+            <span aria-hidden="true" className="text-[9px]" style={{ color: th.hi }}>
+              {chip.dir === "up" ? "▲" : "▼"}
+            </span>
+          )}
+          <span className="sr-only">{chip.dir === "up" ? "Up " : chip.dir === "down" ? "Down " : ""}</span>
+          {chip.text}
+        </p>
+      )}
     </div>
   );
 }

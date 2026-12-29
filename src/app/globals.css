@@ -234,3 +234,31 @@ html {
 .dark .pk-grid line {
   stroke: rgb(var(--foreground) / 0.08);
 }
+
+/* Market Pulse net profit card (live-pulse-chart.tsx NetCard): while games are live the card's edge breathes, the
+   dot wave drifts and its dots shimmer in three staggered groups, and the trend icon glows. --np-rim / --np-hi are
+   set inline per tone (green up, red down). Nothing moves for anyone who asks for reduced motion. */
+@media (prefers-reduced-motion: no-preference) {
+  .np-breathe { animation: np-breathe 3.2s ease-in-out infinite; }
+  .np-wave { animation: np-drift 9s ease-in-out infinite alternate; }
+  .np-wg { animation: np-shimmer 2.6s ease-in-out infinite; }
+  .np-wg1 { animation-delay: 0.85s; }
+  .np-wg2 { animation-delay: 1.7s; }
+  .np-icon { animation: np-icon 2.4s ease-in-out infinite; }
+}
+@keyframes np-breathe {
+  0%, 100% { box-shadow: 0 0 14px -4px var(--np-rim), 0 0 30px -14px var(--np-hi); }
+  50% { box-shadow: 0 0 26px 0 var(--np-rim), 0 0 60px -6px var(--np-hi); }
+}
+@keyframes np-drift {
+  from { transform: translateX(0); }
+  to { transform: translateX(-14px) translateY(3px); }
+}
+@keyframes np-shimmer {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
+}
+@keyframes np-icon {
+  0%, 100% { filter: drop-shadow(0 0 3px var(--np-hi)); }
+  50% { filter: drop-shadow(0 0 9px var(--np-hi)); }
+}
