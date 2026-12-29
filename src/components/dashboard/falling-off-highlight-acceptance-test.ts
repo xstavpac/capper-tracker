@@ -1,5 +1,5 @@
-// Falling off's chart (FormPanel, capper-panel.tsx): which line is highlighted, and that a legend card
-// moves the highlight - the line's weight, the end dot, the start dot, the card's tint, the footer
+// Falling off (FormPanel, capper-panel.tsx): the panel is a stack of capper cards with their numbers (no
+// chart). #1 is highlighted at first, and a card moves the highlight - the card's tint, the footer
 // sentence and "View trend" all follow it. Every capper keeps their own color throughout. The real component is rendered on a jsdom document.
 // Run: npx tsx src/components/dashboard/falling-off-highlight-acceptance-test.ts
 // Exits non-zero if any assertion fails.
@@ -70,11 +70,6 @@ async function main() {
       await tick();
     });
 
-  const lines = () => Array.from(container.querySelectorAll("polyline[data-series]"));
-  const style = (id: string) => {
-    const l = container.querySelector(`polyline[data-series="${id}"]`);
-    return [l?.getAttribute("stroke"), l?.getAttribute("stroke-width"), l?.getAttribute("stroke-opacity")];
-  };
   const buttons = () => Array.from(container.querySelectorAll("ol button"));
   const pressed = () => buttons().map((b) => b.getAttribute("aria-pressed"));
   // The highlighted card is the one with a shadow (and a stronger tint).
@@ -86,49 +81,29 @@ async function main() {
   const footerName = () => footer()?.querySelector("p span")?.textContent;
   const footerText = () => footer()?.querySelector("p")?.textContent;
   const trendHref = () => footer()?.querySelector("a")?.getAttribute("href");
-  const endDot = () => container.querySelector("[data-end-dot]");
-  const startDot = () => container.querySelector("[data-start-dot]") as HTMLElement | null;
 
   await render(ROWS);
 
   console.log("########## 1. Default: #1 (the biggest drop) is highlighted ##########");
-  expect("one line per capper", lines().length, 5);
-  expect("#1's line: its own color, 3px, opaque", style("c1"), [OWN[0], "3", "1"]);
-  expect(
-    "the others: their own color, 2px, 85% opacity",
-    ["c2", "c3", "c4", "c5"].map(style),
-    [1, 2, 3, 4].map((i) => [OWN[i], "2", "0.85"])
-  );
-  expect("the highlighted line is drawn last (on top)", lines().at(-1)?.getAttribute("data-series"), "c1");
-  expect("a dot on every pick of every line (10 each)", container.querySelectorAll("[data-dot]").length, 50);
-  expect("an end dot on the highlighted line, in its color", [endDot()?.getAttribute("data-end-dot"), (endDot() as HTMLElement).style.backgroundColor, container.querySelectorAll("[data-end-dot]").length], ["c1", rgb(OWN[0]), 1]);
-  expect("one shared start dot, in the highlighted capper's color", [container.querySelectorAll("[data-start-dot]").length, startDot()?.style.backgroundColor], [1, rgb(OWN[0])]);
-  expect("legend cards are buttons, one per capper, in rank order, with full names", buttons().map((b) => [b.tagName, b.getAttribute("type"), b.children[1].textContent, b.getAttribute("title")]), ROWS.map((r) => ["BUTTON", "button", r.name, r.name]));
-  expect("no legend card is a link", container.querySelectorAll("ol a").length, 0);
+  expect("no chart: no lines, dots or plot", [container.querySelectorAll("svg polyline").length, container.querySelectorAll('[role="img"]').length], [0, 0]);
+  expect("one card per capper, in rank order, with full names", buttons().map((b) => [b.tagName, b.getAttribute("type"), b.children[1].textContent, b.getAttribute("title")]), ROWS.map((r) => ["BUTTON", "button", r.name, r.name]));
+  expect("no card is a link", container.querySelectorAll("ol a").length, 0);
   expect("#1's card is pressed and stands out", [pressed(), tinted()], [["true", "false", "false", "false", "false"], [true, false, false, false, false]]);
-  expect("each card's left edge and dot are its line's color", [edges(), swatches()], [OWN.map(rgb), OWN.map(rgb)]);
-  expect("a card keeps the relative drop and the two win rates", buttons()[0].children[2].textContent, "−58%71% → 30%");
-  expect("the axis starts at 0%", container.querySelector('[role="img"]')?.textContent?.includes("0%"), true);
-  expect("no badge or end label on the chart: the drops are only on the cards", Array.from(container.querySelectorAll("span")).filter((s) => ROWS.some((r) => s.textContent === "−" + Math.abs(r.pct) + "%") && !s.closest("button")).length, 0);
-  expect("...where each shows once", Array.from(container.querySelectorAll("button span")).map((s) => s.textContent).filter((t) => /^−\d+%$/.test(t ?? "")), ["−58%", "−50%", "−45%", "−42%", "−33%"]);
+  expect("each card's left edge and dot are its own color", [edges(), swatches()], [OWN.map(rgb), OWN.map(rgb)]);
+  expect("a card shows the two win rates, then the drop", [buttons()[0].children[2].textContent, buttons()[0].children[3].textContent], ["71% → 30%", "−58%"]);
+  expect("each drop shows once", Array.from(container.querySelectorAll("button span")).map((s) => s.textContent).filter((t) => /^−\d+%$/.test(t ?? "")), ["−58%", "−50%", "−45%", "−42%", "−33%"]);
+  expect("a card reads out in full", buttons()[0].getAttribute("aria-label"), "Alpha Picks down 58%, 71% → 30%");
   expect("footer names #1", [footerName(), footerText(), trendHref()], ["Alpha Picks", "Alpha Picks is down 58% from their normal 71%", "/cappers/c1"]);
 
-  console.log("\n########## 2. Clicking a legend row moves the highlight ##########");
+  console.log("\n########## 2. Clicking a card moves the highlight ##########");
   await click(buttons()[2]);
-  expect("the clicked capper's line takes the highlight weight, in its own color", style("c3"), [OWN[2], "3", "1"]);
-  expect("#1's line drops to the normal weight", style("c1"), [OWN[0], "2", "0.85"]);
-  expect("the rest are unchanged", ["c2", "c4", "c5"].map(style), [1, 3, 4].map((i) => [OWN[i], "2", "0.85"]));
-  expect("exactly one line is highlighted", lines().filter((l) => l.getAttribute("stroke-width") === "3").length, 1);
-  expect("it is drawn on top", lines().at(-1)?.getAttribute("data-series"), "c3");
-  expect("the end dot moves to it", [endDot()?.getAttribute("data-end-dot"), container.querySelectorAll("[data-end-dot]").length], ["c3", 1]);
-  expect("the start dot takes its color", startDot()?.style.backgroundColor, rgb(OWN[2]));
-  expect("the card highlight moves with it", [pressed(), tinted()], [["false", "false", "true", "false", "false"], [false, false, true, false, false]]);
+  expect("the clicked card is pressed and stands out", [pressed(), tinted()], [["false", "false", "true", "false", "false"], [false, false, true, false, false]]);
   expect("the card colors stay put", swatches(), OWN.map(rgb));
-  expect("the footer names the highlighted capper", [footerName(), footerText(), trendHref()], ["Charlie Locks", "Charlie Locks is down 45% from their normal 55%", "/cappers/c3"]);
+  expect("the footer names the clicked capper", [footerName(), footerText(), trendHref()], ["Charlie Locks", "Charlie Locks is down 45% from their normal 55%", "/cappers/c3"]);
 
   console.log("\n########## 3. A new render without the picked capper falls back to #1 ##########");
   await render(ROWS.filter((r) => r.capperId !== "c3"));
-  expect("#1 is highlighted again", [style("c1"), pressed(), footerName(), trendHref()], [[OWN[0], "3", "1"], ["true", "false", "false", "false"], "Alpha Picks", "/cappers/c1"]);
+  expect("#1 is highlighted again", [pressed(), footerName(), trendHref()], [["true", "false", "false", "false"], "Alpha Picks", "/cappers/c1"]);
 
   await React.act(async () => root.unmount());
   console.log(failures === 0 ? "\nAll checks passed." : `\n${failures} check(s) FAILED.`);

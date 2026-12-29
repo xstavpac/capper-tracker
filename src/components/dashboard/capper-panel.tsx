@@ -15,8 +15,6 @@ import {
   pctLabel,
   ratePct,
   rateShift,
-  trendSeries,
-  bundleOffsets,
   type ActiveEntry,
   type ConsistencyTier,
   type ConsistentEntry,
@@ -483,8 +481,8 @@ function ColdestFooter({ rows, href }: { rows: StreakEntry[]; href: string }) {
 // No dropdown and no fetch: the server renders the rows once.
 export function FormPanel({ panel, rows, leaderboardHref = LEADERBOARD_HREF }: { panel: FormPanelKey; rows: FallingEntry[] | ConsistentEntry[]; leaderboardHref?: string }) {
   const ready = rows.length > 0;
-  // Falling off: the capper a legend row picked to highlight. #1 (the biggest drop) until one is, and
-  // again when a new render no longer lists the pick. The chart and the footer both follow it.
+  // Falling off: the capper a card picked. #1 (the biggest drop) until one is, and again when a new
+  // render no longer lists the pick. The card's highlight and the footer both follow it.
   const [picked, setPicked] = useState<string | null>(null);
   const lead = Math.max(0, rows.findIndex((r) => r.capperId === picked));
   return (
@@ -499,172 +497,52 @@ export function FormPanel({ panel, rows, leaderboardHref = LEADERBOARD_HREF }: {
       ) : panel === "consistent" ? (
         <ConsistentRows rows={rows as ConsistentEntry[]} />
       ) : (
-        <FallingChart rows={rows as FallingEntry[]} lead={lead} onPick={setPicked} />
+        <FallingCards rows={rows as FallingEntry[]} lead={lead} onPick={setPicked} />
       )}
     </PanelShell>
   );
 }
 
-const AXIS_TEXT = "text-[11px] font-medium leading-none tabular-nums text-[#5B6275] dark:text-muted-foreground";
-// Each capper's own color, by rank: line, dots, legend dot and card tint all share it. The highlighted
-// capper keeps their own color; they stand out by a thicker line drawn on top and a stronger card.
-const LINE_COLORS = ["#DC2626", "#2563EB", "#F59E0B", "#7C3AED", "#10B981"];
-const signedPct = (v: number) => (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(Math.round(v)) + "%";
-// The chart's red: the drops on the legend cards and in the footer sentence.
-const TREND = { colors: LINE_COLORS, pts: "text-[#DC2626] dark:text-red-400" };
-// The axis for the lines' range. It bottoms out at the lowest point rounded down to a 10 and tops out at
-// the highest rounded up to a gridline; gridlines are the smallest round step that gives at most five
-// bands, drawn at its multiples (0 always among them). A dip of under half a percent past a 10 (a win
-// and two losses against a 50.5% norm reach -10.2) does not buy a whole extra band: it is under a pixel.
-function ptsAxis(values: number[]): { lo: number; hi: number; ticks: number[] } {
-  const lo = Math.floor((Math.min(0, ...values) + 0.5) / 10) * 10;
-  const max = Math.max(0, ...values);
-  const step = [10, 20, 50, 100].find((st) => (Math.max(st, Math.ceil(max / st) * st) - lo) / st <= 5) ?? 100;
-  const hi = Math.max(step, Math.ceil(max / step) * step);
-  const ticks: number[] = [];
-  for (let t = hi; t >= lo; t -= step) ticks.push(t);
-  // The bottom of the axis gets its own label when it falls between gridlines with room to spare.
-  if (ticks[ticks.length - 1] - lo >= step / 2) ticks.push(lo);
-  return { lo, hi, ticks };
-}
+// Each capper's own color, by rank: the card's tint, its left edge and its dot.
+const CARD_COLORS = ["#DC2626", "#2563EB", "#F59E0B", "#7C3AED", "#10B981"];
+// The red of the drops, on the cards and in the footer sentence.
+const DROP = "text-[#DC2626] dark:text-red-400";
 
-// "Win% against their norm" for the top fallers: each line starts at 0% and, pick by pick over the last 10
-// decided picks, adds what the result beat the capper's own baseline win rate by, as a percentage of
-// that baseline (trendSeries). A faller's line sinks, and ends on the (negative) percentage on their
-// card. 0% is the norm, at the top: the axis is ptsAxis's upside down. A dot marks every pick.
-// `lead`: the capper whose line is highlighted (thicker, larger dots, drawn on top of the rest, its card
-// tinted stronger). A legend card is a button that makes its capper the highlighted one (`onPick`).
-function FallingChart({ rows, lead, onPick }: { rows: FallingEntry[]; lead: number; onPick: (capperId: string) => void }) {
-  const lines = rows.map((r) => trendSeries(r.results, r.baseline));
-  const n = Math.max(2, ...lines.map((l) => l.length));
-  const up = ptsAxis(lines.flat().map((v) => -v));
-  const { lo, hi, ticks } = { lo: -up.hi, hi: -up.lo, ticks: up.ticks.map((t) => -t) };
-  // The plot's height in pixels, for the side-by-side offset (0 until measured: lines drawn true).
-  const plot = useRef<HTMLDivElement>(null);
-  const [plotH, setPlotH] = useState(0);
-  useEffect(() => {
-    const el = plot.current;
-    if (!el) return;
-    const read = () => setPlotH(el.clientHeight);
-    read();
-    if (typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(read);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-  const x = (j: number) => (j / (n - 1)) * 100;
-  const y = (v: number) => ((hi - v) / (hi - lo)) * 100;
-  // Line `i`'s point `j`, in percent of the plot: the true height plus its side-by-side offset, if any.
-  const offsets = bundleOffsets(lines);
-  const yAt = (i: number, j: number, v: number) => y(v) + (plotH > 0 ? (offsets[i][j] / plotH) * 100 : 0);
-  const points = (i: number) => lines[i].map((v, j) => x(j).toFixed(2) + "," + yAt(i, j, v).toFixed(2)).join(" ");
-  // Drawn last-to-first, then the highlighted line, so it sits on top.
-  const ranked = rows.map((r, i) => ({ r, i })).reverse();
-  const drawn = [...ranked.filter(({ i }) => i !== lead), ...ranked.filter(({ i }) => i === lead)];
-  const color = (i: number) => LINE_COLORS[i % LINE_COLORS.length];
-  const label =
-    "Win rate against their norm across the last " +
-    (n - 1) +
-    " decided picks, as a percentage of that norm: each line starts at 0% and ends on the capper's decline. " +
-    rows.map((r) => r.name + " down " + Math.abs(r.pct) + "% (" + rateShift(r.results, r.baseline) + ")").join("; ") +
-    ".";
+// The top fallers as cards, biggest drop first: name, their normal win rate → the last 10's, and the
+// drop as a percentage of their normal. No chart. `lead`: the card the footer speaks of (#1 until another
+// is picked). A card is a button that makes its capper the one the footer names (`onPick`).
+function FallingCards({ rows, lead, onPick }: { rows: FallingEntry[]; lead: number; onPick: (capperId: string) => void }) {
   return (
-    <div className="flex flex-1 flex-col gap-3 min-[400px]:flex-row">
-      {/* At least ~190px tall, and as tall as the panel's row makes it. */}
-      <div role="img" aria-label={label} className="relative min-h-[190px] w-full min-w-0 flex-1">
-        <div ref={plot} className="absolute bottom-6 left-[44px] right-2 top-2 rounded-[3px] bg-white/70 dark:bg-white/[0.02]">
-          {ticks.map((t) => (
-            <span key={t} aria-hidden className={"absolute right-full mr-2 -translate-y-1/2 text-right " + AXIS_TEXT} style={{ top: y(t) + "%" }}>
-              {signedPct(t)}
-            </span>
-          ))}
-          {/* The grid: a line per axis label, a column every other pick, and the frame. */}
-          <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden className="absolute inset-0 h-full w-full overflow-visible">
-            {ticks.map((t) => (
-              <line key={"h" + t} x1={0} x2={100} y1={y(t)} y2={y(t)} vectorEffect="non-scaling-stroke" className="stroke-[#0F1420]/[0.08] dark:stroke-white/10" />
-            ))}
-            {Array.from({ length: n }, (_, j) => j)
-              .filter((j) => j % 2 === 0 || j === n - 1)
-              .map((j) => (
-                <line key={"v" + j} x1={x(j)} x2={x(j)} y1={0} y2={100} vectorEffect="non-scaling-stroke" className="stroke-[#0F1420]/[0.08] dark:stroke-white/10" />
-              ))}
-            <polyline points="0,0 0,100 100,100" fill="none" strokeWidth={1.25} vectorEffect="non-scaling-stroke" className="stroke-[#0F1420]/25 dark:stroke-white/25" />
-          </svg>
-          {drawn.map(({ r, i }) => {
-            const on = i === lead;
-            const size = on ? 8 : 6;
-            return (
-              <div key={r.capperId} aria-hidden className="absolute inset-0">
-                <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="absolute inset-0 h-full w-full overflow-visible">
-                  <polyline
-                    data-series={r.capperId}
-                    points={points(i)}
-                    fill="none"
-                    stroke={color(i)}
-                    strokeWidth={on ? 3 : 2}
-                    strokeOpacity={on ? 1 : 0.85}
-                    strokeLinejoin="round"
-                    strokeLinecap="round"
-                    vectorEffect="non-scaling-stroke"
-                  />
-                </svg>
-                {lines[i].map((v, j) =>
-                  j === 0 ? null : (
-                    <span
-                      key={j}
-                      data-dot
-                      data-end-dot={on && j === lines[i].length - 1 ? r.capperId : undefined}
-                      className="absolute -translate-x-1/2 -translate-y-1/2 rounded-full border-[1.5px] border-white dark:border-card"
-                      style={{ left: x(j) + "%", top: yAt(i, j, v) + "%", width: size, height: size, backgroundColor: color(i) }}
-                    />
-                  )
-                )}
-              </div>
-            );
-          })}
-          {/* Every line's shared start, in the highlighted capper's color. */}
-          <span aria-hidden data-start-dot className="absolute h-[11px] w-[11px] -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white dark:border-card" style={{ left: "0%", top: y(0) + "%", backgroundColor: color(lead) }} />
-        </div>
-        {/* Picks back from the newest: the lines start before the first of them, at 0%. */}
-        <span aria-hidden className={"absolute bottom-0 left-[44px] " + AXIS_TEXT}>
-          {n - 1 + " picks ago"}
-        </span>
-        <span aria-hidden className="absolute bottom-0 right-2 text-[11px] font-semibold leading-none text-foreground">
-          Latest
-        </span>
-      </div>
-      {/* Under the chart on a phone. A card is at least a 44px tap target. */}
-      <ol className="flex w-full shrink-0 flex-col justify-center gap-1.5 min-[400px]:w-[178px] min-[1700px]:w-[210px]">
-        {rows.map((r, i) => {
-          const on = i === lead;
-          const c = color(i);
-          return (
-            <li key={r.capperId}>
-              <button
-                type="button"
-                aria-pressed={on}
-                onClick={() => onPick(r.capperId)}
-                title={r.name}
-                className="flex min-h-11 w-full items-start gap-2 rounded-[10px] border border-l-[3px] px-2 py-1.5 text-left transition hover:brightness-[0.98]"
-                style={{ backgroundColor: c + (on ? "26" : "12"), borderTopColor: c + (on ? "73" : "33"), borderRightColor: c + (on ? "73" : "33"), borderBottomColor: c + (on ? "73" : "33"), borderLeftColor: c, boxShadow: on ? "0 1px 4px " + c + "33" : undefined }}
-              >
-                <span aria-hidden className="mt-[5px] h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: c }} />
-                <span className="line-clamp-2 min-w-0 flex-1 break-words text-[13px] font-semibold leading-[1.2] text-foreground">{r.name}</span>
-                {/* The decline, and under it the two win rates it is made of: their norm, then the last 10. */}
-                <span className="flex shrink-0 flex-col items-end gap-1 whitespace-nowrap tabular-nums">
-                  <span className={"text-[15px] font-bold leading-none tracking-[-0.01em] " + TREND.pts}>{pctLabel(r.pct)}</span>
-                  <span className="text-[10px] font-medium leading-none text-[#5B6275] dark:text-muted-foreground">{rateShift(r.results, r.baseline)}</span>
-                </span>
-              </button>
-            </li>
-          );
-        })}
-      </ol>
-    </div>
+    <ol className="flex flex-1 flex-col justify-center gap-1.5">
+      {rows.map((r, i) => {
+        const on = i === lead;
+        const c = CARD_COLORS[i % CARD_COLORS.length];
+        const edge = c + (on ? "73" : "33");
+        return (
+          <li key={r.capperId}>
+            <button
+              type="button"
+              aria-pressed={on}
+              aria-label={r.name + " down " + Math.abs(r.pct) + "%, " + rateShift(r.results, r.baseline)}
+              onClick={() => onPick(r.capperId)}
+              title={r.name}
+              className="flex min-h-11 w-full items-center gap-2.5 rounded-[10px] border border-l-[3px] px-2.5 py-1.5 text-left transition hover:brightness-[0.98]"
+              style={{ backgroundColor: c + (on ? "26" : "12"), borderTopColor: edge, borderRightColor: edge, borderBottomColor: edge, borderLeftColor: c, boxShadow: on ? "0 1px 4px " + c + "33" : undefined }}
+            >
+              <span aria-hidden className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: c }} />
+              <span className="line-clamp-2 min-w-0 flex-1 break-words text-[13px] font-semibold leading-[1.2] text-foreground">{r.name}</span>
+              {/* Their normal win rate, then the last 10's: what the drop is made of. */}
+              <span className="shrink-0 whitespace-nowrap text-xs font-medium tabular-nums text-[#5B6275] dark:text-muted-foreground">{rateShift(r.results, r.baseline)}</span>
+              <span className={"w-[52px] shrink-0 text-right text-base font-bold leading-none tracking-[-0.01em] tabular-nums " + DROP}>{pctLabel(r.pct)}</span>
+            </button>
+          </li>
+        );
+      })}
+    </ol>
   );
 }
 
-// The tinted bar under Falling off's chart (in place of the ruled footer strip).
+// The tinted bar under Falling off's cards (in place of the ruled footer strip).
 const FALLING_FOOTER = "mt-3 flex min-h-11 items-center gap-2.5 rounded-xl border border-[#E7DDFA] bg-[#F3EEFF] px-2 py-1.5 dark:border-white/10 dark:bg-violet-500/10";
 // `row`: the highlighted capper.
 function FallingFooter({ row }: { row: FallingEntry }) {
@@ -676,7 +554,7 @@ function FallingFooter({ row }: { row: FallingEntry }) {
       <FooterLine name={row.name}>
         {/* One string: split text nodes are not kerned across the join. */}
         {"is down "}
-        <span className={"font-semibold tabular-nums " + TREND.pts}>{Math.abs(row.pct) + "%"}</span>
+        <span className={"font-semibold tabular-nums " + DROP}>{Math.abs(row.pct) + "%"}</span>
         {" from their normal " + ratePct(row.baseline)}
       </FooterLine>
       <Link href={capperHref(row.capperId)} className="shrink-0 whitespace-nowrap rounded-lg bg-[#6D28D9] px-3 py-1.5 text-xs font-semibold text-white hover:brightness-110">
