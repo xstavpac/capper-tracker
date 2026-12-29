@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1100" preserveAspectRatio="xMidYMid slice">
+<defs>
+<linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F3F7FC"/><stop offset="1" stop-color="#E2EAF5"/></linearGradient>
+<linearGradient id="r1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#DCE7F6"/><stop offset="1" stop-color="#C3D6EF"/></linearGradient>
+<linearGradient id="r2" x1="0" y1="0" x2="1" y2=".6"><stop offset="0" stop-color="#BBD0EC"/><stop offset=".5" stop-color="#DDE8F7"/><stop offset="1" stop-color="#B4CBEA"/></linearGradient>
+<linearGradient id="r3" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#AFC7E8"/><stop offset=".55" stop-color="#D3E1F4"/><stop offset="1" stop-color="#A9C3E6"/></linearGradient>
+<linearGradient id="mf" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="560" y2="0"><stop offset="0" stop-color="#9DB8DE" stop-opacity=".5"/><stop offset=".6" stop-color="#9DB8DE" stop-opacity=".35"/><stop offset="1" stop-color="#9DB8DE" stop-opacity="0"/></linearGradient>
+<filter id="blur" x="-5%" y="-10%" width="110%" height="120%"><feGaussianBlur stdDeviation="9"/></filter>
+<filter id="soft" x="-5%" y="-10%" width="110%" height="120%"><feGaussianBlur stdDeviation="2"/></filter>
+</defs>
+<rect width="1600" height="1100" fill="url(#g)"/>
+<g filter="url(#blur)">
+<path d="M0 330 C420 250 780 300 1120 400 S1500 500 1600 450 L1600 1100 L0 1100 Z" fill="url(#r1)"/>
+<path d="M0 560 C360 470 800 500 1160 680 S1500 880 1600 860 L1600 1100 L0 1100 Z" fill="url(#r2)"/>
+<path d="M0 760 C420 700 860 760 1200 940 S1500 1080 1600 1100 L1600 1100 L0 1100 Z" fill="url(#r3)"/>
+<path d="M620 1100 C980 920 1300 760 1600 640 L1600 1100 Z" fill="#DCE8F7" opacity=".7"/>
+</g>
+<g fill="none" stroke="#fff" stroke-linecap="round">
+<path d="M0 330 C420 250 780 300 1120 400 S1500 500 1600 450" stroke-width="2.5" stroke-opacity=".8" filter="url(#soft)"/>
+<path d="M0 560 C360 470 800 500 1160 680 S1500 880 1600 860" stroke-width="5" stroke-opacity=".9" filter="url(#soft)"/>
+<path d="M0 560 C360 470 800 500 1160 680 S1500 880 1600 860" stroke-width="1.2" stroke-opacity=".9"/>
+<path d="M0 760 C420 700 860 760 1200 940 S1500 1080 1600 1100" stroke-width="3" stroke-opacity=".7" filter="url(#soft)"/>
+<path d="M620 1100 C980 920 1300 760 1600 640" stroke-width="4" stroke-opacity=".85" filter="url(#soft)"/>
+<path d="M620 1100 C980 920 1300 760 1600 640" stroke-width="1" transform="translate(-60 30)" stroke-opacity=".8"/>
+</g>
+<g fill="none" stroke="url(#mf)" stroke-width=".8"><path d="M0 440 C260 380 420 372 560 380" /><path d="M0 447 C260 387 420 378 560 385" /><path d="M0 454 C260 394 420 384 560 390" /><path d="M0 461 C260 401 420 390 560 395" /><path d="M0 468 C260 408 420 396 560 400" /><path d="M0 475 C260 415 420 402 560 405" /><path d="M0 482 C260 422 420 408 560 410" /><path d="M0 489 C260 429 420 414 560 415" /><path d="M0 496 C260 436 420 420 560 420" /><path d="M0 503 C260 443 420 426 560 425" /><path d="M0 510 C260 450 420 432 560 430" /><path d="M0 517 C260 457 420 438 560 435" /></g>
+</svg>
