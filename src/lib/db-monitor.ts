@@ -952,8 +952,9 @@ export const STATEMENT_LABELS: StatementLabel[] = [
   // per call, a floor. The three odds_snapshots summaries below do carry measured sizes: their result is a jsonb
   // built FROM s.data, so without one the estimator counted each as a whole ~281 KB board.
   {
-    // The /dashboard summary in one statement: pooled ALL-window totals, category tiles, the downsampled units
-    // series, the newest 10 picks, pending counts, the weekly trend and the roster trend. In pg_stat_statements
+    // The /dashboard summary in one statement: pooled ALL-window totals, category tiles, the newest 10 picks,
+    // pending counts, the weekly trend and the roster trend (the downsampled units series left it on 2026-12-28,
+    // with the dashboard's Performance chart). In pg_stat_statements
     // the pooled NULL::text capperId is stored as $n::text.
     label: "Dashboard summary bundle",
     source: "buildDashboardBundleQuery (dashboard-summary.ts), via getDashboardSummary (/dashboard; cachedByTag 60 s, dashboard tag)",

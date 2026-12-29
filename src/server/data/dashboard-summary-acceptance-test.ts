@@ -1,8 +1,8 @@
 // Page-level parity for the /dashboard summary: computeDashboardSummary (ONE statement composed
 // from the shared SQL blocks) against the frozen legacy JS path (dashboard-summary-legacy.ts), for
 // the design doc's dashboard cases (docs/design/dashboard-capper-detail-egress.md §8):
-//   a user with zero picks; only PENDING; CANCELLED-with-gradedAt; a settled history above the
-//   2,000-point downsample threshold (5,000 picks) and one exactly at it; same-gameTime ties across
+//   a user with zero picks; only PENDING; CANCELLED-with-gradedAt; large settled histories
+//   (2,000 / 2,001 / 5,000 picks); same-gameTime ties across
 //   the recent-10 LIMIT edge (canonical (gameTime, createdAt, id) order on both sides); the
 //   stale-PENDING cutoff edge; a WIN at odds = 0 (the JS Infinity/NaN reproduced); unstamped and
 //   NULL-category rows; a random mixed history. Comparison is `===` with -0 == +0 and NaN == NaN.
@@ -172,13 +172,13 @@ async function main() {
   {
     const { userId } = await makeUser("zero");
     const { next } = await compare("zero picks", userId);
-    check("zero picks: everything empty/zero", next.totalPicks === 0 && next.chartData.length === 0 && next.recentPicks.length === 0 && next.categoryBreakdown.length === 0 && next.overall.roi === 0 && next.pendingCount === 0);
+    check("zero picks: everything empty/zero", next.totalPicks === 0 && next.recentPicks.length === 0 && next.categoryBreakdown.length === 0 && next.overall.roi === 0 && next.pendingCount === 0);
   }
   {
     const { userId, capperId } = await makeUser("pending");
     await insertAll(Array.from({ length: 5 }, (_, i) => row(userId, { capperId, status: "PENDING", gameTime: ago(60 * (i + 1)), gradedAt: null })));
     const { next } = await compare("only PENDING", userId);
-    check("only PENDING: 5 picks, no record, no tiles, no chart, 5 pending", next.totalPicks === 5 && next.pendingCount === 5 && next.overall.wins === 0 && next.chartData.length === 0 && next.categoryBreakdown.length === 0);
+    check("only PENDING: 5 picks, no record, no tiles, 5 pending", next.totalPicks === 5 && next.pendingCount === 5 && next.overall.wins === 0 && next.categoryBreakdown.length === 0);
   }
   {
     const { userId, capperId } = await makeUser("cancelled");
@@ -188,7 +188,7 @@ async function main() {
       row(userId, { capperId, status: "WIN", gameTime: ago(800) }),
     ]);
     const { next } = await compare("CANCELLED with and without gradedAt", userId);
-    check("CANCELLED counts toward totalPicks (3) but not the record or the chart", next.totalPicks === 3 && next.overall.wins === 1 && next.overall.losses === 0 && next.chartData.length === 1);
+    check("CANCELLED counts toward totalPicks (3) but not the record", next.totalPicks === 3 && next.overall.wins === 1 && next.overall.losses === 0);
   }
   {
     // Ties across the recent-10 LIMIT edge: 14 picks share ONE gameTime; createdAt (then id) decides which 10.
@@ -218,8 +218,8 @@ async function main() {
     const specs = randomSpecs(capperId, 60, 3);
     specs[20] = { ...specs[20], status: "WIN", odds: 0, units: 1, gradedAt: "auto" };
     await insertAll(specs.map((s) => row(userId, s)));
-    const { next } = await compare("a WIN at odds = 0 (JS Infinity reproduced on netUnits/roi/chart)", userId);
-    check("zero odds: netUnits is +Infinity and the chart is poisoned from that point", next.overall.netUnits === Infinity && next.chartData.some((p) => p.cumulativeUnits === Infinity));
+    const { next } = await compare("a WIN at odds = 0 (JS Infinity reproduced on netUnits/roi)", userId);
+    check("zero odds: netUnits is +Infinity", next.overall.netUnits === Infinity);
   }
   {
     const { userId, capperId } = await makeUser("mixed");
@@ -272,8 +272,8 @@ async function main() {
     const { userId, capperId } = await makeUser(`big${n}`);
     const specs = randomSpecs(capperId, n, 40 + n, 300).map((s) => ({ ...s, status: s.status === "PENDING" || s.status === "CANCELLED" ? ("LOSS" as const) : s.status, gradedAt: "auto" as const }));
     await insertAll(specs.map((s) => row(userId, s)));
-    const { next } = await compare(`${n} settled picks (${n > 2000 ? "downsampled" : "identity at the threshold"})`, userId);
-    check(`${n} settled picks: chart has ${next.chartData.length} points (<= 2000${n > 2000 ? ", bucketed" : ", all points"})`, next.chartData.length <= 2000 && (n > 2000 ? next.chartData.length < n : next.chartData.length === n));
+    const { next } = await compare(`${n} settled picks`, userId);
+    check(`${n} settled picks: all counted, 10 recent`, next.totalPicks === n && next.recentPicks.length === 10);
   }
   {
     // Cache wrapper: outside a Next request there is no incremental cache, so it runs the function directly.
@@ -283,7 +283,7 @@ async function main() {
     // `now` differs by milliseconds between the calls; nothing in this fixture sits near the cutoff.
     check("getDashboardSummary (cachedByTag wrapper) == computeDashboardSummary", firstDiff(viaWrapper, direct) === null, firstDiff(viaWrapper, direct) ?? "");
     check("Q4 shape: overall is exactly { wins, losses, pushes, roi, netUnits }", Object.keys(direct.overall).sort().join() === "losses,netUnits,pushes,roi,wins");
-    check("summary keys are the page's reads: overall, totalPicks, categoryBreakdown, chartData, pendingCount, stalePendingCount, recentPicks, trends", Object.keys(direct).sort().join() === "categoryBreakdown,chartData,overall,pendingCount,recentPicks,stalePendingCount,totalPicks,trends");
+    check("summary keys are the page's reads: overall, totalPicks, categoryBreakdown, pendingCount, stalePendingCount, recentPicks, trends (no chartData since the Performance chart left)", Object.keys(direct).sort().join() === "categoryBreakdown,overall,pendingCount,recentPicks,stalePendingCount,totalPicks,trends");
   }
 
   console.log(`\n${assertions} assertions, ${failures} failed.`);
