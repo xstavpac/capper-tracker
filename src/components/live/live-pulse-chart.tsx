@@ -77,16 +77,20 @@ type RangeStatus = "idle" | "loading" | "done" | "error";
 type Tone = "up" | "down" | "neutral";
 
 // Site type scale (panel-shell.tsx, stat-card.tsx): labels 10.5px uppercase, titles 15px, stat values 22px.
-const LABEL = "text-[10.5px] font-semibold uppercase tracking-[0.07em] text-[#5B6275] dark:text-muted-foreground";
-const MUTED = "text-[#5B6275] dark:text-muted-foreground";
-const PANEL = "rounded-[22px] border border-white/80 bg-gradient-to-b from-[#F6F8FE] to-[#EFF4FE] shadow-[0_2px_12px_rgba(40,80,170,0.07)] dark:border-border dark:from-card dark:to-card dark:shadow-none";
-const TILE = "rounded-2xl border border-[#F1F4FB] bg-gradient-to-b from-[#FCFCFE] to-[#F2F6FE] shadow-[0_3px_12px_rgba(40,80,170,0.08)] dark:border-border dark:from-card dark:to-card dark:shadow-none";
-const tonedText = (v: number) => (v > 0.005 ? "text-[#15803D] dark:text-emerald-400" : v < -0.005 ? "text-[#B91C1C] dark:text-red-400" : "text-foreground");
+// Light: deep navy ink and blue-grey secondary text, an icy blue-grey glass panel with a fine border, and white
+// cards with blue-grey borders, over the site's swirl backdrop. Dark is unchanged.
+const INK = "text-[#0F2352] dark:text-foreground";
+const LABEL = "text-[10.5px] font-semibold uppercase tracking-[0.07em] text-[#4A5A78] dark:text-muted-foreground";
+const MUTED = "text-[#55657F] dark:text-muted-foreground";
+const PANEL = "rounded-[22px] border border-[#C9D7EB]/95 bg-[#F6F9FD]/80 shadow-[0_1px_2px_rgba(15,35,82,0.05),0_18px_40px_-18px_rgba(15,35,82,0.24)] backdrop-blur-[14px] dark:border-border dark:bg-card dark:shadow-none dark:backdrop-blur-none";
+const CARD_EDGE = "border border-[#DCE5F0] shadow-[0_1px_2px_rgba(15,35,82,0.06),0_8px_18px_-10px_rgba(15,35,82,0.16)] dark:border-transparent dark:shadow-none";
+const TILE = "rounded-2xl border border-[#DCE5F0] bg-white shadow-[0_1px_2px_rgba(15,35,82,0.06),0_8px_18px_-10px_rgba(15,35,82,0.16)] dark:border-border dark:bg-card dark:shadow-none";
+const tonedText = (v: number) => (v > 0.005 ? "text-[#15803D] dark:text-emerald-400" : v < -0.005 ? "text-[#B91C1C] dark:text-red-400" : INK);
 
 // A segmented toggle: the active segment is a filled blue pill.
 function Seg<K extends string>({ label, value, options, onChange }: { label: string; value: K; options: [K, string][]; onChange: (k: K) => void }) {
   return (
-    <div role="group" aria-label={label} className="flex h-8 flex-none items-center gap-[2px] rounded-full border border-[#E1E8F6] bg-[#EDF2FC] p-[2px] dark:border-border dark:bg-white/5">
+    <div role="group" aria-label={label} className="flex h-8 flex-none items-center gap-[2px] rounded-full border border-[#D8E2EF] bg-[#E8EEF7] p-[2px] dark:border-border dark:bg-white/5">
       {options.map(([k, text]) => (
         <button
           key={k}
@@ -95,7 +99,7 @@ function Seg<K extends string>({ label, value, options, onChange }: { label: str
           onClick={() => onChange(k)}
           className={
             "inline-flex h-7 items-center whitespace-nowrap rounded-full px-3 text-[12.5px] font-semibold leading-none transition " +
-            (value === k ? "bg-[#1654E4] text-white shadow-[0_2px_6px_rgba(22,84,228,0.25)]" : "text-[#3A4152] hover:text-foreground dark:text-foreground/75")
+            (value === k ? "bg-[#1654E4] text-white shadow-[0_2px_6px_rgba(22,84,228,0.25)]" : "text-[#2A3D63] hover:text-[#0F2352] dark:text-foreground/75 dark:hover:text-foreground")
           }
         >
           {text}
@@ -235,10 +239,10 @@ export function LivePulseCard() {
         <header className="flex flex-wrap items-center gap-3">
           <BarsLogo />
           <div className="min-w-0">
-            <h2 className="flex items-center whitespace-nowrap text-[15px] font-semibold leading-tight tracking-[-0.01em] text-foreground">
+            <h2 className={"flex items-center whitespace-nowrap text-[15px] font-semibold leading-tight tracking-[-0.01em] " + INK}>
               Market Pulse
               {!live && (
-                <span data-inactive="" className="ml-2 inline-flex h-[18px] items-center rounded-full bg-[#EEF0F4] px-2 text-[10.5px] font-semibold leading-none text-[#64748B] dark:bg-white/10 dark:text-muted-foreground">
+                <span data-inactive="" className="ml-2 inline-flex h-[18px] items-center rounded-full border border-[#DCE4EE] bg-[#E9EEF5] px-2 text-[10.5px] font-semibold leading-none text-[#55657F] dark:border-transparent dark:bg-white/10 dark:text-muted-foreground">
                   Inactive
                 </span>
               )}
@@ -289,11 +293,11 @@ export function LivePulseCard() {
             </div>
           </div>
 
-          <div data-chart-panel="" className="flex min-w-0 flex-col rounded-[18px] bg-white p-4 shadow-[0_3px_14px_rgba(40,80,170,0.07)] dark:bg-white/[0.03] dark:shadow-none">
+          <div data-chart-panel="" className={"flex min-w-0 flex-col rounded-[18px] bg-white p-4 dark:bg-white/[0.03] " + CARD_EDGE}>
             <div className="flex items-start gap-3">
               <TrendingUpIcon className="mt-0.5 h-5 w-5 shrink-0 stroke-[2.4] text-[#2A72F6]" />
               <div className="min-w-0">
-                <h3 className="whitespace-nowrap text-[15px] font-semibold leading-tight tracking-[-0.01em] text-foreground">Cumulative Performance</h3>
+                <h3 className={"whitespace-nowrap text-[15px] font-semibold leading-tight tracking-[-0.01em] " + INK}>Cumulative Performance</h3>
                 <p data-subtitle="" className={"mt-0.5 text-xs font-medium leading-4 " + MUTED}>
                   {subtitle}
                 </p>
@@ -306,7 +310,7 @@ export function LivePulseCard() {
                     ? "bg-[#DCF7E6] text-[#15803D] dark:bg-emerald-500/15 dark:text-emerald-400"
                     : tone === "down"
                       ? "bg-[#FFE0E0] text-[#B91C1C] dark:bg-red-500/15 dark:text-red-400"
-                      : "bg-[#EEF0F4] text-[#64748B] dark:bg-white/10 dark:text-muted-foreground")
+                      : "bg-[#EEF2F8] text-[#2A3D63] dark:bg-white/10 dark:text-muted-foreground")
                 }
               >
                 {unitsLabel(shownNet)}
@@ -317,7 +321,7 @@ export function LivePulseCard() {
               <span data-cap-note="">{MARKET_PULSE_CAP_NOTE}</span>
               {note && <span data-days-note="">{note}</span>}
             </div>
-            <div data-strip="" className="mt-3 grid grid-cols-3 rounded-[14px] bg-[#EBF2FE] py-3 dark:bg-white/5">
+            <div data-strip="" className="mt-3 grid grid-cols-3 rounded-[14px] border border-[#E1E8F2] bg-[#F2F6FB] py-3 dark:border-transparent dark:bg-white/5">
               <StripStat label="Best run" icon={<AwardIcon className="h-[18px] w-[18px] shrink-0 text-[#16A34A]" />} value={stats ? unitsLabel(stats.best) : "—"} cls={stats ? tonedText(stats.best) : MUTED} k="best" />
               <StripStat label="Worst drawdown" icon={<ArrowDownIcon className="h-[18px] w-[18px] shrink-0 text-[#DC2626]" />} value={stats ? unitsLabel(stats.worst) : "—"} cls={stats ? tonedText(stats.worst) : MUTED} k="worst" divider />
               <StripStat label="Current" icon={<ChartsIcon className="h-[18px] w-[18px] shrink-0 text-[#3A5C9E]" />} value={stats ? unitsLabel(stats.current) : "—"} cls={stats ? tonedText(stats.current) : MUTED} k="current" divider />
@@ -445,7 +449,7 @@ function Tile({ label, icon: Icon, iconClass, value, valueClass, sub }: { label:
         <Icon className={"h-4 w-4 shrink-0 " + iconClass} />
         <span className={LABEL + " truncate"}>{label}</span>
       </div>
-      <p data-tile-value="" className={"mt-1.5 whitespace-nowrap text-[22px] font-semibold leading-[1.15] tracking-[-0.02em] tabular-nums " + (valueClass ?? "text-foreground")}>
+      <p data-tile-value="" className={"mt-1.5 whitespace-nowrap text-[22px] font-semibold leading-[1.15] tracking-[-0.02em] tabular-nums " + (valueClass ?? INK)}>
         {value}
       </p>
       {sub && <p className={"mt-0.5 truncate text-[11.5px] font-medium tabular-nums " + MUTED}>{sub}</p>}
@@ -455,7 +459,7 @@ function Tile({ label, icon: Icon, iconClass, value, valueClass, sub }: { label:
 
 function StripStat({ label, icon, value, cls, k, divider }: { label: string; icon: ReactNode; value: string; cls: string; k: string; divider?: boolean }) {
   return (
-    <div data-run-stat={k} className={"flex min-w-0 items-center justify-center gap-2.5 px-2 " + (divider ? "border-l border-[#C3CFE6] dark:border-white/10" : "")}>
+    <div data-run-stat={k} className={"flex min-w-0 items-center justify-center gap-2.5 px-2 " + (divider ? "border-l border-[#D6E0EC] dark:border-white/10" : "")}>
       {icon}
       <div className="min-w-0">
         <p className={LABEL + " truncate"}>{label}</p>
@@ -472,7 +476,7 @@ function LeagueBreakdown({ leagues }: { leagues: LeagueLive[] }) {
     <section data-leagues="" className={PANEL + " p-4 sm:p-5"}>
       <div className="flex items-center gap-2.5">
         <LayersIcon className="h-5 w-5 shrink-0 text-[#2F74EE]" />
-        <h3 className="whitespace-nowrap text-[15px] font-semibold leading-tight tracking-[-0.01em] text-foreground">League Breakdown</h3>
+        <h3 className={"whitespace-nowrap text-[15px] font-semibold leading-tight tracking-[-0.01em] " + INK}>League Breakdown</h3>
         <span className={LABEL + " ml-auto"}>Today&apos;s picks</span>
       </div>
       {leagues.length === 0 ? (
@@ -488,7 +492,7 @@ function LeagueBreakdown({ leagues }: { leagues: LeagueLive[] }) {
               <article
                 key={l.sportKey}
                 data-league={l.sportKey}
-                className={"flex min-w-0 flex-col rounded-[16px] border-t-4 bg-white px-4 pb-3.5 pt-3 shadow-[0_4px_14px_rgba(40,80,170,0.08)] dark:bg-white/[0.03] dark:shadow-none " + (neg ? "border-t-[#DC2626]" : "border-t-[#16A34A]")}
+                className={"flex min-w-0 flex-col rounded-[16px] border-x border-b border-t-4 border-x-[#DCE5F0] border-b-[#DCE5F0] bg-white px-4 pb-3.5 pt-3 shadow-[0_1px_2px_rgba(15,35,82,0.06),0_8px_18px_-10px_rgba(15,35,82,0.16)] dark:border-x-transparent dark:border-b-transparent dark:bg-white/[0.03] dark:shadow-none " + (neg ? "border-t-[#DC2626]" : "border-t-[#16A34A]")}
               >
                 <div className="flex min-w-0 items-center gap-2.5">
                   {m ? (
@@ -498,7 +502,7 @@ function LeagueBreakdown({ leagues }: { leagues: LeagueLive[] }) {
                     <span className="h-8 w-8 shrink-0 rounded-full bg-[#EEF0F4] dark:bg-white/10" aria-hidden="true" />
                   )}
                   <div className="min-w-0">
-                    <p className="truncate text-sm font-semibold leading-tight text-foreground">{m?.label ?? l.sportKey}</p>
+                    <p className={"truncate text-sm font-semibold leading-tight " + INK}>{m?.label ?? l.sportKey}</p>
                     <p className={"truncate text-xs font-medium leading-4 tabular-nums " + MUTED}>{l.picks + (l.picks === 1 ? " pick" : " picks") + (l.live > 0 ? " · " + l.live + " live" : "")}</p>
                   </div>
                 </div>
@@ -509,11 +513,11 @@ function LeagueBreakdown({ leagues }: { leagues: LeagueLive[] }) {
                   <span className={"block h-full rounded-full " + (neg ? "bg-[#DC2626]" : "bg-[#16A34A]")} style={{ width: (rate ?? 0) + "%" }} />
                 </div>
                 <div className="mt-2.5 flex min-w-0 items-center gap-2">
-                  <p data-league-record="" className="min-w-0 flex-1 truncate text-xs font-medium tabular-nums text-[#3A4152] dark:text-foreground/75">
-                    <span className="font-semibold text-foreground">{l.won + "–" + l.lost}</span>
+                  <p data-league-record="" className="min-w-0 flex-1 truncate text-xs font-medium tabular-nums text-[#3A4A66] dark:text-foreground/75">
+                    <span className={"font-semibold " + INK}>{l.won + "–" + l.lost}</span>
                     {" · " + (rate === null ? "none decided" : rate + "% win rate")}
                   </p>
-                  <Link href={"/live?sport=" + l.sportKey} aria-label={"Open " + (m?.label ?? l.sportKey) + " games"} className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#EEF2FB] text-foreground hover:bg-[#E2E8F6] dark:bg-white/10">
+                  <Link href={"/live?sport=" + l.sportKey} aria-label={"Open " + (m?.label ?? l.sportKey) + " games"} className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#EEF2FB] text-[#0F2352] hover:bg-[#E2E8F6] dark:bg-white/10 dark:text-foreground">
                     <ChevronRightIcon className="h-3.5 w-3.5 stroke-[2.6]" />
                   </Link>
                 </div>
@@ -618,7 +622,7 @@ function Plot({ model: m, live, tz, withDay }: { model: ChartModel; live: boolea
         </defs>
         {m.yTicks.map((v) => (
           <g key={v}>
-            {v !== 0 && <line x1={L} x2={L + pw} y1={sy(v)} y2={sy(v)} stroke="#E8EDF4" strokeWidth={1} className="dark:stroke-white/10" />}
+            {v !== 0 && <line x1={L} x2={L + pw} y1={sy(v)} y2={sy(v)} stroke="#E6ECF5" strokeWidth={1} className="dark:stroke-white/10" />}
             <text x={L - 6} y={sy(v)} dy="0.32em" textAnchor="end" fontSize={11} fill="currentColor" className="text-slate-500 dark:text-slate-400">
               {tickU(v)}
             </text>
@@ -642,7 +646,7 @@ function Plot({ model: m, live, tz, withDay }: { model: ChartModel; live: boolea
           </g>
         ))}
         {/* The zero line. */}
-        <line x1={L} x2={L + pw} y1={y0} y2={y0} stroke="#7189B8" strokeWidth={1.25} strokeDasharray="5 4" className="dark:stroke-slate-500" />
+        <line x1={L} x2={L + pw} y1={y0} y2={y0} stroke="#7F95BD" strokeWidth={1.25} strokeDasharray="5 4" className="dark:stroke-slate-500" />
         {m.lines.map((line) => {
           const ghost = line.tone === "ghost";
           const grey = line.tone === "grey";
