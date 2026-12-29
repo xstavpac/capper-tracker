@@ -126,37 +126,3 @@ export function SupportedFormatsSection() {
     </section>
   );
 }
-
-// "Step 3" explainer: where an imported pick shows up, beside the example game card.
-export function WherePicksLandCard() {
-  return (
-    <section aria-labelledby="picks-land-title" className={cardClass + " mt-5 flex flex-wrap items-center gap-x-8 gap-y-4 p-5"}>
-      <div className="min-w-0 flex-1 basis-72">
-        <p className="text-xs font-semibold uppercase tracking-wide text-brand-700 dark:text-brand-300">
-          Step 3 · Where your picks land
-        </p>
-        <h2 id="picks-land-title" className="mt-1 text-lg font-semibold text-foreground">
-          Every pick lives under its game on the Live tab
-        </h2>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Once a catalog is imported, each pick is grouped under its matchup with the capper&apos;s name, and grades
-          itself when the game goes final.
-        </p>
-        <a
-          href="/live"
-          className="mt-2 inline-flex min-h-[44px] items-center text-sm font-medium text-brand-700 hover:text-brand-800 dark:text-brand-300 dark:hover:text-brand-200"
-        >
-          Open the Live tab <span aria-hidden="true" className="ml-1">&rarr;</span>
-        </a>
-      </div>
-      <figure className="w-full max-w-[280px] shrink-0 rounded-xl border border-border bg-muted/40 p-2">
-        <img
-          src="/example-picks.png"
-          alt="Example game card on the Live tab: Rockets at Nuggets, with each capper&apos;s pick listed under the game"
-          className="h-auto w-full rounded-lg"
-        />
-        <figcaption className="px-1 pt-1.5 text-[11px] text-muted-foreground">Example game card</figcaption>
-      </figure>
-    </section>
-  );
-}
