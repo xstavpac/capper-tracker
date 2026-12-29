@@ -240,6 +240,15 @@ export const TrendingDownIcon = ({ className }: P) => (
   </svg>
 );
 
+// A lit bulb: a tip or takeaway.
+export const LightbulbIcon = ({ className }: P) => (
+  <svg {...svgProps(className)}>
+    <path d="M9 18h6" />
+    <path d="M10 22h4" />
+    <path d="M12 2a7 7 0 0 0 -4 12.74c.62 .5 1 1.2 1 2V17h6v-.26c0 -.8 .38 -1.5 1 -2A7 7 0 0 0 12 2z" />
+  </svg>
+);
+
 export const ClockIcon = ({ className }: P) => (
   <svg {...svgProps(className)}>
     <circle cx="12" cy="12" r="9" />

@@ -119,6 +119,22 @@ export function trendSeries(results: boolean[], baseline: number): number[] {
   let sum = 0;
   return [0, ...results.map((win) => (sum += ((win ? 1 : 0) - baseline) * perPick))];
 }
+// Every loss moves every line down by the same 10% (a loss is 1/10 of the window, against any norm), so
+// cappers with the same run of results land on exactly the same points and hide one another. Where two
+// or more lines meet on one point, each is drawn this many pixels apart, in rank order (#1, the biggest
+// drop, lowest), so they run side by side. A point no other line shares is drawn at its true height.
+export const BUNDLE_PX = 7;
+// Falling off's chart (capper-panel.tsx): each line's offset in pixels at each point: 0 where the point is its own (and at the shared start).
+export function bundleOffsets(lines: number[][]): number[][] {
+  return lines.map((l, i) =>
+    l.map((v, j) => {
+      if (j === 0) return 0;
+      const group = lines.map((_, k) => k).filter((k) => Math.abs((lines[k][j] ?? NaN) - v) < 0.01);
+      return ((group.length - 1) / 2 - group.indexOf(i)) * BUNDLE_PX;
+    })
+  );
+}
+
 // `blocks`: each block's win % (0-100), oldest block first - the sparkline series. `sd`: their
 // population standard deviation (the ranking key).
 export type ConsistentEntry = { capperId: string; name: string; colorTag: string | null; blocks: number[]; sd: number };
