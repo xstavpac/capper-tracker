@@ -98,7 +98,9 @@ export function FooterLine({ name, children }: { name: string; children: ReactNo
 // `wrapControl`: a control too wide to share the title's line (phone width) drops to its own row under it,
 // right-aligned, instead of squeezing the title; the control should carry its own `ml-auto`.
 // `titleBadge`: a small pill after the title text, on the title's line.
-export function PanelShell({ theme: t, titleBadge, control, footer, busy, wrapSubtitle, wrapControl, children }: { theme: PanelTheme; titleBadge?: ReactNode; control?: ReactNode; footer: ReactNode; busy?: boolean; wrapSubtitle?: boolean; wrapControl?: boolean; children: ReactNode }) {
+// `footerClass`: replaces the footer strip's own look (a ruled 40px strip) with another, such as a tinted bar.
+const FOOTER_STRIP = "mt-2 flex h-10 items-center gap-2.5 border-t border-[#0F1420]/[0.08] px-0.5 dark:border-white/10";
+export function PanelShell({ theme: t, titleBadge, control, footer, footerClass, busy, wrapSubtitle, wrapControl, children }: { theme: PanelTheme; titleBadge?: ReactNode; control?: ReactNode; footer: ReactNode; footerClass?: string; busy?: boolean; wrapSubtitle?: boolean; wrapControl?: boolean; children: ReactNode }) {
   return (
     <section className={"flex h-full flex-col rounded-[18px] border p-3.5 " + t.card}>
       <div className={"flex items-center gap-3" + (wrapControl ? " flex-wrap gap-y-1.5" : "")}>
@@ -112,7 +114,7 @@ export function PanelShell({ theme: t, titleBadge, control, footer, busy, wrapSu
       {/* Under the whole header row, so it never has to share a line with the control. */}
       <p className={"-mt-px pl-[38px] text-xs font-medium leading-4 " + (wrapSubtitle ? "" : "truncate ") + t.subtitleClass}>{t.subtitle}</p>
       <div className="mt-2.5 flex flex-1 flex-col">{children}</div>
-      {footer && <div className={"mt-2 flex h-10 items-center gap-2.5 border-t border-[#0F1420]/[0.08] px-0.5 transition-opacity dark:border-white/10 " + (busy ? "opacity-60" : "")}>{footer}</div>}
+      {footer && <div className={(footerClass ?? FOOTER_STRIP) + " transition-opacity " + (busy ? "opacity-60" : "")}>{footer}</div>}
     </section>
   );
 }
