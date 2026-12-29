@@ -36,7 +36,8 @@ const NCAAB_ALIASES: Record<string, string[]> = {
   Gonzaga: ["zags"],
   // ESPN calls the mascot "Lopes"; the full "Antelopes" is how the Telegram bot's model writes it.
   "Grand Canyon": ["gcu", "grand canyon antelopes"],
-  "Green Bay": ["uw green bay", "uwgb"],
+  // "Wisconsin-Green Bay" otherwise reads as two teams, Wisconsin and Green Bay.
+  "Green Bay": ["uw green bay", "uwgb", "wisconsin green bay"],
   "IU Indianapolis": ["iupui", "iu indianapolis"],
   "Kansas City": ["umkc"],
   "La Salle": ["lasalle"],
@@ -60,7 +61,8 @@ const NCAAB_ALIASES: Record<string, string[]> = {
   "Saint Louis": ["st. louis", "st louis", "slu"],
   "Saint Mary's": ["st. mary's", "st mary's", "smc"],
   "Saint Peter's": ["st. peter's", "st peter's"],
-  "Seattle U": ["seattle university"],
+  // "Seattle Redhawks" is how the Telegram bot's model writes it. Bare "Seattle" stays the pro teams' city.
+  "Seattle U": ["seattle university", "seattle redhawks"],
   "South Carolina Upstate": ["usc upstate"],
   "Southern Indiana": ["usi"],
   "St. Bonaventure": ["saint bonaventure", "bonnies"],
@@ -90,6 +92,8 @@ const NCAAB_ALIASES: Record<string, string[]> = {
   "Eastern Illinois": ["eiu"],
   "Eastern Kentucky": ["eku"],
   "Eastern Washington": ["ewu"],
+  // ESPN's mascot is "Runnin' Bulldogs"; the bot's model writes just "Bulldogs".
+  "Gardner-Webb": ["gardner-webb bulldogs"],
   "Florida A&M": ["famu"],
   Georgetown: ["gtown", "g'town"],
   Grambling: ["grambling state"],
@@ -106,7 +110,8 @@ const NCAAB_ALIASES: Record<string, string[]> = {
   "Rhode Island": ["uri"],
   "Robert Morris": ["rmu"],
   "SE Louisiana": ["southeastern louisiana", "sela"],
-  "Southeast Missouri State": ["semo"],
+  // "SE Missouri State" otherwise reads as Missouri State.
+  "Southeast Missouri State": ["semo", "se missouri state"],
   "Southern Illinois": ["siu"],
   "Southern Utah": ["suu"],
   "Stephen F. Austin": ["sfa"],
@@ -122,12 +127,18 @@ const NCAAB_ALIASES: Record<string, string[]> = {
   // FBS, spellings NCAAF_SCHOOLS doesn't carry
   UCF: ["central florida"],
   BYU: ["brigham young"],
+  UAB: ["alabama birmingham"],
+  // ESPN's mascot is "Blue Hens"; the bot's model writes the full "Fightin' Blue Hens".
+  Delaware: ["delaware fightin' blue hens"],
+  // The formal name. Longer than "North Carolina", so it no longer reads as the Tar Heels plus a stray "State".
+  "NC State": ["north carolina state", "n.c. state"],
   // "UNC Charlotte" is the old formal name; without it "UNC" reads as North Carolina and the line names two teams.
   Charlotte: ["unc charlotte"],
   "North Carolina": ["n. carolina", "n carolina"],
   // South Dakota State is the other SDSU. It writes out its name or "S Dakota St".
   "San Diego State": ["sdsu"],
   "South Carolina": ["s. carolina", "s carolina"],
+  "West Virginia": ["west va"],
 };
 
 // Shorthand that honestly names more than one school, by ESPN `location`. Never
