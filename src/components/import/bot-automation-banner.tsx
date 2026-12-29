@@ -30,6 +30,35 @@ const PILL: Record<BotBannerState, { bg: string; fg: string; dot: string }> = {
   quiet: { bg: "#c3d7fa", fg: "#1c3260", dot: "#4b679c" },
 };
 
+// The chip row's look, measured from the picture.
+const CHIP_BG = "rgba(246,250,255,0.92)";
+const CHIP_SHADOW = "0 calc(var(--s, 1px) * 2) calc(var(--s, 1px) * 8) rgba(37,99,235,0.10)";
+
+function TelegramMark({ size }: { size: string | number }) {
+  return (
+    <svg aria-hidden="true" style={{ width: size, height: size }} viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="12" fill="#2aa3dd" />
+      <path d="M5.3 11.7 17.6 7c.6-.2 1.1.2.9.9l-2.1 9.8c-.1.6-.8.9-1.3.5l-3.1-2.3-1.6 1.5c-.2.2-.4.2-.6.1l.2-3.2 5.8-5.3c.2-.2 0-.4-.3-.2l-7.2 4.5-3.1-1c-.6-.2-.6-.7.1-1Z" fill="#ffffff" />
+    </svg>
+  );
+}
+function DiscordMark({ width, height }: { width: string | number; height: string | number }) {
+  return (
+    <svg aria-hidden="true" style={{ width, height }} viewBox="6.3 7.8 11.4 9.9">
+      <path d="M7.4 16.4c2.9 1.6 6.3 1.6 9.2 0 .5-2.6.2-5.2-1-7.6a7.7 7.7 0 0 0-2.2-.7l-.3.6a7.6 7.6 0 0 0-2.2 0l-.3-.6c-.8.1-1.5.4-2.2.7-1.2 2.4-1.5 5-1 7.6Z" fill="#5865F2" />
+      <ellipse cx="9.9" cy="12.6" rx="1.05" ry="1.15" fill="#ffffff" />
+      <ellipse cx="14.1" cy="12.6" rx="1.05" ry="1.15" fill="#ffffff" />
+    </svg>
+  );
+}
+function XMark({ size }: { size: string | number }) {
+  return (
+    <svg aria-hidden="true" style={{ width: size, height: size }} viewBox="0 0 24 24">
+      <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" fill="#1c2138" />
+    </svg>
+  );
+}
+
 export type BotAutomationBannerProps = {
   state: BotBannerState;
   lastUsedAtIso: string | null;
@@ -68,7 +97,16 @@ export function BotAutomationBanner({ state, lastUsedAtIso, nowMs, hasToken }: B
         <img width={408} height={481} decoding="async" src="/bot/robot.webp" alt="Friendly white robot with glowing blue eyes" style={{ position: 'absolute', left: 'calc(var(--s) * 0.5)', top: 'calc(var(--s) * 0.5)', width: 'calc(var(--s) * 408)', height: 'calc(var(--s) * 481)' }} />
         <span style={{ position: 'absolute', left: 'calc(var(--s) * 416)', top: 'calc(var(--s) * 54)', width: 'calc(var(--s) * 218)', height: 'calc(var(--s) * 40)', borderRadius: '999px', background: '#77e2bf', boxShadow: '0 0 calc(var(--s) * 10) rgba(119,226,191,0.55)' }} />
         <span aria-hidden="true" style={{ position: 'absolute', left: 'calc(var(--s) * 423)', top: 'calc(var(--s) * 59)', width: 'calc(var(--s) * 30)', height: 'calc(var(--s) * 30)', borderRadius: '50%', background: '#126c4f', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><svg style={{ width: 'calc(var(--s) * 16)', height: 'calc(var(--s) * 18)' }} viewBox="0 0 16 18" fill="#d6fbea"><path d="M9.6 0 1.5 10.2h5.3L5.6 18l8.9-10.9H9.1z"/></svg></span>
-        <span style={{ position: 'absolute', left: 'calc(var(--s) * 462)', top: 'calc(var(--s) * 61)', fontFamily: POPPINS, fontWeight: '700', fontSize: 'calc(var(--s) * 22.54)', letterSpacing: 'calc(var(--s) * -0.46)', lineHeight: '1', whiteSpace: 'nowrap', color: '#071a3e' }}>AUTOMATION</span>
+        <span style={{ position: 'absolute', left: 'calc(var(--s) * 462)', top: 'calc(var(--s) * 61)', fontFamily: POPPINS, fontWeight: '700', fontSize: 'calc(var(--s) * 22.54)', letterSpacing: 'calc(var(--s) * -0.46)', lineHeight: '1', whiteSpace: 'nowrap', color: '#055624' }}>AUTOMATION</span>
+        {/* The places a bot can read picks from, as examples (the picture's chip row): Telegram, Discord, X and more. */}
+        <span role="img" aria-label="For example Telegram, Discord, X and more" style={{ position: 'absolute', left: 0, top: 0 }}>
+          <span style={{ position: 'absolute', left: 'calc(var(--s) * 655)', top: 'calc(var(--s) * 49)', width: 'calc(var(--s) * 50)', height: 'calc(var(--s) * 50)', borderRadius: '50%', background: CHIP_BG, boxShadow: CHIP_SHADOW, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><TelegramMark size='calc(var(--s) * 32)' /></span>
+          <span style={{ position: 'absolute', left: 'calc(var(--s) * 716)', top: 'calc(var(--s) * 49)', width: 'calc(var(--s) * 50)', height: 'calc(var(--s) * 50)', borderRadius: '50%', background: CHIP_BG, boxShadow: CHIP_SHADOW, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><DiscordMark width='calc(var(--s) * 34)' height='calc(var(--s) * 30)' /></span>
+          <span style={{ position: 'absolute', left: 'calc(var(--s) * 776)', top: 'calc(var(--s) * 49)', width: 'calc(var(--s) * 50)', height: 'calc(var(--s) * 50)', borderRadius: '50%', background: CHIP_BG, boxShadow: CHIP_SHADOW, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><XMark size='calc(var(--s) * 26)' /></span>
+          <span style={{ position: 'absolute', left: 'calc(var(--s) * 841)', top: 'calc(var(--s) * 54)', width: 'calc(var(--s) * 105)', height: 'calc(var(--s) * 40)', borderRadius: '999px', background: CHIP_BG, boxShadow: CHIP_SHADOW }} />
+          <svg aria-hidden="true" style={{ position: 'absolute', left: 'calc(var(--s) * 852)', top: 'calc(var(--s) * 68.5)', width: 'calc(var(--s) * 11)', height: 'calc(var(--s) * 11)' }} viewBox="0 0 12 12" fill="none" stroke="#5476b0" strokeWidth="1.9" strokeLinecap="round"><path d="M6 1v10M1 6h10" /></svg>
+          <span style={{ position: 'absolute', left: 'calc(var(--s) * 873.5)', top: 'calc(var(--s) * 65)', fontFamily: INTER, fontWeight: '700', fontSize: 'calc(var(--s) * 18.6)', letterSpacing: 'calc(var(--s) * -0.5)', lineHeight: '1', whiteSpace: 'nowrap', color: '#112d67' }}>More...</span>
+        </span>
         <h2 id="bot-banner-title" style={{ position: 'absolute', left: 'calc(var(--s) * 413)', top: 'calc(var(--s) * 105)', margin: '0', fontFamily: POPPINS, fontWeight: '700', fontSize: 'calc(var(--s) * 57.2)', letterSpacing: 'calc(var(--s) * -0.897472527472531)', lineHeight: '1', whiteSpace: 'nowrap', color: '#071537' }}>Let your picks come to you.</h2>
         <p style={{ position: 'absolute', left: 'calc(var(--s) * 414.5)', top: 'calc(var(--s) * 181.5)', margin: '0', fontFamily: INTER, fontWeight: '600', fontSize: 'calc(var(--s) * 39.86)', lineHeight: 'calc(var(--s) * 49)', whiteSpace: 'nowrap', color: '#2b4479' }}><span style={{ letterSpacing: 'calc(var(--s) * -2.21)' }}>Connect an automated pick scraper and have your picks</span><br /><span style={{ letterSpacing: 'calc(var(--s) * -1.24)' }}>delivered directly to BettingView.</span></p>
         <span aria-hidden="true" style={{ position: 'absolute', left: 'calc(var(--s) * 414.0)', top: 'calc(var(--s) * 323.5)', width: 'calc(var(--s) * 99)', height: 'calc(var(--s) * 99)', boxSizing: 'border-box', borderRadius: '50%', background: '#b3d2fd', border: 'calc(var(--s) * 3) solid rgba(247,251,255,0.95)', boxShadow: '0 calc(var(--s) * 6) calc(var(--s) * 14) rgba(37,99,235,0.12)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><svg transform="translate(-2 -2)" style={{ width: 'calc(var(--s) * 57)', height: 'calc(var(--s) * 57)' }} viewBox="0 0 24 24" fill="none" stroke="#1a5cf8" strokeWidth="2.6" strokeLinecap="round"><circle cx="10" cy="10" r="6.4"/><path d="m14.8 14.8 5.4 5.4"/></svg></span>
@@ -162,12 +200,25 @@ function NarrowBanner({
         {/* eslint-disable-next-line @next/next/no-img-element -- fixed 25 KB local asset, sized in place; next/image would add image-optimization usage */}
         <img src="/bot/robot.webp" alt="Friendly white robot with glowing blue eyes" width={84} height={99} decoding="async" style={{ flexShrink: 0, width: 84, height: 99, marginLeft: -6, marginTop: -4 }} />
         <div style={{ minWidth: 0 }}>
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
           <span style={{ display: "inline-flex", alignItems: "center", gap: 6, height: 24, padding: "0 10px 0 4px", borderRadius: 999, background: "#77e2bf" }}>
             <span aria-hidden="true" style={{ width: 18, height: 18, borderRadius: "50%", background: "#126c4f", display: "flex", alignItems: "center", justifyContent: "center" }}>
               <svg style={{ width: 9, height: 11 }} viewBox="0 0 16 18" fill="#d6fbea"><path d="M9.6 0 1.5 10.2h5.3L5.6 18l8.9-10.9H9.1z" /></svg>
             </span>
-            <span style={{ fontFamily: POPPINS, fontWeight: 700, fontSize: 12.5, letterSpacing: -0.2, lineHeight: 1, color: "#071a3e" }}>AUTOMATION</span>
+            <span style={{ fontFamily: POPPINS, fontWeight: 700, fontSize: 12.5, letterSpacing: -0.2, lineHeight: 1, color: "#055624" }}>AUTOMATION</span>
           </span>
+          <span role="img" aria-label="For example Telegram, Discord, X and more" style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+            {[<TelegramMark key="t" size={17} />, <DiscordMark key="d" width={18} height={16} />, <XMark key="x" size={14} />].map((mark) => (
+              <span key={mark.key} style={{ width: 28, height: 28, borderRadius: "50%", background: CHIP_BG, boxShadow: "0 1px 4px rgba(37,99,235,0.10)", display: "inline-flex", alignItems: "center", justifyContent: "center" }}>
+                {mark}
+              </span>
+            ))}
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 4, height: 24, padding: "0 9px", borderRadius: 999, background: CHIP_BG, boxShadow: "0 1px 4px rgba(37,99,235,0.10)", fontFamily: INTER, fontWeight: 700, fontSize: 11.5, color: "#112d67" }}>
+              <svg aria-hidden="true" style={{ width: 7, height: 7 }} viewBox="0 0 12 12" fill="none" stroke="#5476b0" strokeWidth="2.2" strokeLinecap="round"><path d="M6 1v10M1 6h10" /></svg>
+              More...
+            </span>
+          </span>
+          </div>
           <h2 id="bot-banner-title-narrow" style={{ margin: "8px 0 0", fontFamily: POPPINS, fontWeight: 700, fontSize: 21, letterSpacing: -0.4, lineHeight: 1.15, color: "#071537" }}>
             Let your picks come to you.
           </h2>
