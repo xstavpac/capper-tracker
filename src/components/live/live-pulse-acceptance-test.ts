@@ -253,6 +253,9 @@ async function main() {
   check("...the chart is announced as the Market Pulse chart", (ac?.querySelector('svg[role="img"]')?.getAttribute("aria-label") ?? "").startsWith("Market Pulse chart"));
   check("...a Live pill, no Inactive tag", !!ac?.querySelector("[data-live-pill]") && !ac?.querySelector("[data-inactive]"));
   expect("...the big number is the live net (two home MLs up at -110)", text(ac?.querySelector("[data-net]")), "+1.82u");
+  expect("...the chip under it is today's ROI (1.82u won on 2u risked: 90.9%), not the old caption", [ac?.querySelector("[data-net-chip]")?.getAttribute("data-net-chip"), text(ac?.querySelector("[data-net-chip]"))], ["up", "▲Up 90.9% ROI"]);
+  check("...no 'If every game ended now' caption", !text(ac?.querySelector("[data-net-pill]")).includes("If every game ended now"));
+  check("...the dot wave behind the number, glowing while live", (ac?.querySelectorAll("[data-net-pill] circle").length ?? 0) > 100 && !!ac?.querySelector("[data-net-pill].np-breathe"));
   check("...today's line in green / red, ending in a dot at the current value", ac?.querySelectorAll('[data-line="main"]').length === 1 && !!ac?.querySelector("[data-dot]"));
   check("...no 3-day controls yet: Today | 3D only", !!button(a.container, "Today") && !!button(a.container, "3D") && !button(a.container, "Continuous"));
   check("...no link to /picks", a.container.querySelectorAll('a[href^="/picks"]').length === 0);
@@ -260,7 +263,7 @@ async function main() {
   expect("...the strip ends where the line ends", text(ac?.querySelector('[data-run-stat="current"]')), "Current+1.82u");
   expect("...League Breakdown: NBA then MLB, each one live pick up", ["[data-league]"].flatMap((q) => Array.from(ac?.querySelectorAll(q) ?? []).map((el) => el.getAttribute("data-league") + " " + text(el.querySelector("[data-league-net]")) + " " + text(el.querySelector("[data-league-record]")))), [NBA + " +0.91u 1–0 · 100% win rate", MLB + " +0.91u 1–0 · 100% win rate"]);
   check("...each league card opens that league's games", Array.from(ac?.querySelectorAll("[data-league] a") ?? []).map((el) => el.getAttribute("href")).join(",") === "/live?sport=" + NBA + ",/live?sport=" + MLB);
-  check("...no ROI, no At Risk", !/ROI|At Risk/.test(text(ac)));
+  check("...ROI only in the net card's chip, no At Risk", !/At Risk/.test(text(ac)) && (text(ac).match(/ROI/g) ?? []).length === 1);
   expect("...the quiet cap note under the chart", text(ac?.querySelector("[data-cap-note]")), "Units capped at 5 per pick");
   {
     // Pointing at the chart: a readout of the units and the time at that point, from the points already drawn.
@@ -300,12 +303,14 @@ async function main() {
   expect("...partial history: the note", text(c3?.querySelector("[data-days-note]")), "2 of 3 days logged");
   check("...running-total subtitle", text(c3).includes("Running total, last 2 days · All sports"), text(c3));
   expect("...the big number is that running total (yesterday's +3.00 + today's live +1.82), not today's", [text(c3?.querySelector("[data-net]")), c3?.getAttribute("data-tone")], ["+4.82u", "up"]);
+  expect("...the chip compares today with yesterday in units (+1.82 against +3.00)", [c3?.querySelector("[data-net-chip]")?.getAttribute("data-net-chip"), text(c3?.querySelector("[data-net-chip]"))], ["down", "▼Down 1.18u vs yesterday"]);
   await click(button(a.container, "Overlay"));
   const co = card(a.container);
   expect("Overlay", co?.getAttribute("data-mode"), "overlay");
   check("...yesterday as a thin grey line labelled at its end", co?.querySelectorAll('[data-line="ghost"]').length === 1 && text(co).includes(slateWeekday(PREV1) + " +3.0u"), text(co));
   check("...today in the green / red style", co?.querySelectorAll('[data-line="main"]').length === 1);
   expect("...the big number is today's net, the colored line's end", text(co?.querySelector("[data-net]")), "+1.82u");
+  expect("...with today's ROI under it", text(co?.querySelector("[data-net-chip]")), "▲Up 90.9% ROI");
   check("...its own subtitle", text(co).includes("Each day by time of day · All sports"));
   await click(button(a.container, "Continuous"));
   await click(button(a.container, "Today"));
@@ -399,6 +404,7 @@ async function main() {
   expect("...the number is that slate's settled result (its final row)", text(ec?.querySelector("[data-net]")), "+6.10u");
   expect("...captioned with that slate's date", text(ec?.querySelector("[data-net-caption]")), slateFinalLabel(PREV1));
   expect("...in the neutral grey pill", ec?.querySelector("[data-net-pill]")?.getAttribute("data-net-pill"), "neutral");
+  check("...no chip and no glow on the last slate's result", !ec?.querySelector("[data-net-chip]") && !ec?.querySelector("[data-net-pill].np-breathe"));
   check("...subtitle", text(ec).includes("No games live · showing the last slate"));
   expect("...the headline: Today · 1 upcoming", text(ec?.querySelector("[data-headline]")), "Today · 1 upcoming");
   expect("...no win rate and no live picks until something starts", ["Win rate", "Total picks"].map((t) => text(ec?.querySelector('[data-tile="' + t + '"]'))), ["Win rate—None decided yet", "Total picks0 / 1None started yet"]);
