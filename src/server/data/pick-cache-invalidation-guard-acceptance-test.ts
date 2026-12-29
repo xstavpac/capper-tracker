@@ -123,6 +123,7 @@ const PICK_WRITE_BUST = /\brevalidateUserPickCaches\s*\(|\brevalidateTag\(\s*cac
     { file: "src/server/actions/grade-due-picks.ts", fn: "gradeDuePicksAction", what: "page-view grading" },
     { file: "src/server/actions/ingest-review.ts", fn: "gradeIfStarted", what: "ingest-review grade-if-started" },
     { file: "src/server/actions/parlays.ts", fn: "updateLegStatusAction", what: "manual MLP leg grade" },
+    { file: "src/server/actions/bot-setup.ts", fn: "removeBotTestPick", what: "bot setup's Remove test pick" },
   ];
   for (const w of writers) {
     const body = functionBody(read(w.file), w.fn);

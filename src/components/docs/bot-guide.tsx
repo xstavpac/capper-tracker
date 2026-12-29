@@ -11,7 +11,10 @@ import {
   EXAMPLE_BODY,
   EXAMPLE_RESPONSE,
   HTTP_ROWS,
-  LLM_PROMPT_EXAMPLE,
+  BOT_INSTRUCTIONS,
+  BOT_LINE_RULES,
+  BOT_MARKET_GROUPS,
+  BOT_NOT_YET,
   LLM_TIPS,
   NODE_EXAMPLE,
   PYTHON_EXAMPLE,
@@ -19,6 +22,7 @@ import {
   REVIEW_REASONS,
   STATUS_ROWS,
 } from "@/lib/bot-guide-content";
+import { CLEANUP_EXAMPLES, DAY_WORDS, LEAGUE_CODES, ODDS_FORMS, OPPONENT_NOTE_EXAMPLE, PERIOD_TOKENS, STAKE_FORMS } from "@/lib/parser-vocabulary";
 
 // The Bot Guide (/docs/bot): how a user's own bot sends picks to POST /api/v1/picks with an API token. The layout is
 // the approved mockup's (an "On this page" card beside numbered, tinted section cards); the look is the site's
@@ -29,6 +33,7 @@ const SECTIONS = [
   { id: "token", title: "Get a token" },
   { id: "request", title: "Send picks" },
   { id: "format", title: "Pick text format" },
+  { id: "parser", title: "How the parser reads picks" },
   { id: "matching", title: "What happens to your picks" },
   { id: "response", title: "Reading the response" },
   { id: "limits", title: "Limits and errors" },
@@ -66,6 +71,17 @@ function Section({ id, n, children }: { id: SectionId; n: number; children: Reac
       {/* Indented under the title on wider screens; full width on a phone, where 38px is too much to give up. */}
       <div className="mt-2 flex min-w-0 flex-col gap-3 sm:pl-[38px]">{children}</div>
     </section>
+  );
+}
+
+// A run of inline code chips that wraps at phone width.
+function Codes({ items }: { items: readonly string[] }) {
+  return (
+    <span className="flex flex-wrap gap-1">
+      {items.map((t) => (
+        <Code key={t}>{t}</Code>
+      ))}
+    </span>
   );
 }
 
@@ -203,7 +219,88 @@ export function BotGuide() {
           </p>
         </Section>
 
-        <Section id="matching" n={4}>
+        <Section id="parser" n={4}>
+          <p className={BODY}>
+            Everything the parser reads, built from the same lists Catalog Import uses, so it stays current when a market is
+            added. The copy box under Prompting your own AI holds all of it as instructions for your bot.
+          </p>
+          <SubHeading>Line rules</SubHeading>
+          <ul className={BODY + " list-disc space-y-1 pl-5"}>
+            {BOT_LINE_RULES.map((r) => (
+              <li key={r}>{r}</li>
+            ))}
+          </ul>
+          <SubHeading>League codes</SubHeading>
+          <TermList
+            rows={LEAGUE_CODES.map((l) => ({
+              term: (
+                <span className="flex flex-wrap gap-1">
+                  <Code>{l.code}</Code>
+                  {l.aliases.map((a) => (
+                    <Code key={a}>{a}</Code>
+                  ))}
+                </span>
+              ),
+              text: l.when,
+            }))}
+          />
+          <p className={BODY}>
+            A line that is only a league&apos;s name, like <Code>CBB</Code> or <Code>🏀 CFB Picks 🏀</Code>, heads that
+            league&apos;s picks in Catalog Import. Through the API, put the code on each pick.
+          </p>
+          <SubHeading>Every market, and how to write it</SubHeading>
+          {BOT_MARKET_GROUPS.map((g) => (
+            <div key={g.title} className="min-w-0">
+              <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-[#5B6275] dark:text-muted-foreground">{g.title}</div>
+              <TermList
+                rows={g.rows.map((r) => ({
+                  term: (
+                    <span className="text-sm font-semibold text-foreground">
+                      {r.market}
+                      {r.status === "coming-soon" && <span className="ml-1 text-xs font-medium text-muted-foreground">(imports now, grading next)</span>}
+                    </span>
+                  ),
+                  text: <Codes items={r.examples} />,
+                }))}
+              />
+            </div>
+          ))}
+          <SubHeading>Part of a game</SubHeading>
+          <TermList
+            rows={PERIOD_TOKENS.map((p) => ({
+              term: <span className="text-sm font-semibold text-foreground">{p.part}</span>,
+              text: <Codes items={p.tokens} />,
+            }))}
+          />
+          <SubHeading>Odds, units and days</SubHeading>
+          <TermList
+            rows={[
+              { term: <span className="text-sm font-semibold text-foreground">Odds, after the bet</span>, text: <Codes items={ODDS_FORMS.map((o) => o.example)} /> },
+              { term: <span className="text-sm font-semibold text-foreground">Units (1 if none, MAX is 5)</span>, text: <Codes items={STAKE_FORMS.map((u) => u.example.replace("Yankees ML ", ""))} /> },
+              { term: <span className="text-sm font-semibold text-foreground">A day or date</span>, text: <Codes items={DAY_WORDS} /> },
+              { term: <span className="text-sm font-semibold text-foreground">Opponent note</span>, text: <Codes items={[OPPONENT_NOTE_EXAMPLE]} /> },
+            ]}
+          />
+          <SubHeading>Messy post to clean pick</SubHeading>
+          <TermList
+            rows={CLEANUP_EXAMPLES.map((e) => ({
+              term: <span className="break-words font-mono text-[12.5px] text-foreground">{e.post}</span>,
+              text:
+                e.send === null ? (
+                  <span>Send nothing. {e.why}</span>
+                ) : (
+                  <span>
+                    <Code>{e.send}</Code>
+                    {e.why && <span> ({e.why})</span>}
+                  </span>
+                ),
+            }))}
+          />
+          <SubHeading>Not taken yet</SubHeading>
+          <p className={BODY}>{BOT_NOT_YET.map((r) => r.market).join("; ")}.</p>
+        </Section>
+
+        <Section id="matching" n={5}>
           <p className={BODY}>
             Your picks go through the same matching as Catalog Import. Clear picks are saved and graded when the game ends.
             Picks sent after a game has started are accepted too.
@@ -233,7 +330,7 @@ export function BotGuide() {
           </ul>
         </Section>
 
-        <Section id="response" n={5}>
+        <Section id="response" n={6}>
           <p className={BODY}>
             A request that&apos;s read returns HTTP 200 with one result per pick, in the order you sent them. Check each
             pick&apos;s <Code>status</Code>.
@@ -257,7 +354,7 @@ export function BotGuide() {
           <TermList rows={Object.entries(REJECT_REASONS).map(([k, v]) => ({ term: <Code>{k}</Code>, text: v }))} />
         </Section>
 
-        <Section id="limits" n={6}>
+        <Section id="limits" n={7}>
           <ul className={BODY + " list-disc space-y-1 pl-5"}>
             <li>{BOT_LIMITS.requestsPerMinute} requests a minute per token.</li>
             <li>
@@ -288,7 +385,7 @@ export function BotGuide() {
           </p>
         </Section>
 
-        <Section id="prompting" n={7}>
+        <Section id="prompting" n={8}>
           <p className={BODY}>
             Most bots use an AI model to turn a capper&apos;s post into picks. A few things make its output match well:
           </p>
@@ -297,7 +394,7 @@ export function BotGuide() {
               <li key={t}>{t}</li>
             ))}
           </ul>
-          <CodeBlock label="Example instructions for your AI" code={LLM_PROMPT_EXAMPLE} />
+          <CodeBlock label="Paste into your bot's instructions" code={BOT_INSTRUCTIONS} />
           <div className={"rounded-[14px] border px-3.5 py-3 " + TINTS.violet.card}>
             <p className={BODY}>
               <strong className="text-foreground">A note on support.</strong> Your bot runs on your own code and your own AI

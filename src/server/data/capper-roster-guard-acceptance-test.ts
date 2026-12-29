@@ -52,6 +52,9 @@ const DEFINERS = new Set([
   "src/server/data/capper-find-or-create.ts",
   "src/server/data/import-refs.ts",
   "src/server/data/pick-dedup.ts",
+  // removeBotTestPickForUser forwards to deleteCapper; its one caller, actions/bot-setup.ts removeBotTestPick,
+  // busts the roster when the capper went.
+  "src/server/data/bot-setup.ts",
 ]);
 
 // createPick (the manual form) hands insertPicksDeduped a capperId that already exists, so it

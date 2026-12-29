@@ -1,0 +1,22 @@
+/* The automation banner scales with its own width (container query units), so every measured position from the
+   reference picture holds at any desktop width. Below 760px it switches to the stacked phone layout. */
+.wrap {
+  container-type: inline-size;
+  width: 100%;
+}
+.narrow {
+  display: none;
+}
+@container (max-width: 760px) {
+  .wide {
+    display: none !important;
+  }
+  .narrow {
+    display: block;
+  }
+}
+.wide button:focus-visible,
+.narrow button:focus-visible {
+  outline: 3px solid #1d4ed8;
+  outline-offset: 3px;
+}

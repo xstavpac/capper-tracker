@@ -9,7 +9,9 @@ import { BulkImportForm } from "@/components/dashboard/bulk-import-form";
 import { ImportPageHeader } from "@/components/import/import-page-header";
 import { PageBanner } from "@/components/dashboard/page-banner";
 import { ThemedPage } from "@/components/dashboard/themed-page";
-import { SupportedFormatsSection, WherePicksLandCard } from "@/components/import/supported-formats";
+import { SupportedFormatsSection } from "@/components/import/supported-formats";
+import { BotAutomationBanner } from "@/components/import/bot-automation-banner";
+import { getBotBannerStatus } from "@/server/data/bot-setup";
 
 // Applies to this page's server actions too (the catalog import and its
 // previews are invoked from here and inherit the route's limit). A 500-row
@@ -20,13 +22,15 @@ export const maxDuration = 60;
 
 export default async function BulkImportPage() {
   const user = await requireUser();
-  const [cappers, sports, planStatus, reviewCards, nameDecisions, screenshotReadsLeft] = await Promise.all([
+  const nowMs = Date.now();
+  const [cappers, sports, planStatus, reviewCards, nameDecisions, screenshotReadsLeft, botStatus] = await Promise.all([
     getOwnCapperRoster(user.id),
     getSportsWithLeagues(),
     getPickPlanStatus(user.id),
     getPendingReviewCards(user.id),
     getCapperNameDecisions(user.id),
     getScreenshotReadsLeft(user.id),
+    getBotBannerStatus(user.id, nowMs),
   ]);
 
   return (
@@ -41,7 +45,12 @@ export default async function BulkImportPage() {
         nameDecisions={nameDecisions}
         screenshotReadsLeft={screenshotReadsLeft}
       />
-      <WherePicksLandCard />
+      <BotAutomationBanner
+        state={botStatus.state}
+        lastUsedAtIso={botStatus.lastUsedAt ? botStatus.lastUsedAt.toISOString() : null}
+        nowMs={nowMs}
+        hasToken={botStatus.state !== "none"}
+      />
       <SupportedFormatsSection />
     </ThemedPage>
     </>
