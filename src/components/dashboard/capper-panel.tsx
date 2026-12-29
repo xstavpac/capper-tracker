@@ -1,11 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
   DEFAULT_PANEL_WINDOW,
   PANEL_WINDOWS,
   PANEL_WINDOW_LABELS,
+  FALLING_COLLAPSED_COUNT,
   FALLING_EMPTY,
   FALLING_REQUIREMENT,
   FALLING_SUBLABEL,
@@ -13,7 +14,6 @@ import {
   consistencyScore,
   consistencyTier,
   pctLabel,
-  ratePct,
   rateShift,
   type ActiveEntry,
   type ConsistencyTier,
@@ -33,7 +33,6 @@ import {
   CrownIcon,
   FlameFilledIcon,
   FlameIcon,
-  LightbulbIcon,
   ListIcon,
   ShieldCheckIcon,
   SnowflakeIcon,
@@ -480,88 +479,91 @@ function ColdestFooter({ rows, href }: { rows: StreakEntry[]; href: string }) {
 
 // No dropdown and no fetch: the server renders the rows once.
 export function FormPanel({ panel, rows, leaderboardHref = LEADERBOARD_HREF }: { panel: FormPanelKey; rows: FallingEntry[] | ConsistentEntry[]; leaderboardHref?: string }) {
+  if (panel === "falling") return <FallingPanel rows={rows as FallingEntry[]} />;
   const ready = rows.length > 0;
-  // Falling off: the capper a card picked. #1 (the biggest drop) until one is, and again when a new
-  // render no longer lists the pick. The card's highlight and the footer both follow it.
-  const [picked, setPicked] = useState<string | null>(null);
-  const lead = Math.max(0, rows.findIndex((r) => r.capperId === picked));
   return (
     <PanelShell
       theme={THEME[panel]}
       control={<span className={CONTROL + " shrink-0 whitespace-nowrap px-2.5 py-[5px] " + THEME[panel].control}>{FORM_SUBLABEL[panel]}</span>}
-      footerClass={ready && panel === "falling" ? FALLING_FOOTER : undefined}
-      footer={!ready ? undefined : panel === "consistent" ? <ConsistentFooter rows={rows as ConsistentEntry[]} href={leaderboardHref} /> : <FallingFooter row={(rows as FallingEntry[])[lead]} />}
+      footer={!ready ? undefined : <ConsistentFooter rows={rows as ConsistentEntry[]} href={leaderboardHref} />}
     >
-      {!ready ? (
-        <Message>{FORM_EMPTY[panel]}</Message>
-      ) : panel === "consistent" ? (
-        <ConsistentRows rows={rows as ConsistentEntry[]} />
-      ) : (
-        <FallingCards rows={rows as FallingEntry[]} lead={lead} onPick={setPicked} />
-      )}
+      {!ready ? <Message>{FORM_EMPTY[panel]}</Message> : <ConsistentRows rows={rows as ConsistentEntry[]} />}
     </PanelShell>
   );
 }
 
 // Each capper's own color, by rank: the card's tint, its left edge and its dot.
-const CARD_COLORS = ["#DC2626", "#2563EB", "#F59E0B", "#7C3AED", "#10B981"];
-// The red of the drops, on the cards and in the footer sentence.
+const CARD_COLORS = ["#DC2626", "#2563EB", "#F59E0B", "#7C3AED", "#10B981", "#DB2777", "#0891B2", "#65A30D", "#4F46E5", "#EA580C"];
+// The red of the drops.
 const DROP = "text-[#DC2626] dark:text-red-400";
 
-// The top fallers as cards, biggest drop first: name, their normal win rate → the last 10's, and the
-// drop as a percentage of their normal. No chart. `lead`: the card the footer speaks of (#1 until another
-// is picked). A card is a button that makes its capper the one the footer names (`onPick`).
-function FallingCards({ rows, lead, onPick }: { rows: FallingEntry[]; lead: number; onPick: (capperId: string) => void }) {
+// Falling off: the top fallers as cards, biggest drop first: name, their normal win rate → the last
+// 10's, and the drop as a percentage of their normal. A card opens that capper's page. The first
+// FALLING_COLLAPSED_COUNT always show; "See more" opens the rest in place (they are already here: the
+// dashboard's one panels statement returns up to FALLING_PANEL_COUNT).
+function FallingPanel({ rows }: { rows: FallingEntry[] }) {
+  const [open, setOpen] = useState(false);
+  const moreId = useId();
+  const more = rows.slice(FALLING_COLLAPSED_COUNT);
+  const t = THEME.falling;
   return (
-    <ol className="flex flex-1 flex-col justify-center gap-1.5">
-      {rows.map((r, i) => {
-        const on = i === lead;
-        const c = CARD_COLORS[i % CARD_COLORS.length];
-        const edge = c + (on ? "73" : "33");
-        return (
-          <li key={r.capperId}>
-            <button
-              type="button"
-              aria-pressed={on}
-              aria-label={r.name + " down " + Math.abs(r.pct) + "%, " + rateShift(r.results, r.baseline)}
-              onClick={() => onPick(r.capperId)}
-              title={r.name}
-              className="flex min-h-11 w-full items-center gap-2.5 rounded-[10px] border border-l-[3px] px-2.5 py-1.5 text-left transition hover:brightness-[0.98]"
-              style={{ backgroundColor: c + (on ? "26" : "12"), borderTopColor: edge, borderRightColor: edge, borderBottomColor: edge, borderLeftColor: c, boxShadow: on ? "0 1px 4px " + c + "33" : undefined }}
-            >
-              <span aria-hidden className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: c }} />
-              <span className="line-clamp-2 min-w-0 flex-1 break-words text-[13px] font-semibold leading-[1.2] text-foreground">{r.name}</span>
-              {/* Their normal win rate, then the last 10's: what the drop is made of. */}
-              <span className="shrink-0 whitespace-nowrap text-xs font-medium tabular-nums text-[#5B6275] dark:text-muted-foreground">{rateShift(r.results, r.baseline)}</span>
-              <span className={"w-[52px] shrink-0 text-right text-base font-bold leading-none tracking-[-0.01em] tabular-nums " + DROP}>{pctLabel(r.pct)}</span>
-            </button>
-          </li>
-        );
-      })}
-    </ol>
+    <PanelShell
+      theme={t}
+      control={<span className={CONTROL + " shrink-0 whitespace-nowrap px-2.5 py-[5px] " + t.control}>{FORM_SUBLABEL.falling}</span>}
+      footer={
+        more.length > 0 && (
+          <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} aria-controls={moreId} className={FOOTER_LINK + " flex h-full items-center gap-1 " + TINTS.violet.accent}>
+            {open ? "Show less" : "See more"}
+            <ChevronDownIcon className={"h-3.5 w-3.5 stroke-[2.4] transition-transform duration-200 motion-reduce:transition-none " + (open ? "rotate-180" : "")} />
+          </button>
+        )
+      }
+    >
+      {rows.length === 0 ? (
+        <Message>{FORM_EMPTY.falling}</Message>
+      ) : (
+        <>
+          <ol className="flex flex-col gap-1.5">
+            <FallingCards rows={rows.slice(0, FALLING_COLLAPSED_COUNT)} first={0} />
+          </ol>
+          {more.length > 0 && (
+            // 0fr -> 1fr animates the height without measuring it (as Best / Worst last 20). Hidden (and so
+            // out of the tab order) once shut: `visibility` flips at the start of opening and the end of closing.
+            <div className={"grid transition-[grid-template-rows,visibility] duration-200 ease-out motion-reduce:transition-none " + (open ? "visible grid-rows-[1fr]" : "invisible grid-rows-[0fr]")}>
+              <ol id={moreId} start={FALLING_COLLAPSED_COUNT + 1} className="flex min-h-0 flex-col gap-1.5 overflow-hidden pt-1.5">
+                <FallingCards rows={more} first={FALLING_COLLAPSED_COUNT} />
+              </ol>
+            </div>
+          )}
+        </>
+      )}
+    </PanelShell>
   );
 }
 
-// The tinted bar under Falling off's cards (in place of the ruled footer strip).
-const FALLING_FOOTER = "mt-3 flex min-h-11 items-center gap-2.5 rounded-xl border border-[#E7DDFA] bg-[#F3EEFF] px-2 py-1.5 dark:border-white/10 dark:bg-violet-500/10";
-// `row`: the highlighted capper.
-function FallingFooter({ row }: { row: FallingEntry }) {
-  return (
-    <>
-      <span aria-hidden className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#E4D7FF] text-[#6D28D9] dark:bg-violet-500/20 dark:text-violet-300">
-        <LightbulbIcon className="h-4 w-4 stroke-[2.2]" />
-      </span>
-      <FooterLine name={row.name}>
-        {/* One string: split text nodes are not kerned across the join. */}
-        {"is down "}
-        <span className={"font-semibold tabular-nums " + DROP}>{Math.abs(row.pct) + "%"}</span>
-        {" from their normal " + ratePct(row.baseline)}
-      </FooterLine>
-      <Link href={capperHref(row.capperId)} className="shrink-0 whitespace-nowrap rounded-lg bg-[#6D28D9] px-3 py-1.5 text-xs font-semibold text-white hover:brightness-110">
-        View trend →
-      </Link>
-    </>
-  );
+// `first`: the rank (from 0) of the first card, which picks its color.
+function FallingCards({ rows, first }: { rows: FallingEntry[]; first: number }) {
+  return rows.map((r, k) => {
+    const c = CARD_COLORS[(first + k) % CARD_COLORS.length];
+    const edge = c + "33";
+    return (
+      <li key={r.capperId}>
+        <Link
+          href={capperHref(r.capperId)}
+          aria-label={r.name + " down " + Math.abs(r.pct) + "%, " + rateShift(r.results, r.baseline)}
+          title={r.name}
+          className="flex min-h-11 w-full items-center gap-2.5 rounded-[10px] border border-l-[3px] px-2.5 py-1.5 transition hover:brightness-[0.97]"
+          style={{ backgroundColor: c + "12", borderTopColor: edge, borderRightColor: edge, borderBottomColor: edge, borderLeftColor: c }}
+        >
+          <span aria-hidden className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: c }} />
+          <span className="line-clamp-2 min-w-0 flex-1 break-words text-[13px] font-semibold leading-[1.2] text-foreground">{r.name}</span>
+          {/* Their normal win rate, then the last 10's: what the drop is made of. */}
+          <span className="shrink-0 whitespace-nowrap text-xs font-medium tabular-nums text-[#5B6275] dark:text-muted-foreground">{rateShift(r.results, r.baseline)}</span>
+          <span className={"w-[52px] shrink-0 text-right text-base font-bold leading-none tracking-[-0.01em] tabular-nums " + DROP}>{pctLabel(r.pct)}</span>
+        </Link>
+      </li>
+    );
+  });
 }
 
 const TIER_CLASS: Record<ConsistencyTier, string> = {
