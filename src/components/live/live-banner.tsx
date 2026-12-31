@@ -9,7 +9,9 @@ import { ParlaySlipButton, ParlaySlipActionBar } from "@/components/parlay/parla
 
 // The /live banner: the shared page banner (with its motto), and under it the league pills with the Parlay slip and the Feed/Grid toggle at their right end. The league and the view are links (query params the page
 // reads on the server); a league link keeps the view and drops any selected game.
-export function LiveBanner({ activeSport, isGrid }: { activeSport: string; isGrid: boolean }) {
+// slipInRow: draw the Parlay slip button in the league row. Off when Grid's game card is on screen, since the button
+// then lives in that card's pinned Prev / Next row (ParlaySlipNavButton) and one button is enough.
+export function LiveBanner({ activeSport, isGrid, slipInRow = true }: { activeSport: string; isGrid: boolean; slipInRow?: boolean }) {
   const view = isGrid ? "advanced" : "feed";
   // Out-of-season leagues (MLB, WNBA in winter) sit at the end of the row; in-season ones keep LIVE_SPORTS' order up front.
   const leagues = orderLeaguesInSeasonFirst(LIVE_SPORTS).map((s) => ({ key: s.key, label: leagueLabel(s.label), href: "/live?sport=" + s.key + "&view=" + view }));
@@ -28,7 +30,7 @@ export function LiveBanner({ activeSport, isGrid }: { activeSport: string; isGri
       <div className={SITE_FONT + " live-row-bg flow-root -mx-4 md:-mx-8"}>
         <div className={SHELL_CONTAINER + " mb-4 mt-3.5 lg:mb-[18px] lg:mt-1.5"}>
           <LiveBannerRow leagues={leagues} league={activeSport} views={views} view={view}>
-            <ParlaySlipButton />
+            {slipInRow && <ParlaySlipButton />}
           </LiveBannerRow>
         </div>
       </div>

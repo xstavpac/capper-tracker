@@ -18,6 +18,7 @@ import { TargetGameCheckbox } from "@/components/parlay/target-game-checkbox";
 import type { SlipGame } from "@/components/parlay/parlay-pool-context";
 import type { GameClock } from "@/lib/parlay/game-over";
 import { GameNavRow } from "@/components/live/game-nav-row";
+import { ParlaySlipNavButton } from "@/components/parlay/parlay-slip-button";
 import { HeavyConsensusBadge } from "@/components/live/heavy-consensus-badge";
 import { heavyBadgesForGame, type HeavyBadge, type HeavyConsensusRate } from "@/lib/heavy-consensus";
 
@@ -267,7 +268,7 @@ export function GameDetailPanel({
   );
   return (
     <section className="live-panel lv-gpanel lv-late rounded-[18px] border p-3.5">
-      {nav && <GameNavRow {...nav} />}
+      {nav && <GameNavRow {...nav} slip={<ParlaySlipNavButton />} />}
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
         <h2 className="min-w-0 truncate text-[15px] font-semibold tracking-[-0.01em] text-foreground">
           <MatchupTeam side={data.away} /> @ <MatchupTeam side={data.home} />

@@ -178,7 +178,7 @@ export default async function LivePage({
     <LivePulseProvider rows={pulseRows} dayKey={pulseDayKey} serverNowMs={pulseNow.getTime()} activeSport={activeSport} boardMounted={showGrid || showFeed} initialScores={scores}>
     {/* The banner: league chips (links, like the view toggle - see isGrid above), the
         Feed/Grid toggle and the Parlay slip control. */}
-    <LiveBanner activeSport={activeSport} isGrid={isGrid} />
+    <LiveBanner activeSport={activeSport} isGrid={isGrid} slipInRow={!showGrid} />
     <ThemedPage frost>
       {/* Picks Pulse: between the sport chips and the record by category, all sports, on every view. */}
       <LivePulseCard />
