@@ -26,8 +26,9 @@ html {
   }
   /* /live frosted-icy skin (components/live/*, only /live uses these). Same glass recipe as .glass-card and the
      --bv-* banner palette: translucent white over an ice-blue page in light, navy glass in dark. */
+  /* Light: clear, so the swirl backdrop behind every signed-in page (.app-swirl below) shows through. */
   .live-bg {
-    background: linear-gradient(180deg, #f1f6fd 0%, #eaf1fa 100%);
+    background: transparent;
   }
   .live-panel {
     background: rgba(255, 255, 255, 0.58);
@@ -74,7 +75,7 @@ html {
   }
   /* The /live chips row under the banner: the page background at its top (.live-bg starts there). */
   .live-row-bg {
-    background: #f1f6fd;
+    background: transparent;
   }
   .dark .live-bg {
     background: var(--dk-page);
@@ -209,7 +210,7 @@ html {
    wrapper, see ThemeProvider). These are the colours of the HTML controls in the card (Cappers time tabs,
    Parlay slip pill), from the reference's filter tabs. */
 .pbanner{
-  --bv-strip:#F5F6FA;--bv-h1:#0F2352;
+  --bv-strip:transparent;--bv-h1:#0F2352;
   --bv-pill-bg:rgba(255,255,255,.7);--bv-pill-border:#C4D7F1;--bv-pill-off:#1E3A6E;--bv-btn-text:#1E3A6E;--bv-active:#2563EB;
 }
 .dark .pbanner{--bv-strip:#0D1521}
@@ -233,4 +234,47 @@ html {
    the foreground instead (a CSS stroke beats the SVG attribute). Settled and Live share the one chart. */
 .dark .pk-grid line {
   stroke: rgb(var(--foreground) / 0.08);
+}
+
+/* Market Pulse net profit card (live-pulse-chart.tsx NetCard): while games are live the card's edge breathes, the
+   dot wave drifts and its dots shimmer in three staggered groups, and the trend icon glows. --np-rim / --np-hi are
+   set inline per tone (green up, red down). Nothing moves for anyone who asks for reduced motion. */
+@media (prefers-reduced-motion: no-preference) {
+  .np-breathe { animation: np-breathe 3.2s ease-in-out infinite; }
+  .np-wave { animation: np-drift 9s ease-in-out infinite alternate; }
+  .np-wg { animation: np-shimmer 2.6s ease-in-out infinite; }
+  .np-wg1 { animation-delay: 0.85s; }
+  .np-wg2 { animation-delay: 1.7s; }
+  .np-icon { animation: np-icon 2.4s ease-in-out infinite; }
+}
+@keyframes np-breathe {
+  0%, 100% { box-shadow: 0 0 14px -4px var(--np-rim), 0 0 30px -14px var(--np-hi); }
+  50% { box-shadow: 0 0 26px 0 var(--np-rim), 0 0 60px -6px var(--np-hi); }
+}
+@keyframes np-drift {
+  from { transform: translateX(0); }
+  to { transform: translateX(-14px) translateY(3px); }
+}
+@keyframes np-shimmer {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
+}
+@keyframes np-icon {
+  0%, 100% { filter: drop-shadow(0 0 3px var(--np-hi)); }
+  50% { filter: drop-shadow(0 0 9px var(--np-hi)); }
+}
+
+/* The backdrop behind every signed-in page in light: the homepage's soft wave swirls (public/backgrounds/swirl.svg,
+   a ~3 KB drawing, no video) under a light icy haze so cards stay crisp. One layer, the first child of the (app)
+   layout's <main>; it is sticky and one screen tall, so it always fills the view without stretching on long pages.
+   The pages' own backdrops (ThemedPage, the banner strip, /live's row) are clear in light so it shows. Dark keeps
+   its own page colours and hides the layer. */
+.app-swirl {
+  background:
+    linear-gradient(rgba(236, 242, 250, 0.55), rgba(236, 242, 250, 0.55)),
+    url("/backgrounds/swirl.svg") center top / cover no-repeat,
+    #e7eef7;
+}
+.dark .app-swirl {
+  display: none;
 }

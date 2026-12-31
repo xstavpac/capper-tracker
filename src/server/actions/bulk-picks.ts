@@ -128,7 +128,7 @@ async function resolveLegAndOdds(item: ResolvableItem, getOdds: OddsLoader, line
   lineUnresolved: boolean;
 }> {
   // A parlay leg keeps its parsed league: legs are stored with their own sport and have no review path to hold one in.
-  const base = await resolveGameAndOdds(item, getOdds, { leagueCheck: false });
+  const base = await resolveGameAndOdds(item, getOdds, { leagueCheck: false, signCheck: false });
   if (!base.matched || linesAsWritten || (item.betType !== "SPREAD" && item.betType !== "TOTAL")) {
     return { ...base, line: null, lineUnresolved: false };
   }

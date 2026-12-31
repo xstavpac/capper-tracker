@@ -16,9 +16,11 @@ import { mlbLogoUrl, normalizeEspnLogoUrl } from "@/lib/team-logo";
 import { espnCompetitorRecord, mlbLeagueRecord } from "@/lib/feed-team-record";
 import { getBoardGamesProjection, readOddsEvents, readSnapshotData, type OddsEventRow } from "@/server/data/odds-projections";
 import { OddsSnapshotMissingError, readSnapshotOrSeed, type OddsSeedDeps } from "@/server/data/odds-seed-claim";
+import { PRICING_BOOKMAKERS_PARAM, SHARP_PRICING_BOOK, pricingBooks } from "@/server/data/pricing-book";
 import { getStoredSchedule, getUpcomingScheduleGames } from "@/server/data/schedule-store";
 import { scheduleWindowKeys } from "@/lib/schedule-store";
 import { MMA_LABEL, MMA_SPORT_KEY, ufcEventsToGames, eventsNeedingFightResults, fightResultsFromFightPage, withFightResults } from "@/lib/ufc-fights";
+import { consensusSpreadPoint } from "@/lib/spread-sign-check";
 
 // Live scores are current-ish data polled every 25s per open /live tab -
 // keep the window tight (env-overridable, clamped 1-300s).
@@ -76,6 +78,11 @@ export type OddsGame = {
       }[];
     }[];
   }[];
+  // Pinnacle's game lines, kept out of `bookmakers` (fetchMergedOddsListing): only import price lookups read them
+  // (pricing-book.ts pricingBooks), so every screen and model reading `bookmakers` shows the US books it always did.
+  // Absent when Pinnacle does not list the game, and on rows written before it was requested. The card projection
+  // (getBoardGamesProjection) drops it.
+  sharpBookmakers?: OddsGame["bookmakers"];
 };
 
 // One entry per inning that has started. `runs` is null (not 0) for a half
@@ -906,7 +913,7 @@ export function bulkMarketKeys(sportKey: string): string[] {
   return sportKey === MMA_SPORT_KEY ? MMA_BULK_MARKET_KEYS : BULK_MARKET_KEYS;
 }
 function oddsMarketParams(sportKey: string): string {
-  return "&regions=us&markets=" + bulkMarketKeys(sportKey).join(",") + "&oddsFormat=american";
+  return PRICING_BOOKMAKERS_PARAM + "&markets=" + bulkMarketKeys(sportKey).join(",") + "&oddsFormat=american";
 }
 
 // persistOddsApiUsage writes to a DB table this file doesn't otherwise touch
@@ -1083,13 +1090,16 @@ export async function fetchMergedOddsListing(
     const list = Array.isArray(raw) ? raw : [];
     for (const g of list) {
       if (byId.has(g.id)) continue;
+      const books: OddsGame["bookmakers"] = g.bookmakers ?? [];
+      const sharp = books.filter((b) => b.key === SHARP_PRICING_BOOK);
       byId.set(g.id, {
         id: g.id,
         sportKey: g.sport_key,
         homeTeam: g.home_team,
         awayTeam: g.away_team,
         commenceTime: g.commence_time,
-        bookmakers: g.bookmakers ?? [],
+        bookmakers: books.filter((b) => b.key !== SHARP_PRICING_BOOK),
+        ...(sharp.length > 0 ? { sharpBookmakers: sharp } : {}),
       });
     }
 
@@ -3493,7 +3503,7 @@ export async function findMarketPricePoint(
   const outcomeName =
     side === "home" ? oddsGame.homeTeam : side === "away" ? oddsGame.awayTeam : side === "over" ? "Over" : "Under";
 
-  for (const bookmaker of oddsGame.bookmakers) {
+  for (const bookmaker of pricingBooks(oddsGame)) {
     const market = bookmaker.markets.find((m) => m.key === marketKey);
     const outcome = market?.outcomes.find((o) => o.name === outcomeName && (!needsLine || o.point === pick.line));
     if (outcome) return { price: outcome.price, book: bookmaker.key, eventId: oddsGame.id };
@@ -3533,6 +3543,27 @@ export async function findMarketSpreadLine(
   }
 
   return null;
+}
+
+// The market's spread for one team of a resolved game: the median of every book's main line for it
+// (lib/spread-sign-check.ts consensusSpreadPoint), or null when the game or the market is not listed. Read off the
+// odds the import already loaded (the request loader), for the import's wrong-sign check (bulk-import-core.ts).
+export async function findMarketSpreadConsensus(
+  sportKey: string,
+  game: { homeTeam: string; awayTeam: string; commenceTime: string },
+  side: "home" | "away",
+  getOdds: OddsLoader = getOddsForSport
+): Promise<number | null> {
+  const oddsGame = await resolveOddsGame(sportKey, game, getOdds);
+  if (!oddsGame) return null;
+  const outcomeName = side === "home" ? oddsGame.homeTeam : oddsGame.awayTeam;
+  const points: number[] = [];
+  for (const bookmaker of oddsGame.bookmakers) {
+    const market = bookmaker.markets.find((m) => m.key === "spreads");
+    const outcome = market?.outcomes.find((o) => o.name === outcomeName);
+    if (typeof outcome?.point === "number") points.push(outcome.point);
+  }
+  return consensusSpreadPoint(points);
 }
 
 export async function findMarketTotalLine(

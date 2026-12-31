@@ -61,7 +61,8 @@ function legRow(leg: MlpImportLeg, r: Awaited<ReturnType<typeof resolveGameAndOd
     homeTeam: r.homeTeam,
     awayTeam: r.awayTeam,
     betType: leg.betType,
-    betDetail: leg.description,
+    // The namesake check may have moved the leg to another school's game and renamed the school in its text.
+    betDetail: r.league.description ?? leg.description,
     // NULL when no price was found at the leg's exact line and side - never the -110 placeholder.
     odds: mlpLegOdds(r.odds, r.oddsSource),
     line: importLine(leg.betType, leg.description) ?? leg.inferredLine ?? null,
@@ -128,7 +129,7 @@ export async function importMlpsForUser(userId: string, items: MlpImportItem[]):
     try {
       const resolved = await Promise.all(
         // leagueCheck off: a leg keeps its parsed league (stored with its own sport, no review path to hold one in).
-        item.legs.map((leg) => resolveGameAndOdds(leg, getOdds, { retryOnMiss: true, altLines: true, buyPropOdds: true, pricing, leagueCheck: false }))
+        item.legs.map((leg) => resolveGameAndOdds(leg, getOdds, { retryOnMiss: true, altLines: true, buyPropOdds: true, pricing, leagueCheck: false, signCheck: false }))
       );
       const missing = resolved.findIndex((r) => !r.resolvable || !r.matched);
       if (missing >= 0) {

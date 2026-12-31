@@ -68,9 +68,12 @@ export function computeDashboardSummaryLegacy(rows: LegacyDashboardPick[], now: 
 export const DASHBOARD_OVERALL_FIELDS = ["wins", "losses", "pushes", "roi", "netUnits"] as const;
 
 // The legacy summary reduced to the shape computeDashboardSummary now returns.
+// chartData is dropped too: the dashboard stopped drawing the units chart on 2026-12-28, so
+// the one-statement summary no longer computes it.
 export function narrowLegacySummary(l: ReturnType<typeof computeDashboardSummaryLegacy>) {
   const overall = Object.fromEntries(DASHBOARD_OVERALL_FIELDS.map((k) => [k, l.overall[k]]));
-  return { ...l, overall };
+  const { chartData: _chartData, ...rest } = l;
+  return { ...rest, overall };
 }
 
 // First differing path between two JSON-shaped values, or null. `===` on numbers with

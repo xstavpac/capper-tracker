@@ -7,18 +7,16 @@ import { PageBanner } from "@/components/dashboard/page-banner";
 import { DashboardStatCards } from "@/components/dashboard/dashboard-stat-cards";
 import { DashboardCategoryCards } from "@/components/dashboard/dashboard-category-cards";
 import { DashboardPanels } from "@/components/dashboard/dashboard-panels";
-import { UnitsChart } from "@/components/dashboard/units-chart";
 import { FOOTER_LINK, FOOTER_TEXT, GREEN, PanelShell, RED, TINTS } from "@/components/dashboard/panel-shell";
-import { ActivityIcon, ListIcon } from "@/components/dashboard/cappers-icons";
+import { ListIcon } from "@/components/dashboard/cappers-icons";
 
 const ICON = "h-[17px] w-[17px] stroke-[2.2]";
-const PERFORMANCE = { ...TINTS.neutral, title: "Performance", subtitle: "Cumulative units across every settled pick", icon: <ActivityIcon className={ICON} /> };
 const RECENT = { ...TINTS.neutral, title: "Recent picks", subtitle: "The latest ten, newest first", icon: <ListIcon className={ICON} /> };
 
 export default async function DashboardPage() {
   const user = await requireUser();
   const [summary, panels] = await Promise.all([getDashboardSummary(user.id), getCapperPanels(user.id)]);
-  const { chartData, stalePendingCount } = summary;
+  const { stalePendingCount } = summary;
 
   return (
     <>
@@ -45,10 +43,6 @@ export default async function DashboardPage() {
       </section>
 
       <DashboardPanels panels={panels} />
-
-      <PanelShell theme={PERFORMANCE} footer={undefined}>
-        <UnitsChart data={chartData} themed />
-      </PanelShell>
 
       <PanelShell
         theme={RECENT}

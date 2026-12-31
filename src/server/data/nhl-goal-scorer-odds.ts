@@ -35,6 +35,7 @@
 // shape as player_anytime_td (see nfl-prop-odds.ts's header): no "No" outcome,
 // no `point`, and no team or "no scorer" entries. Trimmed capture saved at
 // __fixtures__/odds-api-event-nhl-goal-scorer-response.json.
+import { inPricingOrder, pricingBooks } from "@/server/data/pricing-book";
 import type { OddsGame } from "@/server/data/odds";
 import { resolveOddsGame, type OddsLoader } from "@/server/data/odds";
 import {
@@ -75,20 +76,24 @@ const NHL_GOAL_SCORER_TARGET: EventPropFetchTarget = {
   caller: "nhl-goal-scorer-odds",
 };
 
-// Anytime-goal price: player + "Yes", first bookmaker that has it wins, same
+// Anytime-goal price: player + "Yes", PRICING_BOOKS first else feed order (pricing-book.ts), same
 // fuzzy name match as resolveAnytimeTdOddsFromGame. A "No" outcome is never
 // read - callers only ask for a pick on the Yes side.
-export function resolveAnytimeGoalOddsFromGame(game: OddsGame, playerName: string): number | null {
-  for (const bookmaker of game.bookmakers) {
+export function resolveAnytimeGoalPointFromGame(game: OddsGame, playerName: string): { price: number; book: string } | null {
+  for (const bookmaker of pricingBooks(game)) {
     for (const market of bookmaker.markets) {
       if (market.key !== NHL_ANYTIME_GOAL_MARKET_KEY) continue;
       const match = market.outcomes.find(
         (o) => o.name === "Yes" && !!o.description && isLikelyDuplicateName(o.description, playerName)
       );
-      if (match) return match.price;
+      if (match) return { price: match.price, book: bookmaker.key };
     }
   }
   return null;
+}
+
+export function resolveAnytimeGoalOddsFromGame(game: OddsGame, playerName: string): number | null {
+  return resolveAnytimeGoalPointFromGame(game, playerName)?.price ?? null;
 }
 
 // Async wrapper, the NHL twin of resolvePropOdds: resolves the schedule-sourced
@@ -99,39 +104,49 @@ export async function resolveAnytimeGoalOdds(
   playerName: string,
   getOdds?: OddsLoader
 ): Promise<number | null> {
-  const oddsGame = await resolveOddsGame(sportKey, game, getOdds);
-  if (!oddsGame) return null;
-  return resolveAnytimeGoalOddsFromGame(oddsGame, playerName);
+  return (await resolveAnytimeGoalPoint(sportKey, game, playerName, getOdds))?.price ?? null;
 }
 
-// Which books a 3-way price is read from, and in what order: FanDuel first (the book the Parlay Generator sends to),
-// then the rest in feed order - and DraftKings never. DraftKings' h2h_3_way in the Odds API feed does not price the
+export async function resolveAnytimeGoalPoint(
+  sportKey: string,
+  game: { homeTeam: string; awayTeam: string; commenceTime: string },
+  playerName: string,
+  getOdds?: OddsLoader
+): Promise<{ price: number; book: string } | null> {
+  const oddsGame = await resolveOddsGame(sportKey, game, getOdds);
+  if (!oddsGame) return null;
+  return resolveAnytimeGoalPointFromGame(oddsGame, playerName);
+}
+
+// Which books a 3-way price is read from, and in what order: PRICING_BOOKS first (Pinnacle's h2h_3_way is the
+// 60-minute result, with a Draw outcome), then the rest in feed order - and DraftKings never. DraftKings' h2h_3_way in the Odds API feed does not price the
 // same bet as every other book: across the NHL snapshots from 2026-11-26 to 2026-12-26 (93 games), the side FanDuel
 // favored averaged -65 at DraftKings against -128 to -146 at the other six books, and sat at exactly -110 on games
 // where the rest were -118 to -145 (Panthers v Blues 12-21: DK -110, FD -130; Devils v Bruins 12-19: DK -110, FD
 // -145). DraftKings is usually first in feed order, so the old first-book rule stored that number on nearly every
 // regulation pick. Its 2-way h2h is in line with the other books and is not affected.
 export const THREE_WAY_EXCLUDED_BOOKS: ReadonlySet<string> = new Set(["draftkings"]);
-export const PREFERRED_BOOK = "fanduel";
-
 export function threeWayBookOrder<T extends { key: string }>(books: readonly T[]): T[] {
-  const usable = books.filter((b) => !THREE_WAY_EXCLUDED_BOOKS.has(b.key));
-  return [...usable.filter((b) => b.key === PREFERRED_BOOK), ...usable.filter((b) => b.key !== PREFERRED_BOOK)];
+  return inPricingOrder(books.filter((b) => !THREE_WAY_EXCLUDED_BOOKS.has(b.key)));
 }
 
 // 3-way moneyline price for one outcome: the home team, the away team, or the
 // draw. Books in threeWayBookOrder; the first with a complete 3-way market (one
 // that lists a "Draw") wins. Read from h2h_3_way ONLY - the 2-way h2h price
 // includes overtime and the shootout and is never a substitute.
-export function resolveThreeWayOddsFromGame(game: OddsGame, side: "HOME" | "AWAY" | "DRAW"): number | null {
+export function resolveThreeWayPointFromGame(game: OddsGame, side: "HOME" | "AWAY" | "DRAW"): { price: number; book: string } | null {
   const outcomeName = side === "HOME" ? game.homeTeam : side === "AWAY" ? game.awayTeam : "Draw";
-  for (const bookmaker of threeWayBookOrder(game.bookmakers)) {
+  for (const bookmaker of threeWayBookOrder(pricingBooks(game))) {
     const market = bookmaker.markets.find((m) => m.key === NHL_THREE_WAY_MARKET_KEY);
     if (!market || !market.outcomes.some((o) => o.name === "Draw")) continue;
     const outcome = market.outcomes.find((o) => o.name === outcomeName);
-    if (outcome) return outcome.price;
+    if (outcome) return { price: outcome.price, book: bookmaker.key };
   }
   return null;
+}
+
+export function resolveThreeWayOddsFromGame(game: OddsGame, side: "HOME" | "AWAY" | "DRAW"): number | null {
+  return resolveThreeWayPointFromGame(game, side)?.price ?? null;
 }
 
 export async function resolveThreeWayOdds(

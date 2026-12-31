@@ -35,6 +35,7 @@ import { easternDateKey } from "@/lib/dates";
 import { cacheKeys } from "@/lib/cache-keys";
 import type { PlayerPropMarket } from "@/lib/bet-line";
 import { isLikelyDuplicateName } from "@/lib/fuzzy-match";
+import { PRICING_BOOKMAKERS_PARAM, pricingBooks } from "@/server/data/pricing-book";
 
 const NFL_SPORT_KEY = "americanfootball_nfl";
 
@@ -171,7 +172,8 @@ function isTeamName(description: string, game: OddsGame): boolean {
 export function normalizePlayerPropLines(game: OddsGame): PlayerPropLine[] {
   const lines: PlayerPropLine[] = [];
 
-  for (const bookmaker of game.bookmakers) {
+  // Pricing order (pricing-book.ts), so the first matching line below is the preferred book's.
+  for (const bookmaker of pricingBooks(game)) {
     for (const market of bookmaker.markets) {
       if (!(NFL_PROP_MARKET_KEYS as readonly string[]).includes(market.key)) continue;
       const marketKey = market.key as NflPropMarketKey;
@@ -257,7 +259,8 @@ async function fetchOneEventPropOdds(
     eventId +
     "/odds?apiKey=" +
     apiKey +
-    "&regions=us&markets=" +
+    PRICING_BOOKMAKERS_PARAM +
+    "&markets=" +
     marketKeys.join(",") +
     "&oddsFormat=american";
 
@@ -293,8 +296,14 @@ async function fetchOneEventPropOdds(
 // never a `point` - see this file's header) and has no Over/Under+line
 // concept to match a pick's parsed side/point against - it is priced by its
 // own one-sided path (resolveAnytimeTdOddsFromGame), not through this map.
-const PLAYER_PROP_ODDS_MARKET_KEYS: Partial<Record<PlayerPropMarket, NflPropMarketKey>> = {
+// PASS_TDS / PASS_ATTEMPTS / PASS_COMPLETIONS: the day's seed has always bought these markets (NFL_PROP_MARKET_KEYS)
+// but nothing priced a pick from them until 2026-12-27. Rush attempts and interceptions are not seeded: they are bought
+// per event when a pick needs one (nfl-prop-event-odds.ts).
+export const PLAYER_PROP_ODDS_MARKET_KEYS: Partial<Record<PlayerPropMarket, NflPropMarketKey>> = {
   PASS_YDS: "player_pass_yds",
+  PASS_TDS: "player_pass_tds",
+  PASS_ATTEMPTS: "player_pass_attempts",
+  PASS_COMPLETIONS: "player_pass_completions",
   RUSH_YDS: "player_rush_yds",
   REC_YDS: "player_reception_yds",
   RECEPTIONS: "player_receptions",
@@ -327,10 +336,13 @@ export type PlayerPropOddsQuery = {
 // pick: first-TD / multi-TD / Over-Under-TD are different markets with
 // different prices (bulk-picks.ts gates on parseTouchdownProp for that).
 export function resolveAnytimeTdOddsFromGame(game: OddsGame, playerName: string): number | null {
-  const match = normalizePlayerPropLines(game).find(
+  return anytimeTdLine(game, playerName)?.price ?? null;
+}
+
+function anytimeTdLine(game: OddsGame, playerName: string): PlayerPropLine | undefined {
+  return normalizePlayerPropLines(game).find(
     (l) => l.marketKey === PLAYER_ANYTIME_TD_MARKET_KEY && l.side === "Yes" && isLikelyDuplicateName(l.playerName, playerName)
   );
-  return match ? match.price : null;
 }
 
 // Pure - matches a bulk-imported player-prop pick's parsed playerName/
@@ -351,7 +363,15 @@ export function resolveAnytimeTdOddsFromGame(game: OddsGame, playerName: string)
 // TD is the one exception to the side/point shape: see
 // resolveAnytimeTdOddsFromGame.
 export function resolvePropOddsFromGame(game: OddsGame, prop: PlayerPropOddsQuery): number | null {
-  if (prop.propMarket === "TD") return resolveAnytimeTdOddsFromGame(game, prop.playerName);
+  return resolvePropPointFromGame(game, prop)?.price ?? null;
+}
+
+// resolvePropOddsFromGame, with the book the price was read off.
+export function resolvePropPointFromGame(game: OddsGame, prop: PlayerPropOddsQuery): { price: number; book: string } | null {
+  if (prop.propMarket === "TD") {
+    const td = anytimeTdLine(game, prop.playerName);
+    return td ? { price: td.price, book: td.bookmakerKey } : null;
+  }
   const marketKey = PLAYER_PROP_ODDS_MARKET_KEYS[prop.propMarket];
   if (!marketKey || !prop.side || prop.point === undefined) return null;
 
@@ -363,7 +383,7 @@ export function resolvePropOddsFromGame(game: OddsGame, prop: PlayerPropOddsQuer
       l.point === prop.point &&
       isLikelyDuplicateName(l.playerName, prop.playerName)
   );
-  return match ? match.price : null;
+  return match ? { price: match.price, book: match.bookmakerKey } : null;
 }
 
 // Async wrapper - resolves the schedule-sourced game to its cached OddsGame
@@ -379,9 +399,18 @@ export async function resolvePropOdds(
   prop: PlayerPropOddsQuery,
   getOdds?: OddsLoader
 ): Promise<number | null> {
+  return (await resolvePropPoint(sportKey, game, prop, getOdds))?.price ?? null;
+}
+
+export async function resolvePropPoint(
+  sportKey: string,
+  game: { homeTeam: string; awayTeam: string; commenceTime: string },
+  prop: PlayerPropOddsQuery,
+  getOdds?: OddsLoader
+): Promise<{ price: number; book: string } | null> {
   const oddsGame = await resolveOddsGame(sportKey, game, getOdds);
   if (!oddsGame) return null;
-  return resolvePropOddsFromGame(oddsGame, prop);
+  return resolvePropPointFromGame(oddsGame, prop);
 }
 
 // Merges freshly-fetched prop-market bookmakers into an existing OddsGame's

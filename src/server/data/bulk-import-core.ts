@@ -14,6 +14,7 @@ import {
   resolveGameForTeams,
   findMarketPricePoint,
   findMarketSpreadLine,
+  findMarketSpreadConsensus,
   findMarketTotalLine,
   findFavoredSide,
   createRequestOddsLoader,
@@ -31,14 +32,18 @@ import { addDaysToDateKey, easternDateKey } from "@/lib/dates";
 import { teamAfterLeadingMatchup } from "@/lib/leading-matchup";
 import { decideLeague, leagueCodeIn, lineFit, lineMatchesExactly, type LeagueCandidate, type LeagueFitBet, type PostedLines } from "@/lib/league-line-fit";
 import { leagueCounterpart } from "@/lib/league-counterpart";
+import { decideNamesake, namesakeFit, namesakeSchools, renameSchoolInText, type NamesakeCandidate } from "@/lib/namesake-schools";
 import { slashOpponentMismatch } from "@/lib/slash-matchup";
+import { flipSpreadSignInText, signDoubtNote, signSlipNote, spreadSignVerdict, textNamesTeam } from "@/lib/spread-sign-check";
 import type { AmbiguousOption } from "@/lib/parse-catalog";
 import { namedPickDay, tokenRequestDay, type LineRejectReason, type TokenDayRule } from "@/lib/ingest-line-outcome";
-import { resolvePropOdds, isNflOddsPropMarket } from "@/server/data/nfl-prop-odds";
-import { resolveAnytimeGoalOdds } from "@/server/data/nhl-goal-scorer-odds";
-import { NHL_SPORT_KEY, findNhlPeriodPrice, findNhlTeamTotalPrice, findNhlThreeWayPrice, nhlPeriodMarketKey, type NhlPeriodBet } from "@/server/data/nhl-event-odds";
-import { findAltLinePrice } from "@/server/data/alt-line-odds";
+import { resolvePropPoint, isNflOddsPropMarket } from "@/server/data/nfl-prop-odds";
+import { resolveAnytimeGoalPoint } from "@/server/data/nhl-goal-scorer-odds";
+import { NHL_SPORT_KEY, findNhlPeriodPrice, findNhlThreeWayPrice, nhlPeriodMarketKey, type NhlPeriodBet } from "@/server/data/nhl-event-odds";
+import { findTeamTotalPrice, teamTotalMarkets } from "@/server/data/team-total-odds";
+import { findAltLinePoint } from "@/server/data/alt-line-odds";
 import { findNbaPropPrice, NBA_SPORT_KEY } from "@/server/data/nba-prop-odds";
+import { findNflPropPrice, isNflPricedPropMarket, NFL_SPORT_KEY } from "@/server/data/nfl-prop-event-odds";
 import { resolvePickPrice, postedOddsCapture, unpricedReasonFor, type OddsNullReason, type PickOddsSource, type PostedOddsCapture } from "@/lib/odds-source";
 import { createPricingOddsLoader, type PricingOddsLoader } from "@/server/data/fresh-odds";
 import { evImportFields } from "@/server/data/ev-check";
@@ -331,9 +336,11 @@ async function lookupGame(
 // only want the matched game.
 //
 // buyPropOdds: an NBA player prop with no price of its own may buy its event's prop market from the Odds API
-// (nba-prop-odds.ts - once per event and market per 2 h, bounded wait), and an NHL team total or a 3-way moneyline on
-// a later day's game its event's team_totals / h2h_3_way market the same way (nhl-event-odds.ts). On for exactly the
-// callers that turn on altLines; off for the callers that only want the matched game.
+// (nba-prop-odds.ts - once per event and market per 2 h, bounded wait), an NHL 3-way moneyline on a later day's game
+// its event's h2h_3_way market the same way (nhl-event-odds.ts), and a team total its event's team_totals market
+// (team-total-odds.ts), and an NFL or NBA prop listed at another number its market's alternate ladder (nfl-prop-event-odds.ts,
+// nba-prop-odds.ts), as well as an NFL stat the day's snapshot doesn't carry its main market. On for exactly the callers
+// that turn on altLines; off for the callers that only want the matched game.
 //
 // Every caller matches by the day rule (odds.ts resolveTokenDayGameFromFeeds): the team's game on the day the line
 // names, else on the Eastern day it arrived (upcoming, live or final), else its next game. dayRule (the bot API's
@@ -355,8 +362,8 @@ async function lookupGame(
 export async function resolveGameAndOdds(
   item: ResolvableItem,
   getOdds: OddsLoader,
-  opts: ResolveOptions & { leagueCheck?: boolean } = {}
-): Promise<GameResolution & { league: { sportName: string; teamNicknames: string[] }; leagueHold: LeagueHold | null; opponentHold: boolean }> {
+  opts: ResolveOptions & { leagueCheck?: boolean; namesakeCheck?: boolean } = {}
+): Promise<GameResolution & { league: { sportName: string; teamNicknames: string[]; description?: string }; leagueHold: LeagueHold | null; opponentHold: boolean }> {
   let effective = item;
   let leagueHold: LeagueHold | null = null;
   if (opts.leagueCheck !== false && !opts.forceGame) {
@@ -367,6 +374,16 @@ export async function resolveGameAndOdds(
     } else if (check.kind === "review") {
       leagueHold = check.hold;
       console.log("[league-check] held", JSON.stringify({ sport: item.sportName, reason: check.hold.reason, raw: item.raw ?? item.description }));
+    }
+  }
+  // A school named by a place two Division I schools share ("Charleston" / "Charleston Southern"): when the named one
+  // has no game on the pick's day and exactly one namesake does, at the pick's line, the pick is on the namesake's game
+  // (checkNamesakeSchool). Before matching, so nothing is priced or bought for the wrong game.
+  if (opts.namesakeCheck !== false && !opts.forceGame) {
+    const namesake = await checkNamesakeSchool(effective, getOdds, opts.dayRule, opts.realTimeIngest === true);
+    if (namesake) {
+      console.log("[namesake-check] moved", JSON.stringify({ from: effective.teamNicknames, to: namesake.nickname, reason: namesake.reason, raw: item.raw ?? item.description }));
+      effective = { ...effective, teamNicknames: [namesake.nickname], description: namesake.description };
     }
   }
   const r = await resolveInLeague(effective, getOdds, opts);
@@ -380,7 +397,18 @@ export async function resolveGameAndOdds(
       opponentHold = slashOpponentMismatch(item.raw ?? item.description, picked, opponent);
     }
   }
-  return { ...r, league: { sportName: effective.sportName, teamNicknames: effective.teamNicknames }, leagueHold, opponentHold };
+  return {
+    ...r,
+    // description: the bet text the row stores when it is not the item's own - a namesake rename, or the wrong-sign
+    // check's corrected spread (r.signFix), which is what the pick was priced at.
+    league: {
+      sportName: effective.sportName,
+      teamNicknames: effective.teamNicknames,
+      ...((r.signFix?.description ?? effective.description) !== item.description ? { description: r.signFix?.description ?? effective.description } : {}),
+    },
+    leagueHold,
+    opponentHold,
+  };
 }
 
 // A pick held for its league: the review question (AMBIGUOUS_TEAM) - its key, the two leagues as choices, and why.
@@ -446,6 +474,60 @@ export async function checkPickLeague(item: ResolvableItem, getOdds: OddsLoader,
   return { kind: "review", hold: { key: counterpart.key, options: [counterpart.current, counterpart.paired], reason: decision.reason } };
 }
 
+// The namesake check (see resolveGameAndOdds, lib/namesake-schools.ts). Only for a college spread or total on the full
+// game naming one school, and it looks no further than that school's own game unless the school has no game on the
+// pick's day. Then each namesake's game is found by the same day rule, and only the ones on that day have their posted
+// line read. Reads only what matching already reads (the request's odds loader: the cached board list, and one game's
+// full odds per namesake playing that day); no other database read. null: keep the pick as it is.
+export async function checkNamesakeSchool(
+  item: ResolvableItem,
+  getOdds: OddsLoader,
+  dayRule?: TokenDayRule,
+  realTimeIngest = false
+): Promise<{ nickname: string; description: string; reason: string } | null> {
+  const sport = item.sportName.toUpperCase();
+  if (sport !== "NCAAB" && sport !== "NCAAF") return null;
+  if (item.period !== undefined && item.period !== "FULL_GAME") return null;
+  if (item.betType !== "SPREAD" && item.betType !== "TOTAL") return null;
+  const nicknames = canonicalNicknames(item);
+  if (nicknames.length !== 1) return null;
+  const namesakes = namesakeSchools(nicknames[0], sport);
+  if (namesakes.length === 0) return null;
+  const sportKey = sportKeyFor(sport);
+  if (!sportKey || !RESOLVABLE_SPORT_KEYS.includes(sportKey)) return null;
+  const bet: LeagueFitBet = { betType: item.betType, period: "FULL_GAME", line: importLine(item.betType, item.description) ?? item.inferredLine ?? null };
+  if (bet.line === null) return null;
+
+  const at = new Date();
+  const requestDay = dayRule?.requestDay ?? tokenRequestDay(at);
+  const dayMatch: TokenDayMatch = { requestDay, namedDay: namedPickDay(item.raw ?? item.description, requestDay) };
+  const target = dayMatch.namedDay ?? requestDay;
+  type Looked = { candidate: NamesakeCandidate; game: ScoreGame | null };
+  const look = async (nickname: string): Promise<Looked> => {
+    const { game } = await lookupGame(sportKey, [nickname], item.gameNumber, getOdds, dayMatch, at).catch(() => ({ game: null }));
+    if (!game) return { candidate: { nickname, hasGame: false, onDay: false, playable: false, fit: "unknown", exact: false }, game: null };
+    const onDay = easternDateKey(new Date(game.commenceTime)) === target;
+    const playable = !(realTimeIngest && game.status === "final") && game.status !== "postponed" && game.status !== "cancelled";
+    return { candidate: { nickname, hasGame: true, onDay, playable, fit: "unknown", exact: false }, game };
+  };
+  const withLines = async ({ candidate, game }: Looked): Promise<NamesakeCandidate> => {
+    if (!game) return candidate;
+    const posted = await postedLinesFor(sportKey, game, [candidate.nickname], bet, getOdds).catch(() => null);
+    return { ...candidate, ...namesakeFit(bet, sport, posted) };
+  };
+
+  const own = await look(nicknames[0]);
+  // The common case: the named school plays that day. Nothing else is looked at.
+  if (own.candidate.hasGame && own.candidate.onDay) return null;
+  // Only a namesake playing that day has its posted line read.
+  const others = await Promise.all(namesakes.map((n) => look(n).then((l) => (l.candidate.onDay ? withLines(l) : l.candidate))));
+  if (!others.some((o) => o.onDay && o.playable && o.fit === "fit")) return null;
+  // The named school's own later game: only to see whether it posts the pick's exact number.
+  const decision = decideNamesake(bet, await withLines(own), others);
+  if (decision.kind === "keep") return null;
+  return { nickname: decision.nickname, description: renameSchoolInText(item.description, nicknames[0], decision.nickname), reason: decision.reason };
+}
+
 // A matched game's posted full-game line for this bet (the number under its game tile), or null when the bet has no
 // posted line to compare (a moneyline, a half, a quarter, a team total).
 async function postedLinesFor(
@@ -471,12 +553,15 @@ type ResolveOptions = {
   realTimeIngest?: boolean;
   dayRule?: TokenDayRule;
   forceGame?: ScoreGame;
+  // The wrong-sign check on a full-game spread (lib/spread-sign-check.ts). Default on; off for a parlay leg (bulk-picks
+  // resolveLegAndOdds, mlp-import), whose written number is a label the leg path re-reads from the market itself.
+  signCheck?: boolean;
 };
 type GameResolution = Awaited<ReturnType<typeof resolveInLeague>>;
 
 // resolveGameAndOdds for the item's own league: matching and pricing, no league check.
 async function resolveInLeague(
-  item: ResolvableItem,
+  postedItem: ResolvableItem,
   getOdds: OddsLoader,
   {
     retryOnMiss = true,
@@ -486,6 +571,7 @@ async function resolveInLeague(
     realTimeIngest = false,
     dayRule,
     forceGame,
+    signCheck = true,
   }: ResolveOptions = {}
 ): Promise<{
   homeTeam: string;
@@ -546,7 +632,20 @@ async function resolveInLeague(
   // import already loaded, only with a pricing loader, a matched game that has not started and a real (not DEFAULTED)
   // price. Empty otherwise. Spread into the pick row; lib/ev-stamp.ts turns it into EV columns at insert.
   ev: EvImportFields;
+  // The wrong-sign check (lib/spread-sign-check.ts), for a full-game spread on a game not yet started whose team the
+  // market lists. signFix: the sign was lost - `description` is the bet text with it flipped (what was priced and what
+  // the row stores) and `note` goes on Pick.notes. signDoubt: an opposite sign that is not clearly a slip, on a line
+  // with no real price - the unattended import holds it for review (importPicksForUser holdSpreadSign). Both null
+  // everywhere else.
+  signFix: { description: string; note: string } | null;
+  signDoubt: { note: string } | null;
 }> {
+  // The item as resolved: the posted one, or - after the wrong-sign check corrects a lost sign - the same item with its
+  // spread flipped, so everything below prices and stamps the corrected line.
+  let item = postedItem;
+  let signFix: { description: string; note: string } | null = null;
+  let signDoubt: { note: string } | null = null;
+  let signVerdictDoubtOut: { posted: number; market: number; team: string } | null = null;
   let homeTeam = item.description;
   let awayTeam = "-";
   let gameTime = new Date();
@@ -557,6 +656,9 @@ async function resolveInLeague(
   let pricedPoint: { book: string; eventId: string } | null = null;
   // NBA props only (nba-prop-odds.ts): where a prop price came from, why there was none, and the line it is for.
   let pricedProp: { book: string; capturedAt: Date } | null = null;
+  // The book behind a price that carries no time of its own (NFL prop, anytime goal, 3-way off the snapshot,
+  // alternate line): stamped on Pick.oddsBook beside the snapshot's time.
+  let snapshotBook: string | null = null;
   let propUnpricedReason: OddsNullReason | null = null;
   let propPostedLine: number | null = null;
   const importedAt = new Date();
@@ -688,6 +790,44 @@ async function resolveInLeague(
         mlFavoredSide = await findFavoredSide(liveSportKey, game, getOdds);
       }
 
+      // Wrong-sign check (lib/spread-sign-check.ts): a full-game spread on a game not yet started, against the market's
+      // number for the same team off the odds this request already loaded (getOdds - the snapshot game matching read;
+      // no paid call, no new read). A lost sign is corrected before pricing, so the pick is priced and filed at the
+      // capper's real number; an unclear one is remembered and decided after pricing (signDoubt below).
+      if (
+        signCheck &&
+        item.betType === "SPREAD" &&
+        item.period === "FULL_GAME" &&
+        (pickedSide === "HOME" || pickedSide === "AWAY") &&
+        !enteredLive &&
+        gameTime.getTime() > importedAt.getTime() &&
+        liveSportKey !== MMA_SPORT_KEY
+      ) {
+        const postedLine = importLine("SPREAD", item.description);
+        const team = pickedSide === "HOME" ? game.homeTeam : game.awayTeam;
+        const market =
+          postedLine !== null && postedLine !== 0
+            ? await findMarketSpreadConsensus(liveSportKey, game, pickedSide === "HOME" ? "home" : "away", getOdds)
+            : null;
+        if (postedLine !== null && market !== null) {
+          const verdict = spreadSignVerdict(postedLine, market);
+          const fixed = verdict.kind === "slip" ? flipSpreadSignInText(item.description) : null;
+          // Corrected only when the text names the matched team: if the import matched the other side, the flip would
+          // only move the error, so that line is treated as unclear instead.
+          const namesTeam = textNamesTeam(item.description, team);
+          if (verdict.kind === "slip" && namesTeam && fixed !== null && importLine("SPREAD", fixed) === verdict.corrected) {
+            signFix = { description: fixed, note: signSlipNote(team, postedLine, verdict.corrected, market) };
+            item = { ...item, description: fixed };
+            console.log(
+              "[spread-sign] corrected",
+              JSON.stringify({ sport: item.sportName, posted: postedLine, corrected: verdict.corrected, market, team, raw: postedItem.raw ?? postedItem.description })
+            );
+          } else if (verdict.kind !== "ok") {
+            signVerdictDoubtOut = { posted: postedLine, market, team };
+          }
+        }
+      }
+
       // Every feed price lookup below: only for a line with no price of its own.
       const priceFromFeed = !item.hasExplicitOdds;
       if (priceFromFeed && item.betType === "PLAYER_PROP") {
@@ -712,9 +852,10 @@ async function resolveInLeague(
         if (parsedProp && parsedProp.propMarket === "TD") {
           if (isAnytimeTdPick(item.description)) {
             const tdName = stripTeamNamesFromPlayerName(parsedProp.playerName, [game.homeTeam, game.awayTeam], item.sportName);
-            const tdPrice = tdName ? await resolvePropOdds(liveSportKey, game, { playerName: tdName, propMarket: "TD" }, getOdds) : null;
-            if (tdPrice !== null) {
-              feedPrice = tdPrice;
+            const td = tdName ? await resolvePropPoint(liveSportKey, game, { playerName: tdName, propMarket: "TD" }, getOdds) : null;
+            if (td !== null) {
+              feedPrice = td.price;
+              snapshotBook = td.book;
             }
           }
         } else if (parsedProp && parsedProp.propMarket === "ANYTIME_GOAL") {
@@ -723,9 +864,10 @@ async function resolveInLeague(
           // price of "No Goal Scorer".
           if (liveSportKey === "icehockey_nhl" && nhlAnytimeGoalSide(item.description) === "YES") {
             const goalName = stripTeamNamesFromPlayerName(parsedProp.playerName, [game.homeTeam, game.awayTeam], item.sportName);
-            const goalPrice = goalName ? await resolveAnytimeGoalOdds(liveSportKey, game, goalName, getOdds) : null;
-            if (goalPrice !== null) {
-              feedPrice = goalPrice;
+            const goal = goalName ? await resolveAnytimeGoalPoint(liveSportKey, game, goalName, getOdds) : null;
+            if (goal !== null) {
+              feedPrice = goal.price;
+              snapshotBook = goal.book;
             }
           }
         } else if (liveSportKey === NBA_SPORT_KEY && parsedProp) {
@@ -749,6 +891,27 @@ async function resolveInLeague(
               }
             }
           }
+        } else if (liveSportKey === NFL_SPORT_KEY && parsedProp && parsedLine && isNflPricedPropMarket(parsedProp.propMarket)) {
+          // NFL Over/Under props: the day's snapshot at the exact line, then - on the same switch as the NBA prop
+          // purchase - the stat's main market for a stat the snapshot doesn't carry, and the alternate ladder for a
+          // player listed at another number (nfl-prop-event-odds.ts). The capper's team nickname is stripped from the
+          // player name first, as below.
+          const playerName = stripTeamNamesFromPlayerName(parsedProp.playerName, [game.homeTeam, game.awayTeam], item.sportName);
+          if (playerName) {
+            const nfl = await findNflPropPrice(
+              game,
+              { playerName, propMarket: parsedProp.propMarket, side: parsedLine.direction === "OVER" ? "Over" : "Under", point: parsedLine.line },
+              getOdds,
+              { buy: buyPropOdds }
+            );
+            if (nfl.price !== null) {
+              feedPrice = nfl.price;
+              if (nfl.capturedAt !== null) pricedProp = { book: nfl.book, capturedAt: nfl.capturedAt };
+              else snapshotBook = nfl.book;
+            } else {
+              propUnpricedReason = nfl.reason;
+            }
+          }
         } else if (parsedProp && parsedLine && isNflOddsPropMarket(parsedProp.propMarket)) {
           // parsePlayerProp leaves a capper-included team nickname in the
           // player name untouched (e.g. "Chiefs Travis Kelce" from "Chiefs
@@ -758,8 +921,8 @@ async function resolveInLeague(
           // a real name, or "Travis Kelce" in the odds snapshot would never
           // match "Chiefs Travis Kelce" here.
           const playerName = stripTeamNamesFromPlayerName(parsedProp.playerName, [game.homeTeam, game.awayTeam], item.sportName);
-          const propPrice = playerName
-            ? await resolvePropOdds(
+          const prop = playerName
+            ? await resolvePropPoint(
                 liveSportKey,
                 game,
                 {
@@ -771,8 +934,9 @@ async function resolveInLeague(
                 getOdds
               )
             : null;
-          if (propPrice !== null) {
-            feedPrice = propPrice;
+          if (prop !== null) {
+            feedPrice = prop.price;
+            snapshotBook = prop.book;
           }
         }
       } else if (priceFromFeed && isThreeWay) {
@@ -785,7 +949,8 @@ async function resolveInLeague(
           const threeWay = await findNhlThreeWayPrice(game, pickedSide, getOdds, { buy: buyPropOdds });
           if (threeWay.price !== null) {
             feedPrice = threeWay.price;
-            if (threeWay.book !== null) pricedProp = { book: threeWay.book, capturedAt: threeWay.capturedAt };
+            if (threeWay.capturedAt !== null) pricedProp = { book: threeWay.book, capturedAt: threeWay.capturedAt };
+            else snapshotBook = threeWay.book;
           } else {
             propUnpricedReason = threeWay.reason;
           }
@@ -815,13 +980,19 @@ async function resolveInLeague(
             propUnpricedReason = period.reason;
           }
         }
-      } else if (priceFromFeed && item.betType === "TEAM_TOTAL" && liveSportKey === NHL_SPORT_KEY && item.period === "FULL_GAME") {
-        // The snapshot has no team-total market: the event's team_totals is bought on demand (nhl-event-odds.ts),
-        // priced at the pick's own team, side and exact line. No side or no line: no price, as before.
+      } else if (priceFromFeed && item.betType === "TEAM_TOTAL" && teamTotalMarkets(liveSportKey, item.period) !== null) {
+        // The snapshot has no team-total market: the event's team_totals (or team_totals_h1), then its alternate
+        // ladder on a miss, is bought on demand (team-total-odds.ts) - NFL, NCAAF, NBA, NCAAB and NHL - priced at the
+        // pick's own team, side and exact line. No side or no line: no price, as before.
         const ttSide = item.totalSide ?? (totalSideFromText(item.description) === "OVER" ? "over" : totalSideFromText(item.description) === "UNDER" ? "under" : undefined);
         const ttLine = importLine(item.betType, item.description) ?? item.inferredLine ?? null;
         if (buyPropOdds && (pickedSide === "HOME" || pickedSide === "AWAY") && ttSide && ttLine !== null) {
-          const tt = await findNhlTeamTotalPrice(game, { team: pickedSide, side: ttSide === "over" ? "Over" : "Under", point: ttLine }, getOdds);
+          const tt = await findTeamTotalPrice(
+            liveSportKey,
+            game,
+            { team: pickedSide, side: ttSide === "over" ? "Over" : "Under", point: ttLine, period: item.period! },
+            getOdds
+          );
           if (tt.price !== null) {
             feedPrice = tt.price;
             pricedProp = { book: tt.book, capturedAt: tt.capturedAt };
@@ -845,8 +1016,8 @@ async function resolveInLeague(
             ? "away"
             : null;
 
-        // NHL team totals are priced above (nhl-event-odds.ts). For every other
-        // league no team-total market exists in this app's cached odds
+        // Team totals in NFL / NCAAF / NBA / NCAAB / NHL are priced above (team-total-odds.ts). For any other
+        // league or period no team-total market exists in this app's cached odds
         // (getOddsForSport only fetches h2h/spreads/totals) - findMarketPrice
         // has no TEAM_TOTAL case and returns null for it, same as it already
         // does for NRFI, so this is a no-op price lookup rather than a real
@@ -878,7 +1049,11 @@ async function resolveInLeague(
           item.period === "FULL_GAME" &&
           (item.betType === "SPREAD" || item.betType === "TOTAL")
         ) {
-          marketPrice = await findAltLinePrice(liveSportKey, game, item.betType, side, line, getOdds);
+          const alt = await findAltLinePoint(liveSportKey, game, item.betType, side, line, getOdds);
+          marketPrice = alt?.price ?? null;
+          // Stamped with when that alternate market was bought, not the day's snapshot time (which could be ~20 h
+          // earlier, 2026-12-27: PICKS Office 76ers -8.5).
+          if (alt) pricedProp = { book: alt.book, capturedAt: alt.capturedAt };
         }
         if (marketPrice !== null) {
           feedPrice = marketPrice;
@@ -888,9 +1063,16 @@ async function resolveInLeague(
   }
 
   const { odds, oddsSource } = resolvePickPrice(item, feedPrice);
+  // An opposite-sign line the books do not hang at all (no market price, main or alternate, and none stated): a person
+  // looks before it is logged. A line with a real price is a number the books offer, and is left as posted.
+  if (signVerdictDoubtOut && oddsSource === "DEFAULTED") {
+    signDoubt = { note: signDoubtNote(signVerdictDoubtOut.team, signVerdictDoubtOut.posted, signVerdictDoubtOut.market) };
+    console.log("[spread-sign] doubt", JSON.stringify({ sport: item.sportName, ...signVerdictDoubtOut, raw: postedItem.raw ?? postedItem.description }));
+  }
 
-  // When the data that priced a MARKET pick was read. A game line carries its event's own time; a price read off an
-  // alternate-line or prop cache is stamped with the snapshot's time (the data is at least that new) - the snapshot
+  // When the data that priced a MARKET pick was read. A game line carries its event's own time; an alternate line, an
+  // on-demand prop or event market carries the time it was bought (pricedProp); a price read off a prop cache merged
+  // into the snapshot is stamped with the snapshot's time (the data is at least that new) - the snapshot
   // the game was priced from: its own ET day's row once that day is over (pastSnapshotDateFor), else today's.
   let priced: { capturedAt: Date | null; book: string | null } | null = null;
   if (oddsSource === "MARKET" && liveSportKey) {
@@ -901,7 +1083,7 @@ async function resolveInLeague(
       ? { capturedAt: pricing?.capturedAt(liveSportKey, pricedPoint.eventId) ?? null, book: pricedPoint.book }
       : {
           capturedAt: (await (pastFetchDate === undefined ? pricing?.snapshotAt(liveSportKey) : pricing?.snapshotAt(liveSportKey, pastFetchDate))) ?? null,
-          book: null,
+          book: snapshotBook,
         };
   }
   const posted = postedOddsCapture({
@@ -951,6 +1133,8 @@ async function resolveInLeague(
     matchedGame,
     enteredLive,
     farFuture: matched && isFarFutureGame(item.sportName, gameTime, importedAt),
+    signFix,
+    signDoubt,
   };
 }
 
@@ -1311,9 +1495,14 @@ export async function importPicksForUser(
   // With holdFarFuture, a pick the league check held (leagueHold) is listed in leagueHeld and given to onLeagueHeld, and
   // a slash matchup whose written opponent is not the matched game's (opponentHold) is held like a far-future pick, with
   // hold.issue "opponent". confirmFarFuture lets either through.
+  // holdSpreadSign (the unattended ingest only - catalog-import-orchestrator): a full-game spread whose sign is the
+  // opposite of the market's and not clearly a lost sign, on a line with no real price (resolveGameAndOdds' signDoubt),
+  // is held like a far-future pick, with hold.issue "spread_sign" and the reason in hold.detail. confirmFarFuture lets it
+  // through. Left off (the manual paste), it is saved as posted, as before. A clear lost sign is corrected on every path.
   {
     realTimeIngest = false,
     holdFarFuture = false,
+    holdSpreadSign = false,
     onFarFutureHeld,
     onLeagueHeld,
     dayRule,
@@ -1323,6 +1512,7 @@ export async function importPicksForUser(
   }: {
     realTimeIngest?: boolean;
     holdFarFuture?: boolean;
+    holdSpreadSign?: boolean;
     onFarFutureHeld?: (itemIndex: number, row: DedupPickRow, hold: GameHold) => void;
     onLeagueHeld?: (itemIndex: number, hold: LeagueHold) => void;
     dayRule?: TokenDayRule;
@@ -1442,6 +1632,8 @@ export async function importPicksForUser(
         matchedGame,
         enteredLive,
         farFuture,
+        signFix,
+        signDoubt,
       } = outcome.resolved;
       // The line did not settle which league's game it is on (league-line-fit.ts): a person chooses. Before the
       // no-game refusal below - the league the pick was read as may have no game at all.
@@ -1537,6 +1729,8 @@ export async function importPicksForUser(
         ...(enteredLive ? { enteredLive: true } : {}),
         // The capper called it a MAX play (Pick.maxStake): its own Record by stake tile, apart from plain 5u picks.
         ...(isMaxStake(item.raw) ? { maxStake: true } : {}),
+        // The wrong-sign check flipped this spread (item.description is already the corrected text): say so on the pick.
+        ...(signFix ? { notes: signFix.note } : {}),
         overrideDuplicate: item.overrideDuplicate === true,
         raw: item.raw,
       };
@@ -1552,6 +1746,14 @@ export async function importPicksForUser(
         farFutureHeld.push(item.capperName + " - " + item.description + ": the opponent written is not " + (pickedSide === "HOME" ? awayTeam : pickedSide === "AWAY" ? homeTeam : awayTeam + " @ " + homeTeam));
         farFutureHeldIndexes.push(i);
         onFarFutureHeld?.(i, row, { issue: "opponent", nickname: canonicalNicknames(item)[0] ?? null, matchedGameId: matchedGame?.id ?? null });
+        continue;
+      }
+      // A spread on the other side of the market's number that is not clearly a lost sign, with no real price at its
+      // line: a person looks before it is logged.
+      if (holdSpreadSign && signDoubt && item.confirmFarFuture !== true) {
+        farFutureHeld.push(item.capperName + " - " + item.description + ": " + signDoubt.note);
+        farFutureHeldIndexes.push(i);
+        onFarFutureHeld?.(i, row, { issue: "spread_sign", nickname: canonicalNicknames(item)[0] ?? null, matchedGameId: matchedGame?.id ?? null, detail: signDoubt.note });
         continue;
       }
       // A game days away is more often the wrong game than an advance post: not saved without the user's yes.
@@ -1724,7 +1926,8 @@ export type PickRowResolution = { ok: true; row: DedupPickRow } | { ok: false; r
 // nickname: the team whose games the row lists (canonical, as lookupGame takes it); matchedGameId: the feed id of the
 // game the held row was matched to (the row's best match).
 //   opponent:   a slash matchup ("Angels/Orioles") matched a game against a team other than the one written.
-export type GameHold = { issue: "finished" | "far_future" | "opponent"; nickname: string | null; matchedGameId: string | null };
+// detail: the reason line shown on the review row, for a "spread_sign" hold (lib/spread-sign-check.ts signDoubtNote).
+export type GameHold = { issue: "finished" | "far_future" | "opponent" | "spread_sign"; nickname: string | null; matchedGameId: string | null; detail?: string };
 
 // The item's team nicknames as matching uses them (curated aliases translated, duplicates dropped).
 export function canonicalNicknames(item: Pick<BulkImportItem, "teamNicknames">): string[] {
@@ -1740,7 +1943,8 @@ export function createPickRowResolver(
 ): PickRowResolver {
   const getOdds = createRequestOddsLoader();
   const pricing = createPricingOddsLoader(getOdds);
-  const resolveRow = async (item: BulkImportItem, forceGame?: ScoreGame): Promise<PickRowResolution> => {
+  const resolveRow = async (postedItem: BulkImportItem, forceGame?: ScoreGame): Promise<PickRowResolution> => {
+    let item = postedItem;
     try {
       if (!item.capperName.trim()) return { ok: false, reason: "Capper name is required." };
       const r = await resolveGameAndOdds(item, getOdds, {
@@ -1759,6 +1963,8 @@ export function createPickRowResolver(
         };
       }
       if (isInvalidOdds(r.odds)) return { ok: false, reason: "Odds must be a valid non-zero number (resolved " + r.odds + ")" };
+      // The bet text the pick was priced at: the wrong-sign check's corrected spread when it flipped one.
+      if (r.signFix) item = { ...item, description: r.signFix.description };
       const extractedLine = importLine(item.betType, item.description);
       if (item.betType === "TOTAL" && extractedLine === null && item.inferredLine === undefined) {
         return { ok: false, reason: "TOTAL with no number and no confirmed inferred line" };
@@ -1791,6 +1997,7 @@ export function createPickRowResolver(
           gameNumber: r.resolvedGameNumber,
           ...(r.enteredLive ? { enteredLive: true } : {}),
           ...(isMaxStake(item.raw) ? { maxStake: true } : {}),
+          ...(r.signFix ? { notes: r.signFix.note } : {}),
           overrideDuplicate: false,
           raw: item.raw,
         },

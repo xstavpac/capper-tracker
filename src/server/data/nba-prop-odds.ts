@@ -22,10 +22,12 @@
 //      accent-folded, suffix-stripped, then a surname unique in the game), and only then matched to the book's own
 //      spelling. A name the roster can't tie to exactly one player in this game is left unpriced - a fuzzy match on
 //      the book's names alone could price a different player (Jalen vs Jaylin Williams).
-//   2. the first bookmaker in feed order with that player, side and exact point wins (bookOrder) - the same rule as
-//      game lines (findMarketPricePoint, odds.ts).
-//   3. the player is listed but no book hangs the pick's number -> no_exact_line. Not listed, ambiguous, or nothing
-//      fetched -> no_market.
+//   2. of the books with that player, side and exact point, PRICING_BOOKS first, else feed order (pricing-book.ts) -
+//      the same rule as game lines (findMarketPricePoint, odds.ts).
+//   3. the player is listed but no book hangs the pick's number in the main market -> the market's alternate ladder
+//      (`<key>_alternate`: other numbers and "X+" milestones, FanDuel's in practice), bought the same way under caller
+//      alt-prop-odds. Still no book at the number -> no_exact_line. Not listed, ambiguous, or nothing fetched ->
+//      no_market.
 //
 // Market keys and outcome shape confirmed live 2026-11-11 against Boston Celtics @ Toronto Raptors
 // (commence_time 2026-11-12T00:10:00Z) via
@@ -43,6 +45,7 @@ import { ODDS_API_BASE_URL, readOddsApiCredits, resolveOddsGame, type OddsApiCre
 import { getLatestCreditUsageLevel, persistOddsApiUsage, type CreditUsageLevel } from "@/server/data/odds-api-usage";
 import { fold, matchByName, stripSuffix } from "@/server/data/nba-prop-grading";
 import type { RosterPlayer } from "@/server/data/nfl-roster";
+import { PRICING_BOOKMAKERS_PARAM, PRICING_BOOKS, preferredBookRow } from "@/server/data/pricing-book";
 
 export const NBA_SPORT_KEY = "basketball_nba";
 export const NBA_PROP_ODDS_CALLER = "nba-prop-odds";
@@ -151,16 +154,11 @@ export function resolveBookPlayerName(typed: string, bookNames: string[], inGame
   return exact.length === 1 ? { status: "one", name: exact[0] } : { status: "none" };
 }
 
-// The first book in feed order that lists this player at the pick's side and exact point. `rows` are already cut to
-// that side and point.
-export function firstBookAtLine<T extends { bookOrder: number; playerName: string }>(rows: T[], bookName: string): T | null {
+// The book that prices this player at the pick's side and exact point: PRICING_BOOKS first, else feed order
+// (pricing-book.ts). `rows` are already cut to that side and point.
+export function firstBookAtLine<T extends { bookOrder: number; bookKey: string; playerName: string }>(rows: T[], bookName: string): T | null {
   const key = playerNameKey(bookName);
-  let best: T | null = null;
-  for (const row of rows) {
-    if (playerNameKey(row.playerName) !== key) continue;
-    if (!best || row.bookOrder < best.bookOrder) best = row;
-  }
-  return best;
+  return preferredBookRow(rows.filter((row) => playerNameKey(row.playerName) === key));
 }
 
 // ---------------------------------------------------------------------------
@@ -238,6 +236,14 @@ export const prismaNbaPropOddsDeps: NbaPropOddsDeps = {
   },
 };
 
+// The same storage and fetch for an alternate prop ladder (NBA here, NFL in nfl-prop-event-odds.ts), logged under its
+// own caller so its credits can be told apart.
+export const ALT_PROP_ODDS_CALLER = "alt-prop-odds" as const;
+export const prismaAltPropOddsDeps: NbaPropOddsDeps = {
+  ...prismaNbaPropOddsDeps,
+  logUsage: (input) => persistOddsApiUsage({ ...input, caller: ALT_PROP_ODDS_CALLER }),
+};
+
 const LOG_TAG = "[nba-prop-odds]";
 const errMsg = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
@@ -253,6 +259,17 @@ export type EventMarketFetchOptions = {
   logTag: string;
 };
 const NBA_FETCH_OPTIONS: EventMarketFetchOptions = { sportKey: NBA_SPORT_KEY, parseLines: propLinesFromBookmakers, logTag: LOG_TAG };
+// An alternate ladder runs to dozens of numbers per player at every book. Only the books a price could come from in
+// practice are kept: PRICING_BOOKS (Pinnacle sells no alternate props, so FanDuel), then DraftKings as the backup.
+// The rest would only grow odds_prop_lines.
+export const ALT_PROP_STORED_BOOKS: ReadonlySet<string> = new Set([...PRICING_BOOKS, "draftkings"]);
+export function altPropLinesFromBookmakers(bookmakers: OddsGame["bookmakers"], marketKey: string): PropLineRow[] {
+  return propLinesFromBookmakers(
+    bookmakers.filter((b) => ALT_PROP_STORED_BOOKS.has(b.key)),
+    marketKey
+  );
+}
+const ALT_NBA_FETCH_OPTIONS: EventMarketFetchOptions = { sportKey: NBA_SPORT_KEY, parseLines: altPropLinesFromBookmakers, logTag: "[alt-prop-odds]" };
 
 // The fetch to price from: a reusable one, or a new one bought now. null when there is nothing to price from.
 async function loadFetch(game: OddsGame, marketKey: string, deps: NbaPropOddsDeps, opts: EventMarketFetchOptions = NBA_FETCH_OPTIONS): Promise<FetchRef | null> {
@@ -289,7 +306,7 @@ async function loadFetch(game: OddsGame, marketKey: string, deps: NbaPropOddsDep
   // A preseason game's event URL needs the key its listing came from.
   const requestSportKey = game.sportKey && game.sportKey.startsWith(sportKey) ? game.sportKey : sportKey;
   const url =
-    ODDS_API_BASE_URL + "/sports/" + requestSportKey + "/events/" + encodeURIComponent(eventId) + "/odds?apiKey=" + apiKey + "&regions=us&markets=" + marketKey + "&oddsFormat=american";
+    ODDS_API_BASE_URL + "/sports/" + requestSportKey + "/events/" + encodeURIComponent(eventId) + "/odds?apiKey=" + apiKey + PRICING_BOOKMAKERS_PARAM + "&markets=" + marketKey + "&oddsFormat=american";
 
   let res: Response;
   try {
@@ -383,7 +400,9 @@ export async function findNbaPropPrice(
   game: { homeTeam: string; awayTeam: string; commenceTime: string },
   prop: NbaPropQuery,
   getOdds?: OddsLoader,
-  deps: NbaPropOddsDeps = prismaNbaPropOddsDeps
+  deps: NbaPropOddsDeps = prismaNbaPropOddsDeps,
+  // The alternate-ladder purchase: logged under its own caller in production; a test's own deps otherwise.
+  altDeps: NbaPropOddsDeps = deps === prismaNbaPropOddsDeps ? prismaAltPropOddsDeps : deps
 ): Promise<NbaPropPrice> {
   const marketKey = NBA_PROP_ODDS_MARKET_KEYS[prop.propMarket as NbaPropMarket];
   if (!marketKey) return { price: null, reason: null };
@@ -415,8 +434,20 @@ export async function findNbaPropPrice(
     if (who.status !== "one") return { price: null, reason: "no_market" };
 
     const row = firstBookAtLine(await deps.store.exactLine(fetched.id, prop.side, prop.point), who.name);
-    if (!row) return { price: null, reason: "no_exact_line" };
-    return { price: row.price, book: row.bookKey, capturedAt: fetched.fetchedAt };
+    if (row) return { price: row.price, book: row.bookKey, capturedAt: fetched.fetchedAt };
+
+    // Listed, but no book hangs the pick's number in the main market: the alternate ladder (`<key>_alternate`, the
+    // books' other numbers and "X+" milestones) for the same player. Bought only now, once the player is known to
+    // be offered.
+    const alt = await fetchEventMarket(oddsGame, marketKey + "_alternate", altDeps, ALT_NBA_FETCH_OPTIONS);
+    if (alt && alt !== "timed_out") {
+      const altWho = resolveBookPlayerName(who.name, await altDeps.store.playerNames(alt.id), inGame);
+      if (altWho.status === "one") {
+        const altRow = firstBookAtLine(await altDeps.store.exactLine(alt.id, prop.side, prop.point), altWho.name);
+        if (altRow) return { price: altRow.price, book: altRow.bookKey, capturedAt: alt.fetchedAt };
+      }
+    }
+    return { price: null, reason: "no_exact_line" };
   } catch (err) {
     console.error(LOG_TAG + " could not price the pick", JSON.stringify({ error: errMsg(err) }));
     return { price: null, reason: "no_market" };

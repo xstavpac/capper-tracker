@@ -18,7 +18,7 @@ import { prisma } from "@/lib/prisma";
 import type { Prisma } from "@prisma/client";
 import { computeCapperPanels, getCapperPanels, capperPanelsCacheKey, ACTIVITY_WINDOW_DAYS, type BestLast20Entry } from "@/server/data/capper-panels";
 import { getPanelRows } from "@/server/data/cappers-page-aggregates";
-import { trendSeries, type FallingEntry } from "@/lib/cappers-panels";
+import { FALLING_PANEL_COUNT, trendSeries, type FallingEntry } from "@/lib/cappers-panels";
 import { cacheKeys } from "@/lib/cache-keys";
 
 function hostOf(url: string | undefined): string {
@@ -115,7 +115,7 @@ function trendReference(cappers: { id: string; name: string; isTest: boolean }[]
       return [{ id: c.id, name: c.name, bn: base.length, score, rel, pct: roundAway(Number((rel * 100).toFixed(7))), pts: roundAway(Number((score * 100).toFixed(7))), results: rec.map((p) => p.status === "WIN").reverse(), baseline: bw / base.length }];
     });
   const tie = (a: (typeof rows)[number], b: (typeof rows)[number]) => b.bn - a.bn || (a.id < b.id ? -1 : 1);
-  return { all: rows, falling: rows.filter((r) => r.pts <= -1).sort((a, b) => a.rel - b.rel || tie(a, b)).slice(0, 5) };
+  return { all: rows, falling: rows.filter((r) => r.pts <= -1).sort((a, b) => a.rel - b.rel || tie(a, b)).slice(0, FALLING_PANEL_COUNT) };
 }
 // "Faller 1 -80% (-40 pts)".
 const trendLine = (rows: { name: string; pct: number; pts: number }[]) => rows.map((r) => `${r.name} ${r.pct}% (${r.pts} pts)`);
@@ -168,7 +168,7 @@ async function main() {
     f0: { name: "Faller 0", results: [...spread(40, 20), ...recent(0)] }, // -50 pts, -100%
     f1: { name: "Faller 1", results: [...spread(40, 20), ...recent(1)] }, // -40 pts, -80%
     f2: { name: "Faller 2", results: [...spread(40, 20), ...recent(2)] }, // -30 pts, -60%
-    f3: { name: "Faller 3", results: [...spread(40, 20), ...recent(3)] }, // -20 pts, -40%: the sixth faller, off the list
+    f3: { name: "Faller 3", results: [...spread(40, 20), ...recent(3)] }, // -20 pts, -40%: the sixth faller, behind See more
     f4: { name: "Faller 4", results: [...spread(40, 20), ...recent(4)] }, // -10 pts, -20%
     // -50 pts like Faller 0, but from a normal 60% to 10%: -83%, so behind Faller 0 and ahead of Faller 1.
     deep: { name: "Deep faller", results: [...spread(30, 18), ...recent(1)] },
@@ -176,7 +176,7 @@ async function main() {
     // 0-10 from a normal 20%: only -20 pts (sixth by points), but -100%. Ties with Faller 0 on the
     // percentage and the baseline size, and loses on id.
     low: { name: "Low base", results: [...spread(40, 8), ...recent(0)] },
-    // 5-5 from a normal 80%: -30 pts (level with Faller 2 by points), but only -37.5%: off the list.
+    // 5-5 from a normal 80%: -30 pts (level with Faller 2 by points), but only -37.5%: behind Faller 3's -40%.
     // No run at the end, so not on a streak.
     high: { name: "High base", results: [...spread(40, 32), L, W, L, W, L, W, L, W, L, W] },
     flat: { name: "Flat", results: [...spread(40, 20), ...recent(5)] }, // exactly on their norm
@@ -222,9 +222,9 @@ async function main() {
     const ref = trendReference(cappers, picks);
     sameTrend("falling == re-derivation from the raw picks", panels.falling, ref.falling);
     same(
-      "falling: the steepest PERCENTAGE decline first (not the most points), a tie going to the larger baseline then the id, five at most",
+      "falling: the steepest PERCENTAGE decline first (not the most points), a tie going to the larger baseline then the id, ten at most",
       trendLine(panels.falling),
-      ["Faller 0 -100% (-50 pts)", "Low base -100% (-20 pts)", "Deep faller -83% (-50 pts)", "Faller 1 -80% (-40 pts)", "Faller 2 -60% (-30 pts)"]
+      ["Faller 0 -100% (-50 pts)", "Low base -100% (-20 pts)", "Deep faller -83% (-50 pts)", "Faller 1 -80% (-40 pts)", "Faller 2 -60% (-30 pts)", "Faller 3 -40% (-20 pts)", "High base -38% (-30 pts)", "Faller 4 -20% (-10 pts)"]
     );
     check("falling: every decline is negative, in percent and in points", panels.falling.every((r) => r.pct <= -1 && r.pts <= -1));
     check("falling: 0-10 is -100% whatever the norm (a normal 50% and a normal 20%)", panels.falling.filter((r) => r.results.every((w) => !w)).map((r) => r.pct).join() === "-100,-100");
@@ -237,9 +237,10 @@ async function main() {
     );
     const trendNames = new Set(panels.falling.map((r) => r.name));
     const refOf = (name: string) => ref.all.find((r) => r.name === name);
+    const rankOf = (name: string) => panels.falling.findIndex((r) => r.name === name);
     check(
-      "ranked before the cut to five: -20 pts from a low norm is in, -30 pts from a high norm is out, and so is the -40% Faller 3",
-      trendNames.has("Low base") && !trendNames.has("High base") && !trendNames.has("Faller 3") && refOf("Low base")?.pts === -20 && refOf("High base")?.pts === -30 && refOf("High base")?.pct === -38 && refOf("Faller 3")?.pct === -40,
+      "ranked by percentage, not points: -20 pts from a low norm is in the first five, -30 pts from a high norm ranks behind the -40% Faller 3",
+      rankOf("Low base") === 1 && rankOf("Faller 3") === 5 && rankOf("High base") === 6 && refOf("Low base")?.pts === -20 && refOf("High base")?.pts === -30 && refOf("High base")?.pct === -38 && refOf("Faller 3")?.pct === -40,
       JSON.stringify([refOf("Low base"), refOf("High base"), refOf("Faller 3")].map((r) => r && [r.name, r.pct, r.pts]))
     );
     check("a score that rounds to 0 points is not in the panel (no -0 pts)", !trendNames.has("Hair") && ref.all.some((r) => r.name === "Hair" && r.pts === 0));

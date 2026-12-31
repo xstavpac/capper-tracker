@@ -30,6 +30,8 @@ import {
   REJECT_REASONS_NOT_FOR_TOKENS,
   REJECT_REASONS_SHOWN,
   REVIEW_REASONS,
+  BOT_INSTRUCTIONS,
+  BOT_MARKET_GROUPS,
 } from "@/lib/bot-guide-content";
 import { BotGuide } from "@/components/docs/bot-guide";
 
@@ -123,7 +125,7 @@ for (const r of response.results) {
 // tsx compiles JSX to React.createElement (classic runtime): the components need React as a global here.
 (globalThis as unknown as { React: typeof React }).React = React;
 const html = renderToStaticMarkup(React.createElement(BotGuide));
-for (const id of ["token", "request", "format", "matching", "response", "limits", "prompting"]) {
+for (const id of ["token", "request", "format", "parser", "matching", "response", "limits", "prompting"]) {
   check(`section #${id} renders and is in the nav`, html.includes(`id="${id}"`) && html.includes(`href="#${id}"`));
 }
 check("links to Settings", html.includes('href="/settings"'));
@@ -134,6 +136,13 @@ check("never names a real-time-only reason", !html.includes("game_already_final"
 check("support note", html.includes("can&#x27;t help set it up or debug it") || html.includes("can't help set it up or debug it"));
 check("route file exists where Settings links", existsSync("src/app/(app)/docs/bot/page.tsx"));
 check("Settings still links to /docs/bot", readFileSync("src/components/settings/api-tokens-panel.tsx", "utf8").includes('href="/docs/bot"'));
+
+// The parser section and the copy box are generated from the format list: every listed market example is in both.
+for (const g of BOT_MARKET_GROUPS) for (const r of g.rows) for (const e of r.examples) {
+  check(`"${e}" is in the bot instructions`, BOT_INSTRUCTIONS.includes(e));
+}
+check("the copy box holds the generated instructions", html.includes("Paste into your bot"));
+check("the MLP row is left out of the bot's markets (parlays are rejected)", !BOT_MARKET_GROUPS.some((g) => g.rows.some((r) => r.check.via === "catalog-parlay")));
 
 console.log(failures === 0 ? "\nALL PASS" : `\n${failures} FAILED`);
 process.exit(failures === 0 ? 0 : 1);

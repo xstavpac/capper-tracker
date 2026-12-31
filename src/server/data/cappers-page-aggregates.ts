@@ -29,6 +29,7 @@ import {
   recordStatsFromTotals,
   RANKING_MIN_SAMPLE,
   SPECIALIST_CONCENTRATION_THRESHOLD,
+  STATS_PAGES_MAX_STALE_SECONDS,
   type ScorecardWindow,
 } from "@/server/data/stats";
 import {
@@ -59,6 +60,7 @@ import {
   CONSISTENT_PICKS,
   CONSISTENT_BLOCKS,
   CONSISTENT_MIN_MEAN_PCT,
+  FALLING_PANEL_COUNT,
   FORM_PANEL_COUNT,
   panelRange,
   type ActiveEntry,
@@ -365,13 +367,13 @@ function streakPanelSql(kind: "WIN" | "LOSS", who: string | ViewerScope, range: 
 //                   baseline; score = recent win% - baseline win%. Keeps scores that round to
 //                   -FORM_TREND_MIN_PTS or less. Ranked by rel = score / baseline win% (the decline
 //                   as a share of the capper's own norm), steepest first, BEFORE the cut to
-//                   FORM_PANEL_COUNT; ties by larger baseline, then id. A kept row's baseline is
+//                   FALLING_PANEL_COUNT (the panel shows the first FALLING_COLLAPSED_COUNT, "See more" the rest); ties by larger baseline, then id. A kept row's baseline is
 //                   never 0 (its score is negative); NULLIF only keeps the division defined for
 //                   the rows the filter drops.
 //                   Rows carry pct (rel in whole percent, negative), pts (the score in whole
 //                   percentage points, negative), baseline (the baseline win rate as a fraction)
 //                   and results (the recent picks' win flags, oldest first), all read from dl:
-//                   the chart is drawn from those (trendSeries).
+//                   each card's "57% → 10%" is read from those.
 //   consistentCte   the newest CONSISTENT_PICKS (all required) as CONSISTENT_BLOCKS equal blocks, oldest
 //                   first; mean block win% >= CONSISTENT_MIN_MEAN_PCT. Ranked by population standard
 //                   deviation of the block win%s ascending, then higher mean, then id.
@@ -420,7 +422,7 @@ export function fallingCte(): [string, Prisma.Sql] {
         WHERE s.rn_n = ${TREND_RECENT}::int AND s.bn >= ${TREND_MIN_BASELINE}::int
           AND round(${score} * 100) <= -${FORM_TREND_MIN_PTS}::int
         ORDER BY rel ASC, s.bn DESC, r.id COLLATE "C"
-        LIMIT ${FORM_PANEL_COUNT}
+        LIMIT ${FALLING_PANEL_COUNT}
       ) t
       ORDER BY t.rel ASC, t.bn DESC, t.cid COLLATE "C"
     `,
@@ -777,7 +779,8 @@ async function loadCappersPageBundle(q: CappersPageQuery): Promise<Record<string
     cacheKeys.cappersPage(q.userId, cappersPageCacheParams(q) + scopeKeyPart(v)),
     CAPPER_PAGES_CACHE_TTL_SECONDS,
     run,
-    v.shared ? scopeTags(v, cacheKeys.statsPages) : [cacheKeys.statsPages(q.userId)]
+    v.shared ? scopeTags(v, cacheKeys.statsPages) : [cacheKeys.statsPages(q.userId)],
+    { maxStaleSeconds: STATS_PAGES_MAX_STALE_SECONDS }
   );
 }
 

@@ -134,10 +134,16 @@ stub("nbaRosterPlayer", {
 });
 
 let eventCalls = 0;
+let altCalls = 0;
 globalThis.fetch = (async (input: unknown) => {
   const url = String(input instanceof Request ? input.url : input);
   if (url.includes("the-odds-api.com")) {
     if (!url.includes("/sports/basketball_nba/events/" + hist.id + "/odds?") || !url.includes("markets=player_points")) throw new Error("unexpected Odds API call: " + url.replace(/apiKey=[^&]+/, "apiKey=***"));
+    // The alternate ladder an off-number pick asks for (nba-prop-odds.ts): no book sells one for this game here.
+    if (url.includes("markets=player_points_alternate&")) {
+      altCalls++;
+      return new Response(JSON.stringify({ id: hist.id, bookmakers: [] }), { status: 200, headers: { "x-requests-remaining": "15000", "x-requests-used": "5000", "x-requests-last": "0" } });
+    }
     eventCalls++;
     return new Response(JSON.stringify(hist), { status: 200, headers: { "x-requests-remaining": "15000", "x-requests-used": "5000", "x-requests-last": "1" } });
   }
@@ -178,19 +184,23 @@ async function main() {
     run(item("Nobody Realname over 10.5 points")),
   ]);
   expect("every line matched the Lakers @ Warriors game", [luka, niang, lendeborg, reaves, curry, luka245, nobody].every((r) => r.matched && r.homeTeam === GSW), true);
-  expect("Luka over 34.5 -> MARKET -119 at DraftKings, line + fetch time stored", stored(luka), { odds: -119, oddsSource: "MARKET", postedLine: 34.5, oddsBook: "draftkings", oddsCapturedAt: at, oddsNullReason: null });
-  expect("Niang over 7.5 -> MARKET -121", stored(niang), { odds: -121, oddsSource: "MARKET", postedLine: 7.5, oddsBook: "draftkings", oddsCapturedAt: at, oddsNullReason: null });
+  expect("Luka over 34.5 -> MARKET -119 at FanDuel, line + fetch time stored", stored(luka), { odds: -104, oddsSource: "MARKET", postedLine: 34.5, oddsBook: "fanduel", oddsCapturedAt: at, oddsNullReason: null });
+  expect("Niang over 7.5 -> MARKET -108", stored(niang), { odds: -108, oddsSource: "MARKET", postedLine: 7.5, oddsBook: "fanduel", oddsCapturedAt: at, oddsNullReason: null });
   expect("Lendeborg over 18.5 -> Bovada's ladder", stored(lendeborg), { odds: -135, oddsSource: "MARKET", postedLine: 18.5, oddsBook: "bovada", oddsCapturedAt: at, oddsNullReason: null });
   expect("Reaves over 19.5 -> Bovada's ladder", stored(reaves), { odds: -280, oddsSource: "MARKET", postedLine: 19.5, oddsBook: "bovada", oddsCapturedAt: at, oddsNullReason: null });
   expect("Curry over 19.5 -> DEFAULTED no_exact_line, line still recorded", stored(curry), { odds: -110, oddsSource: "DEFAULTED", postedLine: 19.5, oddsBook: null, oddsCapturedAt: null, oddsNullReason: "no_exact_line" });
   expect("Luka over 24.5 -> DEFAULTED no_exact_line", stored(luka245).oddsNullReason, "no_exact_line");
   expect("player not listed -> DEFAULTED no_market", stored(nobody), { odds: -110, oddsSource: "DEFAULTED", postedLine: 10.5, oddsBook: null, oddsCapturedAt: null, oddsNullReason: "no_market" });
   expect("seven concurrent lines on one game + market -> one Odds API request", eventCalls, 1);
-  expect("one usage row, tagged nba-prop-odds", usageRows.map((u) => [u.caller, u.marketsRequested, u.httpStatus]), [["nba-prop-odds", "player_points", 200]]);
-  expect("one fetch row, every outcome of the market stored", [fetchRows.length, fetchRows[0]?.linesStored, lineRows.length], [1, 352, 352]);
+  expect("the two off-number picks (Curry 19.5, Luka 24.5) share one alternate-ladder request", altCalls, 1);
+  expect("one usage row per call, the ladder's tagged alt-prop-odds", usageRows.map((u) => [u.caller, u.marketsRequested, u.httpStatus]), [
+    ["nba-prop-odds", "player_points", 200],
+    ["alt-prop-odds", "player_points_alternate", 200],
+  ]);
+  expect("one fetch row per market, every outcome of the main market stored", [fetchRows.length, fetchRows[0]?.linesStored, lineRows.length], [2, 352, 352]);
 
   // N+ form is read as Over (N - 0.5), as grading reads it.
-  expect("'Luka Doncic 35+ points' prices the Over 34.5 line", stored(await run(item("Luka Doncic 35+ points"))).odds, -119);
+  expect("'Luka Doncic 35+ points' prices the Over 34.5 line", stored(await run(item("Luka Doncic 35+ points"))).odds, -104);
 
   // The capper's own price is kept and nothing is looked up.
   const statedRun = await run(item("Luka Doncic over 34.5 points -105", "warriors", -105));

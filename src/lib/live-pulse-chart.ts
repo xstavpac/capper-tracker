@@ -17,6 +17,7 @@
 // (the header's own number).
 import { SNAPSHOT_STEP_MS, type LivePoint, type SnapshotRow } from "@/lib/live-points";
 import { localParts, xTicksFor } from "@/lib/momentum";
+import { addDaysToDateKey } from "@/lib/dates";
 
 export type SlateRows = { day: string; finalAt: number | null; rows: SnapshotRow[] };
 
@@ -490,4 +491,66 @@ export function pulseStatus(c: PulseCounts): PulseStatus {
 // "+3.73u" / "−1.20u" / "0.00u"
 export function unitsLabel(v: number): string {
   return (v > 0.005 ? "+" : v < -0.005 ? "−" : "") + Math.abs(v).toFixed(2) + "u";
+}
+
+export type RunStats = { best: number; worst: number; current: number };
+
+// The strip under the chart, from the line the chart shows (the one ending in the dot, else the last):
+// best run = the biggest rise from a low to a later high, worst drawdown = the biggest fall from a high to a later
+// low (0 or negative), current = where the line ends. null with no line.
+export function runStats(model: ChartModel | null): RunStats | null {
+  if (!model) return null;
+  const line = [...model.lines].reverse().find((l) => l.dot) ?? model.lines[model.lines.length - 1];
+  if (!line || line.pts.length === 0) return null;
+  let low = Infinity;
+  let high = -Infinity;
+  let best = 0;
+  let worst = 0;
+  for (const p of line.pts) {
+    low = Math.min(low, p.v);
+    high = Math.max(high, p.v);
+    best = Math.max(best, p.v - low);
+    worst = Math.min(worst, p.v - high);
+  }
+  return { best: round2(best), worst: round2(worst), current: round2(line.pts[line.pts.length - 1].v) };
+}
+
+// The chart's hover / touch readout: the point of the line the chart follows (the one ending in the dot, else the
+// last) nearest to plot x `x`. null with no line.
+export function nearestPoint(model: ChartModel, x: number): XPoint | null {
+  const line = [...model.lines].reverse().find((l) => l.dot) ?? model.lines[model.lines.length - 1];
+  if (!line || line.pts.length === 0) return null;
+  let best = line.pts[0];
+  for (const p of line.pts) if (Math.abs(p.x - x) < Math.abs(best.x - x)) best = p;
+  return best;
+}
+
+// "8:42 PM" (with the weekday, "Sat 8:42 PM", on the 3-day views) in the viewer's time zone.
+export function readoutTime(t: number, tz: string, withDay: boolean): string {
+  return new Date(t).toLocaleString("en-US", { timeZone: tz, hour: "numeric", minute: "2-digit", ...(withDay ? { weekday: "short" } : {}) });
+}
+
+// The chip under the Market Pulse card's net number. Today and Overlay (whose number is today's net): today's ROI,
+// net units for every unit risked (LivePortfolio.roiPct, already worked out on the page). 3D Continuous (whose number
+// is the running total): today's net against the slate before it, in units, from the slates the 3D view already
+// loaded. A percent change in units isn't used: it breaks when the earlier day is negative or near zero.
+export type NetChip = { text: string; dir: "up" | "down" | "flat" };
+export function netChip(input: {
+  view: "today" | "3d";
+  mode: "continuous" | "overlay";
+  roiPct: number | null;
+  slates: Slate[] | null;
+  todayKey: string;
+}): NetChip | null {
+  const dirOf = (v: number): NetChip["dir"] => (v > 0.005 ? "up" : v < -0.005 ? "down" : "flat");
+  if (input.view === "3d" && input.mode === "continuous") {
+    const s = input.slates;
+    if (!s || s.length < 2 || s[s.length - 1].day !== input.todayKey) return null;
+    const prev = s[s.length - 2];
+    const diff = Math.round((s[s.length - 1].settled - prev.settled) * 100) / 100;
+    const when = prev.day === addDaysToDateKey(input.todayKey, -1) ? "yesterday" : slateWeekday(prev.day);
+    return { text: Math.abs(diff).toFixed(2) + "u vs " + when, dir: dirOf(diff) };
+  }
+  if (input.roiPct === null) return null;
+  return { text: Math.abs(input.roiPct).toFixed(1) + "% ROI", dir: dirOf(input.roiPct) };
 }

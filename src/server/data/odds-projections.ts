@@ -298,7 +298,8 @@ export async function mergeOddsEventBookmakers(
 // pick matching, ordering, links) and, for the few still-live ones that render
 // a card, `bookmakers[0].title` plus the FIRST h2h / spreads / totals market
 // found walking the bookmakers in order (LiveScoreboard's findMarketAcrossBooks).
-// So each game keeps every top-level key except `bookmakers`, and its bookmakers
+// So each game keeps every top-level key except `bookmakers` and `sharpBookmakers`
+// (import pricing only), and its bookmakers
 // shrink to the books those readers can reach - the first one, and the first
 // one carrying each of the three markets - with only those three markets kept
 // (order, duplicates and every other key on a kept book/market untouched). The
@@ -315,7 +316,7 @@ export async function getBoardGamesProjection(sportKey: string, fetchDate: strin
   const rows = await prisma.$queryRaw<{ games: OddsGame[] }[]>(Prisma.sql`
     SELECT COALESCE(
              (SELECT jsonb_agg(
-                       (g.elem - 'bookmakers') || jsonb_build_object('bookmakers', bb.books)
+                       (g.elem - 'bookmakers' - 'sharpBookmakers') || jsonb_build_object('bookmakers', bb.books)
                        ORDER BY g.ord)
                 FROM jsonb_array_elements(${Prisma.raw(arr("s.data"))}) WITH ORDINALITY AS g(elem, ord)
                 CROSS JOIN LATERAL (

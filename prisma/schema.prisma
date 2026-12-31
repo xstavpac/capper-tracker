@@ -717,11 +717,12 @@ model OddsAltLineFetch {
   eventId    String // the Odds API event id (OddsGame.id)
   marketKey  String // "alternate_totals" | "alternate_spreads"
   fetchDate  String // Eastern day key, same as OddsSnapshot.fetchDate
+  bucket     Int      @default(0) // 2-hour reuse window: floor(epoch ms / 7,200,000), as odds_prop_fetches
   sportKey   String
   bookmakers Json?
-  createdAt  DateTime @default(now())
+  createdAt  DateTime @default(now()) // when the purchase was made: the price's capture time
 
-  @@unique([eventId, marketKey, fetchDate])
+  @@unique([eventId, marketKey, fetchDate, bucket])
   @@map("odds_alt_line_fetches")
 }
 

@@ -44,6 +44,12 @@ every Telegram batch and every import (100+ times a day), so nearly every page l
   approvals, the private-client history copy) do **not** clear them. Their 60 s TTL does the work: past it,
   `unstable_cache` serves the last numbers at once and rebuilds in the background (`waitUntil`), so the page never
   waits, and the numbers catch up within about a minute (one load behind at most).
+- **A cap on how old a shown copy may be (Dec 28 2026):** `unstable_cache` has no limit on the age of an expired entry
+  it serves, so after a quiet night the first Dashboard load showed hours-old numbers (175 pending; 7 after one
+  refresh). These four reads pass `{ maxStaleSeconds: STATS_PAGES_MAX_STALE_SECONDS }` (300 s, `stats.ts`) to
+  `cachedByTag`: a copy up to 5 minutes old is shown at once as above; an older one is not shown - the visit waits for
+  the rebuild that stale hit already started (joined, so no extra read) and shows current numbers. The entries are
+  stored stamped with their read time under their own key part (`#stamped`). `cached-max-stale-acceptance-test.ts`.
 - Everything else under the dashboard tag (the per-user pick reads, the /live category panel) is unchanged and still
   cleared by every write, so /picks and the Live tab stay current.
 

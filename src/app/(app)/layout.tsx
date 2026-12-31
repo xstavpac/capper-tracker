@@ -49,7 +49,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   return (
     <ThemeProvider initialTheme={user.themePreference} portalFontClass={SITE_FONT}>
       <ParlayPoolProvider key={user.id} userId={user.id}>
-        <div className="flex min-h-screen flex-col">
+        <div className="isolate flex min-h-screen flex-col">
           <LiveTicker initialGames={tickerGames} />
           <SiteHeader
             user={{ name: user.name, email: user.email, profilePictureUrl: user.profilePictureUrl }}
@@ -66,8 +66,13 @@ export default async function AppLayout({ children }: { children: React.ReactNod
               </Link>
             </div>
           )}
+          {/* The swirl backdrop behind every page in light (.app-swirl, globals.css): sticky and one screen tall, so it
+              always fills the view; its negative bottom margin gives back the room it takes, so <main> starts where it
+              did. -z-10 inside this wrapper's isolate puts it under the page and over nothing else. Dark hides it and
+              <main> keeps its own background there. */}
+          <div aria-hidden="true" className="app-swirl pointer-events-none sticky top-0 -z-10 -mb-[100vh] h-screen flex-none" />
           {/* Full width. Below md the bottom padding also clears the fixed tab bar. Its padding (p-4, md:p-8) is what ThemedPage's backdrop cancels - see themed-page.tsx. */}
-          <main className="flex-1 bg-background p-4 max-md:pb-[calc(56px+env(safe-area-inset-bottom)+16px)] md:p-8">{children}</main>
+          <main className="flex-1 p-4 max-md:pb-[calc(56px+env(safe-area-inset-bottom)+16px)] dark:bg-background md:p-8">{children}</main>
           <MobileTabBar />
         </div>
       </ParlayPoolProvider>

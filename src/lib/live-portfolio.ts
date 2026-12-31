@@ -74,6 +74,24 @@ export type LivePortfolio = {
   // Pending picks that can still change value (BetKeyValue.movable): the cron keeps writing while there is one.
   movable: number;
   perPick: Map<string, LivePickView>;
+  // Today's picks by league (row.sportKey; null keys are left out), in LIVE order of first appearance: the Market
+  // Pulse card's League Breakdown row. Same valuation as netUnits, from the same rows and scores (no extra read).
+  byLeague: LeagueLive[];
+  // Distinct games with a pick in play (the card's "N games live").
+  gamesLive: number;
+};
+
+export type LeagueLive = {
+  sportKey: string;
+  // Today's picks in the league (graded, in play and not started alike).
+  picks: number;
+  // Picks in play now (inPlay, as above).
+  live: number;
+  // Net units the way netUnits counts them: graded results, finals by their provisional result, live picks as if the game ended now.
+  net: number;
+  // Decided picks: graded WIN / LOSS, finals by their provisional result, and live picks winning / losing now.
+  won: number;
+  lost: number;
 };
 
 export type ScoresBySport = Record<string, ScoreGame[]>;
@@ -312,8 +330,36 @@ export function computeLivePortfolio(rows: LivePortfolioRow[], scoresBySport: Sc
   const record = { won: 0, lost: 0 };
   const awaiting = { won: 0, lost: 0, push: 0 };
   let movable = 0;
+  const leagues = new Map<string, LeagueLive>();
+  const gamesInPlay = new Set<string>();
+  // The league's running totals for one row (sportKey null: not in the breakdown).
+  const lg = (row: LivePortfolioRow): LeagueLive => {
+    const k = row.sportKey ?? "";
+    let l = leagues.get(k);
+    if (!l) leagues.set(k, (l = { sportKey: k, picks: 0, live: 0, net: 0, won: 0, lost: 0 }));
+    return l;
+  };
 
   for (const row of rows) {
+    const league = lg(row);
+    const netBefore = net;
+    const wonBefore = record.won;
+    const lostBefore = record.lost;
+    const liveBefore = counts.winning;
+    const losingBefore = counts.losing;
+    const playBefore = inPlay;
+    tally(row);
+    league.picks++;
+    league.net += net - netBefore;
+    league.won += record.won - wonBefore + (counts.winning - liveBefore);
+    league.lost += record.lost - lostBefore + (counts.losing - losingBefore);
+    if (inPlay > playBefore) {
+      league.live++;
+      gamesInPlay.add((row.sportKey ?? "") + "|" + row.homeTeam + "|" + row.awayTeam + "|" + (row.gameNumber ?? 1));
+    }
+  }
+
+  function tally(row: LivePortfolioRow) {
     if (row.status === "WIN") record.won++;
     else if (row.status === "LOSS") record.lost++;
     if (row.status === "WIN" || row.status === "LOSS" || row.status === "PUSH") {
@@ -321,9 +367,9 @@ export function computeLivePortfolio(rows: LivePortfolioRow[], scoresBySport: Sc
       risk += row.units;
       counts.settled++;
       perPick.set(row.id, { state: "SETTLED", scoreLabel: null });
-      continue;
+      return;
     }
-    if (row.status !== "PENDING") continue;
+    if (row.status !== "PENDING") return;
 
     const { state, settle, movable: moving, inPlay: playing, scoreLabel: label } = valueBetKey(row, scoresBySport, now);
     if (playing) inPlay++;
@@ -332,7 +378,7 @@ export function computeLivePortfolio(rows: LivePortfolioRow[], scoresBySport: Sc
     if (state === "PENDING") {
       counts.pending++;
       perPick.set(row.id, { state: "PENDING", scoreLabel: label });
-      continue;
+      return;
     }
 
     if (state === "AWAITING_GRADE") {
@@ -351,7 +397,7 @@ export function computeLivePortfolio(rows: LivePortfolioRow[], scoresBySport: Sc
         awaiting.push++;
       }
       if (settle) risk += row.units;
-      continue;
+      return;
     }
 
     if (state === "WINNING") {
@@ -379,6 +425,10 @@ export function computeLivePortfolio(rows: LivePortfolioRow[], scoresBySport: Sc
     awaiting,
     movable,
     perPick,
+    byLeague: Array.from(leagues.values())
+      .filter((l) => l.sportKey !== "")
+      .map((l) => ({ ...l, net: round2(l.net) })),
+    gamesLive: gamesInPlay.size,
   };
 }
 

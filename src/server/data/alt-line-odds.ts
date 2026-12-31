@@ -8,11 +8,13 @@
 //
 // findAltLinePrice is called by the import for a full-game SPREAD or TOTAL pick
 // the snapshot could not price. It asks for the ONE market the pick needs, for
-// that one event, at most once per Eastern day:
-//   - odds_alt_line_fetches holds one row per (event, market, day). The row is
+// that one event, at most once per 2-hour window (until 2026-12-28 it was once per Eastern day, so an evening pick
+// could be priced from a morning purchase):
+//   - odds_alt_line_fetches holds one row per (event, market, day, 2-hour bucket). The row is
 //     created before the request goes out, so its unique key is what stops a
 //     second request, on this instance or another. The response is stored on
-//     it, and every later pick on that game is priced from the row.
+//     it, and every later pick on that game in the window is priced from the row, stamped with the row's createdAt
+//     (when it was bought), never the day's snapshot time.
 //   - a request that fails outright (network error, non-2xx) bought nothing,
 //     so its row is removed and a later import may try again. A response with
 //     no bookmakers is free and is remembered like any other.
@@ -41,6 +43,7 @@ import { prisma } from "@/lib/prisma";
 import { easternDateKey } from "@/lib/dates";
 import { ODDS_API_BASE_URL, readOddsApiCredits, resolveOddsGame, type OddsGame, type OddsLoader } from "@/server/data/odds";
 import { getLatestCreditUsageLevel, persistOddsApiUsage } from "@/server/data/odds-api-usage";
+import { PRICING_BOOKMAKERS_PARAM, inPricingOrder } from "@/server/data/pricing-book";
 
 export const ALT_LINE_MARKET_KEYS = { TOTAL: "alternate_totals", SPREAD: "alternate_spreads" } as const;
 export type AltLineMarketKey = (typeof ALT_LINE_MARKET_KEYS)[keyof typeof ALT_LINE_MARKET_KEYS];
@@ -54,30 +57,42 @@ function timeoutMs(): number {
   return Number.isFinite(n) && n > 0 ? n : DEFAULT_TIMEOUT_MS;
 }
 
-// Pure. The first bookmaker carrying this exact point on this side wins.
-export function altLinePriceFromBookmakers(
+// Pure. Of the books carrying this exact point on this side, PRICING_BOOKS first, else feed order (pricing-book.ts).
+export function altLinePointFromBookmakers(
   bookmakers: Bookmakers,
   marketKey: AltLineMarketKey,
   outcomeName: string,
   line: number
-): number | null {
-  for (const bookmaker of bookmakers) {
+): { price: number; book: string } | null {
+  for (const bookmaker of inPricingOrder(bookmakers)) {
     const market = bookmaker.markets.find((m) => m.key === marketKey);
     const outcome = market?.outcomes.find((o) => o.name === outcomeName && o.point === line);
-    if (outcome) return outcome.price;
+    if (outcome) return { price: outcome.price, book: bookmaker.key };
   }
   return null;
+}
+
+export function altLinePriceFromBookmakers(bookmakers: Bookmakers, marketKey: AltLineMarketKey, outcomeName: string, line: number): number | null {
+  return altLinePointFromBookmakers(bookmakers, marketKey, outcomeName, line)?.price ?? null;
 }
 
 // Requests under way on this instance, by event|market|day. A paste resolves
 // every line at once, so two picks on one game reach here together: the second
 // waits on the first's request instead of losing the race for the row and
 // going unpriced. Also what keeps a timed-out request from being repeated.
-const inFlight = new Map<string, Promise<Bookmakers | null>>();
+const inFlight = new Map<string, Promise<AltLineMarket | null>>();
 
-async function releaseClaim(eventId: string, marketKey: string, fetchDate: string): Promise<void> {
+export const ALT_LINE_REUSE_WINDOW_MS = 2 * 60 * 60 * 1000;
+export function altLineBucket(nowMs: number): number {
+  return Math.floor(nowMs / ALT_LINE_REUSE_WINDOW_MS);
+}
+
+// The stored market and when it was bought.
+type AltLineMarket = { bookmakers: Bookmakers; fetchedAt: Date };
+
+async function releaseClaim(eventId: string, marketKey: string, fetchDate: string, bucket: number): Promise<void> {
   try {
-    await prisma.oddsAltLineFetch.deleteMany({ where: { eventId, marketKey, fetchDate } });
+    await prisma.oddsAltLineFetch.deleteMany({ where: { eventId, marketKey, fetchDate, bucket } });
   } catch (err) {
     console.error(
       "[alt-line-odds] could not release a failed request's row - this event + market will not be retried today",
@@ -86,20 +101,32 @@ async function releaseClaim(eventId: string, marketKey: string, fetchDate: strin
   }
 }
 
-// The stored market for this event today, buying it first if nobody has. null
+// The stored market for this event in this window, buying it first if nobody has. null
 // when there is nothing to price from.
 async function loadAltLineMarket(
   game: OddsGame,
   sportKey: string,
   marketKey: AltLineMarketKey,
   fetchDate: string,
+  bucket: number,
   apiKey: string
-): Promise<Bookmakers | null> {
+): Promise<AltLineMarket | null> {
   const eventId = game.id;
-  const where = { eventId_marketKey_fetchDate: { eventId, marketKey, fetchDate } };
+  const where = { eventId_marketKey_fetchDate_bucket: { eventId, marketKey, fetchDate, bucket } };
+  const stored = (row: { bookmakers: unknown; createdAt: Date } | null | undefined): AltLineMarket | null =>
+    row && row.bookmakers ? { bookmakers: row.bookmakers as Bookmakers, fetchedAt: row.createdAt } : null;
 
-  const existing = await prisma.oddsAltLineFetch.findUnique({ where });
-  if (existing) return (existing.bookmakers as Bookmakers | null) ?? null;
+  // The newest purchase younger than the window, whichever bucket it was claimed in (so a fetch at 17:59 still
+  // serves a pick at 18:30), as the NBA prop path's findReusable.
+  const recent = await prisma.oddsAltLineFetch.findFirst({
+    where: { eventId, marketKey, createdAt: { gte: new Date(Date.now() - ALT_LINE_REUSE_WINDOW_MS) } },
+    orderBy: { createdAt: "desc" },
+    select: { bookmakers: true, createdAt: true },
+  });
+  if (recent) return stored(recent);
+  // This window's claim may be held by a request still in flight (no response stored yet): nothing to price from.
+  const existing = await prisma.oddsAltLineFetch.findUnique({ where, select: { bookmakers: true, createdAt: true } });
+  if (existing) return stored(existing);
 
   if (!(new Date(game.commenceTime) > new Date())) return null;
 
@@ -111,14 +138,14 @@ async function loadAltLineMarket(
     return null;
   }
 
+  let claimedAt: Date;
   try {
-    await prisma.oddsAltLineFetch.create({ data: { eventId, marketKey, fetchDate, sportKey } });
+    claimedAt = (await prisma.oddsAltLineFetch.create({ data: { eventId, marketKey, fetchDate, bucket, sportKey }, select: { createdAt: true } })).createdAt;
   } catch (err) {
     // Another request created the row first and owns the fetch. Whatever it
     // has stored by now is all there is for this pick.
     if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
-      const theirs = await prisma.oddsAltLineFetch.findUnique({ where });
-      return (theirs?.bookmakers as Bookmakers | null | undefined) ?? null;
+      return stored(await prisma.oddsAltLineFetch.findUnique({ where, select: { bookmakers: true, createdAt: true } }));
     }
     throw err;
   }
@@ -133,7 +160,8 @@ async function loadAltLineMarket(
     eventId +
     "/odds?apiKey=" +
     apiKey +
-    "&regions=us&markets=" +
+    PRICING_BOOKMAKERS_PARAM +
+    "&markets=" +
     marketKey +
     "&oddsFormat=american";
 
@@ -145,7 +173,7 @@ async function loadAltLineMarket(
       "[alt-line-odds] upstream fetch threw",
       JSON.stringify({ eventId, marketKey, error: err instanceof Error ? err.message : String(err) })
     );
-    await releaseClaim(eventId, marketKey, fetchDate);
+    await releaseClaim(eventId, marketKey, fetchDate, bucket);
     return null;
   }
 
@@ -167,7 +195,7 @@ async function loadAltLineMarket(
       JSON.stringify({ eventId, marketKey, status: res.status, statusText: res.statusText, body: bodyText.slice(0, 500) })
     );
     await logUsage();
-    await releaseClaim(eventId, marketKey, fetchDate);
+    await releaseClaim(eventId, marketKey, fetchDate, bucket);
     return null;
   }
 
@@ -184,9 +212,9 @@ async function loadAltLineMarket(
 
   console.log(
     "[alt-line-odds] fetched",
-    JSON.stringify({ eventId, sportKey, marketKey, fetchDate, bookmakers: bookmakers.length, cost: credits.lastCost })
+    JSON.stringify({ eventId, sportKey, marketKey, fetchDate, bucket, bookmakers: bookmakers.length, cost: credits.lastCost })
   );
-  return bookmakers.length > 0 ? bookmakers : null;
+  return bookmakers.length > 0 ? { bookmakers, fetchedAt: claimedAt ?? new Date() } : null;
 }
 
 // The price of a full-game SPREAD or TOTAL pick at its own line, from the
@@ -201,6 +229,18 @@ export async function findAltLinePrice(
   line: number,
   getOdds?: OddsLoader
 ): Promise<number | null> {
+  return (await findAltLinePoint(sportKey, game, betType, side, line, getOdds))?.price ?? null;
+}
+
+// findAltLinePrice, with the book it was read off and when that market was bought.
+export async function findAltLinePoint(
+  sportKey: string,
+  game: { homeTeam: string; awayTeam: string; commenceTime: string },
+  betType: "SPREAD" | "TOTAL",
+  side: "home" | "away" | "over" | "under",
+  line: number,
+  getOdds?: OddsLoader
+): Promise<{ price: number; book: string; capturedAt: Date } | null> {
   const apiKey = process.env.ODDS_API_KEY;
   if (!apiKey) return null;
 
@@ -210,14 +250,16 @@ export async function findAltLinePrice(
     if (!oddsGame) return null;
 
     const marketKey = ALT_LINE_MARKET_KEYS[betType];
-    const fetchDate = easternDateKey(new Date());
-    const key = [oddsGame.id, marketKey, fetchDate].join("|");
+    const now = new Date();
+    const fetchDate = easternDateKey(now);
+    const bucket = altLineBucket(now.getTime());
+    const key = [oddsGame.id, marketKey, fetchDate, bucket].join("|");
 
     let pending = inFlight.get(key);
     if (!pending) {
       // Never rejects: a request that outlives the timeout below has nobody
       // left waiting on it.
-      pending = loadAltLineMarket(oddsGame, sportKey, marketKey, fetchDate, apiKey)
+      pending = loadAltLineMarket(oddsGame, sportKey, marketKey, fetchDate, bucket, apiKey)
         .catch((err): null => {
           console.error(
             "[alt-line-odds] lookup failed",
@@ -245,7 +287,8 @@ export async function findAltLinePrice(
 
     const outcomeName =
       side === "home" ? oddsGame.homeTeam : side === "away" ? oddsGame.awayTeam : side === "over" ? "Over" : "Under";
-    return altLinePriceFromBookmakers(result, marketKey, outcomeName, line);
+    const point = altLinePointFromBookmakers(result.bookmakers, marketKey, outcomeName, line);
+    return point ? { ...point, capturedAt: result.fetchedAt } : null;
   } catch (err) {
     console.error("[alt-line-odds] could not resolve the game's odds", JSON.stringify({ sportKey, error: err instanceof Error ? err.message : String(err) }));
     return null;

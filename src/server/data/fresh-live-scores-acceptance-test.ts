@@ -9,6 +9,7 @@ import {
   FREE_SCORE_FEEDS,
   LIVE_STATE_MAX_AGE_MS,
   isFreshEnough,
+  getFreshClientScoresForSport,
   readFreshLiveScores,
   scoresReadAt,
   type FreshLiveScoreDeps,
@@ -156,6 +157,39 @@ async function main() {
     check("state from the fresh read", [states.get("odds-cbj-njd")?.period, states.get("odds-cbj-njd")?.clock], [2, "4:00"]);
     const none = liveStatesFromFeeds(boards, new Map([["icehockey_nhl", { kind: "UNAVAILABLE" as const }]]));
     check("UNAVAILABLE league: no state at all", none.size, 0);
+  }
+
+  // ---- the /live page's first paint (getFreshClientScoresForSport) ----
+  {
+    const neverFallback = async (): Promise<ScoreGame[]> => {
+      throw new Error("fallback must not be read");
+    };
+    let calls: Calls = { cached: 0, uncached: 0 };
+    const fresh = await getFreshClientScoresForSport("icehockey_nhl", NOW, deps(async () => [row("live", ago(5_000), 2, "4:00")], never, calls), neverFallback);
+    check("first paint: fresh cached rows are used as they are", [fresh[0]?.status, calls.uncached], ["live", 0]);
+
+    calls = { cached: 0, uncached: 0 };
+    const reread = await getFreshClientScoresForSport(
+      "icehockey_nhl",
+      NOW,
+      deps(async () => [row("live", ago(5 * 3600_000), 1, "12:00")], async () => [row("final", NOW.toISOString(), 3, "0:00")], calls),
+      neverFallback
+    );
+    check("first paint: hours-old rows are read again (the game is final now)", [reread[0]?.status, calls.uncached], ["final", 1]);
+
+    calls = { cached: 0, uncached: 0 };
+    const down = await getFreshClientScoresForSport(
+      "icehockey_nhl",
+      NOW,
+      deps(async () => [row("live", ago(5 * 3600_000), 1, "12:00")], async () => Promise.reject(new Error("feed down")), calls),
+      async () => [row("live", ago(5 * 3600_000), 1, "12:00")]
+    );
+    check("first paint: a failed re-read shows the cached copy, as before", [down.length, down[0]?.status], [1, "live"]);
+
+    calls = { cached: 0, uncached: 0 };
+    const cfl = await getFreshClientScoresForSport("americanfootball_cfl", NOW, deps(async () => [], never, calls), async () => []);
+    check("first paint: a paid feed (CFL) is never read again", calls.uncached, 0);
+    check("first paint: browser-bound rows (toClientScores)", Array.isArray(cfl), true);
   }
 
   // ---- browsers get the read time too ----

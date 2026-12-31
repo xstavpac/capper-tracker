@@ -1,4 +1,4 @@
-// NHL team-total and 3-way pricing (nhl-event-odds.ts, nhl-goal-scorer-odds.ts threeWayBookOrder).
+// NHL team-total (team-total-odds.ts) and 3-way pricing (nhl-event-odds.ts, nhl-goal-scorer-odds.ts threeWayBookOrder).
 //
 // Data:
 //   - __fixtures__/odds-api-event-nhl-3way-response.json: a real h2h_3_way capture (Vegas Golden Knights @ Minnesota
@@ -15,13 +15,13 @@ import {
   eventLineRowsFromBookmakers,
   findNhlPeriodPrice,
   nhlPeriodMarketKey,
-  findNhlTeamTotalPrice,
   findNhlThreeWayPrice,
   preferredBookRow,
   threeWayLinesFromBookmakers,
   NHL_TEAM_TOTALS_MARKET_KEY,
 } from "@/server/data/nhl-event-odds";
 import { resolveThreeWayOddsFromGame, NHL_THREE_WAY_MARKET_KEY } from "@/server/data/nhl-goal-scorer-odds";
+import { findTeamTotalPrice } from "@/server/data/team-total-odds";
 import type { NbaPropOddsDeps, PropLineRow } from "@/server/data/nba-prop-odds";
 import type { OddsGame } from "@/server/data/odds";
 
@@ -200,20 +200,20 @@ async function main() {
 
   // ---- team totals ----
   reset();
-  const tor = await findNhlTeamTotalPrice(habs, { team: "AWAY", side: "Under", point: 3.5 }, getOdds, deps);
+  const tor = await findTeamTotalPrice("icehockey_nhl", habs, { team: "AWAY", side: "Under", point: 3.5, period: "FULL_GAME" }, getOdds, deps);
   expect("team total: Maple Leafs under 3.5 -> FanDuel's -195 (DraftKings has no 3.5)", priceOf(tor), { price: -195, book: "fanduel" });
   expect("team total: one team_totals request, logged under NHL", [calls.length, usage], [1, [{ sportKey: "icehockey_nhl", marketsRequested: ["team_totals"] }]]);
-  const mtl = await findNhlTeamTotalPrice(habs, { team: "HOME", side: "Over", point: 2.5 }, getOdds, deps);
+  const mtl = await findTeamTotalPrice("icehockey_nhl", habs, { team: "HOME", side: "Over", point: 2.5, period: "FULL_GAME" }, getOdds, deps);
   expect("team total: Canadiens over 2.5 -> FanDuel's -140, the first fetch reused (no second call)", [priceOf(mtl), calls.length], [{ price: -140, book: "fanduel" }, 1]);
-  const off = await findNhlTeamTotalPrice(habs, { team: "HOME", side: "Over", point: 4.5 }, getOdds, deps);
+  const off = await findTeamTotalPrice("icehockey_nhl", habs, { team: "HOME", side: "Over", point: 4.5, period: "FULL_GAME" }, getOdds, deps);
   expect("team total: a line no book hangs -> no_exact_line, never the nearest line", off, { price: null, reason: "no_exact_line" });
   const reversed = { ...habs, homeTeam: habs.awayTeam, awayTeam: habs.homeTeam };
-  const torRev = await findNhlTeamTotalPrice(reversed, { team: "HOME", side: "Under", point: 3.5 }, getOdds, deps);
+  const torRev = await findTeamTotalPrice("icehockey_nhl", reversed, { team: "HOME", side: "Under", point: 3.5, period: "FULL_GAME" }, getOdds, deps);
   expect("team total: the schedule lists the game the other way round -> still Toronto's price", priceOf(torRev), { price: -195, book: "fanduel" });
 
   reset();
   nowMs = Date.parse(TOMORROW) + 60_000;
-  const started = await findNhlTeamTotalPrice(habs, { team: "AWAY", side: "Under", point: 3.5 }, getOdds, deps);
+  const started = await findTeamTotalPrice("icehockey_nhl", habs, { team: "AWAY", side: "Under", point: 3.5, period: "FULL_GAME" }, getOdds, deps);
   expect("team total: a started game buys nothing", [started, calls.length], [{ price: null, reason: null }, 0]);
 
   // ---- 3-way on demand ----
@@ -227,7 +227,7 @@ async function main() {
   expect("3-way: buy off (a caller that only wants the matched game) -> no call, no price", [noBuy, calls.length], [{ price: null, reason: "no_market" }, 0]);
   reset();
   const snap = await findNhlThreeWayPrice(panthers, "HOME", async () => [panthers], { buy: true, deps });
-  expect("3-way: a game whose snapshot has the market is priced from it, no call", [priceOf(snap), calls.length], [{ price: -130, book: null }, 0]);
+  expect("3-way: a game whose snapshot has the market is priced from it, no call", [priceOf(snap), calls.length], [{ price: -130, book: "fanduel" }, 0]);
 
   // ---- period bets (FanDuel's real period markets) ----
   expect(

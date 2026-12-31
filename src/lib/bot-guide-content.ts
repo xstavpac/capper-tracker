@@ -5,6 +5,16 @@
 // pins each one against those files, so the guide can't drift from what the endpoint does.
 import type { LineRejectReason, LineReviewReason } from "@/lib/ingest-line-outcome";
 import { API_TOKEN_LEAGUES, API_TOKEN_RATE_PER_MINUTE, API_TOKEN_UI_MAX_ACTIVE } from "@/lib/api-token-ui";
+import { SUPPORTED_PICK_FORMATS } from "@/lib/supported-pick-formats";
+import {
+  CLEANUP_EXAMPLES,
+  DAY_WORDS,
+  LEAGUE_CODES,
+  ODDS_FORMS,
+  OPPONENT_NOTE_EXAMPLE,
+  PERIOD_TOKENS,
+  STAKE_FORMS,
+} from "@/lib/parser-vocabulary";
 
 export const BOT_API_URL = "https://www.bettingview.app/api/v1/picks";
 export const BOT_TOKEN_PREFIX = "bv_live_";
@@ -207,3 +217,78 @@ Rules for "text":
 - Put the league first when a name could mean two teams: "NFL Giants +6.5".
 - Keep any day or date the post gives ("Thursday", "11/27").
 - Split parlays into separate picks. Leave out anything that isn't a pick.`;
+
+// ---- the parser section and the bot instructions, generated -------------------------------------------------------
+// Built from the parser's own lists: SUPPORTED_PICK_FORMATS (every market row, the same list Catalog Import shows) and
+// lib/parser-vocabulary.ts (league codes, period tokens, stakes, odds, days), both pinned to the real parsers by
+// acceptance tests. A market added there shows up here, in the guide and in the copy box, with no edit to this file.
+
+
+
+// Every row the bot may send: supported and coming-soon (imports now, grading next), minus the MLP row (parlays
+// aren't taken through the API). "Asks you" rows are the same
+// markets with a missing league, and "Not yet" rows are listed as things to leave out.
+export const BOT_MARKET_GROUPS = SUPPORTED_PICK_FORMATS.filter((g) => g.title !== "Not yet").map((g) => ({
+  title: g.title,
+  rows: g.rows.filter((r) => (r.status === "supported" || r.status === "coming-soon") && r.check.via !== "catalog-parlay"),
+}));
+export const BOT_NOT_YET = SUPPORTED_PICK_FORMATS.flatMap((g) => g.rows.filter((r) => r.status === "not-yet"));
+
+export const BOT_LINE_RULES: string[] = [
+  "One straight bet per pick, on one line, under 500 characters.",
+  "Order: league code, team or player, the bet, then odds and units. Case and spacing don't matter.",
+  "The capper's name goes in the request's capper field, never inside the pick text.",
+  "Two bets on one line (Bears + Cubs) are rejected: send them as two picks.",
+  "Parlays (any line with MLP) are not taken through the API yet: leave them out.",
+  "Units and odds in brackets are read: (2u), (-132). A period in brackets is kept: (1H).",
+  "Leave out recaps, graded results, promos, links and labels like Play of the Day.",
+];
+
+function buildBotInstructions(): string {
+  const codes = LEAGUE_CODES.map((l) => (l.aliases.length ? `${l.code} (also ${l.aliases.join(", ")})` : l.code)).join(", ");
+  const markets = BOT_MARKET_GROUPS.map(
+    (g) => `${g.title}:\n` + g.rows.map((r) => `- ${r.market}: ${r.examples.join(" | ")}`).join("\n")
+  ).join("\n");
+  const parts = PERIOD_TOKENS.map((p) => `- ${p.part}: ${p.tokens.join(", ")}`).join("\n");
+  const notYet = BOT_NOT_YET.map((r) => r.market).join("; ");
+  return `You turn sports betting posts into BettingView picks.
+
+OUTPUT
+Return JSON only, nothing else:
+{"capper": "<capper name>", "picks": [{"client_id": "<post id>-<n>", "text": "<one pick>"}]}
+- capper: the capper's name. Never put it inside "text".
+- client_id: the post's id, a dash, then the pick's place in the post (1, 2, 3).
+  The same pick always gets the same client_id, so a resend is never a duplicate.
+- A post with no picks: {"capper": "<capper name>", "picks": []}
+
+LINE RULES
+${BOT_LINE_RULES.map((r) => "- " + r).join("\n")}
+
+LEAGUE CODE IN FRONT
+- Leagues: ${codes}. Nothing else is accepted.
+- Add the code for every college team, for a team name two leagues share, and when the post gives only a city.
+- A heading in the post (a line that is only CBB, CFB, NFL...) covers every pick under it: put its code on each pick.
+
+MARKETS, AND HOW TO WRITE EACH
+${markets}
+
+PART OF A GAME (write it after the bet)
+${parts}
+
+ODDS AND UNITS
+- Odds: American odds after the bet, e.g. ${ODDS_FORMS.map((o) => o.example).join(" | ")}. No odds in the post? Leave them out.
+- Units: ${STAKE_FORMS.map((s) => s.example.replace("Yankees ML ", "")).join(", ")}. No units means 1 unit. MAX is 5 units.
+
+DAYS AND GAMES
+- Keep any day or date the post gives: ${DAY_WORDS.join(", ")}.
+- If the post names the opponent or the date, add it in brackets after the bet: ${OPPONENT_NOTE_EXAMPLE}
+
+LEAVE OUT
+- ${notYet}.
+- Anything you'd have to guess: a line, odds, units or a player the post doesn't give.
+
+EXAMPLES
+${CLEANUP_EXAMPLES.map((e) => `- Post: ${e.post}\n  Send: ${e.send === null ? "nothing (" + (e.why ?? "") + ")" : e.send + (e.why ? " (" + e.why + ")" : "")}`).join("\n")}`;
+}
+
+export const BOT_INSTRUCTIONS = buildBotInstructions();

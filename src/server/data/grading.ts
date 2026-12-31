@@ -1312,8 +1312,10 @@ function rowFor<T extends { espnPlayerId: string | null; playerName: string; tea
 // hit) to EXACTLY ONE real ESPN id, that player is on one of this game's two
 // teams, the game is explicitly final with a complete box score, and that id
 // has no row in ANY stat group, the player did not play and the pick PUSHes
-// (same did-not-play policy as NHL, nhl-prop-grading.ts). Anything short of
-// all of that stays PENDING.
+// (same did-not-play policy as NHL, nhl-prop-grading.ts). If that one id IS in
+// the box score, in any group at all (a kick return, a fumble, a coverage
+// tackle), he played: his missing rows are real 0s. Anything short of all of
+// that stays PENDING.
 async function locateNflPlayer(
   playerName: string,
   eventId: string,
@@ -1377,9 +1379,15 @@ async function locateNflPlayer(
 
     const inBox = index.players.find((p) => p.espnPlayerId === rp.externalPlayerId);
     if (inBox) {
-      // Same player, spelled differently than ESPN's displayName. Only usable
-      // if they're in the pool this market grades from.
-      if (!(pool === "passers" ? offense : candidates).includes(inBox)) return notFound();
+      // The roster tied the typed name to exactly this ESPN id, and that id is
+      // in this game's box score - in ANY group. That proves he played, so a
+      // missing row in this market's group is a real 0 (below), never a
+      // "couldn't find". This is the skill player whose only line is a kick
+      // return, a fumble or a special-teams tackle (a blocking TE with zero
+      // catches but one coverage tackle): he's not in the offense pool the
+      // name match above searched, and he used to fall through to the manual
+      // queue here. No defender can reach this branch - the cached roster is
+      // QB/RB/WR/TE only, and the passing markets search its QBs alone.
       player = inBox;
     } else {
       if (!index.teams.includes(rp.team) || !index.explicitlyFinal || !index.isComplete) return notFound();

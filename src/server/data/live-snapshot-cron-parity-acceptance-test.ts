@@ -89,7 +89,7 @@ const isActiveRef = (row: LivePortfolioRow, now: Date) => {
   const since = now.getTime() - new Date(row.gameTimeIso).getTime();
   return since >= 0 && since <= LIVE_WINDOW_MS;
 };
-function legacyPortfolio(rows: LivePortfolioRow[], scoresBySport: ScoresBySport, now: Date): Omit<LivePortfolio, "awaiting" | "movable"> {
+function legacyPortfolio(rows: LivePortfolioRow[], scoresBySport: ScoresBySport, now: Date): Omit<LivePortfolio, "awaiting" | "movable" | "byLeague" | "gamesLive"> {
   let net = 0;
   let risk = 0;
   const counts = { winning: 0, losing: 0, tied: 0, pending: 0, awaitingGrade: 0, settled: 0 };
@@ -331,7 +331,7 @@ const keyColumns = (f: Fixture): BetKeyColumns => ({
   betDetail: f.betDetail,
 });
 const keyString = (k: BetKeyColumns) => JSON.stringify(k);
-const full = (p: Omit<LivePortfolio, "awaiting" | "movable">) => ({ net: p.netUnits, risk: p.unitsAtRisk, roi: p.roiPct, counts: p.counts, inPlay: p.inPlay, record: p.record, perPick: Array.from(p.perPick.entries()) });
+const full = (p: Omit<LivePortfolio, "awaiting" | "movable" | "byLeague" | "gamesLive">) => ({ net: p.netUnits, risk: p.unitsAtRisk, roi: p.roiPct, counts: p.counts, inPlay: p.inPlay, record: p.record, perPick: Array.from(p.perPick.entries()) });
 
 // ---------------------------------------------------------------------------
 // The cron's SQL (writeSnapshots), mirrored operation for operation.
