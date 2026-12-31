@@ -129,7 +129,7 @@ export async function importMlpsForUser(userId: string, items: MlpImportItem[]):
     try {
       const resolved = await Promise.all(
         // leagueCheck off: a leg keeps its parsed league (stored with its own sport, no review path to hold one in).
-        item.legs.map((leg) => resolveGameAndOdds(leg, getOdds, { retryOnMiss: true, altLines: true, buyPropOdds: true, pricing, leagueCheck: false }))
+        item.legs.map((leg) => resolveGameAndOdds(leg, getOdds, { retryOnMiss: true, altLines: true, buyPropOdds: true, pricing, leagueCheck: false, signCheck: false }))
       );
       const missing = resolved.findIndex((r) => !r.resolvable || !r.matched);
       if (missing >= 0) {

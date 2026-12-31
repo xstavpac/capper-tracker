@@ -51,7 +51,9 @@ export function chipTeamName(fullName: string, sportName: string): string {
 
 // Stored as options.game on a game-choice row.
 export type ReviewGameInfo = {
-  issue: "finished" | "far_future" | "opponent";
+  // spread_sign: the game is right but the spread's sign may not be (bulk-import-core.ts holdSpreadSign) - the reason is
+  // the first line of notes.
+  issue: "finished" | "far_future" | "opponent" | "spread_sign";
   // Extra lines under the issue ("Looks like a result post").
   notes: string[];
   // When the pick was received (the row's createdAt for an old row): the candidate window starts on its Eastern day.
@@ -162,7 +164,17 @@ export async function buildGameChoiceOptions(args: {
     choices.push(r.ok ? { ...base, pick: pickRowToStored(r.row) } : { ...base, pick: null, unmatched: r.reason });
   }
 
-  const notes = looksLikeResultPost(item.raw ?? item.description) ? [RESULT_POST_NOTE] : [];
-  const issue = hold.issue === "finished" || (legacy && best.status === "final") ? "finished" : hold.issue === "opponent" ? "opponent" : "far_future";
+  const notes = [
+    ...(hold.issue === "spread_sign" && hold.detail ? [hold.detail] : []),
+    ...(looksLikeResultPost(item.raw ?? item.description) ? [RESULT_POST_NOTE] : []),
+  ];
+  const issue =
+    hold.issue === "finished" || (legacy && best.status === "final")
+      ? "finished"
+      : hold.issue === "opponent"
+      ? "opponent"
+      : hold.issue === "spread_sign"
+      ? "spread_sign"
+      : "far_future";
   return { choices, game: { issue, notes, receivedAt: receivedAt.toISOString(), item, candidates } };
 }

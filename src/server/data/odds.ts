@@ -20,6 +20,7 @@ import { PRICING_BOOKMAKERS_PARAM, SHARP_PRICING_BOOK, pricingBooks } from "@/se
 import { getStoredSchedule, getUpcomingScheduleGames } from "@/server/data/schedule-store";
 import { scheduleWindowKeys } from "@/lib/schedule-store";
 import { MMA_LABEL, MMA_SPORT_KEY, ufcEventsToGames, eventsNeedingFightResults, fightResultsFromFightPage, withFightResults } from "@/lib/ufc-fights";
+import { consensusSpreadPoint } from "@/lib/spread-sign-check";
 
 // Live scores are current-ish data polled every 25s per open /live tab -
 // keep the window tight (env-overridable, clamped 1-300s).
@@ -3542,6 +3543,27 @@ export async function findMarketSpreadLine(
   }
 
   return null;
+}
+
+// The market's spread for one team of a resolved game: the median of every book's main line for it
+// (lib/spread-sign-check.ts consensusSpreadPoint), or null when the game or the market is not listed. Read off the
+// odds the import already loaded (the request loader), for the import's wrong-sign check (bulk-import-core.ts).
+export async function findMarketSpreadConsensus(
+  sportKey: string,
+  game: { homeTeam: string; awayTeam: string; commenceTime: string },
+  side: "home" | "away",
+  getOdds: OddsLoader = getOddsForSport
+): Promise<number | null> {
+  const oddsGame = await resolveOddsGame(sportKey, game, getOdds);
+  if (!oddsGame) return null;
+  const outcomeName = side === "home" ? oddsGame.homeTeam : oddsGame.awayTeam;
+  const points: number[] = [];
+  for (const bookmaker of oddsGame.bookmakers) {
+    const market = bookmaker.markets.find((m) => m.key === "spreads");
+    const outcome = market?.outcomes.find((o) => o.name === outcomeName);
+    if (typeof outcome?.point === "number") points.push(outcome.point);
+  }
+  return consensusSpreadPoint(points);
 }
 
 export async function findMarketTotalLine(
