@@ -127,6 +127,8 @@ const NCAAB_ALIASES: Record<string, string[]> = {
   // FBS, spellings NCAAF_SCHOOLS doesn't carry
   UCF: ["central florida"],
   BYU: ["brigham young"],
+  // The bot's model writes the Hurricanes as "Miami Florida", which otherwise reads as two schools, Miami and Florida.
+  Miami: ["miami florida", "miami fl", "miami fla", "miami (fl)", "miami (fla)"],
   UAB: ["alabama birmingham"],
   // ESPN's mascot is "Blue Hens"; the bot's model writes the full "Fightin' Blue Hens".
   Delaware: ["delaware fightin' blue hens"],
