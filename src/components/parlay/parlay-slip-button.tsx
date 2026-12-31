@@ -1,6 +1,7 @@
 "use client";
 
-// Live's slip control, on the /live league row, left of the Feed / Grid toggle. Off: "Parlay slip · N" turns slip
+// Live's slip control, on the /live league row, left of the Feed / Grid toggle (Feed view, and Grid when no game card
+// shows; Grid's game card has ParlaySlipNavButton below). Off: "Parlay slip · N" turns slip
 // mode on (the checkboxes on every pick card and "Target game" on every game
 // card). On: the slip-mode bar - "N picks · M games targeted", Exit, and
 // "Send to generator →", which turns slip mode off and opens /parlay. The
@@ -50,6 +51,46 @@ export function ParlaySlipButton() {
         {summary}
       </button>
     </div>
+  );
+}
+
+// Grid Live's slip control, in the game card's pinned Prev / Next row beside Next game (the row stays at the top of
+// the screen while the picks scroll, so slip mode is always one tap away). It replaces the league-row button on Grid.
+// Off: a navy pill - blue ticket disc, "Parlay slip", and a blue badge with the slip's pick count when it has any.
+// On: a blue pill - pulsing green dot, "Adding picks", the count in a white badge and an ✕; a tap leaves slip mode.
+// Below 640px the words drop and the pill is icon (or dot) + count, so the row still fits Prev, the counter and Next.
+// Exit / Send to generator stay in ParlaySlipActionBar, unchanged.
+const NAV_SLIP =
+  "inline-flex min-h-11 flex-none items-center gap-2 whitespace-nowrap rounded-full text-[13.5px] font-semibold leading-none text-white transition motion-safe:hover:-translate-y-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 focus-visible:ring-offset-2 ";
+const NAV_SLIP_OFF =
+  "py-1.5 pl-1.5 pr-2 bg-[linear-gradient(180deg,#1b2f5e,#0b1838)] shadow-[0_6px_16px_rgba(11,24,56,.28),inset_0_1px_0_rgba(255,255,255,.18)] dark:bg-[linear-gradient(180deg,#2a4377,#1b2f5e)] dark:shadow-[0_6px_16px_rgba(0,0,0,.35),inset_0_1px_0_rgba(255,255,255,.18)] ";
+const NAV_SLIP_ON =
+  "px-3 bg-[linear-gradient(180deg,#3b82f6,#1d4ed8)] shadow-[0_6px_16px_rgba(37,99,235,.3),inset_0_1px_0_rgba(255,255,255,.35)] sm:px-3.5 ";
+const NAV_BADGE = "inline-flex h-6 min-w-6 items-center justify-center rounded-full px-[7px] text-xs font-bold leading-none ";
+
+export function ParlaySlipNavButton() {
+  const { slipSize, slipMode, enterSlipMode, exitSlipMode } = useParlayPool();
+  const picks = slipSize + " pick" + (slipSize === 1 ? "" : "s");
+
+  if (!slipMode) {
+    return (
+      <button type="button" onClick={enterSlipMode} aria-label={"Parlay slip" + (slipSize > 0 ? ", " + picks : "") + ". Turn on slip mode"} className={NAV_SLIP + NAV_SLIP_OFF}>
+        <span aria-hidden="true" className="flex h-8 w-8 flex-none items-center justify-center rounded-full bg-[linear-gradient(180deg,#3b82f6,#1d4ed8)] shadow-[inset_0_1px_0_rgba(255,255,255,.35)]">
+          <TicketIcon className="h-[15px] w-[15px] stroke-[2.2]" />
+        </span>
+        <span aria-hidden="true" className="max-sm:hidden">Parlay slip</span>
+        {slipSize > 0 && <span aria-hidden="true" className={NAV_BADGE + "bg-[#3b82f6] text-white"}>{slipSize}</span>}
+      </button>
+    );
+  }
+
+  return (
+    <button type="button" onClick={exitSlipMode} aria-pressed="true" aria-label={"Slip mode on, " + picks + ". Tap to turn off"} className={NAV_SLIP + NAV_SLIP_ON}>
+      <span aria-hidden="true" className="h-2 w-2 flex-none rounded-full bg-[#4ade80] shadow-[0_0_0_3px_rgba(74,222,128,.3)] motion-safe:animate-pulse" />
+      <span aria-hidden="true" className="max-sm:hidden">Adding picks</span>
+      <span aria-hidden="true" className={NAV_BADGE + "bg-white text-[#1d4ed8]"}>{slipSize}</span>
+      <span aria-hidden="true" className="text-xs opacity-70">✕</span>
+    </button>
   );
 }
 

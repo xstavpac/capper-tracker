@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 // Prev / Next game row at the top of Grid Live's game detail card. Pinned to the top of the viewport
 // while the (possibly very tall) card scrolls under it. The site header and Slate Bar are NOT fixed in
@@ -29,12 +29,15 @@ export function GameNavRow({
   total,
   onPrev,
   onNext,
+  slip,
 }: {
   // 0-based position of the selected game in the Games list, and the list's length.
   index: number;
   total: number;
   onPrev: () => void;
   onNext: () => void;
+  // The Parlay slip control (ParlaySlipNavButton), drawn just left of Next game; absent = none.
+  slip?: ReactNode;
 }) {
   const sentinelRef = useRef<HTMLDivElement>(null);
   const [stuck, setStuck] = useState(false);
@@ -76,6 +79,8 @@ export function GameNavRow({
           <span className="max-[359px]:hidden">Game {index + 1} of {total}</span>
           <span className="min-[360px]:hidden" aria-label={"Game " + (index + 1) + " of " + total}>{index + 1}/{total}</span>
         </span>
+        <div className="flex shrink-0 items-center gap-2">
+        {slip}
         <button
           type="button"
           onClick={onNext}
@@ -85,6 +90,7 @@ export function GameNavRow({
           Next game
           <Chevron dir="right" />
         </button>
+        </div>
       </div>
     </>
   );
