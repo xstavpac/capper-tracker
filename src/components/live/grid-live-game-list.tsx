@@ -19,6 +19,7 @@ import { TargetGameCheckbox } from "@/components/parlay/target-game-checkbox";
 import { PicksCountPill } from "@/components/live/picks-count-pill";
 import { tileOdds } from "@/lib/grid-tile-odds";
 import { FinalGamesList, FinalsToggle, type FinalGameEntry } from "@/components/live/final-games-list";
+import { ResultsMeter } from "@/components/live/results-meter";
 
 // The compact, one-row-per-game list Grid Live shows instead of Feed
 // Live's full accordion cards. Deliberately minimal - just enough to
@@ -38,6 +39,7 @@ import { FinalGamesList, FinalsToggle, type FinalGameEntry } from "@/components/
 export function GridLiveGameList({
   sortedGames,
   finals,
+  meterFinals,
   hiddenCount,
   matchedPicksByGame,
   activeSport,
@@ -49,6 +51,8 @@ export function GridLiveGameList({
   sortedGames: { game: OddsGame; gameIndex: number; score: ScoreGame | undefined }[];
   // Today's finished games (todaysFinalGames), behind the header's Finals chip; [] hides the chip.
   finals: FinalGameEntry[];
+  // Today's finished games whatever the ?status= filter, for the results meter under the header.
+  meterFinals: FinalGameEntry[];
   // Games the default today-and-live scope hides (the "See more" button's count; 0 = no button).
   hiddenCount: number;
   matchedPicksByGame: ExpanderPick[][];
@@ -90,6 +94,7 @@ export function GridLiveGameList({
         )}
       </div>
       <div className="space-y-2">
+      <ResultsMeter finals={meterFinals} activeSport={activeSport} />
       {finalsOpen && finals.length > 0 && <FinalGamesList finals={finals} matchedPicksByGame={matchedPicksByGame} activeSport={activeSport} />}
       {sortedGames.length === 0 && (
         <p className="px-1 py-3 text-center text-[13px] font-medium text-muted-foreground">No more games right now.</p>

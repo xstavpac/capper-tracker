@@ -165,10 +165,9 @@ export function GridLiveBoard({
   const sortedGameIds = useMemo(() => sortedGames.map(({ game }) => game.id), [sortedGames]);
   // Today's Finals for the list's Finals chip - the same games and scores, so no new read. None under
   // a ?status= filter, which asks for live or not-started games only.
-  const finals = useMemo(
-    () => (statusFilter ? [] : todaysFinalGames(gamesWithScores, easternDateKey(new Date()))),
-    [gamesWithScores, statusFilter]
-  );
+  // The results meter counts them whatever the filter: it is on screen at all times.
+  const todaysFinals = useMemo(() => todaysFinalGames(gamesWithScores, easternDateKey(new Date())), [gamesWithScores]);
+  const finals = statusFilter ? [] : todaysFinals;
 
   const isHiddenLater = (gameId: string) => !showAll && needsExpandToShow(gamesWithScores, easternDateKey(new Date()), gameId);
 
@@ -282,6 +281,7 @@ export function GridLiveBoard({
       <GridLiveGameList
         sortedGames={sortedGames}
         finals={finals}
+        meterFinals={todaysFinals}
         hiddenCount={hiddenCount}
         matchedPicksByGame={matchedPicksByGame}
         activeSport={activeSport}
