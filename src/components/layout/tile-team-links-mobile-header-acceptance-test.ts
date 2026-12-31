@@ -141,6 +141,7 @@ async function main() {
   const list = await mount(
     h(GridLiveGameList, {
       sortedGames: [{ game: { id: "g1", homeTeam: "Indiana Pacers", awayTeam: "Miami Heat", commenceTime: FUTURE, bookmakers: [] } as never, gameIndex: 0, score: undefined }],
+      finals: [],
       hiddenCount: 0,
       matchedPicksByGame: [PICKS.slice(0, 1)],
       activeSport: "basketball_nba",

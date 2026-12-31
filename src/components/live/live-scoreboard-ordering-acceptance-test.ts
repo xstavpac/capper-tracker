@@ -9,7 +9,7 @@
 //   npx tsx src/components/live/live-scoreboard-ordering-acceptance-test.ts
 //
 // Exits non-zero if any assertion fails.
-import { orderBoardGames, slateCutoffKey } from "./live-scoreboard-ordering";
+import { orderBoardGames, slateCutoffKey, todaysFinalGames } from "./live-scoreboard-ordering";
 
 let failures = 0;
 function expect(label: string, actual: unknown, expected: unknown) {
@@ -180,4 +180,17 @@ const ids = (rows: { id: string }[]) => rows.map((r) => r.id);
 }
 
 console.log(`\n${failures === 0 ? "ALL PASS" : failures + " FAILURE(S)"}`);
+// ---- todaysFinalGames: the Finals chip's list ----
+
+{
+  const board = [
+    g("final-4pm", "2026-08-29T16:00:00-04:00", "final"),
+    g("live-541pm", "2026-08-29T17:41:00-04:00", "live"),
+    g("final-1pm", "2026-08-29T13:00:00-04:00", "final"),
+    g("final-yesterday", "2026-08-28T22:00:00-04:00", "final"),
+    g("upcoming-7pm", "2026-08-29T19:00:00-04:00"),
+  ];
+  expect("todaysFinalGames: only today's Finals, earliest first", ids(todaysFinalGames(board, TODAY)), ["final-1pm", "final-4pm"]);
+}
+
 if (failures > 0) process.exit(1);
