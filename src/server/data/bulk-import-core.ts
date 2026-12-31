@@ -34,7 +34,7 @@ import { decideLeague, leagueCodeIn, lineFit, lineMatchesExactly, type LeagueCan
 import { leagueCounterpart } from "@/lib/league-counterpart";
 import { decideNamesake, namesakeFit, namesakeSchools, renameSchoolInText, type NamesakeCandidate } from "@/lib/namesake-schools";
 import { slashOpponentMismatch } from "@/lib/slash-matchup";
-import { flipSpreadSignInText, signDoubtNote, signSlipNote, spreadSignVerdict } from "@/lib/spread-sign-check";
+import { flipSpreadSignInText, signDoubtNote, signSlipNote, spreadSignVerdict, textNamesTeam } from "@/lib/spread-sign-check";
 import type { AmbiguousOption } from "@/lib/parse-catalog";
 import { namedPickDay, tokenRequestDay, type LineRejectReason, type TokenDayRule } from "@/lib/ingest-line-outcome";
 import { resolvePropPoint, isNflOddsPropMarket } from "@/server/data/nfl-prop-odds";
@@ -812,14 +812,17 @@ async function resolveInLeague(
         if (postedLine !== null && market !== null) {
           const verdict = spreadSignVerdict(postedLine, market);
           const fixed = verdict.kind === "slip" ? flipSpreadSignInText(item.description) : null;
-          if (verdict.kind === "slip" && fixed !== null && importLine("SPREAD", fixed) === verdict.corrected) {
+          // Corrected only when the text names the matched team: if the import matched the other side, the flip would
+          // only move the error, so that line is treated as unclear instead.
+          const namesTeam = textNamesTeam(item.description, team);
+          if (verdict.kind === "slip" && namesTeam && fixed !== null && importLine("SPREAD", fixed) === verdict.corrected) {
             signFix = { description: fixed, note: signSlipNote(team, postedLine, verdict.corrected, market) };
             item = { ...item, description: fixed };
             console.log(
               "[spread-sign] corrected",
               JSON.stringify({ sport: item.sportName, posted: postedLine, corrected: verdict.corrected, market, team, raw: postedItem.raw ?? postedItem.description })
             );
-          } else if (verdict.kind === "doubt") {
+          } else if (verdict.kind !== "ok") {
             signVerdictDoubtOut = { posted: postedLine, market, team };
           }
         }

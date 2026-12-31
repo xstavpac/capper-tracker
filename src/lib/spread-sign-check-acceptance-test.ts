@@ -8,6 +8,7 @@ import {
   signDoubtNote,
   signSlipNote,
   spreadSignVerdict,
+  textNamesTeam,
 } from "./spread-sign-check";
 
 let failures = 0;
@@ -43,6 +44,13 @@ expect("median, odd count", consensusSpreadPoint([-36.5, -35.5, -36.5]), -36.5);
 expect("median, even count", consensusSpreadPoint([-35.5, -36.5]), -36);
 expect("one odd book does not decide it", consensusSpreadPoint([-36.5, -36.5, -36.5, 36.5]), -36.5);
 expect("no books", consensusSpreadPoint([]), null);
+
+// ---- the text names the matched team ----
+expect("A&M named", textNamesTeam("Texas A&M Aggies +34.5", "Texas A&M Aggies"), true);
+expect("North Texas named by school", textNamesTeam("North Texas +12.5", "North Texas Mean Green"), true);
+expect("mascot alone names it", textNamesTeam("Aggies -34.5", "Texas A&M Aggies"), true);
+expect("LMU text does not name Wyoming (wrong side matched)", textNamesTeam("Loyola Marymount +7.5", "Wyoming Cowboys"), false);
+expect("a shared word alone does not count", textNamesTeam("South Dakota +7", "South Alabama Jaguars"), false);
 
 // ---- text ----
 expect("flip +", flipSpreadSignInText("Texas A&M Aggies +34.5"), "Texas A&M Aggies -34.5");

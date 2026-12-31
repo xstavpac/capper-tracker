@@ -41,6 +41,17 @@ export function spreadSignVerdict(posted: number, market: number): SpreadSignVer
   return { kind: "ok" };
 }
 
+// Does the bet text name this team at all? A guard on the correction: the check compares the text's number with the
+// market's number for the side the import matched, so when that side is wrong (the line names another team) a flip
+// would only move the error. A whole word of the team's name counts (school or mascot), apart from words many schools
+// share. "North Texas +12.5" names "North Texas Mean Green"; "Loyola Marymount +7.5" does not name "Wyoming Cowboys".
+const SHARED_NAME_WORDS = new Set(["state", "university", "college", "the", "of", "st", "saint", "city", "north", "south", "east", "west", "central"]);
+export function textNamesTeam(text: string, team: string): boolean {
+  const words = (s: string) => s.toLowerCase().replace(/[^a-z0-9&']+/g, " ").trim().split(" ").filter(Boolean);
+  const inText = new Set(words(text));
+  return words(team).some((w) => w.length >= 3 && !SHARED_NAME_WORDS.has(w) && inText.has(w));
+}
+
 // The market's number for one team: the median of every book's main line, so one book hanging an odd number does not
 // decide it. null when no book lists the team.
 export function consensusSpreadPoint(points: number[]): number | null {
