@@ -515,6 +515,9 @@ export async function runCatalogImportForUser(
           realTimeIngest: hooks.realTimeIngest === true,
           // Nobody is watching this import: a game days away is never saved without a person's yes.
           holdFarFuture: true,
+          // Nobody is watching: a spread on the wrong side of the market's number that is not clearly a lost sign waits
+          // for a person (bulk-import-core.ts holdSpreadSign). A clear lost sign is corrected, here as in the paste.
+          holdSpreadSign: true,
           onFarFutureHeld: (i, row, hold) => ask({ type: "FAR_FUTURE_GAME", pick: toImportPicks[i], row, hold }),
           // The line did not settle which league's game it is on: the same team question as a shared name at parse.
           onLeagueHeld: (i, hold) =>

@@ -14,6 +14,7 @@ import {
   resolveGameForTeams,
   findMarketPricePoint,
   findMarketSpreadLine,
+  findMarketSpreadConsensus,
   findMarketTotalLine,
   findFavoredSide,
   createRequestOddsLoader,
@@ -33,6 +34,7 @@ import { decideLeague, leagueCodeIn, lineFit, lineMatchesExactly, type LeagueCan
 import { leagueCounterpart } from "@/lib/league-counterpart";
 import { decideNamesake, namesakeFit, namesakeSchools, renameSchoolInText, type NamesakeCandidate } from "@/lib/namesake-schools";
 import { slashOpponentMismatch } from "@/lib/slash-matchup";
+import { flipSpreadSignInText, signDoubtNote, signSlipNote, spreadSignVerdict } from "@/lib/spread-sign-check";
 import type { AmbiguousOption } from "@/lib/parse-catalog";
 import { namedPickDay, tokenRequestDay, type LineRejectReason, type TokenDayRule } from "@/lib/ingest-line-outcome";
 import { resolvePropPoint, isNflOddsPropMarket } from "@/server/data/nfl-prop-odds";
@@ -397,7 +399,13 @@ export async function resolveGameAndOdds(
   }
   return {
     ...r,
-    league: { sportName: effective.sportName, teamNicknames: effective.teamNicknames, ...(effective.description !== item.description ? { description: effective.description } : {}) },
+    // description: the bet text the row stores when it is not the item's own - a namesake rename, or the wrong-sign
+    // check's corrected spread (r.signFix), which is what the pick was priced at.
+    league: {
+      sportName: effective.sportName,
+      teamNicknames: effective.teamNicknames,
+      ...((r.signFix?.description ?? effective.description) !== item.description ? { description: r.signFix?.description ?? effective.description } : {}),
+    },
     leagueHold,
     opponentHold,
   };
@@ -545,12 +553,15 @@ type ResolveOptions = {
   realTimeIngest?: boolean;
   dayRule?: TokenDayRule;
   forceGame?: ScoreGame;
+  // The wrong-sign check on a full-game spread (lib/spread-sign-check.ts). Default on; off for a parlay leg (bulk-picks
+  // resolveLegAndOdds, mlp-import), whose written number is a label the leg path re-reads from the market itself.
+  signCheck?: boolean;
 };
 type GameResolution = Awaited<ReturnType<typeof resolveInLeague>>;
 
 // resolveGameAndOdds for the item's own league: matching and pricing, no league check.
 async function resolveInLeague(
-  item: ResolvableItem,
+  postedItem: ResolvableItem,
   getOdds: OddsLoader,
   {
     retryOnMiss = true,
@@ -560,6 +571,7 @@ async function resolveInLeague(
     realTimeIngest = false,
     dayRule,
     forceGame,
+    signCheck = true,
   }: ResolveOptions = {}
 ): Promise<{
   homeTeam: string;
@@ -620,7 +632,20 @@ async function resolveInLeague(
   // import already loaded, only with a pricing loader, a matched game that has not started and a real (not DEFAULTED)
   // price. Empty otherwise. Spread into the pick row; lib/ev-stamp.ts turns it into EV columns at insert.
   ev: EvImportFields;
+  // The wrong-sign check (lib/spread-sign-check.ts), for a full-game spread on a game not yet started whose team the
+  // market lists. signFix: the sign was lost - `description` is the bet text with it flipped (what was priced and what
+  // the row stores) and `note` goes on Pick.notes. signDoubt: an opposite sign that is not clearly a slip, on a line
+  // with no real price - the unattended import holds it for review (importPicksForUser holdSpreadSign). Both null
+  // everywhere else.
+  signFix: { description: string; note: string } | null;
+  signDoubt: { note: string } | null;
 }> {
+  // The item as resolved: the posted one, or - after the wrong-sign check corrects a lost sign - the same item with its
+  // spread flipped, so everything below prices and stamps the corrected line.
+  let item = postedItem;
+  let signFix: { description: string; note: string } | null = null;
+  let signDoubt: { note: string } | null = null;
+  let signVerdictDoubtOut: { posted: number; market: number; team: string } | null = null;
   let homeTeam = item.description;
   let awayTeam = "-";
   let gameTime = new Date();
@@ -763,6 +788,41 @@ async function resolveInLeague(
         // sign. One getOddsForSport read, memoized within the request (and
         // already triggered above for any no-explicit-odds pick in the batch).
         mlFavoredSide = await findFavoredSide(liveSportKey, game, getOdds);
+      }
+
+      // Wrong-sign check (lib/spread-sign-check.ts): a full-game spread on a game not yet started, against the market's
+      // number for the same team off the odds this request already loaded (getOdds - the snapshot game matching read;
+      // no paid call, no new read). A lost sign is corrected before pricing, so the pick is priced and filed at the
+      // capper's real number; an unclear one is remembered and decided after pricing (signDoubt below).
+      if (
+        signCheck &&
+        item.betType === "SPREAD" &&
+        item.period === "FULL_GAME" &&
+        (pickedSide === "HOME" || pickedSide === "AWAY") &&
+        !enteredLive &&
+        gameTime.getTime() > importedAt.getTime() &&
+        liveSportKey !== MMA_SPORT_KEY
+      ) {
+        const postedLine = importLine("SPREAD", item.description);
+        const team = pickedSide === "HOME" ? game.homeTeam : game.awayTeam;
+        const market =
+          postedLine !== null && postedLine !== 0
+            ? await findMarketSpreadConsensus(liveSportKey, game, pickedSide === "HOME" ? "home" : "away", getOdds)
+            : null;
+        if (postedLine !== null && market !== null) {
+          const verdict = spreadSignVerdict(postedLine, market);
+          const fixed = verdict.kind === "slip" ? flipSpreadSignInText(item.description) : null;
+          if (verdict.kind === "slip" && fixed !== null && importLine("SPREAD", fixed) === verdict.corrected) {
+            signFix = { description: fixed, note: signSlipNote(team, postedLine, verdict.corrected, market) };
+            item = { ...item, description: fixed };
+            console.log(
+              "[spread-sign] corrected",
+              JSON.stringify({ sport: item.sportName, posted: postedLine, corrected: verdict.corrected, market, team, raw: postedItem.raw ?? postedItem.description })
+            );
+          } else if (verdict.kind === "doubt") {
+            signVerdictDoubtOut = { posted: postedLine, market, team };
+          }
+        }
       }
 
       // Every feed price lookup below: only for a line with no price of its own.
@@ -1000,6 +1060,12 @@ async function resolveInLeague(
   }
 
   const { odds, oddsSource } = resolvePickPrice(item, feedPrice);
+  // An opposite-sign line the books do not hang at all (no market price, main or alternate, and none stated): a person
+  // looks before it is logged. A line with a real price is a number the books offer, and is left as posted.
+  if (signVerdictDoubtOut && oddsSource === "DEFAULTED") {
+    signDoubt = { note: signDoubtNote(signVerdictDoubtOut.team, signVerdictDoubtOut.posted, signVerdictDoubtOut.market) };
+    console.log("[spread-sign] doubt", JSON.stringify({ sport: item.sportName, ...signVerdictDoubtOut, raw: postedItem.raw ?? postedItem.description }));
+  }
 
   // When the data that priced a MARKET pick was read. A game line carries its event's own time; an alternate line, an
   // on-demand prop or event market carries the time it was bought (pricedProp); a price read off a prop cache merged
@@ -1064,6 +1130,8 @@ async function resolveInLeague(
     matchedGame,
     enteredLive,
     farFuture: matched && isFarFutureGame(item.sportName, gameTime, importedAt),
+    signFix,
+    signDoubt,
   };
 }
 
@@ -1424,9 +1492,14 @@ export async function importPicksForUser(
   // With holdFarFuture, a pick the league check held (leagueHold) is listed in leagueHeld and given to onLeagueHeld, and
   // a slash matchup whose written opponent is not the matched game's (opponentHold) is held like a far-future pick, with
   // hold.issue "opponent". confirmFarFuture lets either through.
+  // holdSpreadSign (the unattended ingest only - catalog-import-orchestrator): a full-game spread whose sign is the
+  // opposite of the market's and not clearly a lost sign, on a line with no real price (resolveGameAndOdds' signDoubt),
+  // is held like a far-future pick, with hold.issue "spread_sign" and the reason in hold.detail. confirmFarFuture lets it
+  // through. Left off (the manual paste), it is saved as posted, as before. A clear lost sign is corrected on every path.
   {
     realTimeIngest = false,
     holdFarFuture = false,
+    holdSpreadSign = false,
     onFarFutureHeld,
     onLeagueHeld,
     dayRule,
@@ -1436,6 +1509,7 @@ export async function importPicksForUser(
   }: {
     realTimeIngest?: boolean;
     holdFarFuture?: boolean;
+    holdSpreadSign?: boolean;
     onFarFutureHeld?: (itemIndex: number, row: DedupPickRow, hold: GameHold) => void;
     onLeagueHeld?: (itemIndex: number, hold: LeagueHold) => void;
     dayRule?: TokenDayRule;
@@ -1555,6 +1629,8 @@ export async function importPicksForUser(
         matchedGame,
         enteredLive,
         farFuture,
+        signFix,
+        signDoubt,
       } = outcome.resolved;
       // The line did not settle which league's game it is on (league-line-fit.ts): a person chooses. Before the
       // no-game refusal below - the league the pick was read as may have no game at all.
@@ -1650,6 +1726,8 @@ export async function importPicksForUser(
         ...(enteredLive ? { enteredLive: true } : {}),
         // The capper called it a MAX play (Pick.maxStake): its own Record by stake tile, apart from plain 5u picks.
         ...(isMaxStake(item.raw) ? { maxStake: true } : {}),
+        // The wrong-sign check flipped this spread (item.description is already the corrected text): say so on the pick.
+        ...(signFix ? { notes: signFix.note } : {}),
         overrideDuplicate: item.overrideDuplicate === true,
         raw: item.raw,
       };
@@ -1665,6 +1743,14 @@ export async function importPicksForUser(
         farFutureHeld.push(item.capperName + " - " + item.description + ": the opponent written is not " + (pickedSide === "HOME" ? awayTeam : pickedSide === "AWAY" ? homeTeam : awayTeam + " @ " + homeTeam));
         farFutureHeldIndexes.push(i);
         onFarFutureHeld?.(i, row, { issue: "opponent", nickname: canonicalNicknames(item)[0] ?? null, matchedGameId: matchedGame?.id ?? null });
+        continue;
+      }
+      // A spread on the other side of the market's number that is not clearly a lost sign, with no real price at its
+      // line: a person looks before it is logged.
+      if (holdSpreadSign && signDoubt && item.confirmFarFuture !== true) {
+        farFutureHeld.push(item.capperName + " - " + item.description + ": " + signDoubt.note);
+        farFutureHeldIndexes.push(i);
+        onFarFutureHeld?.(i, row, { issue: "spread_sign", nickname: canonicalNicknames(item)[0] ?? null, matchedGameId: matchedGame?.id ?? null, detail: signDoubt.note });
         continue;
       }
       // A game days away is more often the wrong game than an advance post: not saved without the user's yes.
@@ -1837,7 +1923,8 @@ export type PickRowResolution = { ok: true; row: DedupPickRow } | { ok: false; r
 // nickname: the team whose games the row lists (canonical, as lookupGame takes it); matchedGameId: the feed id of the
 // game the held row was matched to (the row's best match).
 //   opponent:   a slash matchup ("Angels/Orioles") matched a game against a team other than the one written.
-export type GameHold = { issue: "finished" | "far_future" | "opponent"; nickname: string | null; matchedGameId: string | null };
+// detail: the reason line shown on the review row, for a "spread_sign" hold (lib/spread-sign-check.ts signDoubtNote).
+export type GameHold = { issue: "finished" | "far_future" | "opponent" | "spread_sign"; nickname: string | null; matchedGameId: string | null; detail?: string };
 
 // The item's team nicknames as matching uses them (curated aliases translated, duplicates dropped).
 export function canonicalNicknames(item: Pick<BulkImportItem, "teamNicknames">): string[] {
@@ -1853,7 +1940,8 @@ export function createPickRowResolver(
 ): PickRowResolver {
   const getOdds = createRequestOddsLoader();
   const pricing = createPricingOddsLoader(getOdds);
-  const resolveRow = async (item: BulkImportItem, forceGame?: ScoreGame): Promise<PickRowResolution> => {
+  const resolveRow = async (postedItem: BulkImportItem, forceGame?: ScoreGame): Promise<PickRowResolution> => {
+    let item = postedItem;
     try {
       if (!item.capperName.trim()) return { ok: false, reason: "Capper name is required." };
       const r = await resolveGameAndOdds(item, getOdds, {
@@ -1872,6 +1960,8 @@ export function createPickRowResolver(
         };
       }
       if (isInvalidOdds(r.odds)) return { ok: false, reason: "Odds must be a valid non-zero number (resolved " + r.odds + ")" };
+      // The bet text the pick was priced at: the wrong-sign check's corrected spread when it flipped one.
+      if (r.signFix) item = { ...item, description: r.signFix.description };
       const extractedLine = importLine(item.betType, item.description);
       if (item.betType === "TOTAL" && extractedLine === null && item.inferredLine === undefined) {
         return { ok: false, reason: "TOTAL with no number and no confirmed inferred line" };
@@ -1904,6 +1994,7 @@ export function createPickRowResolver(
           gameNumber: r.resolvedGameNumber,
           ...(r.enteredLive ? { enteredLive: true } : {}),
           ...(isMaxStake(item.raw) ? { maxStake: true } : {}),
+          ...(r.signFix ? { notes: r.signFix.note } : {}),
           overrideDuplicate: false,
           raw: item.raw,
         },
