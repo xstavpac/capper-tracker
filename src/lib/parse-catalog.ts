@@ -1001,6 +1001,8 @@ const NCAAF_SCHOOLS: [string, string][] = [
   ["kentucky", "kentucky wildcats"],
   ["lsu", "lsu tigers"],
   ["ole miss", "ole miss rebels"],
+  // "Mississippi Rebels" (the Telegram bot's spelling) is Ole Miss. Bare "Mississippi" stays unresolved: it is also Mississippi State.
+  ["mississippi rebels", "ole miss rebels"],
   ["mississippi state", "mississippi state bulldogs"],
   ["missouri", "missouri tigers"], ["mizzou", "missouri tigers"],
   ["oklahoma", "oklahoma sooners"],
@@ -1052,7 +1054,7 @@ const NCAAF_SCHOOLS: [string, string][] = [
   ["florida state", "florida state seminoles"],
   ["louisville", "louisville cardinals"],
   ["pittsburgh", "pittsburgh panthers"], ["pitt", "pittsburgh panthers"],
-  ["smu", "smu mustangs"],
+  ["smu", "smu mustangs"], ["southern methodist", "smu mustangs"],
   ["north carolina", "north carolina tar heels"], ["unc", "north carolina tar heels"],
   ["duke", "duke blue devils"],
   ["virginia tech", "virginia tech hokies"],

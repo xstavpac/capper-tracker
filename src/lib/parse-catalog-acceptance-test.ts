@@ -434,7 +434,9 @@ function main() {
     // 183 -> 187: "ut san antonio"/"ut-san antonio"/"texas-san antonio"/"texas san antonio" for UTSA (the UT San Antonio
     // lines saved on the NBA Spurs - league-line-fit-acceptance-test.ts).
     // 187 -> 188: "central florida" for UCF (2026-12-19, "cbb Central Florida Knights +3" matched no school).
-    check("NCAAF list: 188 keys (138 FBS schools + capper-shorthand aliases + FCS money-game opponents)", keys.length, 188);
+    // 188 -> 190: "mississippi rebels" for Ole Miss and "southern methodist" for SMU (2026-12-31, the Telegram bot's
+    // "ncaaf Mississippi Rebels -4" and "ncaaf Southern Methodist Mustangs +7.5 1H" matched no school).
+    check("NCAAF list: 190 keys (138 FBS schools + capper-shorthand aliases + FCS money-game opponents)", keys.length, 190);
     check("NCAAF list: no duplicate keys", new Set(keys).size, keys.length);
 
     // (a) Every key resolves to NCAAF from realistic capper text (the key +
