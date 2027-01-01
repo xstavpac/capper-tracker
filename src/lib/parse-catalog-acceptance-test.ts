@@ -436,7 +436,8 @@ function main() {
     // 187 -> 188: "central florida" for UCF (2026-12-19, "cbb Central Florida Knights +3" matched no school).
     // 188 -> 190: "mississippi rebels" for Ole Miss and "southern methodist" for SMU (2026-12-31, the Telegram bot's
     // "ncaaf Mississippi Rebels -4" and "ncaaf Southern Methodist Mustangs +7.5 1H" matched no school).
-    check("NCAAF list: 190 keys (138 FBS schools + capper-shorthand aliases + FCS money-game opponents)", keys.length, 190);
+    // 190 -> 197: "miami florida" and six close spellings for the Hurricanes (2026-12-30, the Telegram bot's "ncaaf Miami Florida +1.5" read as Miami plus Florida).
+    check("NCAAF list: 197 keys (138 FBS schools + capper-shorthand aliases + FCS money-game opponents)", keys.length, 197);
     check("NCAAF list: no duplicate keys", new Set(keys).size, keys.length);
 
     // (a) Every key resolves to NCAAF from realistic capper text (the key +

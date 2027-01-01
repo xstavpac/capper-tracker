@@ -127,6 +127,8 @@ const NCAAB_ALIASES: Record<string, string[]> = {
   // FBS, spellings NCAAF_SCHOOLS doesn't carry
   UCF: ["central florida"],
   BYU: ["brigham young"],
+  // The bot's model writes the Hurricanes as "Miami Florida", which otherwise reads as two schools, Miami and Florida.
+  Miami: ["miami florida", "miami fl", "miami fla", "miami (fl)", "miami (fla)"],
   // The bot's model writes Ole Miss by its formal state name, "Mississippi Rebels". Bare "Mississippi" stays a question
   // (Ole Miss or Mississippi State); only the Rebels mascot settles it.
   "Ole Miss": ["mississippi rebels"],

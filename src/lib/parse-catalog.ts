@@ -1051,6 +1051,8 @@ const NCAAF_SCHOOLS: [string, string][] = [
   // ACC
   ["clemson", "clemson tigers"],
   ["miami", "miami hurricanes"],
+  // "Miami Florida" (the Telegram bot's spelling) is the Hurricanes, not Miami plus the Gators.
+  ["miami florida", "miami hurricanes"], ["miami fl", "miami hurricanes"], ["miami fla", "miami hurricanes"], ["miami (fl)", "miami hurricanes"], ["miami (fla)", "miami hurricanes"], ["miami, fl", "miami hurricanes"], ["miami, fla", "miami hurricanes"],
   ["florida state", "florida state seminoles"],
   ["louisville", "louisville cardinals"],
   ["pittsburgh", "pittsburgh panthers"], ["pitt", "pittsburgh panthers"],
