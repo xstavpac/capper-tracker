@@ -22,6 +22,8 @@ export const SWAP_EMPTY: Record<SwapTabKey, string> = {
   OTHER_GAMES: "No qualifying picks on games outside your parlay.",
 };
 export const OTHER_GAMES_NOTE = "Not in your parlay · clears your win-rate bar";
+// A Hedge row's Middle tag: "Middle · Ole Miss by 1–6" (swap-relation.ts SwapRelationResult.middle).
+export const middleTagText = (window: string) => `Middle · ${window}`;
 // The Hedge tab's book row: never a capper pick. It sits in its own section at the bottom of the Hedge tab, after
 // "Clears your gate" and "Below your gate", collapsed until tapped open (it is not a vetted pick, so choosing it takes
 // a deliberate tap), and never counted in the tab's count. A row with a price can be swapped in (a MARKET leg), one

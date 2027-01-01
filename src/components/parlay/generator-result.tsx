@@ -78,6 +78,7 @@ import {
   tabCount,
   tabRows,
   winTier,
+  middleTagText,
   type PriceView,
   type WinTier,
 } from "@/lib/parlay/swap-modal";
@@ -324,6 +325,18 @@ function SwapOverlay() {
   );
 }
 
+// A Hedge row that middles the leg: "Middle · Ole Miss by 1–6" (where both bets win), in place of the note line.
+function MiddleTag({ window }: { window: string }) {
+  return (
+    <span data-middle-tag className="inline-flex max-w-full items-center gap-1 rounded-full bg-[#DCFCE7] px-2.5 py-1 text-[12px] font-bold leading-4 text-[#166534] [overflow-wrap:anywhere] dark:bg-[#4ADE80]/15 dark:text-[#4ADE80]">
+      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true" className="shrink-0">
+        <path d="M2 8h12M5 5l-3 3 3 3M11 5l3 3-3 3" />
+      </svg>
+      {middleTagText(window)}
+    </span>
+  );
+}
+
 // The tab colours: Primary blue, Hedge orange, Partial coverage green, Other games violet.
 const TAB_ON: Record<SwapTabKey, string> = {
   PRIMARY: "border-brand-600 bg-brand-600 text-white dark:border-brand-500 dark:bg-brand-500",
@@ -498,8 +511,15 @@ export function SwapModal({
               {o.pick.capperName}
               {capperLine(o.pick)}
             </p>
-            <ExposureTags bet={boardBet(o.pick)} siblings={siblings} tab={tab === "HEDGE" ? "HEDGED" : tab === "PARTIAL" ? "PARTIAL" : undefined} className="mt-1" />
-            {o.note && <p className="text-[11.5px] font-semibold text-[#15803D] dark:text-[#4ADE80]">{o.note}</p>}
+            {tab === "HEDGE" && o.middle ? (
+              <div className="mt-1 flex flex-wrap items-center gap-2">
+                <ExposureTags bet={boardBet(o.pick)} siblings={siblings} tab="HEDGED" />
+                <MiddleTag window={o.middle} />
+              </div>
+            ) : (
+              <ExposureTags bet={boardBet(o.pick)} siblings={siblings} tab={tab === "HEDGE" ? "HEDGED" : tab === "PARTIAL" ? "PARTIAL" : undefined} className="mt-1" />
+            )}
+            {o.note && !(tab === "HEDGE" && o.middle) && <p className="text-[11.5px] font-semibold text-[#15803D] dark:text-[#4ADE80]">{o.note}</p>}
             <WinRate leg={o} className="mt-1" />
             {o.combinedWinPct !== undefined && (
               <p data-combined-win className={"mt-0.5 text-[11.5px] font-semibold tabular-nums " + (o.belowGate ? "text-amber-700 dark:text-amber-400" : "text-foreground")}>

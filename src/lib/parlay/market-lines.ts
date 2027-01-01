@@ -145,9 +145,9 @@ export type HedgeMarketRow = {
   outcome?: string;
 };
 
-type LegForRow = Pick<GeneratorPick, "betType" | "period" | "rawBetDetail" | "betDetail" | "line" | "homeTeam" | "awayTeam" | "gameTime" | "leagueName" | "gameId" | "gameLabel">;
+type LegForRow = Pick<GeneratorPick, "betType" | "period" | "rawBetDetail" | "betDetail" | "line" | "homeTeam" | "awayTeam" | "gameTime" | "leagueName" | "gameId" | "gameLabel"> & Partial<Pick<GeneratorPick, "teamGroup">>;
 const candidateOf = (p: LegForRow): ParlayCandidate => ({
-  pick: { betType: p.betType, period: p.period, betDetail: p.rawBetDetail, line: p.line },
+  pick: { betType: p.betType, period: p.period, betDetail: p.rawBetDetail, line: p.line, side: p.teamGroup === "HOME" || p.teamGroup === "AWAY" ? p.teamGroup : null },
   game: { homeTeam: p.homeTeam, awayTeam: p.awayTeam, gameTime: new Date(p.gameTime), sportName: p.leagueName, gameId: p.gameId },
 });
 

@@ -44,7 +44,8 @@ export type SwapRelation = "PRIMARY" | "HEDGE" | "PARTIAL" | "OTHER_GAME";
 // The Partial tab's market tier: 1 moneylines, 2 spreads, 3 game over / unders, 4 team totals, 5 props and exotics.
 export type MarketTier = 1 | 2 | 3 | 4 | 5;
 // sameGameOnly: a PARTIAL row that is there only because it is on the leg's game (no structural link).
-export type SwapRelationResult = { rel: SwapRelation; tier: MarketTier; note?: string; sameGameOnly?: true };
+// middle: on a HEDGE that middles, where both win ("Ole Miss by 1–6", "total 70") - the Swap Hedge tab's Middle tag.
+export type SwapRelationResult = { rel: SwapRelation; tier: MarketTier; note?: string; sameGameOnly?: true; middle?: string };
 
 // LEVEL: the draw of a 3-way moneyline.
 type Orient = "UP" | "DOWN" | "LEVEL";
@@ -84,7 +85,9 @@ export function betShape(c: ParlayCandidate): BetShape | null {
     const threeWay = p.period === "REGULATION";
     if (threeWay && p.betType !== "MONEYLINE") return null;
     if (threeWay && threeWayWording(p.betDetail) === "DRAW") return { q: { kind: "MARGIN", period: p.period }, orient: "LEVEL", k: 0, tie: true, threeWay };
-    const side = derivePickSide({ betType: p.betType, betDetail: p.betDetail }, g, g.sportName);
+    // The text first; when it names no side (a short or other school name: "USC +6.5", "Brigham Young Cougars
+    // +17.5"), the side the board already worked out for the pick (PickInput.side). Neither: unreadable.
+    const side = derivePickSide({ betType: p.betType, betDetail: p.betDetail }, g, g.sportName) ?? p.side ?? null;
     if (!side) return null;
     let s = 0;
     if (p.betType === "SPREAD") {
@@ -232,17 +235,26 @@ export function outcomeNote(o: Opposition): string | undefined {
 
 // The note on a same-quantity hedge or partial row (a middle, where both lose, who pushes). A push-only pair says bet
 // by bet who pushes where (opposition.ts overUnderPushNote / sidesPushNote): Under 151 and Over 152 never push together.
-function sameQuantityNote(a: BetShape, b: BetShape, teamName: (side: Team) => string): string | undefined {
+function sameQuantityNote(a: BetShape, b: BetShape, teamName: (side: Team) => string): { note?: string; middle?: string } {
   // A 3-way pair has no middle and no push.
-  if (a.threeWay) return a.side && b.side ? "Both lose if it's level after regulation" : undefined;
+  if (a.threeWay) return a.side && b.side ? { note: "Both lose if it's level after regulation" } : {};
   if (a.q.kind === "MARGIN" && a.side && b.side && a.side !== b.side) {
     const [ta, sa, tb, sb] = [teamName(a.side), a.spread ?? 0, teamName(b.side), b.spread ?? 0] as const;
-    return sidesPushNote(ta, sa, tb, sb) ?? outcomeNote(sidesOpposition(ta, sa, tb, sb));
+    const push = sidesPushNote(ta, sa, tb, sb);
+    if (push) return { note: push };
+    const o = sidesOpposition(ta, sa, tb, sb);
+    return noteOf(o);
   }
   const over = a.orient === "UP" ? a : b;
   const under = a.orient === "UP" ? b : a;
   const what = a.q.kind === "PLAYER" ? "the stat" : a.q.kind === "TEAM_TOTAL" ? "the team total" : "the total";
-  return overUnderPushNote(over.k, under.k, a.q.kind === "PLAYER" ? "result" : "total") ?? outcomeNote(overUnderOpposition(over.k, under.k, what));
+  const push = overUnderPushNote(over.k, under.k, a.q.kind === "PLAYER" ? "result" : "total");
+  if (push) return { note: push };
+  return noteOf(overUnderOpposition(over.k, under.k, what));
+}
+function noteOf(o: Opposition): { note?: string; middle?: string } {
+  const note = outcomeNote(o);
+  return { ...(note ? { note } : {}), ...(o.kind === "MIDDLE" && o.tag ? { middle: o.tag } : {}) };
 }
 
 function onSameGame(a: ParlayCandidate, b: ParlayCandidate): boolean {
@@ -265,8 +277,8 @@ export function swapRelation(leg: ParlayCandidate, cand: ParlayCandidate, teamNa
     const covers = coverage(a.q, a, b);
     if (covers === "NONE") return sameGameOther;
     const rel = covers === "ALL" ? "HEDGE" : "PARTIAL";
-    const note = sameQuantityNote(a, b, (side) => teamName(side, leg));
-    return note ? { rel, tier, note } : { rel, tier };
+    const { note, middle } = sameQuantityNote(a, b, (side) => teamName(side, leg));
+    return { rel, tier, ...(note ? { note } : {}), ...(rel === "HEDGE" && middle ? { middle } : {}) };
   }
   // A side leg: the same team in another market or period is the same bet.
   if (a.q.kind === "MARGIN" && b.q.kind === "MARGIN" && a.side === b.side) return { rel: "PRIMARY", tier };

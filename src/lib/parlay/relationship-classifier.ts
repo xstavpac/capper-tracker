@@ -26,6 +26,10 @@ export type PickInput = {
   period: string;
   betDetail: string | null;
   line: number | null;
+  // The side worked out on the server for a moneyline / spread (the board row's teamGroup: the side import stored,
+  // else its text read). Optional: only the Swap modal's reading (swap-relation.ts betShape) uses it, and only when
+  // betDetail alone names no side ("USC +6.5" against "USC Trojans", "Brigham Young Cougars" against "BYU Cougars").
+  side?: "HOME" | "AWAY" | null;
 };
 
 export type GameInput = {
