@@ -1495,7 +1495,8 @@ export const emptySwapOptions = (): LegSwapOptions => ({ PRIMARY: [], HEDGE: [],
 // in a collapsed "Below your gate" group after the rows that clear).
 // outsideBetTypes: a Hedge or Partial coverage row the Bet Types filter alone keeps out (swappable; the modal lists it in a
 // collapsed "Outside your Bet Types" group after the other rows). Never travels onto the leg.
-export type SwapOption = EngineLeg & { current?: true; note?: string; combinedWinPct?: number; outsideBetTypes?: true };
+// middle: a Hedge row that middles the leg, where both win ("Ole Miss by 1–6") - shown as the row's Middle tag.
+export type SwapOption = EngineLeg & { current?: true; note?: string; middle?: string; combinedWinPct?: number; outsideBetTypes?: true };
 // The Hedge tab's market row, with `leg` - the MARKET leg it swaps in - when it can be swapped in (a price, not stale).
 export type HedgeMarketOption = HedgeMarketRow & { leg?: SwapOption };
 // gameStarted: the leg's game has kicked off since the snapshot and isn't a target or a
@@ -1520,7 +1521,7 @@ export function legSwapOptions(snapshot: GeneratorSnapshot, settings: GeneratorS
   const partial: { row: SwapOption; tier: MarketTier; period: string; combinedWinPct?: number }[] = [];
   for (const a of alts.thisGame) {
     const r = swapRelation(legC, asCandidate(a.pick), (side) => teamName(side));
-    const row: SwapOption = r.note ? { ...a, note: r.note } : a;
+    const row: SwapOption = r.note || r.middle ? { ...a, ...(r.note ? { note: r.note } : {}), ...(r.middle ? { middle: r.middle } : {}) } : a;
     if (r.rel === "PRIMARY") out.PRIMARY.push(row);
     else if (r.rel === "HEDGE") out.HEDGE.push(row);
     else if (r.rel === "PARTIAL") partial.push({ row, tier: r.tier, period: a.pick.period, combinedWinPct: a.combinedWinPct });
@@ -1531,7 +1532,7 @@ export function legSwapOptions(snapshot: GeneratorSnapshot, settings: GeneratorS
   const outside: typeof partial = [];
   for (const a of alts.outsideBetTypes) {
     const r = swapRelation(legC, asCandidate(a.pick), (side) => teamName(side));
-    const row: SwapOption = r.note ? { ...a, note: r.note } : a;
+    const row: SwapOption = r.note || r.middle ? { ...a, ...(r.note ? { note: r.note } : {}), ...(r.middle ? { middle: r.middle } : {}) } : a;
     if (r.rel === "HEDGE") out.HEDGE.push(row);
     else if (r.rel === "PARTIAL" && !r.sameGameOnly) outside.push({ row, tier: r.tier, period: a.pick.period, combinedWinPct: a.combinedWinPct });
   }

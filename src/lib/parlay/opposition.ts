@@ -15,7 +15,8 @@
 // here ends level.
 export type OppositionKind = "MIDDLE" | "BOTH_LOSE" | "PUSH" | "NONE" | "PERIODS";
 // `middle`: the note shown with the pair (null for NONE / PERIODS) - named for what it usually is.
-export type Opposition = { kind: OppositionKind; middle: string | null };
+// `tag`: a MIDDLE's window alone, for the Swap Hedge tab's Middle tag ("Ole Miss by 1–6", "total 70").
+export type Opposition = { kind: OppositionKind; middle: string | null; tag?: string };
 
 export type Grade = "W" | "P" | "L";
 const gradeAt = (score: number): Grade => (score > 0 ? "W" : score === 0 ? "P" : "L");
@@ -71,7 +72,7 @@ export function sidesOpposition(teamA: string, a: number, teamB: string, b: numb
     for (const [from, to] of runs(ms.filter((m) => m > 0).sort((x, y) => x - y))) parts.push(`${teamA}${verb} by ${range(from, to)}`);
     return parts.join(" or ");
   };
-  if (c.both.length > 0) return { kind: "MIDDLE", middle: `middle if ${byTeam(c.both, " wins")}` };
+  if (c.both.length > 0) return { kind: "MIDDLE", middle: `middle if ${byTeam(c.both, " wins")}`, tag: byTeam(c.both, "") };
   if (c.lose.length > 0) return { kind: "BOTH_LOSE", middle: `both lose if ${byTeam(c.lose, " wins")}` };
   if (c.push.length > 0) return { kind: "PUSH", middle: sidesPushClauses(teamA, a, teamB, b) };
   return { kind: "NONE", middle: null };
@@ -85,7 +86,7 @@ export function overUnderOpposition(over: number, under: number, what: string): 
   for (let t = Math.max(0, lo); t <= hi; t++) totals.push(t);
   const c = classifyResults(totals, (t) => [gradeAt(t - over), gradeAt(under - t)]);
   const lands = (ts: number[]) => runs(ts).map(([from, to]) => range(from, to)).join(" or ");
-  if (c.both.length > 0) return { kind: "MIDDLE", middle: `middle if ${what} lands ${lands(c.both)}` };
+  if (c.both.length > 0) return { kind: "MIDDLE", middle: `middle if ${what} lands ${lands(c.both)}`, tag: `${what.replace(/^the /, "")} ${lands(c.both)}` };
   if (c.lose.length > 0) return { kind: "BOTH_LOSE", middle: `both lose if ${what} lands ${lands(c.lose)}` };
   if (c.push.length > 0) return { kind: "PUSH", middle: overUnderPushClauses(over, under, what === "the stat" ? "result" : "total") };
   return { kind: "NONE", middle: null };

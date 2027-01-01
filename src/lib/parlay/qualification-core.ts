@@ -48,11 +48,13 @@ export type ParlayLeg = {
   gameTime: Date;
   sportName: string;
   gameId?: string | null;
+  // The board's side for a moneyline / spread (GeneratorPick.teamGroup), null otherwise. See PickInput.side.
+  side?: "HOME" | "AWAY" | null;
 };
 
 export function toParlayCandidate(leg: ParlayLeg): ParlayCandidate {
   return {
-    pick: { betType: leg.betType, period: leg.period, betDetail: leg.betDetail, line: leg.line },
+    pick: { betType: leg.betType, period: leg.period, betDetail: leg.betDetail, line: leg.line, side: leg.side ?? null },
     game: { homeTeam: leg.homeTeam, awayTeam: leg.awayTeam, gameTime: leg.gameTime, sportName: leg.sportName, gameId: leg.gameId },
   };
 }
@@ -75,7 +77,13 @@ export function toParlayLeg(p: GeneratorPick): ParlayLeg {
     gameTime: new Date(p.gameTime),
     sportName: p.leagueName,
     gameId: p.gameId,
+    side: sideOfGroup(p.teamGroup),
   };
+}
+
+// A board pick's teamGroup as a side: HOME / AWAY, null for TOTALS / OTHER (or none).
+export function sideOfGroup(group: string | null | undefined): "HOME" | "AWAY" | null {
+  return group === "HOME" || group === "AWAY" ? group : null;
 }
 
 // ---------------------------------------------------------------------------
