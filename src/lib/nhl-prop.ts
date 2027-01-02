@@ -7,7 +7,8 @@ import { normalizeSpelledOutPropNumber } from "@/lib/number-words";
 // parseAnyPlayerProp, which tries the NFL parser FIRST and only then this one.
 //
 // Markets (mirror the NHL values of schema.prisma's PropMarket enum):
-//   ANYTIME_GOAL   yes/no ("anytime goal scorer", "to score a goal", "1+ goals")
+//   ANYTIME_GOAL   yes/no ("anytime goal scorer", "to score a goal", "1+ goals",
+//                  a bare "Player Goal")
 //   FIRST_GOAL     yes only ("first goal scorer")
 //   SHOTS_ON_GOAL  over/under or "N+" ("2+ shots on goal")
 //   POINTS         over/under or "N+" (goals + assists)
@@ -55,6 +56,19 @@ const SCOPED_VARIANT =
 const FIRST_GOAL_RE = /\b(?:(?:first|1st)\s+goal\s*-?\s*scorer|to\s+score\s+(?:the\s+)?(?:first|1st)\s+goal|(?:first|1st)\s+goal)\b/i;
 const ANYTIME_GOAL_RE =
   /\b(?:(?:anytime|any\s*time|atg)\s+goal\s*-?\s*scorer|(?:anytime|any\s*time|atg)\s+goal|(?:anytime|any\s*time)\s+scorer|goal\s*-?\s*scorer|to\s+score\s+a\s+goal)\b/i;
+// A bare singular "Goal" after a player's name ("Kirill Kaprizov Goal 1u",
+// "Connor McDavid goal") is how some cappers write an anytime goal scorer pick.
+// Only the singular word counts, and never as part of another market: "shots on
+// goal", "field goal(s)", "first/1st goal", "own goal", "empty net goal", a "No
+// Goal" side, or "goal line"/"goal total". "goals" (plural: a game total or a
+// multi-goal player bet) never matches, and classify() also refuses it when the
+// line carries an over/under number ("over 0.5 goal"). Sport-less on its own
+// ("Haaland goal"): a line with no NHL code only imports after a unique hit in
+// the NHL roster (recover-unresolved-lines.ts), exactly like "goal scorer".
+const BARE_GOAL_RE =
+  /(?<!\b(?:on|field|first|1st|own|no|empty[\s-]*net|net|game[\s-]*winning)\s+)(?<!\b(?:on|field|first|1st|own|no|empty[\s-]*net|net|game[\s-]*winning)-)\bgoal\b(?!\s*-?\s*(?:scorer|line|total|kick|keeper|tender|s\b))/i;
+// Strips every form the ANYTIME_GOAL market is written in from a player name.
+const ANYTIME_GOAL_STRIP_RE = new RegExp(String.raw`(?:${ANYTIME_GOAL_RE.source})|(?:${BARE_GOAL_RE.source})`, "i");
 // Capper abbreviations. Recognized only with abbreviations enabled (the default);
 // looksLikePick turns them off so a capper header like "Sharp AGS" is never
 // mistaken for a pick.
@@ -74,7 +88,7 @@ const ASSISTS_RE = /\b(?:assists?|ast)\b/i;
 
 const MARKET_STRIP: Record<NhlPropMarket, RegExp> = {
   FIRST_GOAL: FIRST_GOAL_RE,
-  ANYTIME_GOAL: ANYTIME_GOAL_RE,
+  ANYTIME_GOAL: ANYTIME_GOAL_STRIP_RE,
   SHOTS_ON_GOAL: SHOTS_STRIP_RE,
   SAVES: SAVES_RE,
   POINTS: POINTS_RE,
@@ -96,6 +110,8 @@ function classify(text: string, abbreviations: boolean): NhlPropMarket | null {
   if (FIRST_GOAL_RE.test(text) || (abbreviations && FIRST_ABBREV_RE.test(text))) return "FIRST_GOAL";
   if (ANYTIME_GOAL_RE.test(text) || (abbreviations && ANYTIME_ABBREV_RE.test(text))) return "ANYTIME_GOAL";
   if (SHOTS_RE.test(text)) return "SHOTS_ON_GOAL";
+  // Bare "Goal" = anytime goal scorer (see BARE_GOAL_RE); never with a line on it.
+  if (BARE_GOAL_RE.test(text) && !hasOverUnderLine(text)) return "ANYTIME_GOAL";
   // SAVES/POINTS/ASSISTS need an actual line ("Saves Sam" is a capper name, not
   // a pick); POINTS/ASSISTS also need a plausible hockey one.
   const line = hasOverUnderLine(text);
@@ -157,6 +173,10 @@ export function parseNhlPlayerProp(
     .replace(abbreviations ? /\b(?:fgs|atgs?|ags)\b/gi : /$^/, " ")
     .replace(/\b(?:goalie|goaltender|anytime|any\s*time|nhl)\b/gi, " ")
     .replace(/\b(over|under)\b/gi, " ")
+    // A stake ("1u", "2.5 units", "(1u)") is never part of the name: left in, its
+    // "u" stayed on the name ("Kirill Kaprizov u") and the roster pass could only
+    // offer the player as a question instead of matching him.
+    .replace(/\(?\s*\b\d+(?:\.\d+)?\s*u(?:nits?)?\b\s*\)?/gi, " ")
     .replace(/\b[ou]\s*(?=\d)/gi, " ")
     .replace(/[+-]?\d+(?:\.\d+)?\+?/g, " ")
     .replace(/\b(?:yes|no)\b/gi, " ")
