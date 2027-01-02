@@ -225,6 +225,70 @@ function main() {
     check("NFL bare-surname line still resolves against the NFL roster", r.recovered.map((x) => [x.sportName, x.teamNicknames[0]]), [["NFL", "detroit lions"]]);
   }
 
+  // ---- Bare "Player Goal" = anytime goal scorer ------------------------------
+  // Some cappers post an anytime goal pick as just the name and "Goal"
+  // ("Kirill Kaprizov Goal 1u"). It used to fall through every market here, so
+  // the line was skipped (with a stake) or read as a capper header (without one,
+  // crediting the capper's next picks to a fake capper named "Tage Thompson Goal").
+  {
+    const bare: [string, string][] = [
+      ["Kirill Kaprizov Goal", "Kirill Kaprizov"],
+      ["Connor McDavid goal", "Connor McDavid"],
+      ["Kirill Kaprizov Goal 1u", "Kirill Kaprizov"],
+      ["Kirill Kaprizov Goal (1u)", "Kirill Kaprizov"],
+      ["Kirill Kaprizov Goal 2 units", "Kirill Kaprizov"],
+      ["Crosby goal +150", "Crosby"],
+      ["NHL Kaprizov Goal", "Kaprizov"],
+    ];
+    for (const [text, name] of bare) {
+      check(`bare goal: "${text}"`, parseNhlPlayerProp(text), { playerName: name, propMarket: "ANYTIME_GOAL" });
+    }
+    check("bare goal is a YES pick", nhlAnytimeGoalSide("Kirill Kaprizov Goal 1u"), "YES");
+    // A stake no longer sticks to the name on the existing spellings either.
+    check("stake stripped from an anytime goal name", parseNhlPlayerProp("Kirill Kaprizov anytime goal scorer 1u")?.playerName, "Kirill Kaprizov");
+    // Every other market that contains the word keeps its own meaning, or stays unparsed.
+    check("shots on goal stays SOG", parseNhlPlayerProp("Sidney Crosby over 3.5 shots on goal")?.propMarket, "SHOTS_ON_GOAL");
+    check("first goal stays FIRST_GOAL", parseNhlPlayerProp("McDavid first goal")?.propMarket, "FIRST_GOAL");
+    const notAnytime = [
+      "Tucker field goal",
+      "Justin Tucker over 1.5 field goals made",
+      "Justin Tucker 50+ yard field goal",
+      "NHL Anaheim vs Montreal Over 6.5 Goals -125",
+      "Connor McDavid over 1.5 goals",
+      "McDavid over 0.5 goal",
+      "McDavid 2+ goals",
+      "McDavid No Goal",
+      "Crosby empty-net goal",
+      "Crosby own goal",
+      "Oilers goal line",
+      "Mike Goalson",
+      "Goalie Gary",
+    ];
+    for (const text of notAnytime) check(`not a bare goal pick: "${text}"`, parseNhlPlayerProp(text)?.propMarket ?? null, null);
+
+    // Through the real importer: the line is parked for the roster pass and
+    // matched to the player's team - never a capper header.
+    const gawd = [
+      p("Kirill Kaprizov", "Minnesota Wild", "LW"),
+      p("Tage Thompson", "Buffalo Sabres", "C"),
+    ];
+    const a = parseCatalog("The Gambling GAWD\nKirill Kaprizov Goal 1u");
+    check("staked bare goal line is parked for the roster pass", a.unresolved, ["Kirill Kaprizov Goal 1u"]);
+    const ra = recoverUnresolvedLines(a.unresolved, a.unresolvedCapperNames, [], [], a.picks, gawd);
+    check("...and recovers as an NHL anytime goal pick on the player's team",
+      ra.recovered.map((x) => [x.capperName, x.sportName, x.betType, x.teamNicknames[0], x.ambiguous ?? null]),
+      [["The Gambling GAWD", "NHL", "PLAYER_PROP", "minnesota wild", null]]);
+    check("...with the anytime goal market", parseAnyPlayerProp(ra.recovered[0]?.description ?? "")?.propMarket, "ANYTIME_GOAL");
+
+    const b = parseCatalog("The Gambling GAWD\nTage Thompson Goal\nWild ML 1u");
+    check("un-staked bare goal line is not read as a capper header", b.picks.map((x) => [x.capperName, x.description]), [["The Gambling GAWD", "Wild ML"]]);
+    const rb = recoverUnresolvedLines(b.unresolved, b.unresolvedCapperNames, [], [], b.picks, gawd);
+    check("...and recovers for the right capper", rb.recovered.map((x) => [x.capperName, x.teamNicknames[0]]), [["The Gambling GAWD", "buffalo sabres"]]);
+
+    // A non-hockey player with the same shape ("Haaland goal") has no NHL roster hit: stays unresolved.
+    check("bare goal for a player not on an NHL roster stays unresolved", recovered1("Erling Haaland goal"), { still: 1 });
+  }
+
   console.log(failures === 0 ? "\nALL PASS" : `\n${failures} FAILURE(S)`);
   process.exit(failures === 0 ? 0 : 1);
 }
